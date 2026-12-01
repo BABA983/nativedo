@@ -454,34 +454,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         actionBar.setForceSkipTouches(true);
         actionBar.setItemsBackgroundColor(getThemedColor(Theme.key_avatar_actionBarSelectorBlue), false);
         actionBar.setItemsColor(getThemedColor(Theme.key_actionBarDefaultIcon), false);
-        if (hasMainTabs) {
-            // Upstream's own profile tab turns the back button into the QR button
-            // (ProfileActivity.java:2480-2491): the same BackDrawable slot, the QR glyph in it,
-            // the header's own colour filter on the image (upstream re-applies it from its
-            // setItemsColor override, 2459-2460/2439-2446 - ActionBar.setItemsColor recolours a
-            // vector drawable the same way, so the icon follows every header animation), and the
-            // tap opens the QR screen for the profile's own link.
-            actionBar.setBackButtonDrawable(new org.telegram.ui.ActionBar.BackDrawable(false));
-            actionBar.getBackButton().setTranslationX(dp(2));
-            actionBar.backButtonImageView.setContentDescription(
-                    org.telegram.messenger.LocaleController.getString(R.string.QrCode));
-            actionBar.backButtonImageView.setImageResource(R.drawable.outline_header_qr_24);
-            actionBar.backButtonImageView.setColorFilter(
-                    getThemedColor(Theme.key_actionBarDefaultIcon), android.graphics.PorterDuff.Mode.SRC_IN);
-            actionBar.getBackButton().setOnClickListener(v -> presentFragment(ProfileQrFragment.forProfile(
-                    username(), displayName(), profile == null ? null : profile.getAvatarTemplate(), profileUrl())));
-        } else {
-            actionBar.setBackButtonImage(R.drawable.ic_ab_back);
-        }
         actionBar.setAllowOverlayTitle(true);
-        actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
-            @Override
-            public void onItemClick(int id) {
-                if (id == -1) {
-                    finishFragment();
-                }
-            }
-        });
 
         actionsView = new ProfileActionsView(context, AndroidUtilities.dp(74));
         actionsView.setOnActionClickListener(this::onActionClicked);
@@ -499,6 +472,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         // the outer list is its child, and while the media row is pinned to the list's top an
         // upward drag the list cannot take continues into the page's own list.
         frameLayout = new NestedFrameLayout(context);
+        createHeaderBar(context, hasMainTabs);
 
         // The list's own touch handling is upstream's ClippedListView (ProfileActivity.java:4129-4235):
         // the release either finishes the expansion or snaps the header back to rest, and the
@@ -759,6 +733,45 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         org.telegram.messenger.NotificationCenter.getGlobalInstance().addObserver(
                 themeObserver, org.telegram.messenger.NotificationCenter.needSetDayNightTheme);
         return fragmentView;
+    }
+
+    /**
+     * Upstream's profile header (ProfileActivity.createHeaderBar): the glass bar carries the QR /
+     * back button and the menu, while the old action bar keeps only the header's geometry.
+     */
+    private void createHeaderBar(Context context, boolean hasMainTabs) {
+        simpleActionBar = createSimpleActionBar(context);
+        simpleActionBar.setTitlesAlpha(0f);
+        simpleActionBar.setOccupyStatusBar(actionBar.getOccupyStatusBar());
+        if (hasMainTabs) {
+            simpleActionBar.setBackButtonImage(R.drawable.outline_header_qr_24);
+            simpleActionBar.setBackButtonContentDescription(
+                    org.telegram.messenger.LocaleController.getString(R.string.QrCode));
+        } else {
+            simpleActionBar.setBackButtonImage(R.drawable.ic_ab_back);
+        }
+        simpleActionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
+            @Override
+            public void onItemClick(int id) {
+                if (id != -1) {
+                    ActionBar.ActionBarMenuOnItemClick profileClick =
+                            actionBar.getActionBarMenuOnItemClick();
+                    if (profileClick != null) {
+                        profileClick.onItemClick(id);
+                    }
+                    return;
+                }
+                if (hasMainTabs) {
+                    presentFragment(ProfileQrFragment.forProfile(
+                            username(), displayName(),
+                            profile == null ? null : profile.getAvatarTemplate(), profileUrl()));
+                } else {
+                    finishFragment();
+                }
+            }
+        });
+        simpleActionBar.setBackground(null);
+        actionBar.setVisibility(View.INVISIBLE);
     }
 
     /**
@@ -1614,7 +1627,12 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         // The strip's glass samples the pages under it, so the fragment's own simple-glass source
         // records the pager in the media view's coordinate space (SharedMediaLayout's drawListForBlur).
         final BaseFragmentSimpleGlass glass = getBaseSimpleGlass();
-        glass.setViews(frameLayout, null, resourceProvider);
+        if (buttonsGlass != null) {
+            simpleActionBar.setButtonsGlass(buttonsGlass.headerFactory);
+            simpleActionBar.setMenuGlassStroke(false);
+        }
+        glass.setViews(frameLayout, simpleActionBar, resourceProvider);
+        simpleActionBar.setBackground(null);
         glass.setClipView(mediaView.getPager());
         glass.setCapture(this::captureMedia);
         mediaView.buildTabs();
