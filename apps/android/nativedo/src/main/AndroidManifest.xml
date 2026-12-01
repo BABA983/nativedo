@@ -23,6 +23,7 @@
           xmlns:tools="http://schemas.android.com/tools">
 
     <application
+        android:label="NativeDo"
         android:name="io.github.baba983.nativedo.app.NativeDoApplication"
         android:allowBackup="false"
         android:fullBackupContent="false"
