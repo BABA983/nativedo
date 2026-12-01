@@ -189,6 +189,12 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
         return true;
     }
 
+    /** The page draws its own action-bar fade band; upstream's settings screen does the same. */
+    @Override
+    protected boolean useFadeDrawableForActionBar() {
+        return false;
+    }
+
     /** Upstream binds this list as the simple-glass capture source; without it the root View is null. */
     @Nullable
     @Override
