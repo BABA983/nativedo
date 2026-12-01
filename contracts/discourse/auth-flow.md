@@ -84,6 +84,14 @@ counts as a successful refresh; a page that has not answered yet is not evidence
 that the old clearance works, and nothing is replayed on that guess. A write is
 never replayed automatically; it still requires a new user send.
 
+While a reader is signed in, in the foreground and already holds `cf_clearance`,
+the client may keep a hidden same-origin Turnstile widget alive to renew that
+cookie before a native request is challenged. The sitekey is learned from
+homepage or challenge HTML; no second cookie store is created. Renewal stops in
+the background, when the session ends, or when a visible/reactive recovery takes
+over. It never performs a first verification, replays a write, or treats a
+missing clearance as logout.
+
 ## Native Requests
 
 1. Each exchange reads the request's cookies from the shared jar and applies

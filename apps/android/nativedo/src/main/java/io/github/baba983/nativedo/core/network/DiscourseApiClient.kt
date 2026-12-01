@@ -109,6 +109,13 @@ class DiscourseApiClient(
         challengeRecovery = recovery
     }
 
+    /** Receives HTML only long enough to learn a Turnstile sitekey; never stores it. */
+    private var sitekeyHtmlObserver: ((String) -> Unit)? = null
+
+    fun setSitekeyHtmlObserver(observer: (String) -> Unit) {
+        sitekeyHtmlObserver = observer
+    }
+
     /**
      * Injects the session boundary this client reports to: every request
      * resolves its [SessionRequestContext] up front, and a proven logout is
@@ -158,8 +165,11 @@ class DiscourseApiClient(
      */
     suspend fun fetchBootstrapHtml(): String = runWithSessionBoundary { fetchBootstrapHtmlUnbidden() }
 
-    private suspend fun fetchBootstrapHtmlUnbidden(): String =
-        service.bootstrap().use { responseBody -> responseBody.string() }
+    private suspend fun fetchBootstrapHtmlUnbidden(): String {
+        val html = service.bootstrap().use { responseBody -> responseBody.string() }
+        sitekeyHtmlObserver?.invoke(html)
+        return html
+    }
 
     override suspend fun fetchCurrentUser(): SessionUserSummary? =
         runWithSessionBoundary {
@@ -1152,6 +1162,7 @@ class DiscourseApiClient(
             // ResponseBody is one-shot. Read it once so a JSON logout check
             // cannot consume the Cloudflare challenge evidence that follows.
             val errorBody = error.response()?.errorBody()?.string().orEmpty()
+            sitekeyHtmlObserver?.invoke(errorBody)
             val evidence = SessionResponseEvidence.classify(error.code(),
                 error.response()?.headers() ?: okhttp3.Headers.Builder().build(), errorBody)
             when (evidence) {

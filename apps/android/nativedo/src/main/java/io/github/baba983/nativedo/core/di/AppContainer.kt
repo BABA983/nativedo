@@ -355,6 +355,9 @@ class AppContainer(
         discourseApiClient.setChallengeRecovery {
             browserClearanceRefresher?.refresh() ?: false
         }
+        browserClearanceRefresher?.let { refresher ->
+            discourseApiClient.setSitekeyHtmlObserver(refresher::updateSitekeyFromHtml)
+        }
         // The reader a cached read belongs to: the persisted authenticated identity, never the
         // anonymous session. No identity means no cache fill and no fallback.
         discourseApiClient.setReadCache(

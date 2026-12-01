@@ -918,12 +918,14 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
     protected void onStart() {
         super.onStart();
         NativeDo.container(this).getMessageBusSession().onForeground();
+        NativeDo.container(this).getBrowserClearanceRefresher().onForeground();
     }
 
     @Override
     protected void onStop() {
         super.onStop();
         NativeDo.container(this).getMessageBusSession().onBackground();
+        NativeDo.container(this).getBrowserClearanceRefresher().onBackground();
     }
 
     /**
@@ -1032,6 +1034,8 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
             return;
         }
         sessionAuthenticated = state instanceof AppSessionState.Authenticated;
+        NativeDo.container(this).getBrowserClearanceRefresher().onSessionChanged(
+                state instanceof AppSessionState.Authenticated);
         tryOpenPendingTopic();
     }
 
