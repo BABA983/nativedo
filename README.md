@@ -65,11 +65,12 @@ signed-in install instead of replacing it:
 ```
 
 APK names are `nativedo-<versionName>-<abi>.apk`, with `universal` for the
-combined package: `nativedo-0.1.0-debug-<sha>-arm64-v8a.apk`,
-`nativedo-0.1.0-preview-debug-<sha>-universal.apk`, `nativedo-0.1.0-universal.apk`.
+combined package: `nativedo-0.1.0-debug-arm64-v8a.apk`,
+`nativedo-0.1.0-preview-debug-universal.apk`, `nativedo-0.1.0-universal.apk`.
 
-Non-release APKs carry their commit in `versionName` (`0.1.0-debug-<sha>`,
-`0.1.0-preview-debug-<sha>`), which is also in the file name. `versionCode` stays `1` on purpose: hand-installed builds must
+Non-release `versionName`s carry only their channel/build suffix (`0.1.0-debug`,
+`0.1.0-preview-debug`); the build's commit is visible in the app's debug settings instead.
+`versionCode` stays `1` on purpose: hand-installed builds must
 replace each other in either direction, and a bumped code would make installing an older build
 fail as a downgrade.
 

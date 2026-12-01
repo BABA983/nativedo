@@ -63,22 +63,6 @@ if (sharedSigningFile == null) {
         'INSTALL_FAILED_UPDATE_INCOMPATIBLE (-7).')
 }
 
-// Build identity for the variants that are handed out by hand: the commit the APK came from, so
-// two sideloaded builds can be told apart on the device. A source export without Git falls back to
-// no suffix instead of failing the build.
-def gitSha = {
-    try {
-        def process = new ProcessBuilder('git', 'rev-parse', '--short', 'HEAD')
-            .directory(rootDir)
-            .redirectErrorStream(true)
-            .start()
-        def text = process.inputStream.text.trim()
-        return process.waitFor() == 0 && text ? text : null
-    } catch (Exception ignored) {
-        return null
-    }
-}()
-
 android {
     namespace 'io.github.baba983.nativedo'
     compileSdkVersion 36
@@ -174,8 +158,7 @@ android {
             // unstripped libtmessages.49.so in the APK instead of moving the symbols out.
             jniDebuggable true
             ndk.debugSymbolLevel = 'FULL'
-            // Which commit is on the phone: hand-installed builds are compared by hand.
-            versionNameSuffix gitSha ? "-debug-${gitSha}" : '-debug'
+            versionNameSuffix '-debug'
         }
         release {
             // The same key as debug on purpose: the signature is what lets the daily package move
