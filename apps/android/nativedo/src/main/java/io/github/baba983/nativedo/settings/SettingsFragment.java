@@ -55,6 +55,7 @@ import io.github.baba983.nativedo.bookmarks.BookmarksFragment;
 import io.github.baba983.nativedo.core.di.AppContainer;
 import io.github.baba983.nativedo.core.session.AppSessionState;
 import io.github.baba983.nativedo.core.session.SessionSnapshot;
+import io.github.baba983.nativedo.profile.ProfileQrFragment;
 import io.github.baba983.nativedo.sessionui.SessionUi;
 import io.github.baba983.nativedo.sessionui.SessionUiState;
 import io.github.baba983.nativedo.topic.DiscourseAvatars;
@@ -100,6 +101,7 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
     private static final int HEADER_HEIGHT_DP = 200 - 12;
 
     private AppContainer container;
+    private boolean hasMainTabs;
     private String username = "";
     private String displayName = "";
     private String avatarTemplate = "";
@@ -219,7 +221,7 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
         setHasOwnBackground(true);
         // The page's own strip location: its bar belongs to its screen, and the tab host's glass
         // strip floats over the pages, never under them.
-        final boolean hasMainTabs = arguments != null && arguments.getBoolean("hasMainTabs", false);
+        hasMainTabs = arguments != null && arguments.getBoolean("hasMainTabs", false);
         additionNavigationBarHeight = hasMainTabs ? AndroidUtilities.dp(DialogsActivity.MAIN_TABS_HEIGHT_WITH_MARGINS) : 0;
 
         container = NativeDo.container(getParentActivity());
@@ -233,16 +235,18 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
         // header scrolls under it (SettingsActivity.updateActionBarVisible). The tab page has no
         // back: the shell owns the root; a settings page presented on top of another screen keeps
         // the back arrow.
-        if (hasMainTabs) {
-            simpleActionBar.setBackButtonImage(0);
-        } else {
-            simpleActionBar.setBackButtonImage(org.telegram.messenger.R.drawable.ic_ab_back);
-        }
+        updateProfileQrButton();
         simpleActionBar.setTitle("设置");
         simpleActionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
-                if (id == -1) {
+                if (id != -1) {
+                    return;
+                }
+                if (hasMainTabs && !username.isEmpty()) {
+                    presentFragment(ProfileQrFragment.forProfile(
+                            username, displayName, avatarTemplate, profileUrl()));
+                } else if (!hasMainTabs) {
                     finishFragment();
                 }
             }
@@ -405,6 +409,7 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
         }
         lastSessionState = state;
         applySession(state);
+        updateProfileQrButton();
         refreshHeader();
         if (authenticated) {
             fetchTrustLevel();
@@ -460,6 +465,31 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
         if (authenticated) {
             fetchAvatar();
         }
+    }
+
+    /** Upstream's settings left button: the account's QR on the main tab, back on a pushed page. */
+    private void updateProfileQrButton() {
+        if (simpleActionBar == null) {
+            return;
+        }
+        if (!hasMainTabs) {
+            simpleActionBar.setBackButtonImage(org.telegram.messenger.R.drawable.ic_ab_back);
+            simpleActionBar.setBackButtonContentDescription(
+                    org.telegram.messenger.LocaleController.getString(
+                            org.telegram.messenger.R.string.AccDescrGoBack));
+        } else if (!username.isEmpty()) {
+            simpleActionBar.setBackButtonImage(org.telegram.messenger.R.drawable.outline_header_qr_24);
+            simpleActionBar.setBackButtonContentDescription(
+                    org.telegram.messenger.LocaleController.getString(
+                            org.telegram.messenger.R.string.QrCode));
+        } else {
+            simpleActionBar.setBackButtonDrawable(null);
+        }
+    }
+
+    private String profileUrl() {
+        String base = container == null ? "" : container.getBaseUrl().replaceAll("/+$", "");
+        return base + "/u/" + username;
     }
 
     /**
