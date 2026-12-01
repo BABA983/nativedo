@@ -13,6 +13,7 @@ import android.widget.FrameLayout;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
@@ -33,6 +34,7 @@ import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.IconBackgroundColors;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.UItem;
+import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.UniversalRecyclerView;
 import org.telegram.ui.DialogsActivity;
 import org.telegram.ui.LiteModeSettingsActivity;
@@ -185,6 +187,13 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
     @Override
     protected boolean useSimpleActionBar() {
         return true;
+    }
+
+    /** Upstream binds this list as the simple-glass capture source; without it the root View is null. */
+    @Nullable
+    @Override
+    protected RecyclerListView getListViewForSimpleGlass() {
+        return listView;
     }
 
     @Override
