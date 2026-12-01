@@ -3,6 +3,7 @@ package io.github.baba983.nativedo.settings;
 import android.animation.ValueAnimator;
 import android.content.Context;
 import android.content.pm.PackageInfo;
+import android.graphics.Canvas;
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.util.TypedValue;
@@ -15,6 +16,7 @@ import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.graphics.Insets;
+import androidx.core.math.MathUtils;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.recyclerview.widget.RecyclerView;
@@ -33,6 +35,7 @@ import org.telegram.ui.Components.BackupImageView;
 import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.IconBackgroundColors;
 import org.telegram.ui.Components.LayoutHelper;
+import org.telegram.ui.Components.ProfileGooeyView;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.UniversalRecyclerView;
@@ -129,8 +132,17 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
     /** Upstream's fading band under the header, made from the fragment's own glass factory. */
     private View actionBarFadeView;
     private FrameLayout topView;
+    private FrameLayout avatarContainer;
+    private FrameLayout avatarTouchView;
+    private ProfileGooeyView avatarGooey;
     private BackupImageView avatarView;
     private AvatarDrawable avatarDrawable;
+    private float avatarHideCenterY;
+    private float avatarHideScale;
+    private float avatarHideShown = -1;
+    private float avatarListY;
+    private float avatarShownY;
+    private float avatarHiddenY;
     private TextView titleView;
     private TextView subtitleView;
     private TextView versionView;
@@ -237,7 +249,14 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
         });
         simpleActionBar.setBackground(null);
 
-        contentView = new FrameLayout(context);
+        contentView = new FrameLayout(context) {
+            @Override
+            protected void dispatchDraw(Canvas canvas) {
+                updateAvatarHide();
+                super.dispatchDraw(canvas);
+                glassEngine.invalidate();
+            }
+        };
         contentView.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
 
         listView = new UniversalRecyclerView(this,
@@ -256,6 +275,14 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
             @Override
             public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
                 updateActionBarVisible(false, true);
+                updateAvatarHide();
+            }
+
+            @Override
+            public void onScrollStateChanged(@NonNull RecyclerView recyclerView, int newState) {
+                if (newState == RecyclerView.SCROLL_STATE_IDLE) {
+                    snapAvatarHide();
+                }
             }
         });
         contentView.addView(listView, LayoutHelper.createFrame(
@@ -489,14 +516,27 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
     private void buildHeader(Context context) {
         topView = new FrameLayout(context);
 
-        FrameLayout avatarContainer = new FrameLayout(context);
-        topView.addView(avatarContainer, LayoutHelper.createFrame(
+        // The list's own copy of the avatar's place: it takes the touches, scrolls with the header,
+        // and is the anchor the gooey overlay follows.
+        avatarTouchView = new FrameLayout(context);
+        topView.addView(avatarTouchView, LayoutHelper.createFrame(
                 120, 120, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 0, 23 - 12, 0, 0));
+        topView.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> updateAvatarHide());
+
+        avatarGooey = new ProfileGooeyView(context);
+        avatarContainer = new FrameLayout(context);
+        avatarContainer.setPivotX(0);
+        avatarContainer.setPivotY(0);
+        avatarGooey.addView(avatarContainer, LayoutHelper.createFrame(
+                90, 90, Gravity.TOP | Gravity.LEFT));
 
         avatarView = new BackupImageView(context);
         avatarView.setRoundRadius(AndroidUtilities.dp(90));
         avatarContainer.addView(avatarView, LayoutHelper.createFrame(
-                90, 90, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 0, 15, 0, 0));
+                LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+        // Above the list, below the fading bar; the overlay itself never consumes touches.
+        contentView.addView(avatarGooey, contentView.indexOfChild(listView) + 1,
+                LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 
         titleView = new TextView(context);
         titleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 22);
@@ -528,6 +568,81 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
         bindAvatar();
         fetchAvatar();
         fetchTrustLevel();
+    }
+
+    /**
+     * Moves the gooey avatar after its place in the list and hides it into the camera cutout while
+     * the list scrolls it up, the way upstream's SettingsActivity does.
+     */
+    private void updateAvatarHide() {
+        if (avatarGooey == null || avatarContainer == null || avatarTouchView == null) {
+            return;
+        }
+        float y = avatarTouchView.getHeight() / 2f;
+        float alpha = 1f;
+        View view = avatarTouchView;
+        while (view != null && view != fragmentView && view.getParent() instanceof View) {
+            y += view.getY();
+            alpha *= view.getAlpha();
+            view = (View) view.getParent();
+        }
+        if (view != fragmentView || !avatarTouchView.isAttachedToWindow() || avatarTouchView.getHeight() == 0) {
+            if (avatarHideShown != 0) {
+                avatarHideShown = 0;
+                avatarGooey.setHideProgress(1f);
+            }
+            return;
+        }
+        final float shownY = y - getListItemTop(topView) + listView.getPaddingTop();
+        final float hiddenY = avatarGooey.getHiddenAvatarCenterY(-AndroidUtilities.dp(16));
+        final float shown = MathUtils.clamp((y - hiddenY) / Math.max(1, shownY - hiddenY), 0f, 1f);
+        final float centerY = Math.max(y, hiddenY);
+        avatarListY = y;
+        avatarShownY = shownY;
+        avatarHiddenY = hiddenY;
+
+        final float size = AndroidUtilities.dp(90);
+        final float scale = AndroidUtilities.lerp(
+                AndroidUtilities.dp(avatarGooey.getHiddenAvatarSizeDp()), size, shown)
+                / size * avatarTouchView.getScaleX();
+        final float translationX = avatarGooey.getWidth() / 2f - size * scale / 2f;
+        if (centerY == avatarHideCenterY && scale == avatarHideScale && shown == avatarHideShown
+                && alpha == avatarGooey.getAlpha() && translationX == avatarContainer.getTranslationX()) {
+            return;
+        }
+        avatarHideCenterY = centerY;
+        avatarHideScale = scale;
+        avatarHideShown = shown;
+        avatarGooey.setAlpha(alpha);
+        avatarContainer.setScaleX(scale);
+        avatarContainer.setScaleY(scale);
+        avatarContainer.setTranslationX(translationX);
+        avatarContainer.setTranslationY(centerY - size * scale / 2f);
+        avatarGooey.setHideProgress(1f - shown);
+    }
+
+    /** The list does not stop with the avatar half hidden: it scrolls on to the shown or hidden avatar. */
+    private void snapAvatarHide() {
+        if (avatarGooey == null || avatarHideShown <= 0 || avatarHideShown >= 1) {
+            return;
+        }
+        if (avatarHideShown >= 0.5f) {
+            listView.smoothScrollBy(0, (int) -(avatarShownY - avatarListY),
+                    CubicBezierInterpolator.EASE_OUT_QUINT);
+        } else {
+            listView.smoothScrollBy(0, (int) Math.ceil(avatarListY - avatarHiddenY),
+                    CubicBezierInterpolator.EASE_OUT_QUINT);
+        }
+    }
+
+    /** Top of the list item holding {@code view}, in the list. */
+    private float getListItemTop(View view) {
+        float top = 0;
+        while (view != null && view != listView && view.getParent() instanceof View) {
+            top += view.getY();
+            view = (View) view.getParent();
+        }
+        return top;
     }
 
     /** Upstream's account header line: the username, plus the reader's trust level once known. */
