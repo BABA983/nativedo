@@ -176,6 +176,16 @@ wait for both default and custom entry transitions; the loading rows follow the
 same fade/slide and begin below the resting header. Missing avatar bytes use
 upstream initials rather than leaving an empty header.
 
+The profile's titles follow upstream's own visibility rule from 13.3/13.4: a
+media selection fades the name, status and media counter only where they sit in
+the collapsed header, while the expanded header keeps them and the action row's
+buttons never fade. The alpha is recomputed on every header layout, so it follows
+a scroll as well as the selection animation. A main-tab profile that appears
+without a transition settles its header on its first full visibility instead of
+waiting for a transition end that will not come. The settings screen's own header
+and scroll code did not change between 13.2.1 and 13.4.3; its bar and fade are
+the shared `SimpleActionBar`/simple-glass path this subtree upgrade brings.
+
 ### Homepage search
 
 `DialogsActivity`'s homepage field-to-ActionBar transition is distinct from

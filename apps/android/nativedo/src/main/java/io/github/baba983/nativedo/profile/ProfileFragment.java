@@ -43,6 +43,7 @@ import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.BaseFragment;
+import org.telegram.ui.ActionBar.SimpleActionBar;
 import org.telegram.ui.ActionBar.SimpleTextView;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.DialogCell;
@@ -92,6 +93,7 @@ import io.github.baba983.nativedo.topic.DiscourseLoader;
 import io.github.baba983.nativedo.topic.DiscourseRows;
 import io.github.baba983.nativedo.topic.NewTopicFragment;
 import io.github.baba983.nativedo.topic.TopicFragment;
+import me.vkryl.android.animator.FactorAnimator;
 
 /**
  * A linux.do reader's profile: {@code /u/{username}.json} drawn with upstream's own list cells and
@@ -250,7 +252,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
     /**
      * The screen below, when it is a topic: during the profile's flight its action bar's children
      * - the capsule avatar and the title - are not drawn, the way upstream hides the chat header's
-     * ({@code previousActionBar.setSkipDrawChild(true)}, ProfileActivity.java:9940/10229).
+     * ({@code previousActionBar.setSkipDrawChild(true)}, ProfileActivity.java:10239).
      */
     private org.telegram.ui.ActionBar.ActionBar previousTransitionActionBar;
 
@@ -265,14 +267,14 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
     private SimpleTextView nameTextView;
     private LinkSpanDrawable.ClickableSmallTextView onlineTextView;
     /**
-     * The media counter (ProfileActivity.java:5655-5668): the line that takes the status line's
-     * place under the name while the tab strip is pinned - upstream's {@code mediaCounterTextView},
-     * in the same slot and size, drawn from {@code key_player_actionBarSubtitle}. Upstream fills it
-     * with the current tab's count; here it carries the tab the reader is on.
+     * The media counter (ProfileActivity.java:8378-8385): the line that takes the status line's
+     * place under the name while the tab strip is pinned - upstream's {@code mediaCounterText},
+     * drawn into the status view from {@code key_player_actionBarSubtitle}. Upstream fills it with
+     * the current tab's count; here it carries the tab the reader is on.
      */
     private TextView mediaCounterTextView;
-    // The media header, ported from ProfileActivity.setMediaHeaderVisible (7802-7950) and its
-    // ACTIONBAR_HEADER_PROGRESS property (7713-7800): when the tab area pins under the action bar
+    // The media header, ported from ProfileActivity.setMediaHeaderVisible (8194-8323) and its
+    // ACTIONBAR_HEADER_PROGRESS property (7873-7958): when the tab area pins under the action bar
     // the bar takes the shared-media state - the title and item colours interpolate to the
     // player/action-mode pair, the status line hands over to the tab counter, the strip opens and
     // the shadow recedes - with upstream's 150 ms and CubicBezierInterpolator.DEFAULT.
@@ -280,6 +282,12 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
     private AnimatorSet headerShadowAnimatorSet;
     private float mediaHeaderAnimationProgress;
     private boolean mediaHeaderVisible;
+    /**
+     * The alpha of the profile's titles - the name, the status and the media counter (ProfileActivity.headerTitlesAlpha,
+     * ProfileActivity.java:519). The action row's buttons stay: a media selection hides the titles only where they are
+     * under it, in the collapsed header; the expanded header keeps them.
+     */
+    private float headerTitlesAlpha = 1f;
     private float headerShadowAlpha = 1.0f;
     private final org.telegram.ui.Components.AnimationProperties.FloatProperty<ProfileFragment> ACTIONBAR_HEADER_PROGRESS =
             new org.telegram.ui.Components.AnimationProperties.FloatProperty<ProfileFragment>("mediaHeaderAnimationProgress") {
@@ -294,7 +302,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
                     return mediaHeaderAnimationProgress;
                 }
             };
-    /** HEADER_SHADOW (ProfileActivity.java:760-771): the shadow under the media header. */
+    /** HEADER_SHADOW (ProfileActivity.java:779-796): the shadow under the media header. */
     private final org.telegram.ui.Components.AnimationProperties.FloatProperty<ProfileFragment> HEADER_SHADOW =
             new org.telegram.ui.Components.AnimationProperties.FloatProperty<ProfileFragment>("headerShadow") {
                 @Override
@@ -604,7 +612,25 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         topView = new TopView(context);
         frameLayout.addView(topView);
 
-        avatarContainer2 = new FrameLayout(context);
+        avatarContainer2 = new FrameLayout(context) {
+            /**
+             * ProfileActivity.java:5272-5287: the selection of the media hides the profile's titles
+             * (the name, the status and the counter), the buttons under them stay.
+             */
+            @Override
+            protected boolean drawChild(Canvas canvas, View child, long drawingTime) {
+                if (headerTitlesAlpha < 1f && child != actionsView) {
+                    if (headerTitlesAlpha <= 0f) {
+                        return false;
+                    }
+                    canvas.saveLayerAlpha(0, 0, getWidth(), getHeight(), (int) (0xFF * headerTitlesAlpha), Canvas.ALL_SAVE_FLAG);
+                    final boolean result = super.drawChild(canvas, child, drawingTime);
+                    canvas.restore();
+                    return result;
+                }
+                return super.drawChild(canvas, child, drawingTime);
+            }
+        };
         avatarContainer2.addView(avatarGooey = new ProfileGooeyView(context),
                 LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 
@@ -740,7 +766,15 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
      * back button and the menu, while the old action bar keeps only the header's geometry.
      */
     private void createHeaderBar(Context context, boolean hasMainTabs) {
-        simpleActionBar = createSimpleActionBar(context);
+        // ProfileActivity.java:7960-7971: the selection's own factor animation updates the
+        // header titles' alpha, not only the next layout or scroll.
+        simpleActionBar = new SimpleActionBar(context, resourceProvider) {
+            @Override
+            public void onFactorChanged(int id, float factor, float fraction, FactorAnimator callee) {
+                super.onFactorChanged(id, factor, fraction, callee);
+                updateHeaderBar();
+            }
+        };
         simpleActionBar.setTitlesAlpha(0f);
         simpleActionBar.setOccupyStatusBar(actionBar.getOccupyStatusBar());
         if (hasMainTabs) {
@@ -2264,12 +2298,31 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         return dp(50);
     }
 
-    /** calculateHeaderExtraDiff (ProfileActivity.java:6411) */
+    /** calculateHeaderExtraDiff (ProfileActivity.java:6571) */
     private float calculateHeaderExtraDiff() {
         return Utilities.clamp01((extraHeight - getActionsExtraHeight()) / (getHeaderOnlyExtraHeight()));
     }
 
-    /** checkListViewScroll (ProfileActivity.java:8002) */
+    /**
+     * updateHeaderBar (ProfileActivity.java:8030): the old action bar only keeps the geometry of the
+     * header; a media selection hides the profile's titles where they are under it, in the collapsed
+     * header, while the expanded header keeps them and the action row's buttons stay throughout.
+     */
+    private void updateHeaderBar() {
+        if (simpleActionBar == null) {
+            return;
+        }
+        if (actionBar != null && actionBar.getVisibility() != View.INVISIBLE) {
+            actionBar.setVisibility(View.INVISIBLE);
+        }
+        final float alpha = 1f - simpleActionBar.getActionModeFactor() * (1f - calculateHeaderExtraDiff());
+        if (avatarContainer2 != null && headerTitlesAlpha != alpha) {
+            headerTitlesAlpha = alpha;
+            avatarContainer2.invalidate();
+        }
+    }
+
+    /** checkListViewScroll (ProfileActivity.java:8326) */
     private void checkListViewScroll() {
         if (openAnimationInProgress) {
             return;
@@ -2297,7 +2350,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
             newOffset = top;
         }
 
-        // ProfileActivity.java:8024-8036: the tab area is pinned once its row reaches the list's
+        // ProfileActivity.java:8356-8368: the tab area is pinned once its row reaches the list's
         // top; that is where the action bar turns into the shared-media header, and where it turns
         // back when the reader scrolls down again.
         boolean mediaHeaderVisible;
@@ -2313,7 +2366,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         if (extraHeight != newOffset) {
             extraHeight = newOffset;
             topView.invalidate();
-            // checkListViewScroll (ProfileActivity.java:8041-8044): a profile the reader has
+            // checkListViewScroll (ProfileActivity.java:8369-8373): a profile the reader has
             // scrolled past its header no longer plays the avatar flight on the way out - the
             // avatar's rest is no longer where the flight began.
             if (playProfileAnimation != 0) {
@@ -2324,7 +2377,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
     }
 
     /**
-     * setMediaHeaderVisible (ProfileActivity.java:7802-7950): the action bar's shared-media state,
+     * setMediaHeaderVisible (ProfileActivity.java:8194-8323): the action bar's shared-media state,
      * entered when the tab area pins under it and left when the reader scrolls back down. Upstream
      * swaps its call/video/edit/other items for the media search and options items; this screen has
      * no such items, so what is ported is the rest of the state: the title and item colours
@@ -2362,7 +2415,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
             @Override
             public void onAnimationEnd(Animator animation) {
                 if (headerAnimatorSet != null && !mediaHeaderVisible) {
-                    // ProfileActivity.java:7905-7920: the shadow comes back on its own, over 100 ms.
+                    // ProfileActivity.java:8227-8242: the shadow comes back on its own, over 100 ms.
                     headerShadowAnimatorSet = new AnimatorSet();
                     headerShadowAnimatorSet.playTogether(
                             ObjectAnimator.ofFloat(ProfileFragment.this, HEADER_SHADOW, 1.0f));
@@ -2385,13 +2438,13 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         });
         headerAnimatorSet.setDuration(150);
         headerAnimatorSet.start();
-        // ProfileActivity.java:7933: entering or leaving the media header changes what is behind the
+        // ProfileActivity.java:8257: entering or leaving the media header changes what is behind the
         // status line, so the shell recomputes the icon contrast.
         NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.needCheckSystemBarColors, true);
     }
 
     /**
-     * The ACTIONBAR_HEADER_PROGRESS body (ProfileActivity.java:7713-7800) and what upstream's
+     * The ACTIONBAR_HEADER_PROGRESS body (ProfileActivity.java:7873-7958) and what upstream's
      * updateColors re-applies after a theme switch (11964-11978): the title and the bar's items
      * blend from the profile's own pair to the player/action-mode pair. The verified/premium
      * pieces of upstream's body have no linux.do counterpart.
@@ -2417,6 +2470,8 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         if (topView != null) {
             topView.invalidate();
         }
+        // ProfileActivity.java:7882: the media header's progress updates the titles' alpha too.
+        updateHeaderBar();
     }
 
     /**
@@ -2445,7 +2500,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
     }
 
     /**
-     * updateSelectedMediaTabText (ProfileActivity.java:8048-8130): the line under the name while
+     * updateSelectedMediaTabText (ProfileActivity.java:8385-8462): the line under the name while
      * the media header is showing. Upstream writes the selected tab's count ("Photos, Videos");
      * this screen's tabs are the site's activity kinds, so the counter carries the tab's own name.
      */
@@ -2459,11 +2514,14 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         }
     }
 
-    /** needLayout (ProfileActivity.java:8368); the open-animation branch and the write button are left out. */
+    /** needLayout (ProfileActivity.java:8693); the open-animation branch and the write button are left out. */
     private void needLayout(boolean animated) {
         final int newTop = (actionBar.getOccupyStatusBar() ? AndroidUtilities.statusBarHeight : 0) + ActionBar.getCurrentActionBarHeight();
         final float diff = calculateHeaderExtraDiff();
         boolean textMeasured = false;
+        // needLayout (ProfileActivity.java:8699): the header titles' alpha follows the scroll as
+        // well as the media selection, not only the selection's own animation.
+        updateHeaderBar();
 
         FrameLayout.LayoutParams layoutParams;
         if (listView != null && !openAnimationInProgress) {
@@ -2479,7 +2537,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
             listView.setOverScrollMode(extraHeight > getHeaderExtraHeight() && extraHeight < listView.getMeasuredWidth() + getActionsExtraHeight() - newTop ? View.OVER_SCROLL_NEVER : View.OVER_SCROLL_ALWAYS);
         }
 
-        // needLayout (ProfileActivity.java:8389-8392): while the profile is on its way out, the
+        // needLayout (ProfileActivity.java:8717-8720): while the profile is on its way out, the
         // header follows the recorded backward path instead of the scroll-driven one.
         if (avatarContainer != null && !isFragmentOpened && openAnimationInProgress) {
             backwardAnimationLayout();
@@ -2609,7 +2667,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         }
     }
 
-    /** needLayoutText (ProfileActivity.java:8935); the media-counter and its copies are left out. */
+    /** needLayoutText (ProfileActivity.java:9232); the media-counter and its copies are left out. */
     private void needLayoutText(float diff, int startWidth, boolean invalidate) {
         FrameLayout.LayoutParams layoutParams;
         float minScale, maxScale;
@@ -2623,7 +2681,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         }
 
         int viewWidth = AndroidUtilities.isTablet() ? AndroidUtilities.dp(490) : AndroidUtilities.displaySize.x;
-        // needLayoutText (ProfileActivity.java:8958-8961): during the flight the title is laid
+        // needLayoutText (ProfileActivity.java:9245-9248): during the flight the title is laid
         // out as wide as the action-bar copy upstream keeps behind it (109dp of chrome), not as
         // the narrow collapsed bar.
         int buttonsWidth = AndroidUtilities.dp((openAnimationInProgress ? 109 : 47) + 8 + 40);
@@ -3073,6 +3131,21 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
                 progressView.setAlpha(1f);
                 progressView.setTranslationX(0f);
             }
+        }
+    }
+
+    /**
+     * ProfileActivity.java:15680-15690: a main tab that appears without a transition (animations
+     * off, or a tab switch done in one frame) never gets {@link #onTransitionAnimationEnd}, so the
+     * header is left without its pull-down layout; the first full visibility settles it.
+     */
+    @Override
+    public void onBecomeFullyVisible() {
+        super.onBecomeFullyVisible();
+        if (getArguments() != null && getArguments().getBoolean("hasMainTabs", false)
+                && !isFragmentOpened && fragmentView != null) {
+            isFragmentOpened = true;
+            fragmentView.requestLayout();
         }
     }
 
