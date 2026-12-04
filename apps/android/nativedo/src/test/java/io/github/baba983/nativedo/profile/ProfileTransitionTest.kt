@@ -1,5 +1,7 @@
 package io.github.baba983.nativedo.profile
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.view.View
 import android.view.ViewGroup
@@ -632,7 +634,7 @@ internal class ProfileTransitionTest {
         println("profile actions opened: capsule=${hex(capsuleColor(profile))} label=${hex(drawnLabelColor(profile))}")
         assertTrue(
             "the opened photo keeps the labels readable",
-            contrast(capsuleColor(profile), drawnLabelColor(profile)) > 0.4f,
+            contrast(renderedPillColor(profile), drawnLabelColor(profile)) > 0.4f,
         )
         harness.renderApp("profile-actions-expanded")
 
@@ -1141,6 +1143,32 @@ internal class ProfileTransitionTest {
     private fun capsuleColor(profile: ProfileFragment): Int {
         harness.drawApp()
         return field<android.graphics.Paint>(field<View>(profile, "actionsView"), "paint").color
+    }
+
+    /**
+     * The pill's surface as the screen composites it. Over the expanded photo the row paints its
+     * glass instead of the fallback paint, so the paint's colour is not what the reader sees; the
+     * check has to read the drawn pixels.
+     */
+    private fun renderedPillColor(profile: ProfileFragment): Int {
+        harness.drawApp()
+        val actions = field<View>(profile, "actionsView")
+        val location = IntArray(2)
+        actions.getLocationOnScreen(location)
+        val content = harness.activity.findViewById<ViewGroup>(android.R.id.content)
+        val bitmap = Bitmap.createBitmap(
+            content.width.coerceAtLeast(1),
+            content.height.coerceAtLeast(1),
+            Bitmap.Config.ARGB_8888,
+        )
+        try {
+            content.draw(Canvas(bitmap))
+            val x = (location[0] + AndroidUtilities.dp(40f)).coerceIn(0, bitmap.width - 1)
+            val y = (location[1] + actions.height / 2).coerceIn(0, bitmap.height - 1)
+            return bitmap.getPixel(x, y)
+        } finally {
+            bitmap.recycle()
+        }
     }
 
     /** The colour the row last applied to its labels and icons. */

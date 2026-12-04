@@ -180,11 +180,33 @@ The profile's titles follow upstream's own visibility rule from 13.3/13.4: a
 media selection fades the name, status and media counter only where they sit in
 the collapsed header, while the expanded header keeps them and the action row's
 buttons never fade. The alpha is recomputed on every header layout, so it follows
-a scroll as well as the selection animation. A main-tab profile that appears
-without a transition settles its header on its first full visibility instead of
-waiting for a transition end that will not come. The settings screen's own header
-and scroll code did not change between 13.2.1 and 13.4.3; its bar and fade are
-the shared `SimpleActionBar`/simple-glass path this subtree upgrade brings.
+a scroll as well as the selection animation. The name and status stay centered
+through the collapse; only the opening capsule flight starts from the previous
+header's left-aligned position. A main-tab profile that appears without a
+transition settles its header on its first full visibility instead of waiting for
+a transition end that will not come.
+
+The collapsed profile header is the simple-glass one: the avatar shrinks and
+fades into the camera cutout through upstream's `ProfileGooeyView`, the titles
+and status switch to the glass title/grey, and a `createActionBarFadeDrawable`
+band blurs the rows as they reach it. The media tab area keeps its own header
+state and suppresses the profile blur while it owns the top of the screen. The
+blur samples the info list as well as the tab pager; it is off during the opening
+flight and while the expanded photo is out. The actions row uses upstream's
+`ProfileButtonsGlass` over the expanded picture, so the labels stay white on the
+darkened photo rather than on the day pill. The expanded picture is full-width,
+at least square and growing with the pull's header, measures itself from the
+width it is given (the expansion can start before the list's final width), and
+opens upstream's `PhotoViewer` with the
+site's cached avatar file. It uses a local Discourse image, not a Telegram photo:
+no account lookup, datacenter request or Telegram write is involved. The
+`PhotoViewer` title is the display name and its subtitle the username; Discourse
+has no photo date, so none is invented.
+
+The settings screen's own header and scroll code did not change between 13.2.1
+and 13.4.3: its bar and fade are the shared `SimpleActionBar`/simple-glass path
+this subtree upgrade brings. It does not have the profile's header blur, and the
+port does not invent one.
 
 ### Homepage search
 

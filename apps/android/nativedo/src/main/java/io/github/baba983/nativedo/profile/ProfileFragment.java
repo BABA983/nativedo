@@ -53,6 +53,7 @@ import org.telegram.ui.Cells.TextDetailCell;
 import org.telegram.ui.Cells.TextInfoPrivacyCell;
 import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.AvatarDrawable;
+import org.telegram.ui.Components.BackupImageView;
 import org.telegram.ui.Components.EmptyTextProgressView;
 import org.telegram.ui.Components.FlickerLoadingView;
 import org.telegram.ui.Components.LayoutHelper;
@@ -62,6 +63,7 @@ import org.telegram.ui.Components.ProfileGooeyView;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.chat.ViewPositionWatcher;
 import org.telegram.ui.DialogsActivity;
+import org.telegram.ui.PhotoViewer;
 import org.telegram.ui.ProfileActivity;
 import org.telegram.utils.glass.BaseFragmentSimpleGlass;
 
@@ -261,6 +263,8 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
     // its needLayout() translates and scales as the list scrolls.
     private TopView topView;
     private ProfileActivity.AvatarImageView avatarImage;
+    /** The expanded photo across the screen; the avatar's larger copy, drawn over the small one. */
+    private BackupImageView expandedPhotoView;
     private FrameLayout avatarContainer;
     private FrameLayout avatarContainer2;
     private ProfileGooeyView avatarGooey;
@@ -288,6 +292,12 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
      * under it, in the collapsed header; the expanded header keeps them.
      */
     private float headerTitlesAlpha = 1f;
+    /** 0 over the profile's own header, 1 once the avatar has gone into the cutout and the rows run under it. */
+    private float headerBlurFactor;
+    /** 0 while the first row is still below the header's blur, 1 as it reaches it. */
+    private float headerRowsProgress = 1f;
+    /** The progressive blur of the simple screens over the rows, under the name and the buttons. */
+    private View headerBlurView;
     private float headerShadowAlpha = 1.0f;
     private final org.telegram.ui.Components.AnimationProperties.FloatProperty<ProfileFragment> ACTIONBAR_HEADER_PROGRESS =
             new org.telegram.ui.Components.AnimationProperties.FloatProperty<ProfileFragment>("mediaHeaderAnimationProgress") {
@@ -612,6 +622,14 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         topView = new TopView(context);
         frameLayout.addView(topView);
 
+        // ProfileActivity.java:8118-8120: the progressive blur of the simple screens over the rows,
+        // under the name and the buttons. It is above the backdrop and below the titles.
+        headerBlurView = new View(context);
+        headerBlurView.setBackground(getBaseSimpleGlass().createActionBarFadeDrawable(headerBlurView));
+        headerBlurView.setVisibility(View.GONE);
+        frameLayout.addView(headerBlurView, LayoutHelper.createFrame(
+                LayoutHelper.MATCH_PARENT, getHeaderBlurHeight(), Gravity.TOP));
+
         avatarContainer2 = new FrameLayout(context) {
             /**
              * ProfileActivity.java:5272-5287: the selection of the media hides the profile's titles
@@ -659,6 +677,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         avatarImage.setRoundRadiusForExpand(getSmallAvatarRoundRadius());
         avatarImage.setPivotX(0);
         avatarImage.setPivotY(0);
+        avatarImage.setOnClickListener(v -> openExpandedPhoto());
         avatarContainer.addView(avatarImage, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
         if (transitionAvatar != null) {
             // The capsule's picture whole, or the initials if it has not drawn yet.
@@ -670,6 +689,28 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
             // A pushed profile has no source to fly: the initials stand in until the bytes land.
             avatarImage.setImageDrawable(headerAvatarDrawable());
         }
+
+        // The expanded photo: upstream's gallery pager draws the picture across the screen. This
+        // screen has one picture, the site's avatar, so a full-width image view carries it. It is
+        // at least square, then grows by the header's own top edge as the pull opens; measuring
+        // from the width it was given keeps it full-width even when the expansion starts before the
+        // list has its final width.
+        expandedPhotoView = new BackupImageView(context) {
+            @Override
+            protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+                final int width = MeasureSpec.getSize(widthMeasureSpec);
+                final int height = Math.max(width, (int) extraHeight
+                        + (actionBar.getOccupyStatusBar() ? AndroidUtilities.statusBarHeight : 0)
+                        + ActionBar.getCurrentActionBarHeight());
+                super.onMeasure(
+                        MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+                        MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY));
+            }
+        };
+        expandedPhotoView.setVisibility(View.GONE);
+        expandedPhotoView.setOnClickListener(v -> openExpandedPhoto());
+        avatarContainer2.addView(expandedPhotoView, LayoutHelper.createFrame(
+                LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP));
 
         // The two text views upstream's needLayout() moves into the action bar as the header
         // collapses (ProfileActivity.java:5548-5637); the name is the header's readable copy.
@@ -1297,8 +1338,49 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         ImageLocation big = DiscourseAvatars.INSTANCE.imageLocation(expandedAvatarUser);
         if (big != null) {
             avatarImage.setForegroundImage(big, null, avatarImage.getImageReceiver().getDrawable());
+            if (expandedPhotoView != null) {
+                expandedPhotoView.setImage(big, "1080_1080", (android.graphics.drawable.Drawable) null, null);
+            }
             expandedAvatarBound = true;
+        } else if (expandedPhotoView != null && avatarImage.getImageReceiver().getDrawable() != null) {
+            // Until the site's larger copy lands, the expanded square carries the small avatar's
+            // own picture rather than a blank header (upstream's gallery has the same thumbnail).
+            expandedPhotoView.setImageDrawable(avatarImage.getImageReceiver().getDrawable());
         }
+    }
+
+    /**
+     * A tap on the expanded photo opens upstream's {@link PhotoViewer} with the avatar's own
+     * Discourse bytes. It is the site's local file, not a Telegram photo: no account, no datacenter
+     * lookup. The title is the reader's name and the subtitle their username; Discourse's user
+     * payload carries no photo date, so no date is invented.
+     */
+    private void openExpandedPhoto() {
+        if (!isPulledDown || getParentActivity() == null) {
+            return;
+        }
+        ImageLocation location = expandedAvatarUser != null
+                ? DiscourseAvatars.INSTANCE.imageLocation(expandedAvatarUser)
+                : null;
+        if (location == null && avatarImage != null) {
+            location = avatarImage.getImageReceiver().getImageLocation();
+        }
+        if (location == null) {
+            return;
+        }
+        final PhotoViewer viewer = PhotoViewer.getInstance();
+        viewer.setParentActivity(getParentActivity(), resourceProvider);
+        viewer.openPhoto(null, location, new PhotoViewer.EmptyPhotoViewerProvider() {
+            @Override
+            public CharSequence getTitleFor(int index) {
+                return displayName();
+            }
+
+            @Override
+            public CharSequence getSubtitleFor(int index) {
+                return username().isEmpty() ? null : "@" + username();
+            }
+        });
     }
 
     /** Upstream's own gate on the pull-down (ProfileActivity.java:12869): a real photo, portrait, no reader. */
@@ -1665,7 +1747,10 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
             simpleActionBar.setButtonsGlass(buttonsGlass.headerFactory);
             simpleActionBar.setMenuGlassStroke(false);
         }
-        glass.setViews(frameLayout, simpleActionBar, resourceProvider);
+        // ProfileActivity.setupHeaderGlass: the scrolled info rows are part of the source the
+        // header's progressive blur samples. The four-argument setViews registers this list;
+        // taking the pager's clip and capture next keeps the strip on its own pages.
+        glass.setViews(frameLayout, listView, simpleActionBar, resourceProvider);
         simpleActionBar.setBackground(null);
         glass.setClipView(mediaView.getPager());
         glass.setCapture(this::captureMedia);
@@ -2293,6 +2378,12 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         return getHeaderOnlyExtraHeight() + getActionsExtraHeight();
     }
 
+    /** The header's row plus the 44dp the blur reaches below it (ProfileActivity.java:8147). */
+    private int getHeaderBlurHeight() {
+        final int statusBar = actionBar != null && actionBar.getOccupyStatusBar() ? AndroidUtilities.statusBarHeight : 0;
+        return statusBar + ActionBar.getCurrentActionBarHeight() + dp(44);
+    }
+
     /** The avatar's own round radius: a linux.do reader is not a topic, so it is the round one. */
     private int getSmallAvatarRoundRadius() {
         return dp(50);
@@ -2322,6 +2413,60 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         }
     }
 
+    /** The header keeps its colour while the action buttons are on it; it fades out as they go under the header row. */
+    private float getHeaderFadeProgress() {
+        final int actions = getActionsExtraHeight();
+        if (actions > 0) {
+            return MathUtils.clamp(1f - extraHeight / actions, 0f, 1f);
+        }
+        return MathUtils.clamp((pullUpProgress - 0.6f) / 0.4f, 0f, 1f);
+    }
+
+    /**
+     * updateHeaderBlur (ProfileActivity.java:6093): once the avatar has hidden into the cutout the
+     * header is the glass of the simple screens. The name and status take its colours, and the
+     * progressive blur over the rows follows them.
+     */
+    private void updateHeaderBlur() {
+        final float factor = openAnimationInProgress ? 0 : getHeaderFadeProgress();
+        if (headerBlurFactor != factor) {
+            final boolean lightChanged = (headerBlurFactor > 0.5f) != (factor > 0.5f);
+            headerBlurFactor = factor;
+            applyMediaHeaderColors();
+            if (lightChanged) {
+                NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.needCheckSystemBarColors, true);
+            }
+            if (topView != null) {
+                topView.invalidate();
+            }
+            if (fragmentView != null) {
+                fragmentView.invalidate();
+            }
+        }
+        updateHeaderBlurViews();
+    }
+
+    /**
+     * updateHeaderBlurViews (ProfileActivity.java:8127-8135): the blur is there once the header
+     * has begun to turn into glass and the first row reaches its bottom; both progress independently.
+     */
+    private void updateHeaderBlurViews() {
+        if (headerBlurView == null) {
+            return;
+        }
+        final int height = getHeaderBlurHeight();
+        if (headerBlurView.getLayoutParams() != null && headerBlurView.getLayoutParams().height != height) {
+            headerBlurView.getLayoutParams().height = height;
+            headerBlurView.requestLayout();
+        }
+        // ProfileActivity.java:8127-8135: the media header has its own blur under the tabs; the
+        // screen's simple-glass blur is off while that header owns the top of the screen.
+        final boolean media = mediaHeaderVisible || mediaHeaderAnimationProgress > 0;
+        final float alpha = media ? 0f : Math.min(headerBlurFactor, headerRowsProgress);
+        headerBlurView.setAlpha(alpha);
+        headerBlurView.setVisibility(alpha > 0 ? View.VISIBLE : View.GONE);
+    }
+
     /** checkListViewScroll (ProfileActivity.java:8326) */
     private void checkListViewScroll() {
         if (openAnimationInProgress) {
@@ -2348,6 +2493,11 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         int adapterPosition = holder != null ? holder.getAdapterPosition() : RecyclerView.NO_POSITION;
         if (top >= 0 && adapterPosition == 0) {
             newOffset = top;
+        }
+        final float rowsProgress = child == null ? 1f : MathUtils.clamp(-top / (float) dp(12), 0f, 1f);
+        if (headerRowsProgress != rowsProgress) {
+            headerRowsProgress = rowsProgress;
+            updateHeaderBlurViews();
         }
 
         // ProfileActivity.java:8356-8368: the tab area is pinned once its row reaches the list's
@@ -2453,20 +2603,45 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         if (nameTextView == null || actionBar == null) {
             return;
         }
-        final int c = AndroidUtilities.getOffsetColor(
+        // ProfileActivity.java:7882-7900: while the media header owns the bar it sets the title
+        // from its own pair after updateHeaderBlur has run, so the simple-glass colour does not
+        // tint it; the blur belongs to the profile's own collapsed header.
+        final float titleBlur = mediaHeaderAnimationProgress > 0 ? 0f : headerBlurFactor;
+        int c = AndroidUtilities.getOffsetColor(
                 getThemedColor(Theme.key_profile_title),
                 getThemedColor(Theme.key_player_actionBarTitle),
                 mediaHeaderAnimationProgress, 1.0f);
+        // ProfileActivity.java:5503: over the glass of the hidden avatar the name takes the simple
+        // screens' title colour, and the status their grey, as the header becomes one.
+        c = ColorUtils.blendARGB(c, getThemedColor(Theme.key_windowBackgroundWhiteBlackText), titleBlur);
         nameTextView.setTextColor(ColorUtils.blendARGB(c, Color.WHITE, currentExpandAnimatorValue));
 
-        actionBar.setItemsColor(AndroidUtilities.getOffsetColor(
+        int subtitle = AndroidUtilities.getOffsetColor(
+                getThemedColor(Theme.key_actionBarDefaultSubtitle),
+                getThemedColor(Theme.key_player_actionBarSubtitle),
+                mediaHeaderAnimationProgress, 1.0f);
+        subtitle = ColorUtils.blendARGB(subtitle, getThemedColor(Theme.key_windowBackgroundWhiteGrayText), titleBlur);
+        if (onlineTextView != null) {
+            onlineTextView.setTextColor(ColorUtils.blendARGB(subtitle, 0xB3FFFFFF, currentExpandAnimatorValue));
+        }
+
+        int icons = AndroidUtilities.getOffsetColor(
                 getThemedColor(Theme.key_actionBarDefaultIcon),
                 getThemedColor(Theme.key_actionBarActionModeDefaultIcon),
-                mediaHeaderAnimationProgress, 1.0f), false);
+                mediaHeaderAnimationProgress, 1.0f);
+        actionBar.setItemsColor(icons, false);
         actionBar.setItemsBackgroundColor(AndroidUtilities.getOffsetColor(
                 getThemedColor(Theme.key_avatar_actionBarSelectorBlue),
                 getThemedColor(Theme.key_actionBarActionModeDefaultSelector),
                 mediaHeaderAnimationProgress, 1.0f), false);
+        if (simpleActionBar != null) {
+            simpleActionBar.setItemsColor(ColorUtils.blendARGB(
+                    ColorUtils.blendARGB(icons, getThemedColor(Theme.key_windowBackgroundWhiteBlackText), titleBlur),
+                    Color.WHITE, currentExpandAnimatorValue), false);
+        }
+        if (buttonsGlass != null) {
+            buttonsGlass.setSimpleProgress(Math.max(headerBlurFactor, mediaHeaderAnimationProgress));
+        }
         if (topView != null) {
             topView.invalidate();
         }
@@ -2491,7 +2666,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         int color;
         if (actionBar != null && actionBar.isActionModeShowed()) {
             color = getThemedColor(Theme.key_actionBarActionModeDefault);
-        } else if (mediaHeaderVisible) {
+        } else if (mediaHeaderVisible || headerBlurFactor > 0.5f) {
             color = getThemedColor(Theme.key_windowBackgroundWhite);
         } else {
             color = getThemedColor(Theme.key_actionBarDefault);
@@ -2552,10 +2727,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
                 - dp(21)
                 + actionBar.getTranslationY();
 
-            float endY = -dp(29);
-            if (avatarGooey != null && avatarGooey.notchInfo != null && avatarGooey.notchInfo.isLikelyCircle) {
-                endY = avatarGooey.notchInfo.bounds.centerY();
-            }
+            float endY = avatarGooey != null ? avatarGooey.getHiddenAvatarCenterY(-dp(29)) : -dp(29);
             float startY =
                 (actionBar.getOccupyStatusBar() ? AndroidUtilities.statusBarHeight : 0)
                     + ActionBar.getCurrentActionBarHeight()
@@ -2574,7 +2746,12 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
 
                 final float durationFactor = Math.min(dpf2(2000f), Math.max(dpf2(1100f), Math.abs(listViewVelocityY))) / dpf2(1100f);
 
-                if (allowPullingDown && expandProgress >= 0.33f) {
+                // Only a finger's own drag commits the pull-down. A scroll that lands the first
+                // row far below the header (a jump to a detail row, a restored scroll position)
+                // can make the same fraction without being a pull; upstream reaches this branch
+                // from its touch-driven overscroll, and this port keeps that deliberate gesture.
+                final boolean pullingByTouch = listView.getScrollState() == RecyclerView.SCROLL_STATE_DRAGGING;
+                if (allowPullingDown && (isPulledDown || pullingByTouch) && expandProgress >= 0.33f) {
                     if (!isPulledDown) {
                         startAvatarExpand(durationFactor);
                     }
@@ -2586,7 +2763,11 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
                         syncMediaCounterFromOnline();
                     }
                 } else {
-                    if (isPulledDown) {
+                    // The expand's own smooth scroll has not reached the square yet on the frame
+                    // that follows startAvatarExpand; let it run instead of closing the header
+                    // before it can move.
+                    if (isPulledDown && !justFullyExpanded
+                            && (expandAnimator == null || !expandAnimator.isRunning())) {
                         startAvatarCollapse(durationFactor);
                     }
                     avatarContainer.setScaleX(avatarScale);
@@ -2601,10 +2782,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
                     }
                 }
             } else {
-                float intoSize = 24f;
-                if (avatarGooey != null && avatarGooey.notchInfo != null && avatarGooey.notchInfo.isLikelyCircle) {
-                    intoSize = 0.5f * avatarGooey.notchInfo.bounds.width() / AndroidUtilities.density;
-                }
+                float intoSize = avatarGooey != null ? avatarGooey.getHiddenAvatarSizeDp() : 24f;
                 avatarScale = lerp(intoSize, 96, diff) / 100f;
                 pullUpProgress = 1.0f - diff;
 
@@ -2637,12 +2815,19 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
                 FrameLayout.LayoutParams params1 = (FrameLayout.LayoutParams) nameTextView.getLayoutParams();
                 float nameX = viewportWidth / 2f - (params1.leftMargin + Math.min(nameTextView.getExactWidth(), params1.width) * nameScale * 0.5f);
                 FrameLayout.LayoutParams params2 = (FrameLayout.LayoutParams) onlineTextView.getLayoutParams();
-                float onlineX = viewportWidth / 2f - (params2.leftMargin + Math.min(onlineTextView.getExactWidth(), params2.width) * 0.5f);
+                final float onlineMaxWidth = params2.width;
+                final float onlinePadding = onlineTextView.getExactWidth() <= onlineMaxWidth - onlineTextView.getPaddingLeft() - onlineTextView.getPaddingRight()
+                        ? onlineTextView.getPaddingLeft() : 0;
+                float onlineX = viewportWidth / 2f - (params2.leftMargin + onlinePadding + Math.min(onlineTextView.getExactWidth(), onlineMaxWidth) * 0.5f);
 
                 this.nameX = nameX;
                 this.onlineX = onlineX;
-                nameX = AndroidUtilities.lerp(minimizedX, nameX, diff);
-                onlineX = AndroidUtilities.lerp(minimizedX, onlineX, diff);
+                // ProfileActivity.java:9072-9079: the titles stay horizontally centred at every
+                // collapse; only the opening flight starts from the previous header's own place.
+                if (openAnimationInProgress) {
+                    nameX = AndroidUtilities.lerp(minimizedX, nameX, diff);
+                    onlineX = AndroidUtilities.lerp(minimizedX, onlineX, diff);
+                }
 
                 if (expandAnimator == null || !expandAnimator.isRunning()) {
                     nameTextView.setTranslationX(nameX);
@@ -2661,6 +2846,8 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
             }
         }
 
+        updateGooey();
+        updateHeaderBlur();
         updateExtraViews(newTop);
         if (diff >= 1f) {
             avatarImage.setAlpha(1f);
@@ -2830,6 +3017,30 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         final int newTop = (actionBar.getOccupyStatusBar() ? AndroidUtilities.statusBarHeight : 0) + ActionBar.getCurrentActionBarHeight();
         final float value = currentExpandAnimatorValue = AndroidUtilities.lerp(expandAnimatorValues, currentExpanAnimatorFracture = animatedFraction);
 
+        // ProfileActivity.java:6446-6453: over the expanded photo the buttons are dark glass, and
+        // the action row follows the same fraction as the photo.
+        if (actionsView != null) {
+            actionsView.setParentExpanded(value);
+        }
+        if (buttonsGlass != null) {
+            buttonsGlass.setPhotoProgress(value);
+        }
+        if (expandedPhotoView != null) {
+            if (value > 0) {
+                expandedPhotoView.setVisibility(View.VISIBLE);
+                expandedPhotoView.setAlpha(Math.min(1f, value * 1.25f));
+                // The picture grows by the header's own top edge as the pull opens; measure again
+                // whenever the expansion fraction changes.
+                expandedPhotoView.requestLayout();
+                // ProfileActivity.java:6459-6464: at the end of the expand the small avatar is
+                // gone and the picture alone is the header.
+                avatarContainer.setVisibility(value >= 1f ? View.GONE : View.VISIBLE);
+            } else {
+                expandedPhotoView.setVisibility(View.GONE);
+                avatarContainer.setVisibility(View.VISIBLE);
+            }
+        }
+
         avatarContainer.setScaleX(avatarScale);
         avatarContainer.setScaleY(avatarScale);
         avatarContainer.setTranslationY(lerp((float) Math.ceil(avatarY), 0f, value));
@@ -2892,20 +3103,30 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
 
         // Over the picture the two lines go white, and the back arrow with them, the way upstream
         // fades them on the big picture (ProfileActivity.java:6379-6391); with the media header up
-        // the title's base comes from its own blend (upstream 11978).
-        nameTextView.setTextColor(ColorUtils.blendARGB(
-                ColorUtils.blendARGB(
-                        getThemedColor(Theme.key_profile_title),
-                        getThemedColor(Theme.key_player_actionBarTitle),
-                        mediaHeaderAnimationProgress),
-                Color.WHITE, value));
-        onlineTextView.setTextColor(ColorUtils.blendARGB(getThemedColor(Theme.key_actionBarDefaultSubtitle), 0xB3FFFFFF, value));
-        actionBar.setItemsColor(ColorUtils.blendARGB(
-                AndroidUtilities.getOffsetColor(
-                        getThemedColor(Theme.key_actionBarDefaultIcon),
-                        getThemedColor(Theme.key_actionBarActionModeDefaultIcon),
-                        mediaHeaderAnimationProgress, 1.0f),
-                Color.WHITE, value), false);
+        // the title's base comes from its own blend (upstream 11978), and over the hidden avatar's
+        // glass from the simple screens' colours.
+        int nameColor = AndroidUtilities.getOffsetColor(
+                getThemedColor(Theme.key_profile_title),
+                getThemedColor(Theme.key_player_actionBarTitle),
+                mediaHeaderAnimationProgress, 1.0f);
+        nameColor = ColorUtils.blendARGB(nameColor, getThemedColor(Theme.key_windowBackgroundWhiteBlackText), headerBlurFactor);
+        nameTextView.setTextColor(ColorUtils.blendARGB(nameColor, Color.WHITE, value));
+        int onlineColor = AndroidUtilities.getOffsetColor(
+                getThemedColor(Theme.key_actionBarDefaultSubtitle),
+                getThemedColor(Theme.key_player_actionBarSubtitle),
+                mediaHeaderAnimationProgress, 1.0f);
+        onlineColor = ColorUtils.blendARGB(onlineColor, getThemedColor(Theme.key_windowBackgroundWhiteGrayText), headerBlurFactor);
+        onlineTextView.setTextColor(ColorUtils.blendARGB(onlineColor, 0xB3FFFFFF, value));
+        int iconColor = AndroidUtilities.getOffsetColor(
+                getThemedColor(Theme.key_actionBarDefaultIcon),
+                getThemedColor(Theme.key_actionBarActionModeDefaultIcon),
+                mediaHeaderAnimationProgress, 1.0f);
+        actionBar.setItemsColor(ColorUtils.blendARGB(iconColor, Color.WHITE, value), false);
+        if (simpleActionBar != null) {
+            simpleActionBar.setItemsColor(ColorUtils.blendARGB(
+                    ColorUtils.blendARGB(iconColor, getThemedColor(Theme.key_windowBackgroundWhiteBlackText), headerBlurFactor),
+                    Color.WHITE, value), false);
+        }
 
         if (extraHeight > getHeaderOnlyExtraHeight()) {
             nameTextView.setPivotY(AndroidUtilities.lerp(0, nameTextView.getMeasuredHeight(), value));
@@ -3402,12 +3623,10 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         return actionsView != null && actionsView.hasAction(key);
     }
 
-    /** updateGooey (ProfileActivity.java:6009); the topic and stories branches are Telegram-only. */
+    /** updateGooey (ProfileActivity.java:6142); the topic and stories branches are Telegram-only. */
     private void updateGooey() {
-        avatarGooey.setPullProgress(pullUpProgress);
-        avatarGooey.setBlurIntensity(Math.min((MathUtils.clamp(pullUpProgress, 0.2f, 0.7f) - 0.2f) / 0.5f, 0.75f));
-        avatarGooey.setGooeyEnabled(pullUpProgress > 0 && pullUpProgress < 1);
-        avatarGooey.setVisibility(pullUpProgress >= 1.0f ? View.GONE : View.VISIBLE);
+        avatarGooey.setHideProgress(pullUpProgress);
+        updateHeaderBlur();
     }
 
     /** fixLayout (ProfileActivity.java:8996) */

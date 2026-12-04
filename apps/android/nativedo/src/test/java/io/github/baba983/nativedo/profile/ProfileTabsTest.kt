@@ -308,8 +308,20 @@ internal class ProfileTabsTest {
         assertEquals("the strip closed again", closedPadding, strip.paddingLeft)
         assertEquals("the status line is back", 1.0f, onlineLine.alpha, 0.001f)
         assertEquals(0.0f, mediaCounter.alpha, 0.001f)
-        assertEquals("the title's own colour is back", restNameColor, nameView.getTextColor())
+        // Four rows above the tabs are still deep in the info block: the avatar has gone into the
+        // cutout and the title is the glass header's dark title, not the profile's own colour.
+        assertEquals(
+            "the title takes the glass header's colour",
+            Theme.getColor(Theme.key_windowBackgroundWhiteBlackText),
+            nameView.getTextColor(),
+        )
         harness.renderApp("profile-media-header-rest")
+
+        // Back at the top the profile's own header is restored, with its own title colour.
+        list.scrollToPosition(0)
+        layoutWithoutIdle()
+        harness.idleClock(300)
+        assertEquals("the title's own colour is back at rest", restNameColor, nameView.getTextColor())
         harness.assertNoTelegramSideEffects()
     }
 
