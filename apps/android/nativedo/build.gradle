@@ -9,16 +9,17 @@ buildscript {
         mavenCentral()
     }
     dependencies {
-        classpath 'org.jetbrains.kotlin:kotlin-serialization:2.1.0'
+        classpath 'org.jetbrains.kotlin:kotlin-serialization:2.2.10'
     }
 }
 
 apply plugin: 'com.android.application'
-// Upstream's app-side build plugin. It takes the strings of :TMessagesProj and this module and
-// produces what upstream's UI reads at runtime: the localization assets (without them every label
-// is "LOC_ERR:<key>"), the string resource id table, and the lottie metadata.
-apply plugin: 'org.telegram.build-app-plugin'
-apply plugin: 'org.jetbrains.kotlin.android'
+// Upstream's app plugin now assumes its own `minApi`/`afat` flavor. This module has a single
+// `channel` dimension, so it owns the same generation wiring in telegram-app-resources.gradle:
+// without it every label is "LOC_ERR:<key>", and the string-id/lottie assets are missing.
+apply from: 'telegram-app-resources.gradle'
+// AGP 9 compiles Kotlin itself; applying org.jetbrains.kotlin.android would register a second
+// `kotlin` extension. The serialization plugin stays explicit.
 apply plugin: 'org.jetbrains.kotlin.plugin.serialization'
 
 // --- Shared signing key ------------------------------------------------------
@@ -65,7 +66,7 @@ if (sharedSigningFile == null) {
 
 android {
     namespace 'io.github.baba983.nativedo'
-    compileSdkVersion 36
+    compileSdk 36
     buildToolsVersion '36.0.0'
     // Stripping the native library needs an NDK; without this AGP has no strip binary and ships
     // the 351 MB unstripped libtmessages.49.so.
@@ -84,8 +85,8 @@ android {
 
     defaultConfig {
         applicationId 'io.github.baba983.nativedo'
-        minSdkVersion 24
-        targetSdkVersion 36
+        minSdk 24
+        targetSdk 36
         versionCode 1
         versionName '0.1.0'
         ndk {
@@ -173,24 +174,10 @@ android {
         }
     }
 
-    // One flat name for every variant: nativedo-<versionName>-<abi>.apk, with
-    // `universal` for the combined package. A debug versionName already carries
-    // the commit, and a preview versionName already carries `-preview`.
-    applicationVariants.all { variant ->
-        variant.outputs.each { output ->
-            def abi = output.getFilter('ABI')
-            output.outputFileName = "nativedo-${variant.versionName}-${abi == null ? 'universal' : abi}.apk"
-        }
-    }
-
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
         coreLibraryDesugaringEnabled true
-    }
-
-    kotlinOptions {
-        jvmTarget = '17'
     }
 
     testOptions {
@@ -213,6 +200,30 @@ android {
                 }
             }
         }
+    }
+}
+
+// One flat name for every variant: nativedo-<versionName>-<abi>.apk, with
+// `universal` for the combined package. A debug versionName already carries
+// the commit, and a preview versionName already carries `-preview`.
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        variant.outputs.each { output ->
+            def abiFilter = output.filters.find {
+                it.filterType == com.android.build.api.variant.FilterConfiguration.FilterType.ABI
+            }
+            def abi = abiFilter == null ? 'universal' : abiFilter.identifier
+            output.outputFileName.set(output.versionName.map { name -> "nativedo-${name}-${abi}.apk" })
+        }
+        // AGP 9's new pipeline leaves packaged APKs in build/intermediates/apk. Keep the
+        // documented and CI-consumed build/outputs/apk/<flavor>/<buildType>/ location.
+        def copyTask = tasks.register("copy${variant.name.capitalize()}Apk", Copy) {
+            from(variant.artifacts.get(com.android.build.api.artifact.SingleArtifact.APK.INSTANCE))
+            include '*.apk'
+            into(project.layout.buildDirectory.dir("outputs/apk/${variant.flavorName}/${variant.buildType}"))
+        }
+        tasks.matching { it.name == "assemble${variant.name.capitalize()}" }
+                .configureEach { finalizedBy(copyTask) }
     }
 }
 

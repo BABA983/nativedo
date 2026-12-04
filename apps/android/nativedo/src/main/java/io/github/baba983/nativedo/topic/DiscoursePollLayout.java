@@ -118,14 +118,14 @@ public class DiscoursePollLayout extends ChatAttachAlert.AttachAlertLayout {
                 if (newState == RecyclerView.SCROLL_STATE_IDLE) {
                     // Settle the form under the top bar instead of leaving a split row, the way
                     // upstream's poll pane does.
-                    int offset = AndroidUtilities.dp(13);
+                    int offset = parentAlert.getSheetHeaderOffset();
                     int backgroundPaddingTop = parentAlert.getBackgroundPaddingTop();
-                    int top = parentAlert.scrollOffsetY[0] - backgroundPaddingTop - offset;
-                    if (top + backgroundPaddingTop < ActionBar.getCurrentActionBarHeight()) {
+                    int top = parentAlert.getSheetMetrics().itemTop[0] - backgroundPaddingTop - offset;
+                    if (top + backgroundPaddingTop < parentAlert.getHeaderRowHeight()) {
                         RecyclerListView.Holder holder =
                                 (RecyclerListView.Holder) listView.findViewHolderForAdapterPosition(ROW_FORM);
                         if (holder != null) {
-                            final int dy = holder.itemView.getTop() - AndroidUtilities.statusBarHeight
+                            final int dy = holder.itemView.getTop() - parentAlert.getSafeInsetTop()
                                     - LIST_ADDITIONAL_HEIGHT;
                             if (dy > 0) {
                                 listView.smoothScrollBy(0, dy);

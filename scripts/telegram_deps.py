@@ -2,10 +2,10 @@
 """telegram-deps: materialize the pinned native dependency trees of the subtree.
 
 `apps/android/telegram` is a `git subtree` import. A subtree import keeps
-upstream's `.gitmodules` and the 15 gitlink entries, but a fresh clone has
+upstream's `.gitmodules` and the 28 gitlink entries, but a fresh clone has
 empty dependency directories: the content a submodule would provide is not part
-of the parent commit. The NDK build (and the media module's `core_settings.gradle`
-at configure time) needs those 15 trees on disk before Gradle can run.
+of the parent commit. The NDK build and the media included build need those 28
+trees on disk before Gradle can configure and run.
 
 Each tree is fetched from its own remote at the exact commit recorded by the
 gitlink in the pinned subtree, then extracted with `git archive`. Nothing is

@@ -20,6 +20,9 @@ CMDLINE_TOOLS_URL="https://dl.google.com/android/repository/commandlinetools-lin
 ANDROID_PLATFORM="platforms;android-36"
 ANDROID_BUILD_TOOLS="build-tools;36.0.0"
 ANDROID_NDK="ndk;27.2.12479018"
+# The bundled media3 included build has native targets but no explicit ndkVersion, so AGP's
+# default NDK (28.2 for AGP 9.5) is installed as well.
+ANDROID_MEDIA_NDK="ndk;28.2.13676358"
 ANDROID_CMAKE="cmake;3.22.1"
 # Debian 13 dropped the openjdk-17 packages. Temurin's tarball works on both
 # Debian 12 and 13 and gives the exact JVM the Android build targets.
@@ -84,6 +87,7 @@ sdk_packages_missing() {
      ! -d "$ANDROID_SDK_DIR/platforms/android-36" ||
      ! -d "$ANDROID_SDK_DIR/build-tools/36.0.0" ||
      ! -d "$ANDROID_SDK_DIR/ndk/27.2.12479018" ||
+     ! -d "$ANDROID_SDK_DIR/ndk/28.2.13676358" ||
      ! -d "$ANDROID_SDK_DIR/cmake/3.22.1" ]]
 }
 
@@ -99,14 +103,14 @@ if sdkmanager_missing || sdk_packages_missing; then
     mv "$ANDROID_SDK_DIR/cmdline-tools/cmdline-tools" "$ANDROID_SDK_DIR/cmdline-tools/latest"
   fi
   sdkmanager="$ANDROID_SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
-  log "Installing SDK packages: $ANDROID_PLATFORM $ANDROID_BUILD_TOOLS $ANDROID_NDK $ANDROID_CMAKE platform-tools"
+  log "Installing SDK packages: $ANDROID_PLATFORM $ANDROID_BUILD_TOOLS $ANDROID_NDK $ANDROID_MEDIA_NDK $ANDROID_CMAKE platform-tools"
   # `yes` gets SIGPIPE once sdkmanager has read the licenses it needs; pipefail
   # would turn that into a spurious failure. The install below is the real check.
   set +o pipefail
   yes | "$sdkmanager" --licenses >/dev/null 2>&1 || true
   set -o pipefail
   "$sdkmanager" --install "$ANDROID_PLATFORM" "$ANDROID_BUILD_TOOLS" \
-    "$ANDROID_NDK" "$ANDROID_CMAKE" "platform-tools" 2>&1 |
+    "$ANDROID_NDK" "$ANDROID_MEDIA_NDK" "$ANDROID_CMAKE" "platform-tools" 2>&1 |
     tr '\r' '\n' | tail -n 2
 else
   log "Android SDK present at $ANDROID_SDK_DIR"
@@ -170,10 +174,10 @@ kotlin.daemon.jvmargs=-Xmx1024m
 EOF
 
 # --- Full Telegram native dependency trees (the :nativedo build) -------------
-# `apps/android/telegram` keeps upstream's `.gitmodules` and 15 gitlink entries,
-# but a fresh clone has empty dependency directories; the NDK library build (and
-# the media module's `core_settings.gradle` at configure time) needs them on
-# disk. `scripts/telegram-deps.sh` fetches each pinned tree from its own remote
+# `apps/android/telegram` keeps upstream's `.gitmodules` and 28 gitlink entries,
+# but a fresh clone has empty dependency directories; the NDK library build and
+# the media included build need them on disk. `scripts/telegram-deps.sh` fetches
+# each pinned tree from its own remote
 # (never from another worktree, no prebuilt `.so`) and skips any tree already
 # stamped at the pin. Best-effort and bounded: unit tests do not need the trees,
 # and a slow network must not fail orb setup.
@@ -215,8 +219,8 @@ cat >>"$guidance" <<'EOF'
 - Android toolchain is preinstalled: JDK 17+, Android SDK in `$HOME/Android/Sdk` (`ANDROID_HOME` exported for login shells), and `apps/android/telegram/local.properties` already points at it. Gradle downloads dependencies on the first relevant build or test; keep `~/.gradle` / `~/.m2` caches after that.
 - `.agents/setup` caps Gradle at 3 GiB (1536 MiB below 6 GiB RAM), 2 workers and no project parallelism in `~/.gradle/gradle.properties`; Kotlin compiles in process. NativeDo tests use a 3 GiB heap and one fresh JVM per class to bound native-graphics accumulation. These are memory budgets, not universal best-practice values; do not raise them blindly.
 - Orbs have no emulator or device (no KVM): `adb` and instrumentation tests cannot run. Verify with `:nativedo:testDailyDebugUnitTest` (the Robolectric host harness); CI builds the installable arm64 APK.
-- The app is the `apps/android/telegram` subtree (upstream, kept byte-for-byte) with our module at `apps/android/nativedo`. Build and test it from the subtree: `./apps/android/telegram/gradlew -p apps/android/telegram :nativedo:testDailyDebugUnitTest` and `:nativedo:assembleDailyDebug -Pandroid.injected.build.abi=arm64-v8a -Pandroid.injected.testOnly=false` (platform/build-tools 36, NDK 27.2.12479018, CMake 3.22.1 — all installed by this setup).
-- A fresh clone of the subtree has empty native dependency directories (upstream's 15 gitlinks). `scripts/telegram-deps.sh` materializes each pinned tree from its own remote and stamps it (idempotent, no prebuilt `.so` copied between worktrees); run it before a native build unless this setup already did.
+- The app is the `apps/android/telegram` subtree (upstream, kept byte-for-byte) with our module at `apps/android/nativedo`. Build and test it from the subtree: `./apps/android/telegram/gradlew -p apps/android/telegram :nativedo:testDailyDebugUnitTest` and `:nativedo:assembleDailyDebug -Pandroid.injected.build.abi=arm64-v8a -Pandroid.injected.testOnly=false` (platform/build-tools 36, NDK 27.2.12479018 for the app, NDK 28.2.13676358 for the bundled media3 build, CMake 3.22.1 — all installed by this setup).
+- A fresh clone of the subtree has empty native dependency directories (upstream's 28 gitlinks). `scripts/telegram-deps.sh` materializes each pinned tree from its own remote and stamps it (idempotent, no prebuilt `.so` copied between worktrees); run it before a native build unless this setup already did.
 - `scripts/telegram-hook-guard.sh` checks that `apps/android/telegram` is pristine except for one-line `NativeDoHooks` call sites; run it before committing anything under that prefix. `.githooks/pre-commit` (installed by this setup) runs it on every commit.
 EOF
 
