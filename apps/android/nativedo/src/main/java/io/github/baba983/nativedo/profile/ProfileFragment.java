@@ -699,12 +699,9 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
             @Override
             protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
                 final int width = MeasureSpec.getSize(widthMeasureSpec);
-                final int height = Math.max(width, (int) extraHeight
-                        + (actionBar.getOccupyStatusBar() ? AndroidUtilities.statusBarHeight : 0)
-                        + ActionBar.getCurrentActionBarHeight());
                 super.onMeasure(
                         MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
-                        MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY));
+                        MeasureSpec.makeMeasureSpec(getExpandedPhotoHeight(width), MeasureSpec.EXACTLY));
             }
         };
         expandedPhotoView.setVisibility(View.GONE);
@@ -2384,6 +2381,27 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         return statusBar + ActionBar.getCurrentActionBarHeight() + dp(44);
     }
 
+    /**
+     * The expanded picture's height: the list's first row sits at its bottom. Upstream uses
+     * {@code h + newTop}; this list's section decoration adds a few pixels to the row's own top,
+     * so anchor to the laid-out row instead of leaving that decoration as a grey band under the
+     * picture. Before the list has a row, use the same header-relative formula.
+     */
+    private int getExpandedPhotoHeight(int width) {
+        int height = Math.max(width, (int) extraHeight
+                + (actionBar.getOccupyStatusBar() ? AndroidUtilities.statusBarHeight : 0)
+                + ActionBar.getCurrentActionBarHeight());
+        if (listView != null) {
+            for (int i = 0; i < listView.getChildCount(); i++) {
+                final View child = listView.getChildAt(i);
+                if (listView.getChildAdapterPosition(child) == 0) {
+                    return Math.max(width, listView.getTop() + child.getTop());
+                }
+            }
+        }
+        return height;
+    }
+
     /** The avatar's own round radius: a linux.do reader is not a topic, so it is the round one. */
     private int getSmallAvatarRoundRadius() {
         return dp(50);
@@ -2849,6 +2867,13 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         updateGooey();
         updateHeaderBlur();
         updateExtraViews(newTop);
+        // The expanded photo's height is the list's first-row offset plus the header top, as
+        // upstream's avatarsViewPager params are re-set from `h + newTop` on every needLayout.
+        // The scroll can land the final extraHeight after the animator's last frame, so measure
+        // the picture again here instead of leaving it at the previous, shorter height.
+        if (expandedPhotoView != null && expandedPhotoView.getVisibility() == View.VISIBLE) {
+            expandedPhotoView.requestLayout();
+        }
         if (diff >= 1f) {
             avatarImage.setAlpha(1f);
         }

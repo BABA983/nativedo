@@ -197,7 +197,10 @@ flight and while the expanded photo is out. The actions row uses upstream's
 darkened photo rather than on the day pill. The expanded picture is full-width,
 at least square and growing with the pull's header, measures itself from the
 width it is given (the expansion can start before the list's final width), and
-opens upstream's `PhotoViewer` with the
+its bottom follows the list's laid-out first row so the first card begins
+directly under it. The picture measures its height from that row rather than a
+header-only offset, which would leave the card's section decoration as a grey
+band. It opens upstream's `PhotoViewer` with the
 site's cached avatar file. It uses a local Discourse image, not a Telegram photo:
 no account lookup, datacenter request or Telegram write is involved. The
 `PhotoViewer` title is the display name and its subtitle the username; Discourse
