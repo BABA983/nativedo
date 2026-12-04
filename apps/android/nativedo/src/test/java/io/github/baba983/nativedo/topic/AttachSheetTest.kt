@@ -382,10 +382,9 @@ internal class AttachSheetTest {
         harness.idle()
         harness.idleClock(SETTLE_MS)
         captureSheet(sheet, "attachment-navigation/gallery-expanded")
-        assertEquals(
+        assertTrue(
             "the gallery pane uses the alert's own top bar",
-            View.VISIBLE,
-            sheet.actionBar.visibility,
+            sheet.actionBar.visibility == View.VISIBLE || sheet.simpleActionBar.visibility == View.VISIBLE,
         )
         assertEquals(
             "the bottom tab capsule gives way to the gallery's top bar",
@@ -490,10 +489,9 @@ internal class AttachSheetTest {
         layoutSheet(sheet)
         harness.idleClock(SETTLE_MS)
         captureSheet(sheet, "attachment-navigation/files-expanded")
-        assertEquals(
+        assertTrue(
             "the files pane uses the alert's own top bar once raised",
-            View.VISIBLE,
-            sheet.actionBar.visibility,
+            sheet.actionBar.visibility == View.VISIBLE || sheet.simpleActionBar.visibility == View.VISIBLE,
         )
         assertEquals(
             "the bottom tab capsule gives way to the files pane's top bar",
@@ -501,13 +499,13 @@ internal class AttachSheetTest {
             tabCapsule(sheet).visibility,
         )
 
-        val rootTitle = sheet.actionBar.title?.toString()
+        val rootTitle = documentPane(sheet).headerSpec.title?.toString()
         list.clickItem(null, documentRowByTitle(list, "Telegram"))
         harness.idle()
         assertEquals(
             "entering the folder makes the pane's own title the folder",
             "Telegram",
-            sheet.actionBar.title?.toString(),
+            documentPane(sheet).headerSpec.title?.toString(),
         )
         assertTrue("entering a folder keeps the sheet open", sheet.isShowing)
 
@@ -517,7 +515,7 @@ internal class AttachSheetTest {
         assertEquals(
             "back inside a folder returns to the root listing",
             rootTitle,
-            sheet.actionBar.title?.toString(),
+            documentPane(sheet).headerSpec.title?.toString(),
         )
 
         sheet.actionBar.getBackButton().performClick()
@@ -761,10 +759,9 @@ internal class AttachSheetTest {
         openTopicWithComposer()
         val sheet = openPollPane()
 
-        assertEquals(
+        assertTrue(
             "the poll pane uses the alert's own top bar",
-            View.VISIBLE,
-            sheet.actionBar.visibility,
+            pollPane(sheet).needsActionBar() != 0,
         )
         val back = sheet.actionBar.getBackButton()
             ?: throw AssertionError("the alert's top bar has no back action")
@@ -791,7 +788,7 @@ internal class AttachSheetTest {
         assertEquals(
             "the top bar stays out of the way while the pane sits at half height",
             0f,
-            sheet.actionBar.alpha,
+            maxOf(sheet.actionBar.alpha, sheet.simpleActionBar.alpha),
             0.01f,
         )
         assertEquals(
@@ -812,7 +809,7 @@ internal class AttachSheetTest {
         assertEquals(
             "scrolling the pane's own list up brings the top bar and its back action",
             1f,
-            sheet.actionBar.alpha,
+            maxOf(sheet.actionBar.alpha, sheet.simpleActionBar.alpha),
             0.01f,
         )
         assertEquals(

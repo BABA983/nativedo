@@ -291,6 +291,8 @@ internal class ComposerVoiceHostTest {
             it.contentDescription == org.telegram.messenger.LocaleController.getString(org.telegram.messenger.R.string.Delete)
         }
         assertTrue("the upstream delete action is available", delete.performClick())
+        // 13.4.3's preview runs the bin animation first and the stock reset 100 ms after the tap.
+        harness.idleClock(300)
 
         assertNull("no take is kept", voice.pendingForTest())
         assertFalse("the private file goes with it", take.file.exists())
