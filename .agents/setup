@@ -32,7 +32,7 @@ SECONDS=0
 log() { printf '\n[%s +%ss] %s\n' "$(date +%H:%M:%S)" "$SECONDS" "$*"; }
 
 # --- System packages ---------------------------------------------------------
-# AGP 8.6 and Kotlin 2.1 both target JVM 17, so a JDK 17+ is required.
+# AGP 9.5 and Kotlin 2.2 both target JVM 17, so a JDK 17+ is required.
 need_jdk=1
 if command -v javac >/dev/null 2>&1; then
   javac_major="$(javac -version 2>&1 | awk '{print $2}' | cut -d. -f1)"

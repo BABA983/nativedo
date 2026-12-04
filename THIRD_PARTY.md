@@ -10,7 +10,7 @@ license text and notices shipped by each project.
 | Component | Location | License |
 | :-- | :-- | :-- |
 | Telegram for Android ([DrKLO/Telegram](https://github.com/DrKLO/Telegram)) | `apps/android/telegram` | GPL-2.0-or-later. The verbatim text is at `apps/android/telegram/LICENSE`. |
-| Vendored native libraries: absl, boringssl, breakpad, dav1d, ffmpeg, libsrtp, libvpx, libyuv, openh264, pffft, rnnoise, usrsctplib, wamr, xiph | `apps/android/telegram/TMessagesProj/jni/third_party` | Each library keeps its own upstream license; see its source headers and upstream project. |
+| Pinned native dependencies and included modules: mtproto-engine, td, tgcalls, absl, boost-regex, boringssl, breakpad, dav1d, ffmpeg, libprisma, libsrtp, libvpx, libyuv, openh264, pffft, rnnoise, sframe, sqlite, xiph, tinyasr, tinylid, tlottie, twidget, voip/webrtc, wallet-engine, media3, jlatexmath (see the subtree's `.gitmodules`) | `apps/android/telegram/TMessagesProj/jni` and `apps/android/telegram/TMessagesProj_Modules` | Each library keeps its own upstream license; see its source headers and upstream project. |
 
 The subtree is imported as-is. Its own license and file headers govern it; this
 summary does not override them. Some native dependencies are fetched at their pinned
@@ -50,8 +50,8 @@ Declared in `apps/android/nativedo/build.gradle`.
 
 | Dependency | Version | License |
 | :-- | :-- | :-- |
-| `org.jetbrains.kotlin:kotlin-serialization` (Gradle plugin) | 2.1.0 | Apache-2.0 |
-| Kotlin Gradle plugin and Kotlin standard library (transitive) | 2.1.0 | Apache-2.0 |
+| `org.jetbrains.kotlin:kotlin-serialization` (Gradle plugin) | 2.2.10 | Apache-2.0 |
+| Kotlin Gradle plugin and Kotlin standard library (transitive) | 2.2.10 | Apache-2.0 |
 
 Transitive AndroidX annotations, Kotlin standard-library artifacts and Okio keep
 their own Apache-2.0 licenses. The Android Gradle Plugin, Gradle itself and the

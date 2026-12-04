@@ -190,7 +190,7 @@ jobs:
             gradle-nativedo-v2-${{ runner.os }}-
 
       - name: Materialize pinned Telegram dependency trees
-        # Idempotent and pinned to the subtree's gitlinks: fetches each of the 15
+        # Idempotent and pinned to the subtree's gitlinks: fetches each of the 28
         # trees from its own `.gitmodules` remote and extracts it. No prebuilt
         # `.so` is copied from anywhere.
         run: scripts/telegram-deps.sh
