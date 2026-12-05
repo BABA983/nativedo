@@ -92,7 +92,7 @@
           routes are removed here rather than by editing the upstream subtree. Each removal repeats
           the filter's own actions, categories and data, which is how the merger identifies it.
         -->
-        <activity android:name="org.telegram.ui.LaunchActivity">
+        <activity android:name="org.telegram.ui.LaunchActivity" android:exported="true">
             <intent-filter tools:node="remove">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -118,7 +118,7 @@
             </intent-filter>
         </activity>
 
-        <activity android:name="org.telegram.ui.ShareActivity">
+        <activity android:name="org.telegram.ui.ShareActivity" android:exported="true">
             <intent-filter tools:node="remove">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />

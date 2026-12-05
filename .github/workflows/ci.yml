@@ -139,7 +139,7 @@ jobs:
 
   # The full-Telegram stack: `apps/android/telegram` (a git subtree of upstream
   # kept byte-for-byte) plus our module at `apps/android/nativedo`. This job needs
-  # a different toolchain (platform/build-tools 36, NDK 27.2.12479018, CMake
+  # a different toolchain (platform/build-tools 36, NDK 27.2.12479018 and 28.2.13676358, CMake
   # 3.22.1), a full-history clone (the subtree pin and its dependency gitlinks
   # live in history), and a source fetch of those pinned dependency trees before
   # Gradle can run.
@@ -155,7 +155,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           # The pin is the `git subtree` merge of apps/android/telegram; its tree
-          # carries the 15 dependency gitlinks. A shallow clone cannot resolve
+          # carries the 28 dependency gitlinks. A shallow clone cannot resolve
           # either, so both `scripts/telegram-deps.sh` and the hook guard would
           # have nothing to read.
           fetch-depth: 0
@@ -172,7 +172,7 @@ jobs:
           java-version: "17"
       - uses: android-actions/setup-android@v3
         with:
-          packages: "platforms;android-36 build-tools;36.0.0 ndk;27.2.12479018 cmake;3.22.1 platform-tools"
+          packages: "platforms;android-36 build-tools;36.0.0 ndk;27.2.12479018 ndk;28.2.13676358 cmake;3.22.1 platform-tools"
 
       # Same retry-and-cache reasoning as before: artifact resolution fails
       # transiently, and a warm Gradle home turns a re-attempt into local reads.
@@ -190,7 +190,7 @@ jobs:
             gradle-nativedo-v2-${{ runner.os }}-
 
       - name: Materialize pinned Telegram dependency trees
-        # Idempotent and pinned to the subtree's gitlinks: fetches each of the 15
+        # Idempotent and pinned to the subtree's gitlinks: fetches each of the 28
         # trees from its own `.gitmodules` remote and extracts it. No prebuilt
         # `.so` is copied from anywhere.
         run: scripts/telegram-deps.sh
@@ -226,7 +226,7 @@ jobs:
             :TMessagesProj:compileDebugJavaWithJavac \
             :nativedo:compileDailyDebugUnitTestKotlin \
             :nativedo:compileDailyDebugUnitTestJavaWithJavac \
-            :nativedo:processDailyDebugUnitTestJavaRes \
+            :nativedo:extractDailyDebugUnitTestJavaRes \
             --console=plain
 
       # Saved only on success: a failed run leaves Gradle's cache with the
@@ -403,7 +403,7 @@ jobs:
           java-version: "17"
       - uses: android-actions/setup-android@v3
         with:
-          packages: "platforms;android-36 build-tools;36.0.0 ndk;27.2.12479018 cmake;3.22.1 platform-tools"
+          packages: "platforms;android-36 build-tools;36.0.0 ndk;27.2.12479018 ndk;28.2.13676358 cmake;3.22.1 platform-tools"
 
       - uses: actions/cache/restore@v4
         id: nativedo-gradle-cache

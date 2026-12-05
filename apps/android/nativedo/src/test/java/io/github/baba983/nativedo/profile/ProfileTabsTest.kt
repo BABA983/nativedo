@@ -103,8 +103,8 @@ internal class ProfileTabsTest {
         harness.await("the profile") { site.requestPaths.contains("u/baba.json") }
         harness.await("the profile's rows") { harness.layoutApp(); detailValue("信任等级") == "3" }
 
-        val ownBar = field<org.telegram.ui.ActionBar.ActionBar>(own, "actionBar")
-        val ownButton = ownBar.backButtonImageView
+        val ownBar = field<org.telegram.ui.ActionBar.SimpleActionBar>(own, "simpleActionBar")
+        val ownButton = ownBar.getBackButton()
         assertNotNull("the own tab has no top-left button", ownButton)
         assertEquals(
             "the own tab's top-left is the QR button",
@@ -112,7 +112,7 @@ internal class ProfileTabsTest {
             ownButton.contentDescription,
         )
 
-        ownBar.getBackButton().performClick()
+        ownButton.performClick()
         harness.idle()
         harness.await("the QR screen") { harness.topFragment() is ProfileQrFragment }
         val qr = harness.topFragment() as ProfileQrFragment
@@ -135,11 +135,11 @@ internal class ProfileTabsTest {
         harness.present(ProfileFragment.forUser("baba", "Baba"))
         harness.await("the pushed profile") { harness.topFragment() is ProfileFragment && harness.topFragment() !== qr }
         val pushed = harness.topFragment() as ProfileFragment
-        val pushedBar = field<org.telegram.ui.ActionBar.ActionBar>(pushed, "actionBar")
+        val pushedBar = field<org.telegram.ui.ActionBar.SimpleActionBar>(pushed, "simpleActionBar")
         assertEquals(
             "a pushed profile keeps the back arrow",
             LocaleController.getString(R.string.AccDescrGoBack),
-            pushedBar.backButtonImageView.contentDescription,
+            pushedBar.getBackButton().contentDescription,
         )
         harness.assertNoTelegramSideEffects()
     }

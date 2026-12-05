@@ -1471,10 +1471,18 @@ public final class NativeDoHooks {
     }
 
     public static void richAttachToolbarOffset(org.telegram.ui.Components.ChatAttachAlert alert,
-            org.telegram.ui.iv.RichEditorToolbar toolbar, int offset) {
-        // Full expansion must not put the hosted back control above the safe screen edge.
-        toolbar.setTopButtonsOffset(attachSheetHost(alert) == null ? offset : Math.max(offset,
-                org.telegram.messenger.AndroidUtilities.statusBarHeight + org.telegram.messenger.AndroidUtilities.dp(8)));
+            org.telegram.ui.iv.RichEditorToolbar toolbar, int minTop, int itemTop, int listTranslation) {
+        if (attachSheetHost(alert) == null) return;
+        // Full expansion must not put the hosted back control above the safe screen edge. Upstream
+        // positions the row at minTop and translates it to itemTop; clamp both together so the
+        // control keeps following the content instead of drifting by the clamp's distance.
+        final int safeTop = org.telegram.messenger.AndroidUtilities.statusBarHeight
+                + org.telegram.messenger.AndroidUtilities.dp(8);
+        final int clamp = Math.max(0, safeTop - minTop);
+        if (clamp == 0) return;
+        toolbar.setTopButtonsOffset(minTop + clamp);
+        final int translation = Math.max(0, itemTop + listTranslation - minTop);
+        toolbar.setTopButtonsTranslationY(Math.max(0, translation - clamp));
     }
 
     /**

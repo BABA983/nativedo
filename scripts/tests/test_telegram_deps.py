@@ -48,9 +48,9 @@ class PinnedPlanTest(unittest.TestCase):
     """The plan comes from the pinned gitlinks, not from a README or manifest."""
 
     @requires_history
-    def test_nineteen_dependencies_with_pinned_shas(self) -> None:
+    def test_twenty_eight_dependencies_with_pinned_shas(self) -> None:
         plan = telegramlib.dependency_plan(ROOT)
-        self.assertEqual(19, len(plan))
+        self.assertEqual(28, len(plan))
         by_name = {dep.name: dep for dep in plan}
         expected = {
             "TMessagesProj/jni/td": (
@@ -58,20 +58,20 @@ class PinnedPlanTest(unittest.TestCase):
                 "https://github.com/tdlib/td.git",
             ),
             "TMessagesProj_Modules/media": (
-                "09b6c97c0d691c50cd4541e1573995d4066d6f5c",
+                "393837e1b6f2591d0fa943c176fefeb5952955ad",
                 "https://github.com/Arseny271/media.git",
             ),
-            "TMessagesProj/lib/jlatexmath": (
-                "919e50b2f6f64b04b712cdb13d558ff9ecf9c8ed",
+            "TMessagesProj_Modules/jlatexmath": (
+                "7f5bf74af829081093b01155dbdd85acd2ee7c90",
                 "https://github.com/dkaraush/jlatexmath-android.git",
             ),
             "TMessagesProj/jni/third_party/libyuv": (
-                "28ce69c2744a6aafdb58564e7b884aec3f66be5f",
+                "1e2e3a35993609da1d89ac170b907719d555f4b3",
                 "https://chromium.googlesource.com/libyuv/libyuv",
             ),
-            "TMessagesProj/jni/third_party/wamr": (
-                "25bd7eb63e828e4bd242cc9b38d260b4b31c6605",
-                "https://github.com/wasm-micro-runtime/wasm-micro-runtime.git",
+            "TMessagesProj/jni/mtproto-engine": (
+                "0ba93d87ea300178ad8d2c0f6acdf636163d0000",
+                "https://github.com/TelegramMessenger/mtproto-engine.git",
             ),
         }
         for name, (sha, url) in expected.items():
@@ -102,7 +102,7 @@ class PinnedPlanTest(unittest.TestCase):
             code = telegram_deps.main(["--root", str(ROOT), "--plan"])
         self.assertEqual(0, code)
         lines = [ln for ln in out.getvalue().splitlines() if ln.strip()]
-        self.assertEqual(19, len(lines))
+        self.assertEqual(28, len(lines))
         self.assertTrue(all(ln.count("\t") == 2 for ln in lines))
 
 

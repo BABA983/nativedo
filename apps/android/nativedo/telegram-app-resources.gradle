@@ -1,0 +1,79 @@
+// NativeDo: upstream's app plugin now configures its own `minApi`/`afat` variants and APK
+// version codes. This module has one `channel` flavor dimension, so it keeps upstream's three
+// generation steps here instead: localized string assets and stable resource ids (without them
+// every label is "LOC_ERR:<key>"), the runtime string-id table, and the lottie metadata.
+//
+// The task classes come from the subtree's buildSrc; only the variant wiring is ours.
+import com.android.build.api.artifact.SingleArtifact
+import com.android.build.gradle.internal.res.LinkApplicationAndroidResourcesTask
+import org.telegram.tasks.GenerateLottieMetadataAssetFileTask
+import org.telegram.tasks.GenerateStringResourceIdsAssetTask
+import org.telegram.tasks.TelegramStringsTask
+
+def androidComponents = extensions.getByType(
+        com.android.build.api.variant.ApplicationAndroidComponentsExtension)
+def telegramModule = project(':TMessagesProj')
+
+androidComponents.onVariants(androidComponents.selector().all(), { variant ->
+    def suffix = variant.name.capitalize()
+
+    def stringsTask = tasks.register("generate${suffix}TelegramStrings", TelegramStringsTask) {
+        stringsXml.from(
+                telegramModule.fileTree('src/main/res/values') { include 'strings.xml' },
+                project.fileTree('src/main/res/values') { include 'strings.xml' })
+        localizationFiles.from(
+                telegramModule.fileTree('src/main/res') { include 'values-*/strings.xml' },
+                project.fileTree('src/main/res') { include 'values-*/strings.xml' })
+        stringsOutputDir.set(
+                project.layout.buildDirectory.dir("generated/telegramStrings/${variant.name}/res"))
+        assetsOutputDir.set(
+                project.layout.buildDirectory.dir("generated/telegramStrings/${variant.name}/assets"))
+        stableIdsFile.set(
+                project.layout.buildDirectory.file("generated/telegramStrings/${variant.name}/stable-ids.txt"))
+        resourcePackageName.set(variant.applicationId)
+    }
+
+    if (variant.sources.res != null) {
+        variant.sources.res.addGeneratedSourceDirectory(stringsTask) { it.stringsOutputDir }
+    }
+    if (variant.sources.assets != null) {
+        variant.sources.assets.addGeneratedSourceDirectory(stringsTask) { it.assetsOutputDir }
+    }
+
+    variant.androidResources.aaptAdditionalParameters.addAll(stringsTask.flatMap { task ->
+        task.stableIdsFile.map { idsFile ->
+            ['--stable-ids', idsFile.asFile.absolutePath]
+        }
+    })
+
+    tasks.withType(LinkApplicationAndroidResourcesTask).configureEach { resourcesTask ->
+        if (resourcesTask.name == "process${suffix}Resources") {
+            resourcesTask.dependsOn(stringsTask)
+        }
+    }
+
+    def idsTask = tasks.register(
+            "generate${suffix}StringResourceIdsAsset", GenerateStringResourceIdsAssetTask) {
+        runtimeSymbolList.set(variant.artifacts.get(
+                com.android.build.api.artifact.SingleArtifact.RUNTIME_SYMBOL_LIST.INSTANCE))
+        outputDir.set(project.layout.buildDirectory.dir(
+                "generated/stringResourceIds/${variant.name}/assets"))
+    }
+    if (variant.sources.assets != null) {
+        variant.sources.assets.addGeneratedSourceDirectory(idsTask) { it.outputDir }
+    }
+
+    def lottieTask = tasks.register(
+            "generate${suffix}LottieMeta", GenerateLottieMetadataAssetFileTask) {
+        runtimeSymbolList.set(variant.artifacts.get(
+                com.android.build.api.artifact.SingleArtifact.RUNTIME_SYMBOL_LIST.INSTANCE))
+        if (variant.sources.res != null) {
+            rawResourceDirs.from(
+                    telegramModule.fileTree('src/main/res') { include 'raw*/*.json' },
+                    project.fileTree('src/main/res') { include 'raw*/*.json' })
+        }
+    }
+    if (variant.sources.assets != null) {
+        variant.sources.assets.addGeneratedSourceDirectory(lottieTask) { it.outputDir }
+    }
+})

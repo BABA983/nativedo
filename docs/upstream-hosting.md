@@ -239,8 +239,8 @@ until their filters have product behavior; they are not decorative shortcuts.
 
 ## Upstream updates
 
-The subtree import is the source pin; it currently carries upstream Telegram 13.2.1
-(`7be672ea`). Materialize native dependencies from its gitlinks with
+The subtree import is the source pin; it currently carries upstream Telegram 13.4.3
+(`ac44f6f2`). Materialize native dependencies from its gitlinks with
 `telegram-deps.sh`; do not borrow arbitrary `.so` files from another checkout.
 
 `upstream-canary.yml` runs weekly. It finds the newest upstream release (the newest

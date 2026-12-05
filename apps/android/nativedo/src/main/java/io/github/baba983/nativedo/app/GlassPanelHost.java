@@ -123,7 +123,8 @@ public final class GlassPanelHost {
         wallpaperSource.setSource(colorSource);
         // Upstream merges the panels' rectangles the same way: one bounding box per axis, so the
         // header band and the capsules over it are recorded as one region.
-        engine.setPositionsMerger(new GlassPositionsMerger(Float.POSITIVE_INFINITY, AndroidUtilities.dp(48)));
+        engine.setPositionsMerger(new GlassPositionsMerger(
+                GlassPositionsMerger.Distance.INFINITE, GlassPositionsMerger.Distance.dp(48)));
         if (Build.VERSION.SDK_INT >= 31 && SharedConfig.chatBlurEnabled()) {
             DownscaleScrollableNoiseSuppressor noiseSuppressor = new DownscaleScrollableNoiseSuppressor();
             GlassSourceRenderNode frosted = new GlassSourceRenderNode(wallpaperSource);

@@ -4,7 +4,7 @@
 `apps/android/telegram` is a `git subtree` import of upstream Telegram. Two
 facts about that import drive everything here:
 
-* The subtree carries upstream's `.gitmodules` and its 15 gitlink entries, so
+* The subtree carries upstream's `.gitmodules` and its 28 gitlink entries, so
   the pinned dependency SHAs are already in this repository's history. Nothing
   has to be copied between worktrees and no committed manifest has to be kept
   in sync: the pinned gitlinks are read straight from the subtree commit.
