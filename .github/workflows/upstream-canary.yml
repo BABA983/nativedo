@@ -188,7 +188,7 @@ jobs:
             :TMessagesProj:compileDebugJavaWithJavac \
             :nativedo:compileDailyDebugUnitTestKotlin \
             :nativedo:compileDailyDebugUnitTestJavaWithJavac \
-            :nativedo:processDailyDebugUnitTestJavaRes \
+            :nativedo:extractDailyDebugUnitTestJavaRes \
             --console=plain 2>&1 | tee compile.log
 
       - uses: actions/cache/save@v4

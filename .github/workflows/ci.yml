@@ -226,7 +226,7 @@ jobs:
             :TMessagesProj:compileDebugJavaWithJavac \
             :nativedo:compileDailyDebugUnitTestKotlin \
             :nativedo:compileDailyDebugUnitTestJavaWithJavac \
-            :nativedo:processDailyDebugUnitTestJavaRes \
+            :nativedo:extractDailyDebugUnitTestJavaRes \
             --console=plain
 
       # Saved only on success: a failed run leaves Gradle's cache with the
