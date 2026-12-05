@@ -32,8 +32,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.telegram.messenger.AndroidUtilities
 import org.telegram.messenger.ApplicationLoader
+import org.telegram.messenger.LiteMode
 import org.telegram.messenger.LocaleController
 import org.telegram.messenger.R
+import org.telegram.messenger.SharedConfig
 import org.telegram.ui.ActionBar.Theme
 import org.telegram.ui.Components.RecyclerListView
 import org.telegram.ui.Components.ViewPagerFixed
@@ -142,6 +144,59 @@ internal class ProfileTabsTest {
             pushedBar.getBackButton().contentDescription,
         )
         harness.assertNoTelegramSideEffects()
+    }
+
+    /**
+     * The profile tab before the profile read answers. The glass capture must have a root by the
+     * first post-draw; with blur off the profile's own capture still runs (its buttons ignore the
+     * blur setting), so both paths are covered here. The delayed answer is what makes the real
+     * site's timing reproducible under Robolectric.
+     */
+    @Test
+    fun theProfileTabBindsItsGlassBeforeTheFirstDrawWithBlurOff() {
+        assertProfileTabDrawsBeforeTheRead(blur = false)
+    }
+
+    @Test
+    fun theProfileTabBindsItsGlassBeforeTheFirstDrawWithBlurOn() {
+        assertProfileTabDrawsBeforeTheRead(blur = true)
+    }
+
+    private fun assertProfileTabDrawsBeforeTheRead(blur: Boolean) {
+        SharedConfig.overrideDevicePerformanceClass(
+            if (blur) SharedConfig.PERFORMANCE_CLASS_HIGH else SharedConfig.PERFORMANCE_CLASS_LOW,
+        )
+        LiteMode.setAllFlags(if (blur) LiteMode.PRESET_HIGH else LiteMode.PRESET_LOW)
+        try {
+            site.serveResponse("u/baba.json") {
+                okhttp3.mockwebserver.MockResponse()
+                    .setResponseCode(200)
+                    .setHeader("Content-Type", "application/json")
+                    .setBody(harness.fixture("user-profile.json"))
+                    .setBodyDelay(2, java.util.concurrent.TimeUnit.SECONDS)
+            }
+
+            harness.bootApp()
+            harness.await("the topic list to load") { listRowCount() == 2 }
+            // The failing path is the bottom "我的" tab, not a pushed profile: the tab host
+            // creates and draws the page before the profile read has built its media row.
+            harness.present(io.github.baba983.nativedo.app.NativeDoMainTabsActivity.forTab(3))
+            // Robolectric's software draw does not dispatch the hidden post-draw view's
+            // hardware callback; call the glass invalidation the emulator's post-draw reaches.
+            forceGlassInvalidation(harness.visibleFragment() as ProfileFragment)
+            repeat(5) {
+                harness.drawApp()
+                harness.idleClock(16)
+            }
+            assertTrue(
+                "the profile tab stayed on screen",
+                harness.visibleFragment() is ProfileFragment,
+            )
+            harness.assertNoTelegramSideEffects()
+        } finally {
+            SharedConfig.overrideDevicePerformanceClass(-1)
+            LiteMode.setAllFlags(LiteMode.PRESET_LOW)
+        }
     }
 
     /**
@@ -308,8 +363,20 @@ internal class ProfileTabsTest {
         assertEquals("the strip closed again", closedPadding, strip.paddingLeft)
         assertEquals("the status line is back", 1.0f, onlineLine.alpha, 0.001f)
         assertEquals(0.0f, mediaCounter.alpha, 0.001f)
-        assertEquals("the title's own colour is back", restNameColor, nameView.getTextColor())
+        // Four rows above the tabs are still deep in the info block: the avatar has gone into the
+        // cutout and the title is the glass header's dark title, not the profile's own colour.
+        assertEquals(
+            "the title takes the glass header's colour",
+            Theme.getColor(Theme.key_windowBackgroundWhiteBlackText),
+            nameView.getTextColor(),
+        )
         harness.renderApp("profile-media-header-rest")
+
+        // Back at the top the profile's own header is restored, with its own title colour.
+        list.scrollToPosition(0)
+        layoutWithoutIdle()
+        harness.idleClock(300)
+        assertEquals("the title's own colour is back at rest", restNameColor, nameView.getTextColor())
         harness.assertNoTelegramSideEffects()
     }
 
@@ -399,7 +466,20 @@ internal class ProfileTabsTest {
         harness.assertNoTelegramSideEffects()
     }
 
-    /** The profile's tab area, built and measured once the profile answered. */
+    /** The emulator's post-draw invalidation, which Robolectric's software canvas skips. */
+    private fun forceGlassInvalidation(profile: ProfileFragment) {
+        var type: Class<*>? = profile.javaClass
+        var glassField: java.lang.reflect.Field? = null
+        while (type != null && glassField == null) {
+            glassField = runCatching { type.getDeclaredField("simpleGlass") }.getOrNull()
+            type = type.superclass
+        }
+        val glass = glassField!!.apply { isAccessible = true }.get(profile)
+        val invalidate = glass.javaClass.getDeclaredMethod("invalidate", Int::class.javaPrimitiveType!!)
+            .apply { isAccessible = true }
+        invalidate.invoke(glass, 1)
+    }
+
     private fun awaitMedia(profile: ProfileFragment): ProfileSharedMediaView {
         var media: ProfileSharedMediaView? = null
         harness.await("the tab area") {

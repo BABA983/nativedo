@@ -912,8 +912,10 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
     }
 
     /**
-     * Upstream's fade (SettingsActivity.updateActionBarVisible): the title fades in only once the
-     * list has scrolled past the head, and the bar is transparent while the head is in view.
+     * Upstream's fade (SettingsActivity.updateActionBarVisible, 13.4.3:575-605): the title fades in
+     * only once the list has scrolled past the head, and the bar is transparent while the head is in
+     * view. 13.3/13.4 changed no line of this path; the bar's own glass and menu rendering come from
+     * the subtree's {@code SimpleActionBar}.
      */
     private void updateActionBarVisible(boolean force, boolean animated) {
         final boolean visible;
