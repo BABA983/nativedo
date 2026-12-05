@@ -6,11 +6,14 @@ import android.animation.AnimatorSet;
 import android.animation.ObjectAnimator;
 import android.animation.ValueAnimator;
 import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
-import android.graphics.PointF;
-import android.graphics.RectF;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.PointF;
+import android.graphics.RectF;
+import android.media.MediaMetadataRetriever;
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.view.Gravity;
@@ -37,6 +40,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.ImageLocation;
+import org.telegram.messenger.MediaController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.messenger.Utilities;
@@ -61,6 +65,8 @@ import org.telegram.ui.Components.LinkSpanDrawable;
 import org.telegram.ui.Components.ProfileButtonsGlass;
 import org.telegram.ui.Components.ProfileGooeyView;
 import org.telegram.ui.Components.RecyclerListView;
+import org.telegram.ui.Components.blur3.ViewGroupPartRenderer;
+import org.telegram.ui.Components.blur3.utils.Blur3Utils;
 import org.telegram.ui.Components.chat.ViewPositionWatcher;
 import org.telegram.ui.DialogsActivity;
 import org.telegram.ui.PhotoViewer;
@@ -71,11 +77,16 @@ import static org.telegram.messenger.AndroidUtilities.dp;
 import static org.telegram.messenger.AndroidUtilities.dpf2;
 import static org.telegram.messenger.AndroidUtilities.lerp;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 
 import io.github.baba983.nativedo.app.NativeDo;
 import io.github.baba983.nativedo.app.NativeDoMainTabsActivity;
@@ -177,6 +188,8 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
     /** The glass capture's root/list are bound once the view tree exists, before its first draw. */
     private boolean glassViewsBound;
     private ProfileSharedMediaView mediaView;
+    /** The info list's children for the glass capture; its tab row is captured separately. */
+    private ViewGroupPartRenderer listViewCapture;
     /** One page per tab; the first {@link #pageCount()} entries are in use. */
     private final TabPageState[] tabPages = new TabPageState[TAB_COUNT];
     /** The activity streams by filter, one pager each, in the order the tabs ask for them. */
@@ -492,6 +505,9 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         // the outer list is its child, and while the media row is pinned to the list's top an
         // upward drag the list cannot take continues into the page's own list.
         frameLayout = new NestedFrameLayout(context);
+        // ProfileActivity's content view lets the rows continue under the collapsed header; the
+        // list itself is clipped at its top margin, so both levels must allow children outside.
+        frameLayout.setClipChildren(false);
         createHeaderBar(context, hasMainTabs);
 
         // The list's own touch handling is upstream's ClippedListView (ProfileActivity.java:4129-4235):
@@ -547,9 +563,23 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         headerSeeded = false;
         listView.setSections();
         listView.applyPaddingToSections = false;
+        // ProfileActivity's list: the section cards overscan into the status/action-bar height,
+        // and the list itself lets its children draw above its top edge.
+        listView.setClipChildren(false);
+        listView.setSectionsOverscanTop((actionBar.getOccupyStatusBar() ? AndroidUtilities.statusBarHeight : 0)
+                + ActionBar.getCurrentActionBarHeight());
         // The scroll clamp is upstream's (ProfileActivity.java:4283-4312): the stretch is damped
         // while the finger drags it, and a scroll toward the rows gives the pull-down its rest.
         layoutManager = new LinearLayoutManager(context) {
+            @Override
+            protected void calculateExtraLayoutSpace(@NonNull RecyclerView.State state, @NonNull int[] extraLayoutSpace) {
+                super.calculateExtraLayoutSpace(state, extraLayoutSpace);
+                // Rows above the list's top remain under the collapsed header and its blur.
+                extraLayoutSpace[0] = Math.max(extraLayoutSpace[0],
+                        (actionBar.getOccupyStatusBar() ? AndroidUtilities.statusBarHeight : 0)
+                                + ActionBar.getCurrentActionBarHeight());
+            }
+
             @Override
             public int scrollVerticallyBy(int dy, RecyclerView.Recycler recycler, RecyclerView.State state) {
                 final View view = findViewByPosition(0);
@@ -1362,28 +1392,97 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         if (!isPulledDown || getParentActivity() == null) {
             return;
         }
-        ImageLocation location = expandedAvatarUser != null
-                ? DiscourseAvatars.INSTANCE.imageLocation(expandedAvatarUser)
+        // The avatar is a file this client already downloaded, not a Telegram photo. Upstream's
+        // PhotoViewer takes a local file through a PhotoEntry; its location branch has no title
+        // for a caller without a dialog, while the local-photo branch asks the provider for the
+        // title and subtitle. An animated avatar is shown as its still first frame here, rather
+        // than entering the location branch's animation without an autoplay filter (which left
+        // the viewer black).
+        File file = expandedAvatarUser != null
+                ? DiscourseAvatars.INSTANCE.localFile(expandedAvatarUser)
                 : null;
-        if (location == null && avatarImage != null) {
-            location = avatarImage.getImageReceiver().getImageLocation();
+        if (file == null && avatarImage != null) {
+            ImageLocation location = avatarImage.getImageReceiver().getImageLocation();
+            if (location != null && !TextUtils.isEmpty(location.path)) {
+                file = new File(location.path);
+            }
         }
-        if (location == null) {
+        if (file == null || !file.exists() || file.length() == 0) {
             return;
         }
+        // ImageLoader recognizes an animation by the file's extension, and a PhotoEntry has no
+        // autoplay filter in the viewer: a GIF avatar would become a stopped AnimatedFileDrawable
+        // with no frame. Save its first frame as a still the local-photo path can draw.
+        final File source = file;
+        final File stillFile = firstFrameStill(source);
+        final MediaController.PhotoEntry entry = new MediaController.PhotoEntry(
+                // A non-zero bucket and date keep PhotoViewer from treating this as a fresh camera
+                // capture, so the provider's own title and subtitle are what the bar shows.
+                1, 0, 1L, stillFile.getAbsolutePath(), 0, false, 0, 0, stillFile.length());
         final PhotoViewer viewer = PhotoViewer.getInstance();
         viewer.setParentActivity(getParentActivity(), resourceProvider);
-        viewer.openPhoto(null, location, new PhotoViewer.EmptyPhotoViewerProvider() {
-            @Override
-            public CharSequence getTitleFor(int index) {
-                return displayName();
-            }
+        final boolean opened = viewer.openPhotoForSelect(Collections.singletonList(entry), 0,
+                PhotoViewer.SELECT_TYPE_NO_SELECT, false, new PhotoViewer.EmptyPhotoViewerProvider() {
+                    @Override
+                    public CharSequence getTitleFor(int index) {
+                        return displayName();
+                    }
 
-            @Override
-            public CharSequence getSubtitleFor(int index) {
-                return username().isEmpty() ? null : "@" + username();
+                    @Override
+                    public CharSequence getSubtitleFor(int index) {
+                        return username().isEmpty() ? null : "@" + username();
+                    }
+
+                    @Override
+                    public void onClose() {
+                        if (stillFile != source) {
+                            stillFile.delete();
+                        }
+                    }
+                }, null);
+        if (!opened && stillFile != source) {
+            stillFile.delete();
+        }
+    }
+
+    /** The first frame of an animated avatar as a JPEG beside it; other files are already stills. */
+    private File firstFrameStill(File source) {
+        final String name = source.getName().toLowerCase(Locale.US);
+        if (!name.endsWith(".gif") && !name.endsWith(".webm") && !name.endsWith(".mp4")) {
+            return source;
+        }
+        Bitmap bitmap = BitmapFactory.decodeFile(source.getAbsolutePath());
+        if (bitmap == null) {
+            final MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+            try {
+                retriever.setDataSource(source.getAbsolutePath());
+                bitmap = retriever.getFrameAtTime(0);
+            } catch (RuntimeException e) {
+                FileLog.e(e);
+            } finally {
+                try {
+                    retriever.release();
+                } catch (IOException | RuntimeException ignore) {
+                }
             }
-        });
+        }
+        if (bitmap == null) {
+            return source;
+        }
+        final File still = new File(source.getParentFile(), source.getName() + ".viewer.jpg");
+        try (FileOutputStream out = new FileOutputStream(still)) {
+            if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)) {
+                still.delete();
+                return source;
+            }
+        } catch (IOException e) {
+            FileLog.e(e);
+            still.delete();
+            return source;
+        } finally {
+            bitmap.recycle();
+        }
+        return still;
     }
 
     /** Upstream's own gate on the pull-down (ProfileActivity.java:12869): a real photo, portrait, no reader. */
@@ -1767,9 +1866,15 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         // records the pager in the media view's coordinate space (SharedMediaLayout's drawListForBlur).
         final BaseFragmentSimpleGlass glass = getBaseSimpleGlass();
         bindGlassViews();
+        // ProfileActivity's listViewCapture: the rows are recorded as their parent draws them,
+        // while the tab row, whose pager is recorded below, stays out of the list's source.
+        listViewCapture = new ViewGroupPartRenderer(listView, frameLayout,
+                (canvas, child, drawingTime) -> child != mediaView && listView.drawChild(canvas, child, drawingTime));
+        listViewCapture.ignoreBlurCap = true;
         // The profile read may land after the first draw; by now the root/list are already bound
-        // in createView. Only the pager changes the capture's clip and source.
-        glass.setClipView(mediaView.getPager());
+        // in createView. Keep the capture unclipped: the header's blur lives above the tab pager,
+        // and clipping positions to the pager would discard it.
+        glass.setClipView(null);
         glass.setCapture(this::captureMedia);
         mediaView.buildTabs();
         // The row the info list holds; settleHeaderInList gives it the list's visible height. The
@@ -1788,6 +1893,13 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
     private void captureMedia(Canvas canvas, RectF position) {
         if (mediaView == null) {
             return;
+        }
+        // ProfileActivity's iBlur3Capture keeps the info rows in the source as well as the media
+        // pages. The previous pager-only capture erased the rows from the glass as soon as the
+        // profile read built its tab area, leaving the collapsed header over an empty capture.
+        Blur3Utils.captureRelativeParent(listView::captureSectionsBackgrounds, canvas, position, listView, frameLayout);
+        if (listViewCapture != null) {
+            listViewCapture.capture(canvas, position);
         }
         final View pager = mediaView.getPager();
         if (!ViewPositionWatcher.computeCoordinatesInParent(pager, frameLayout, mediaCapturePoint)) {

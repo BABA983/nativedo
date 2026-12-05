@@ -189,10 +189,12 @@ a transition end that will not come.
 The collapsed profile header is the simple-glass one: the avatar shrinks and
 fades into the camera cutout through upstream's `ProfileGooeyView`, the titles
 and status switch to the glass title/grey, and a `createActionBarFadeDrawable`
-band blurs the rows as they reach it. The media tab area keeps its own header
-state and suppresses the profile blur while it owns the top of the screen. The
-blur samples the info list as well as the tab pager; it is off during the opening
-flight and while the expanded photo is out. The actions row uses upstream's
+band blurs the rows as they reach it. The info list is laid out to the screen
+top, so its rows and section cards continue under the bar instead of stopping at
+its lower edge. The media tab area keeps its own header state and suppresses the
+profile blur while it owns the top of the screen. The blur samples the info list
+as well as the tab pager; it is off during the opening flight and while the
+expanded photo is out. The actions row uses upstream's
 `ProfileButtonsGlass` over the expanded picture, so the labels stay white on the
 darkened photo rather than on the day pill. The expanded picture is full-width,
 at least square and growing with the pull's header, measures itself from the
@@ -200,16 +202,18 @@ width it is given (the expansion can start before the list's final width), and
 its bottom follows the list's laid-out first row so the first card begins
 directly under it. The picture measures its height from that row rather than a
 header-only offset, which would leave the card's section decoration as a grey
-band. It opens upstream's `PhotoViewer` with the
-site's cached avatar file. It uses a local Discourse image, not a Telegram photo:
-no account lookup, datacenter request or Telegram write is involved. The
-`PhotoViewer` title is the display name and its subtitle the username; Discourse
-has no photo date, so none is invented.
+band. It opens upstream's `PhotoViewer` with the site's cached avatar file as a
+local `MediaController.PhotoEntry`: that is the viewer's local-photo path, so
+the provider supplies the display name and username and no Telegram photo or
+dialog is involved. An animated avatar is read as its still first frame, like
+the expanded picture. Discourse has no photo date, so none is invented.
 
 The settings screen's own header and scroll code did not change between 13.2.1
 and 13.4.3: its bar and fade are the shared `SimpleActionBar`/simple-glass path
-this subtree upgrade brings. It does not have the profile's header blur, and the
-port does not invent one.
+this subtree upgrade brings. Its avatar scrolls out with the header and its
+`ProfileGooeyView` reaches the hidden state, so the collapsed Settings bar
+intentionally has no small avatar; it does not have the profile's header blur,
+and the port does not invent one.
 
 ### Homepage search
 
