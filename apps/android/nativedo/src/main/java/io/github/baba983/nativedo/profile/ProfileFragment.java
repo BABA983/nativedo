@@ -174,6 +174,8 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
     private ProfileActionsView actionsView;
     /** The action row's glass, from the fragment's own simple-glass source. */
     private ProfileButtonsGlass buttonsGlass;
+    /** The glass capture's root/list are bound once the view tree exists, before its first draw. */
+    private boolean glassViewsBound;
     private ProfileSharedMediaView mediaView;
     /** One page per tab; the first {@link #pageCount()} entries are in use. */
     private final TabPageState[] tabPages = new TabPageState[TAB_COUNT];
@@ -784,6 +786,10 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         });
 
         fragmentView = frameLayout;
+        // The first draw can precede the profile read (the real site is not the fake one). Bind
+        // the simple-glass capture now, as ProfileActivity.setupHeaderGlass does at the end of
+        // createView, so GlassEngine's first post-draw has a root for the capture.
+        bindGlassViews();
         // The session is read before the profile: an account with no usable session gets the
         // explicit state (and the read is not even sent), and a tab opened before a login catches
         // up the moment the session lands.
@@ -1691,6 +1697,26 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
     }
 
     /**
+     * ProfileActivity.setupHeaderGlass: bind the simple-glass capture to the fragment's root and
+     * info list as soon as createView has built them. Waiting for the profile read (and its media
+     * row) leaves the engine's first post-draw with a null contentView on Android 12+.
+     */
+    private void bindGlassViews() {
+        if (glassViewsBound || frameLayout == null || listView == null || simpleActionBar == null) {
+            return;
+        }
+        final BaseFragmentSimpleGlass glass = getBaseSimpleGlass();
+        glass.setViews(frameLayout, listView, simpleActionBar, resourceProvider);
+        if (buttonsGlass != null) {
+            simpleActionBar.setButtonsGlass(buttonsGlass.headerFactory);
+            simpleActionBar.setMenuGlassStroke(false);
+            simpleActionBar.setMenuGlass(buttonsGlass.menuFactory, buttonsGlass.menuSource);
+        }
+        simpleActionBar.setBackground(null);
+        glassViewsBound = true;
+    }
+
+    /**
      * Builds the tab area and appends it to the info list. Called once the profile - and with it
      * whether this is the reader's own screen - is known.
      */
@@ -1740,15 +1766,9 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         // The strip's glass samples the pages under it, so the fragment's own simple-glass source
         // records the pager in the media view's coordinate space (SharedMediaLayout's drawListForBlur).
         final BaseFragmentSimpleGlass glass = getBaseSimpleGlass();
-        if (buttonsGlass != null) {
-            simpleActionBar.setButtonsGlass(buttonsGlass.headerFactory);
-            simpleActionBar.setMenuGlassStroke(false);
-        }
-        // ProfileActivity.setupHeaderGlass: the scrolled info rows are part of the source the
-        // header's progressive blur samples. The four-argument setViews registers this list;
-        // taking the pager's clip and capture next keeps the strip on its own pages.
-        glass.setViews(frameLayout, listView, simpleActionBar, resourceProvider);
-        simpleActionBar.setBackground(null);
+        bindGlassViews();
+        // The profile read may land after the first draw; by now the root/list are already bound
+        // in createView. Only the pager changes the capture's clip and source.
         glass.setClipView(mediaView.getPager());
         glass.setCapture(this::captureMedia);
         mediaView.buildTabs();
