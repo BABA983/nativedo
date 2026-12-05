@@ -34,7 +34,7 @@ NDK `28.2.13676358` for the bundled media3 build, and CMake `3.22.1`. Set
 ```
 
 APKs land in `apps/android/nativedo/build/outputs/apk/daily/debug/`:
-`nativedo-0.1.0-debug-<sha>-arm64-v8a.apk`, `...-armeabi-v7a.apk`,
+`nativedo-0.1.0-debug-arm64-v8a.apk`, `...-armeabi-v7a.apk`,
 `...-x86_64.apk` and `...-universal.apk`.
 
 Alternatively open `apps/android/telegram` in Android Studio and run `nativedo` (`dailyDebug`).

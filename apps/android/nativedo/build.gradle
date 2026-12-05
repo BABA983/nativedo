@@ -204,8 +204,11 @@ android {
 }
 
 // One flat name for every variant: nativedo-<versionName>-<abi>.apk, with
-// `universal` for the combined package. A debug versionName already carries
-// the commit, and a preview versionName already carries `-preview`.
+// `universal` for the combined package. AGP writes a full multi-ABI package
+// directly to build/outputs/apk/<flavor>/<buildType>/. Its injected single-ABI
+// build (android.injected.build.abi, the documented arm64 command) still writes
+// the APK to build/intermediates/apk, so only that mode needs the extra copy.
+def injectedAbi = project.findProperty('android.injected.build.abi')
 androidComponents {
     onVariants(selector().all()) { variant ->
         variant.outputs.each { output ->
@@ -215,15 +218,15 @@ androidComponents {
             def abi = abiFilter == null ? 'universal' : abiFilter.identifier
             output.outputFileName.set(output.versionName.map { name -> "nativedo-${name}-${abi}.apk" })
         }
-        // AGP 9's new pipeline leaves packaged APKs in build/intermediates/apk. Keep the
-        // documented and CI-consumed build/outputs/apk/<flavor>/<buildType>/ location.
-        def copyTask = tasks.register("copy${variant.name.capitalize()}Apk", Copy) {
-            from(variant.artifacts.get(com.android.build.api.artifact.SingleArtifact.APK.INSTANCE))
-            include '*.apk'
-            into(project.layout.buildDirectory.dir("outputs/apk/${variant.flavorName}/${variant.buildType}"))
+        if (injectedAbi != null) {
+            def copyTask = tasks.register("copy${variant.name.capitalize()}Apk", Copy) {
+                from(variant.artifacts.get(com.android.build.api.artifact.SingleArtifact.APK.INSTANCE))
+                include '*.apk'
+                into(project.layout.buildDirectory.dir("outputs/apk/${variant.flavorName}/${variant.buildType}"))
+            }
+            tasks.matching { it.name == "assemble${variant.name.capitalize()}" }
+                    .configureEach { finalizedBy(copyTask) }
         }
-        tasks.matching { it.name == "assemble${variant.name.capitalize()}" }
-                .configureEach { finalizedBy(copyTask) }
     }
 }
 
