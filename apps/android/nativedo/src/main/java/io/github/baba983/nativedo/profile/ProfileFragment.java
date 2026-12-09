@@ -25,7 +25,6 @@ import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.view.animation.Interpolator;
 import android.widget.FrameLayout;
-import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.core.graphics.ColorUtils;
@@ -55,13 +54,13 @@ import org.telegram.ui.Cells.HeaderCell;
 import org.telegram.ui.Cells.ShadowSectionCell;
 import org.telegram.ui.Cells.TextDetailCell;
 import org.telegram.ui.Cells.TextInfoPrivacyCell;
+import org.telegram.ui.Components.AnimatedClickableSmallTextView;
 import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.AvatarDrawable;
 import org.telegram.ui.Components.BackupImageView;
 import org.telegram.ui.Components.EmptyTextProgressView;
 import org.telegram.ui.Components.FlickerLoadingView;
 import org.telegram.ui.Components.LayoutHelper;
-import org.telegram.ui.Components.LinkSpanDrawable;
 import org.telegram.ui.Components.ProfileButtonsGlass;
 import org.telegram.ui.Components.ProfileGooeyView;
 import org.telegram.ui.Components.RecyclerListView;
@@ -130,6 +129,11 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
     private static final String ARG_DISPLAY_NAME = "displayName";
     /** Whether the screen is a shell tab root, which has nothing behind it to go back to. */
     private static final String ARG_ROOT = "root";
+
+    /** The header overflow's own ids: the button, and the two entries under it. */
+    private static final int MENU_ITEM_OVERFLOW = 10;
+    private static final int MENU_ITEM_SHARE_PROFILE = 101;
+    private static final int MENU_ITEM_COPY_PROFILE_LINK = 102;
 
     /**
      * The screen the avatar flies in from: the X of the chat header's avatar in the profile's own
@@ -284,14 +288,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
     private FrameLayout avatarContainer2;
     private ProfileGooeyView avatarGooey;
     private SimpleTextView nameTextView;
-    private LinkSpanDrawable.ClickableSmallTextView onlineTextView;
-    /**
-     * The media counter (ProfileActivity.java:8378-8385): the line that takes the status line's
-     * place under the name while the tab strip is pinned - upstream's {@code mediaCounterText},
-     * drawn into the status view from {@code key_player_actionBarSubtitle}. Upstream fills it with
-     * the current tab's count; here it carries the tab the reader is on.
-     */
-    private TextView mediaCounterTextView;
+    private AnimatedClickableSmallTextView onlineTextView;
     // The media header, ported from ProfileActivity.setMediaHeaderVisible (8194-8323) and its
     // ACTIONBAR_HEADER_PROGRESS property (7873-7958): when the tab area pins under the action bar
     // the bar takes the shared-media state - the title and item colours interpolate to the
@@ -302,7 +299,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
     private float mediaHeaderAnimationProgress;
     private boolean mediaHeaderVisible;
     /**
-     * The alpha of the profile's titles - the name, the status and the media counter (ProfileActivity.headerTitlesAlpha,
+     * The alpha of the profile's titles - the name and the subtitle (ProfileActivity.headerTitlesAlpha,
      * ProfileActivity.java:519). The action row's buttons stay: a media selection hides the titles only where they are
      * under it, in the collapsed header; the expanded header keeps them.
      */
@@ -313,6 +310,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
     private float headerRowsProgress = 1f;
     /** The progressive blur of the simple screens over the rows, under the name and the buttons. */
     private View headerBlurView;
+    private View headerFadeView;
     private float headerShadowAlpha = 1.0f;
     private final org.telegram.ui.Components.AnimationProperties.FloatProperty<ProfileFragment> ACTIONBAR_HEADER_PROGRESS =
             new org.telegram.ui.Components.AnimationProperties.FloatProperty<ProfileFragment>("mediaHeaderAnimationProgress") {
@@ -320,6 +318,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
                 public void setValue(ProfileFragment object, float value) {
                     mediaHeaderAnimationProgress = value;
                     applyMediaHeaderColors();
+                    updateHeaderBlurViews();
                 }
 
                 @Override
@@ -659,8 +658,12 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         headerBlurView = new View(context);
         headerBlurView.setBackground(getBaseSimpleGlass().createActionBarFadeDrawable(headerBlurView));
         headerBlurView.setVisibility(View.GONE);
-        frameLayout.addView(headerBlurView, LayoutHelper.createFrame(
+        frameLayout.addView(headerBlurView, new FrameLayout.LayoutParams(
                 LayoutHelper.MATCH_PARENT, getHeaderBlurHeight(), Gravity.TOP));
+        frameLayout.getViewTreeObserver().addOnPreDrawListener(() -> {
+            updateHeaderBlurViews();
+            return true;
+        });
 
         avatarContainer2 = new FrameLayout(context) {
             /**
@@ -758,7 +761,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         avatarContainer2.addView(nameTextView, LayoutHelper.createFrame(
                 LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.LEFT | Gravity.TOP, 109, -6, 0, 0));
 
-        onlineTextView = new LinkSpanDrawable.ClickableSmallTextView(context);
+        onlineTextView = new AnimatedClickableSmallTextView(context);
         onlineTextView.setEllipsizeByGradient(true);
         onlineTextView.setTextColor(getThemedColor(Theme.key_actionBarDefaultSubtitle));
         onlineTextView.setTextSizePx(AndroidUtilities.dp(13.5f));
@@ -771,19 +774,6 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         onlineTextView.setText("@" + username());
         avatarContainer2.addView(onlineTextView, LayoutHelper.createFrame(
                 LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.LEFT | Gravity.TOP, 105, -2, 4, 0));
-
-        // The counter line the media header hands the status line over to, in upstream's own slot
-        // (ProfileActivity.java:5655-5668: key_player_actionBarSubtitle, 13.5 dp, 109.33 left).
-        mediaCounterTextView = new TextView(context);
-        mediaCounterTextView.setTextColor(getThemedColor(Theme.key_player_actionBarSubtitle));
-        mediaCounterTextView.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, AndroidUtilities.dp(13.5f));
-        mediaCounterTextView.setSingleLine(true);
-        mediaCounterTextView.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        mediaCounterTextView.setGravity(Gravity.LEFT);
-        mediaCounterTextView.setAlpha(0.0f);
-        mediaCounterTextView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        avatarContainer2.addView(mediaCounterTextView, LayoutHelper.createFrame(
-                LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.LEFT | Gravity.TOP, 109.33f, -2, 8, 0));
 
         // Upstream's release animator (ProfileActivity.java:5791-5815): the fraction it reports is
         // what carries the avatar, the round radius and the two titles between the two layouts.
@@ -858,9 +848,30 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         } else {
             simpleActionBar.setBackButtonImage(R.drawable.ic_ab_back);
         }
+        // Upstream's ProfileActivity:7978 wires the bar's sub-menus to its fragment overlay, so a
+        // sub-item opens out of the button itself instead of dropping from the top of the window.
+        // This bar is built by hand here, so it needs the same provider BaseFragment gives the
+        // bar it creates (BaseFragment.java:485); without it the sub-menu falls back to a window.
+        simpleActionBar.setMenuOverlayProvider(this::getSimpleMenuOverlay);
+        final org.telegram.ui.ActionBar.SimpleActionBarMenuItem overflowItem =
+                simpleActionBar.createMenu().addItem(MENU_ITEM_OVERFLOW,
+                        org.telegram.messenger.R.drawable.ic_ab_other, resourceProvider);
+        overflowItem.setContentDescription(
+                org.telegram.messenger.LocaleController.getString(org.telegram.messenger.R.string.AccDescrMoreOptions));
+        overflowItem.addSubItem(MENU_ITEM_SHARE_PROFILE, org.telegram.messenger.R.drawable.msg_share, "分享个人主页");
+        overflowItem.addSubItem(MENU_ITEM_COPY_PROFILE_LINK, org.telegram.messenger.R.drawable.msg_link2, "复制链接");
         simpleActionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
+                if (id == MENU_ITEM_SHARE_PROFILE) {
+                    shareProfile();
+                    return;
+                }
+                if (id == MENU_ITEM_COPY_PROFILE_LINK) {
+                    AndroidUtilities.addToClipboard(profileUrl());
+                    showBulletin("链接已复制", true);
+                    return;
+                }
                 if (id != -1) {
                     ActionBar.ActionBarMenuOnItemClick profileClick =
                             actionBar.getActionBarMenuOnItemClick();
@@ -1175,9 +1186,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         if (nameTextView != null) {
             nameTextView.setText(displayName());
         }
-        if (onlineTextView != null) {
-            onlineTextView.setText("@" + username());
-        }
+        updateHeaderSubtitle(false);
         // A changed reading is a changed stand-in: re-seed the initials if no picture is drawn.
         if (avatarImage != null && avatarImage.getImageReceiver().getBitmap() == null) {
             avatarImage.setImageDrawable(headerAvatarDrawable());
@@ -1823,6 +1832,9 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         if (mediaView != null || frameLayout == null || listView == null) {
             return;
         }
+        headerFadeView = new View(frameLayout.getContext());
+        headerFadeView.setAlpha(0f);
+        headerFadeView.setBackground(getBaseSimpleGlass().createActionBarFadeDrawable(headerFadeView));
         mediaView = new ProfileSharedMediaView(frameLayout.getContext(), resourceProvider,
                 new ProfileSharedMediaView.Delegate() {
                     @Override
@@ -1843,9 +1855,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
                     @Override
                     public void onPageSelected(int index) {
                         pageState(tabAt(index)).loadFirstIfNeeded();
-                        // updateSelectedMediaTabText (ProfileActivity.java:8048): the counter line
-                        // follows the tab the reader is on.
-                        updateSelectedMediaTabText();
+                        updateHeaderSubtitle(true);
                         // The pager added the incoming page inside its own touch of the tree; the
                         // row above it (the list) swallows layout requests while it is mid-layout,
                         // so the screen's own root asks for the pass that measures the new page.
@@ -1862,6 +1872,8 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
                         }
                     }
                 }, getBaseSimpleGlass().factory, glassEngine::invalidate);
+        mediaView.addView(headerFadeView, mediaView.indexOfChild(mediaView.getTabStrip()),
+                new FrameLayout.LayoutParams(LayoutHelper.MATCH_PARENT, getHeaderBlurHeight(), Gravity.TOP));
         // The strip's glass samples the pages under it, so the fragment's own simple-glass source
         // records the pager in the media view's coordinate space (SharedMediaLayout's drawListForBlur).
         final BaseFragmentSimpleGlass glass = getBaseSimpleGlass();
@@ -1937,9 +1949,6 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         }
         // ProfileActivity.updateColors (11964-11978) re-applies the media header's own pair after
         // the theme's colors changed: the header keeps the state it is in.
-        if (mediaCounterTextView != null) {
-            mediaCounterTextView.setTextColor(getThemedColor(Theme.key_player_actionBarSubtitle));
-        }
         applyMediaHeaderColors();
     }
 
@@ -2604,17 +2613,25 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         if (headerBlurView == null) {
             return;
         }
+        final boolean media = mediaView != null && mediaView.getParent() == listView && mediaView.isAttachedToWindow();
+        final float alpha = Math.max(Math.min(headerBlurFactor, headerRowsProgress), mediaHeaderAnimationProgress);
         final int height = getHeaderBlurHeight();
-        if (headerBlurView.getLayoutParams() != null && headerBlurView.getLayoutParams().height != height) {
+        if (headerBlurView.getLayoutParams().height != height) {
             headerBlurView.getLayoutParams().height = height;
             headerBlurView.requestLayout();
         }
-        // ProfileActivity.java:8127-8135: the media header has its own blur under the tabs; the
-        // screen's simple-glass blur is off while that header owns the top of the screen.
-        final boolean media = mediaHeaderVisible || mediaHeaderAnimationProgress > 0;
-        final float alpha = media ? 0f : Math.min(headerBlurFactor, headerRowsProgress);
-        headerBlurView.setAlpha(alpha);
-        headerBlurView.setVisibility(alpha > 0 ? View.VISIBLE : View.GONE);
+        headerBlurView.setAlpha(media ? 0f : alpha);
+        headerBlurView.setVisibility(!media && alpha > 0 ? View.VISIBLE : View.GONE);
+        if (headerFadeView != null) {
+            if (headerFadeView.getLayoutParams().height != height) {
+                headerFadeView.getLayoutParams().height = height;
+                headerFadeView.requestLayout();
+            }
+            headerFadeView.setAlpha(media ? alpha : 0f);
+            if (media) {
+                headerFadeView.setTranslationY(-(listView.getY() + mediaView.getY()));
+            }
+        }
     }
 
     /** checkListViewScroll (ProfileActivity.java:8326) */
@@ -2681,13 +2698,13 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
      * entered when the tab area pins under it and left when the reader scrolls back down. Upstream
      * swaps its call/video/edit/other items for the media search and options items; this screen has
      * no such items, so what is ported is the rest of the state: the title and item colours
-     * interpolate (the ACTIONBAR_HEADER_PROGRESS property above), the status line hands over to the
-     * tab counter, the strip opens (its padding and shadow), and the header's shadow recedes and
+     * interpolate (the ACTIONBAR_HEADER_PROGRESS property above), the subtitle switches to the
+     * tab name, the strip opens (its padding and shadow), and the header's shadow recedes and
      * returns. Upstream's clocks: 150 ms with CubicBezierInterpolator.DEFAULT for the state, 100 ms
      * for the shadow's return.
      */
     private void setMediaHeaderVisible(boolean visible) {
-        if (mediaHeaderVisible == visible || mediaView == null || onlineTextView == null || mediaCounterTextView == null) {
+        if (mediaHeaderVisible == visible || mediaView == null || onlineTextView == null) {
             return;
         }
         mediaHeaderVisible = visible;
@@ -2697,12 +2714,10 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         if (headerShadowAnimatorSet != null) {
             headerShadowAnimatorSet.cancel();
         }
-        updateSelectedMediaTabText();
+        updateHeaderSubtitle(true);
 
         ArrayList<Animator> animators = new ArrayList<>();
         animators.add(ObjectAnimator.ofFloat(this, ACTIONBAR_HEADER_PROGRESS, visible ? 1.0f : 0.0f));
-        animators.add(ObjectAnimator.ofFloat(onlineTextView, View.ALPHA, visible ? 0.0f : 1.0f));
-        animators.add(ObjectAnimator.ofFloat(mediaCounterTextView, View.ALPHA, visible ? 1.0f : 0.0f));
         mediaView.getTabStrip().setOpen(visible);
         if (visible) {
             animators.add(ObjectAnimator.ofFloat(this, HEADER_SHADOW, 0.0f));
@@ -2825,17 +2840,17 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
     }
 
     /**
-     * updateSelectedMediaTabText (ProfileActivity.java:8385-8462): the line under the name while
-     * the media header is showing. Upstream writes the selected tab's count ("Photos, Videos");
-     * this screen's tabs are the site's activity kinds, so the counter carries the tab's own name.
+     * Like ProfileActivity.updateOnlineText, animate both texts in the same centered subtitle.
+     * Forum activity tabs show their names in place of Telegram's media counts.
      */
-    private void updateSelectedMediaTabText() {
-        if (mediaView == null || mediaCounterTextView == null) {
+    private void updateHeaderSubtitle(boolean animated) {
+        if (onlineTextView == null) {
             return;
         }
-        final int tab = mediaView.getCurrentTab();
-        if (tab >= 0) {
-            mediaCounterTextView.setText(tabTitle(tabAt(tab)));
+        final int tab = mediaHeaderVisible && mediaView != null ? mediaView.getCurrentTab() : -1;
+        if (onlineTextView.setTextAnimated(tab >= 0 ? tabTitle(tabAt(tab)) : "@" + username(),
+                animated && !openAnimationInProgress) && fragmentView != null) {
+            needLayout(false);
         }
     }
 
@@ -2910,7 +2925,6 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
                         nameTextView.setTranslationY(newTop + h - getActionsExtraHeight() - dpf2(30f) - nameTextView.getBottom());
                         onlineTextView.setTranslationX(dpf2(16f) - onlineTextView.getLeft());
                         onlineTextView.setTranslationY(newTop + h - getActionsExtraHeight() - dpf2(10f) - onlineTextView.getBottom());
-                        syncMediaCounterFromOnline();
                     }
                 } else {
                     // The expand's own smooth scroll has not reached the square yet on the frame
@@ -2928,7 +2942,6 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
                         nameTextView.setTranslationY(nameY);
                         onlineTextView.setTranslationX(onlineX);
                         onlineTextView.setTranslationY(onlineY);
-                        syncMediaCounterFromOnline();
                     }
                 }
             } else {
@@ -2984,7 +2997,6 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
                     nameTextView.setTranslationY(nameY);
                     onlineTextView.setTranslationX(onlineX);
                     onlineTextView.setTranslationY(onlineY);
-                    syncMediaCounterFromOnline();
                 }
                 updateTextLayoutBasedOnTranslation();
             }
@@ -3254,9 +3266,6 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         nameTextView.setTranslationY(Math.max(minNameY, nameTextViewY));
         onlineTextView.setTranslationX(onlineTextViewX);
         onlineTextView.setTranslationY(Math.max(minOnlineY, onlineTextViewY));
-        // ProfileActivity.java:6362-6363: the counter rides the status line's own slot.
-        mediaCounterTextView.setTranslationX(onlineTextView.getTranslationX());
-        mediaCounterTextView.setTranslationY(onlineTextView.getTranslationY());
 
         // Over the picture the two lines go white, and the back arrow with them, the way upstream
         // fades them on the big picture (ProfileActivity.java:6379-6391); with the media header up
@@ -3300,16 +3309,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         topView.invalidate();
     }
 
-    /** The counter rides the status line's own slot (ProfileActivity.java:8272-8278). */
-    private void syncMediaCounterFromOnline() {
-        if (mediaCounterTextView == null || onlineTextView == null) {
-            return;
-        }
-        mediaCounterTextView.setTranslationX(onlineTextView.getTranslationX());
-        mediaCounterTextView.setTranslationY(onlineTextView.getTranslationY());
-    }
-
-    /** refreshNameAndOnlineY (ProfileActivity.java:8884); the media counter is left out. */
+    /** refreshNameAndOnlineY (ProfileActivity). */
     private void refreshNameAndOnlineY() {
         if (isPulledDown && expandAnimator != null && expandAnimator.isRunning()) {
             nameY = expandNameYStartedFrom;
@@ -3634,7 +3634,6 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         nameTextView.setTranslationY(avatarBottom + dp(1.3f) + dp(7) * diff);
         onlineTextView.setTranslationX(onlineX);
         onlineTextView.setTranslationY(avatarBottom + dp(24) + (float) Math.floor(11 * AndroidUtilities.density) * diff);
-        syncMediaCounterFromOnline();
     }
 
     /**
@@ -3701,8 +3700,6 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         nameTextView.setTranslationY(nameY);
         onlineTextView.setTranslationX(onlineX);
         onlineTextView.setTranslationY(onlineY);
-        mediaCounterTextView.setTranslationX(onlineX);
-        mediaCounterTextView.setTranslationY(onlineY);
         nameTextView.setScaleX(nameScale);
         nameTextView.setScaleY(nameScale);
         this.nameX = nameX;
@@ -3840,6 +3837,8 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
             }
             final int height = ActionBar.getCurrentActionBarHeight() + (actionBar.getOccupyStatusBar() ? AndroidUtilities.statusBarHeight : 0);
             final float v = height + extraHeight;
+            // Unlike SharedMediaLayout, the forum pager does not draw above its own top.
+            // Keep the info rows behind the header when the activity strip takes over the fade.
             final int y1 = (int) v;
             if (y1 != 0) {
                 paint.setColor(transitionColor != 0 ? transitionColor : getThemedColor(Theme.key_windowBackgroundGray));

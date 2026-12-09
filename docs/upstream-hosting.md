@@ -177,11 +177,12 @@ same fade/slide and begin below the resting header. Missing avatar bytes use
 upstream initials rather than leaving an empty header.
 
 The profile's titles follow upstream's own visibility rule from 13.3/13.4: a
-media selection fades the name, status and media counter only where they sit in
+media selection fades the name and subtitle only where they sit in
 the collapsed header, while the expanded header keeps them and the action row's
 buttons never fade. The alpha is recomputed on every header layout, so it follows
 a scroll as well as the selection animation. The name and status stay centered
-through the collapse; only the opening capsule flight starts from the previous
+through the collapse. One animated subtitle switches from `@username` to the active
+forum tab name when the activity row pins; only the opening capsule flight starts from the previous
 header's left-aligned position. A main-tab profile that appears without a
 transition settles its header on its first full visibility instead of waiting for
 a transition end that will not come.
@@ -191,8 +192,9 @@ fades into the camera cutout through upstream's `ProfileGooeyView`, the titles
 and status switch to the glass title/grey, and a `createActionBarFadeDrawable`
 band blurs the rows as they reach it. The info list is laid out to the screen
 top, so its rows and section cards continue under the bar instead of stopping at
-its lower edge. The media tab area keeps its own header state and suppresses the
-profile blur while it owns the top of the screen. The blur samples the info list
+its lower edge. When the activity row is attached, its overlay takes over the
+same screen-anchored fade, drawing it over the content but below the tab strip.
+The blur samples the info list
 as well as the tab pager; it is off during the opening flight and while the
 expanded photo is out. The actions row uses upstream's
 `ProfileButtonsGlass` over the expanded picture, so the labels stay white on the

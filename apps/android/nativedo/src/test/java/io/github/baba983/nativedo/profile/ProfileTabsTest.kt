@@ -24,6 +24,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -36,6 +37,7 @@ import org.telegram.messenger.LiteMode
 import org.telegram.messenger.LocaleController
 import org.telegram.messenger.R
 import org.telegram.messenger.SharedConfig
+import org.telegram.ui.ActionBar.SimpleTextView
 import org.telegram.ui.ActionBar.Theme
 import org.telegram.ui.Components.RecyclerListView
 import org.telegram.ui.Components.ViewPagerFixed
@@ -50,7 +52,9 @@ import org.telegram.ui.Components.ViewPagerFixed
  * finger swipe, and the swipe must commit the tab the reader landed on - the page's stream is
  * asked for, the strip ends on the new tab;</p>
  * <p>3. the media header must turn on exactly when the tab area pins under the action bar (and
- * off when it scrolls back down), with the animation between the two states actually running.</p>
+ * off when it scrolls back down), with the animation between the two states actually running;</p>
+ * <p>4. the header overflow must open in the bar's own in-place overlay (upstream's sub-menu
+ * route), not in a window dropping from the top, and its entries must copy/share the profile.</p>
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(
@@ -143,6 +147,95 @@ internal class ProfileTabsTest {
             LocaleController.getString(R.string.AccDescrGoBack),
             pushedBar.getBackButton().contentDescription,
         )
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /**
+     * The overflow opens in place. With no overlay provider wired the sub-menu falls back to
+     * {@code ActionBarPopupWindow} (a window dropping from the top); upstream's pill route is
+     * {@code SimpleActionBarMenuOverlay}, attached to the fragment root and opened from the
+     * button's own rect. The entries must still act: copy puts the profile link on the clipboard.
+     */
+    @Test
+    fun theOverflowOpensInTheBarsOwnOverlayAndCopiesTheLink() {
+        // The menu's frosted glass records a display list on a real frame; with blur off the
+        // factory is the provider's flat colour instead, which still draws the panel's shape.
+        SharedConfig.overrideDevicePerformanceClass(SharedConfig.PERFORMANCE_CLASS_HIGH)
+        LiteMode.setAllFlags(LiteMode.PRESET_HIGH)
+        try {
+            assertOverflowOpensInOverlay()
+        } finally {
+            SharedConfig.overrideDevicePerformanceClass(-1)
+            LiteMode.setAllFlags(LiteMode.PRESET_LOW)
+        }
+    }
+
+    private fun assertOverflowOpensInOverlay() {
+        site.serveFixture("u/baba.json", "user-profile.json")
+
+        harness.bootApp()
+        harness.await("the topic list to load") { listRowCount() == 2 }
+
+        val own = ProfileFragment.forRoot("baba", "Baba")
+        harness.present(own)
+        harness.await("the profile's rows") { harness.layoutApp(); detailValue("信任等级") == "3" }
+
+        val bar = field<org.telegram.ui.ActionBar.SimpleActionBar>(own, "simpleActionBar")
+        val menu = bar.menu ?: throw AssertionError("the header has no menu")
+        val overflow = menu.getItem(10)
+            ?: throw AssertionError("the header has no overflow item")
+        val entries = overflow.popupLayout
+        assertNotNull("the share entry is there", entries.findViewWithTag(101))
+        assertNotNull("the copy entry is there", entries.findViewWithTag(102))
+
+        overflow.performClick()
+        harness.idleClock(300)
+        harness.layoutApp()
+        harness.await("the menu overlay") {
+            val overlay = own.getSimpleMenuOverlay()
+            overlay != null && overlay.isOpened() && overlay.isShown(overflow)
+        }
+        val overlay = own.getSimpleMenuOverlay() ?: throw AssertionError("no menu overlay")
+        assertSame("the overlay hangs in the fragment root", own.fragmentView, overlay.parent)
+        assertEquals(
+            "no window popup was used", null,
+            field<Any?>(overflow, "popupWindow"),
+        )
+        // The overlay fades its glass in only once the growing shape has a recorded frame
+        // (waitsForGlass); a few real draws give the engine those frames, as a device's do.
+        repeat(4) {
+            harness.layoutApp()
+            harness.drawApp()
+            harness.idleClock(120)
+        }
+        val menuOverlay = own.simpleMenuOverlay ?: throw AssertionError("no menu overlay")
+        field<org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable>(
+            menuOverlay, "glass",
+        )?.buildDisplayList()
+        harness.renderApp("profile-overflow-open")
+
+        // Back closes the menu in place, before it can touch the tab host behind.
+        assertTrue("the header has a back action while open", bar.hasBackAction())
+        assertTrue("the back press is consumed by the header", bar.onBackPressed())
+        harness.idleClock(300)
+        assertFalse("the back press closed the menu", overlay.isOpened())
+
+        overflow.performClick()
+        harness.idleClock(300)
+        assertTrue("the menu reopened", overlay.isOpened())
+
+        val copyEntry = entries.findViewWithTag(102) as? View
+            ?: throw AssertionError("no copy entry")
+        copyEntry.performClick()
+        harness.idleClock(300)
+        val clipboard = harness.activity.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+            as android.content.ClipboardManager
+        assertEquals(
+            "the copy entry put the profile link on the clipboard",
+            site.baseUrl.trimEnd('/') + "/u/baba",
+            clipboard.primaryClip?.getItemAt(0)?.text?.toString(),
+        )
+        assertFalse("choosing an entry closed the menu", overlay.isOpened())
         harness.assertNoTelegramSideEffects()
     }
 
@@ -322,31 +415,20 @@ internal class ProfileTabsTest {
             field<Float>(profile, "mediaHeaderAnimationProgress"),
             0.001f,
         )
-        val mediaCounter = field<android.widget.TextView>(profile, "mediaCounterTextView")
-        val onlineLine = field<View>(profile, "onlineTextView")
+        val onlineLine = field<SimpleTextView>(profile, "onlineTextView")
         assertTrue("the strip opened", strip.paddingLeft < closedPadding)
-        assertEquals("the counter took the status line", 1.0f, mediaCounter.alpha, 0.001f)
-        assertEquals("the counter names the tab", "话题", mediaCounter.text.toString())
-        assertEquals("the status line stepped aside", 0.0f, onlineLine.alpha, 0.001f)
+        assertEquals("the subtitle names the selected tab", "话题", onlineLine.text.toString())
+        assertEquals("the shorter subtitle is still centered", list.width / 2f,
+            onlineLine.x + onlineLine.paddingLeft + onlineLine.exactWidth / 2f, 1f)
+        val fade = field<View>(profile, "headerFadeView")
+        assertSame("the fade belongs to the activity row", media, fade.parent)
+        assertTrue("the fade is drawn behind the strip", media.indexOfChild(fade) < media.indexOfChild(strip))
+        assertEquals("the fade is anchored to the screen top", 0f, list.y + media.y + fade.y, 1f)
         assertEquals(
             "the title took the media header's colour",
             Theme.getColor(Theme.key_player_actionBarTitle),
             nameView.getTextColor(),
         )
-        // The harness draws only what a layout pass measured; the counter's width arrives with its
-        // text (set while the header animates), and no pass reaches it here. Measure it the way a
-        // pass would, so the pinned frame shows the subtitle line it is responsible for.
-        if (mediaCounter.measuredWidth == 0) {
-            mediaCounter.forceLayout()
-            mediaCounter.measure(
-                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
-                View.MeasureSpec.makeMeasureSpec(mediaCounter.measuredHeight.coerceAtLeast(1), View.MeasureSpec.EXACTLY),
-            )
-            mediaCounter.layout(
-                mediaCounter.left, mediaCounter.top,
-                mediaCounter.left + mediaCounter.measuredWidth, mediaCounter.top + mediaCounter.measuredHeight,
-            )
-        }
         harness.renderApp("profile-media-header-pinned")
 
         // Scrolling back down: the state reverses through the same animation. The scroll stops on a
@@ -361,8 +443,7 @@ internal class ProfileTabsTest {
         harness.idleClock(300)
         assertEquals(0.0f, field<Float>(profile, "mediaHeaderAnimationProgress"), 0.001f)
         assertEquals("the strip closed again", closedPadding, strip.paddingLeft)
-        assertEquals("the status line is back", 1.0f, onlineLine.alpha, 0.001f)
-        assertEquals(0.0f, mediaCounter.alpha, 0.001f)
+        assertTrue("the subtitle returns to the reader's handle", onlineLine.text.toString().startsWith("@"))
         // Four rows above the tabs are still deep in the info block: the avatar has gone into the
         // cutout and the title is the glass header's dark title, not the profile's own colour.
         assertEquals(
