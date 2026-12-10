@@ -31,11 +31,15 @@ NDK `28.2.13676358` for the bundled media3 build, and CMake `3.22.1`. Set
 
 # Build the daily debug APKs: arm64-v8a, armeabi-v7a, x86_64 and universal.
 ./apps/android/telegram/gradlew -p apps/android/telegram :nativedo:assembleDailyDebug --quiet
+
+# Or a single ABI (comma-separated list works too); skips the universal APK.
+./apps/android/telegram/gradlew -p apps/android/telegram :nativedo:assembleDailyDebug -PabiFilter=arm64-v8a --quiet
 ```
 
 APKs land in `apps/android/nativedo/build/outputs/apk/daily/debug/`:
 `nativedo-0.1.0-debug-arm64-v8a.apk`, `...-armeabi-v7a.apk`,
-`...-x86_64.apk` and `...-universal.apk`.
+`...-x86_64.apk` and `...-universal.apk`. `-PabiFilter=<abi>[,<abi>…]` narrows
+the splits to those ABIs and skips the universal APK; plain builds are unchanged.
 
 Alternatively open `apps/android/telegram` in Android Studio and run `nativedo` (`dailyDebug`).
 No separate Telegram clone or copied prebuilt `.so` is needed for this build.

@@ -83,6 +83,11 @@ android {
         }
     }
 
+    // -PabiFilter=arm64-v8a narrows the build to one ABI and skips universal.
+    // Applies to both ndk.abiFilters and splits.abi, which must agree.
+    def abiFilter = (project.findProperty('abiFilter') ?: '').toString().split(',').findAll { it }
+    def allAbis = ['arm64-v8a', 'armeabi-v7a', 'x86_64']
+
     defaultConfig {
         applicationId 'io.github.baba983.nativedo'
         minSdk 24
@@ -92,7 +97,12 @@ android {
         ndk {
             // NativeDo: the APK splits below package these three. x86 is
             // intentionally absent; x86_64 covers the emulator the owner uses.
-            abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64'
+            // With -PabiFilter this must stay empty: AGP rejects any ndk
+            // abiFilters once splits are set and universalApk is off, and
+            // splits.abi alone already controls what the filtered APK packs.
+            if (!abiFilter) {
+                abiFilters(*allAbis)
+            }
         }
     }
 
@@ -102,8 +112,8 @@ android {
         abi {
             enable true
             reset()
-            include 'arm64-v8a', 'armeabi-v7a', 'x86_64'
-            universalApk true
+            include(*(abiFilter ?: allAbis))
+            universalApk !abiFilter
         }
     }
 
