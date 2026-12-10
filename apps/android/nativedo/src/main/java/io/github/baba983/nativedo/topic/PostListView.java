@@ -813,8 +813,13 @@ public class PostListView extends RecyclerListView {
     }
 
     /**
-     * Upstream's own placement: the avatar hangs below the bubble's last line, never above the
-     * row's top and never below the row's bottom, so it stays inside the row it belongs to.
+     * Upstream ChatActivity.drawChild's avatar placement, ported: the avatar hangs below the
+     * bubble's last line, clamped to the LIST's viewport bottom (measured height minus the
+     * bottom padding the composer and keyboard reserve), so as the run scrolls the last
+     * bubble's avatar rides up against the input bar and only settles onto its bubble once the
+     * bubble itself is fully in view. The previous clamp to the cell's own bottom kept the
+     * avatar glued inside its row, which is why this screen never showed the ride-up. The
+     * top clamp is upstream's too, against the previous row's top for a pinned-top run.
      */
     private void drawAvatar(Canvas canvas, ChatMessageCell cell) {
         ImageReceiver avatar = cell.getAvatarImage();
@@ -824,9 +829,9 @@ public class PostListView extends RecyclerListView {
         int top = childTop(cell);
         int y = top + (int) cell.getPaddingTopAnimated() + cell.getLayoutHeight();
         y += (int) cell.getTransitionParams().deltaBottom;
-        int cellBottom = (int) (cell.getY() + cell.getMeasuredHeight());
-        if (y > cellBottom) {
-            y = cellBottom;
+        int maxY = getMeasuredHeight() - getPaddingBottom();
+        if (y > maxY) {
+            y = maxY;
         }
         if (y - AndroidUtilities.dp(48) < top) {
             y = top + AndroidUtilities.dp(48);
