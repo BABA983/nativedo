@@ -297,6 +297,11 @@ public class PostListView extends RecyclerListView {
         // A rich body has one attached cell. Asset rebinds must not cross-fade two owners of it.
         animator.setSupportsChangeAnimations(false);
         setItemAnimator(animator);
+        // ChatActivity's own chat-list flags: taps fire on touch-down and rows do not flash a
+        // highlight state the chat suppresses; nested scrolling stays off (no nested parent here).
+        setInstantClick(true);
+        setDisableHighlightState(true);
+        setNestedScrollingEnabled(false);
         outlineActionBackgroundPaint.setStyle(Paint.Style.STROKE);
         outlineActionBackgroundPaint.setStrokeCap(Paint.Cap.ROUND);
         outlineActionBackgroundPaint.setStrokeWidth(AndroidUtilities.dp(2));

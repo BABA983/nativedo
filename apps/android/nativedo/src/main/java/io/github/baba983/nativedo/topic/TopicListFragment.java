@@ -626,6 +626,16 @@ public class TopicListFragment extends BaseFragment
                 }
                 return bottom;
             }
+
+            @Override
+            public void onBottomOffsetChange(float offset) {
+                // DialogsActivity:7179-7187: a floating button rides above a showing bulletin
+                // instead of sitting under the pill.
+                if (startTopicButton != null) {
+                    float extra = Math.max(0, offset - navigationBarHeight - additionFloatingButtonOffset);
+                    startTopicButton.setTranslationY(-navigationBarHeight - additionFloatingButtonOffset - extra);
+                }
+            }
         });
         ViewCompat.setOnApplyWindowInsetsListener(fragmentView, this::onInsetsInternal);
         // Keep the header's slots aligned when the bar re-measures for a new status-bar inset.
@@ -828,6 +838,8 @@ public class TopicListFragment extends BaseFragment
             }
         });
         page.listView.setAdapter(page.adapter);
+        // DialogsActivity:4038: the chat list's rows answer on touch-down, not finger-up.
+        page.listView.setInstantClick(true);
         page.listView.setVerticalScrollBarEnabled(false);
         // DialogsActivity's own empty-view wiring (4064, 4695): while the adapter has no rows the
         // list falls back to the shimmer, with upstream's own alpha animation. See
