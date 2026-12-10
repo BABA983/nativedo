@@ -83,6 +83,12 @@ public class NotificationsFragment extends BaseFragment
      * until the first page of notifications has been answered, and a failed answer ends it too.
      */
     private FlickerLoadingView progressView;
+    /**
+     * The whole-page state (session state or a failed first read), upstream's own
+     * EmptyTextProgressView as the topic list draws its failures in. It stands in for the list
+     * while a state is showing; the list's own rows state is only the empty inbox.
+     */
+    private org.telegram.ui.Components.EmptyTextProgressView emptyView;
     private final List<NotificationItem> items = new ArrayList<>();
     /**
      * One actor per row, so the avatar a row draws is fetched once and the row it belongs to can be
@@ -197,6 +203,11 @@ public class NotificationsFragment extends BaseFragment
         progressView.setVisibility(View.GONE);
         listView.setEmptyView(progressView);
         listView.setAnimateEmptyView(true, RecyclerListView.EMPTY_VIEW_ANIMATION_TYPE_ALPHA);
+        emptyView = new org.telegram.ui.Components.EmptyTextProgressView(context, null, resourceProvider);
+        emptyView.setVisibility(View.GONE);
+        // The view consumes touches in its own constructor; the tap that retries has to get through.
+        emptyView.setOnTouchListener(null);
+        emptyView.setOnClickListener(view -> onStateAction());
         listView.setVerticalScrollBarEnabled(false);
         // The list reaches the bottom of the window and its rows scroll behind the glass strip;
         // the last row stays reachable above it through the padding below.
@@ -223,6 +234,8 @@ public class NotificationsFragment extends BaseFragment
         // pushed below the bar by checkUi_contentTop.
         frame.addView(progressView, LayoutHelper.createFrame(
                 LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER));
+        frame.addView(emptyView, LayoutHelper.createFrame(
+                LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.TOP));
         // The page's own action bar sits above the content; checkUi_contentTop() moves the content
         // below it once it has been measured. An embedded page has no bar of its own to sit under.
         if (!messageCenter) {
@@ -777,10 +790,33 @@ public class NotificationsFragment extends BaseFragment
         }
     }
 
+    /**
+     * The whole-page state view follows {@link #stateUi}: while a session state or a failed
+     * first read is showing, the list stands aside (its shimmer ends, the way the topic list's
+     * page state ends its own) and the centered text takes the screen. With no state, the
+     * list and its shimmer are back in charge.
+     */
+    private void updateStateView() {
+        if (emptyView == null || listView == null) {
+            return;
+        }
+        if (stateUi != null) {
+            listView.setEmptyView(null);
+            progressView.setVisibility(View.GONE);
+            emptyView.setVisibility(View.VISIBLE);
+            emptyView.setText(SessionUi.text(emptyView.getContext(), stateUi).toString());
+            emptyView.showTextView();
+        } else {
+            emptyView.setVisibility(View.GONE);
+            listView.setEmptyView(progressView);
+        }
+    }
+
     private void notifyRowsChanged() {
         if (listView != null && listView.getAdapter() != null) {
             listView.getAdapter().notifyDataSetChanged();
         }
+        updateStateView();
     }
 
     private class NotificationAdapter extends RecyclerListView.SelectionAdapter {
@@ -836,7 +872,8 @@ public class NotificationsFragment extends BaseFragment
         @Override
         public int getItemCount() {
             if (stateUi != null) {
-                return 1;
+                // The whole-page state view stands in for the list; no list row is drawn for it.
+                return 0;
             }
             return empty ? 1 : items.size();
         }

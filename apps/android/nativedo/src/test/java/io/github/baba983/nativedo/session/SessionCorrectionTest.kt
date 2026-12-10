@@ -43,6 +43,7 @@ import org.robolectric.annotation.Config
 import org.telegram.messenger.ApplicationLoader
 import org.telegram.messenger.NotificationCenter
 import org.telegram.ui.ActionBar.Theme
+import org.telegram.ui.Components.EmptyTextProgressView
 import org.telegram.ui.Components.RecyclerListView
 import org.telegram.ui.DialogsActivity
 import org.telegram.ui.MainTabsLayout
@@ -117,7 +118,7 @@ internal class SessionCorrectionTest {
         }
         bootAndPresent(NotificationsFragment())
 
-        harness.await("a notifications state view instead of a blank list") { rowCount() >= 1 }
+        harness.await("a notifications state view instead of a blank list") { notificationState() != null }
         harness.layoutApp()
         harness.renderApp("session-correction/notifications-challenge-state")
         assertTrue(
@@ -125,7 +126,7 @@ internal class SessionCorrectionTest {
             container.cookieJar.hasAuthenticatedCookies(),
         )
 
-        clickFirstRow()
+        clickNotificationState()
         harness.await("the verification WebView") { harness.visibleFragmentName() == "LoginWebViewFragment" }
         val web = webView()
         harness.await("the challenge page to load") { shadowOf(web).lastLoadedUrl != null }
@@ -148,12 +149,12 @@ internal class SessionCorrectionTest {
         }
         bootAndPresent(NotificationsFragment())
 
-        harness.await("a notifications state view") { rowCount() >= 1 }
+        harness.await("a notifications state view") { notificationState() != null }
         val before = notificationsRequests()
         assertTrue("403 must not clear the session cookies", container.cookieJar.hasAuthenticatedCookies())
         assertNotNull("403 must not forget the account", container.sessionStore.snapshot())
 
-        clickFirstRow()
+        clickNotificationState()
         harness.await("the read to be tried again") { notificationsRequests() > before }
         assertEquals("403 is not a login prompt", "NotificationsFragment", harness.visibleFragmentName())
         assertTrue("403 keeps the cookies", container.cookieJar.hasAuthenticatedCookies())
@@ -166,9 +167,9 @@ internal class SessionCorrectionTest {
         site.serveResponse("notifications.json") { MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START) }
         bootAndPresent(NotificationsFragment())
 
-        harness.await("a notifications state view") { rowCount() >= 1 }
+        harness.await("a notifications state view") { notificationState() != null }
         val before = notificationsRequests()
-        clickFirstRow()
+        clickNotificationState()
         harness.await("the read to be tried again") { notificationsRequests() > before }
         assertEquals("an outage is not a login prompt", "NotificationsFragment", harness.visibleFragmentName())
         assertTrue("an outage keeps the cookies", container.cookieJar.hasAuthenticatedCookies())
@@ -186,7 +187,7 @@ internal class SessionCorrectionTest {
         }
         bootAndPresent(NotificationsFragment())
 
-        harness.await("a notifications state view") { rowCount() >= 1 }
+        harness.await("a notifications state view") { notificationState() != null }
         assertFalse("a proven logout clears the cookies", container.cookieJar.hasAuthenticatedCookies())
         assertNull("a proven logout forgets the account", container.sessionStore.snapshot())
         assertTrue(
@@ -194,7 +195,7 @@ internal class SessionCorrectionTest {
             container.sessionCoordinator.sessionState.value is AppSessionState.Expired,
         )
 
-        clickFirstRow()
+        clickNotificationState()
         harness.await("the login WebView") { harness.visibleFragmentName() == "LoginWebViewFragment" }
         val web = webView()
         harness.await("the login page to load") { shadowOf(web).lastLoadedUrl != null }
@@ -217,16 +218,16 @@ internal class SessionCorrectionTest {
                 .setBody("<html>challenge-platform</html>")
         }
         bootAndPresent(NotificationsFragment())
-        harness.await("a notifications state view") { rowCount() >= 1 }
+        harness.await("a notifications state view") { notificationState() != null }
 
         val readsBefore = notificationsRequests()
-        clickFirstRow()
+        clickNotificationState()
         harness.await("the verification WebView") { harness.visibleFragmentName() == "LoginWebViewFragment" }
 
         harness.activity.onBackPressed()
         harness.idle()
         harness.await("cancel back to notifications") { harness.visibleFragmentName() == "NotificationsFragment" }
-        harness.await("the state is still there") { rowCount() >= 1 }
+        harness.await("the state is still there") { notificationState() != null }
         assertEquals("cancel does not re-read the private list", readsBefore, notificationsRequests())
         assertTrue("cancel keeps the session", container.cookieJar.hasAuthenticatedCookies())
         harness.assertNoTelegramSideEffects()
@@ -243,7 +244,7 @@ internal class SessionCorrectionTest {
         val readsBefore = notificationsRequests()
 
         requireRecovery()
-        harness.await("the state replaces the old rows") { rowCount() == 1 }
+        harness.await("the state replaces the old rows") { notificationState() != null && rowCount() == 0 }
         harness.layoutApp()
         harness.renderApp("session-correction/notifications-recovery-state")
 
@@ -273,11 +274,11 @@ internal class SessionCorrectionTest {
         harness.await("the first request to reach the site") { notificationsRequests() >= 1 }
 
         expireSession()
-        harness.await("the expired state") { rowCount() == 1 }
+        harness.await("the expired state") { notificationState() != null }
 
         release.countDown()
         harness.idleClock(500)
-        assertEquals("the old account's page cannot repopulate the list", 1, rowCount())
+        assertEquals("the old account's page cannot repopulate the list", 0, rowCount())
         harness.assertNoTelegramSideEffects()
     }
 
@@ -360,13 +361,13 @@ internal class SessionCorrectionTest {
         // switch, so a render that names its theme has to build the page under that theme.
         switchTheme("Blue", false)
         harness.present(NotificationsFragment())
-        harness.await("the challenge state") { rowCount() >= 1 }
+        harness.await("the challenge state") { notificationState() != null }
         harness.layoutApp()
         harness.renderApp("session-correction/notifications-challenge-light")
 
         switchTheme("Dark Blue", true)
         harness.present(NotificationsFragment())
-        harness.await("the challenge state in the dark theme") { rowCount() >= 1 }
+        harness.await("the challenge state in the dark theme") { notificationState() != null }
         harness.layoutApp()
         harness.renderApp("session-correction/notifications-challenge-dark")
 
@@ -459,7 +460,7 @@ internal class SessionCorrectionTest {
             }
         }
         bootAndPresent(NotificationsFragment())
-        harness.await("the challenge state") { rowCount() >= 1 }
+        harness.await("the challenge state") { notificationState() != null }
         assertTrue(
             "a read challenge does not change the account the coordinator holds",
             container.sessionCoordinator.sessionState.value is AppSessionState.Authenticated,
@@ -468,7 +469,7 @@ internal class SessionCorrectionTest {
         harness.renderApp("session-correction/notifications-challenge-authenticated")
 
         val readsBefore = notificationsRequests()
-        clickFirstRow()
+        clickNotificationState()
         harness.await("the verification WebView") { harness.visibleFragmentName() == "LoginWebViewFragment" }
         val web = webView()
         harness.await("the challenge page to load") { shadowOf(web).lastLoadedUrl != null }
@@ -513,10 +514,10 @@ internal class SessionCorrectionTest {
             }
         }
         bootAndPresent(NotificationsFragment())
-        harness.await("the challenge state") { rowCount() >= 1 }
+        harness.await("the challenge state") { notificationState() != null }
 
         val readsBefore = notificationsRequests()
-        clickFirstRow()
+        clickNotificationState()
         harness.await("the verification WebView") { harness.visibleFragmentName() == "LoginWebViewFragment" }
         val web = webView()
         harness.await("the challenge page to load") { shadowOf(web).lastLoadedUrl != null }
@@ -693,15 +694,6 @@ internal class SessionCorrectionTest {
 
     private fun notificationsRequests(): Int = site.requestPaths.count { it == "notifications.json" }
 
-    private fun clickFirstRow() {
-        harness.drawApp()
-        val list = contentListOf(harness.activity) ?: error("no list")
-        harness.layoutApp()
-        val child = list.getChildAt(0) ?: error("no row to click")
-        list.clickItem(child, 0)
-        harness.idle()
-    }
-
     private fun webView(): WebView =
         viewsUnder(harness.activity.findViewById(android.R.id.content))
             .filterIsInstance<WebView>().last()
@@ -779,6 +771,25 @@ internal class SessionCorrectionTest {
     }
 
     private fun rowCount(): Int = contentListOf(harness.activity)?.adapter?.itemCount ?: 0
+
+    /**
+     * The whole-page state the notifications screen puts over its list: upstream's
+     * EmptyTextProgressView carrying the session's sentence. A failed first read is a page
+     * state, not a list row, so the state is found by its own view and its own text.
+     */
+    private fun notificationState(): EmptyTextProgressView? {
+        val root = harness.visibleFragment()?.fragmentView as? ViewGroup ?: return null
+        return viewsUnder(root)
+            .filterIsInstance<EmptyTextProgressView>()
+            .firstOrNull { view -> view.visibility == View.VISIBLE && textsOf(view).any { it.isNotEmpty() } }
+    }
+
+    /** The state's own tap: retry the read, or open the recovery the state names. */
+    private fun clickNotificationState() {
+        val state = notificationState() ?: error("no notifications state view to tap")
+        state.performClick()
+        harness.idle()
+    }
 
     private fun tapTab(index: Int) {
         harness.drawApp()
