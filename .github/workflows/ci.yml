@@ -15,19 +15,10 @@ name: ci
 # rather than "success". If branch protection ever requires these check names
 # on pull requests, either keep the workflow unfiltered or mirror the gates as
 # step-level `if:` conditions instead.
+# Manual only: automatic triggers burned runner minutes on every push and
+# cancelled in-flight runs when a fix-up landed minutes later. Start a run
+# from the Actions tab (or `gh workflow run ci.yml`) when you want the gate.
 on:
-  push:
-    branches: [main]
-    paths: &ci_paths
-      - "apps/android/**"
-      - "fixtures/**"
-      - "scripts/**"
-      - "contracts/**"
-      - ".amp/plugins/**"
-      - ".github/workflows/**"
-  pull_request:
-    types: [opened, ready_for_review, synchronize]
-    paths: *ci_paths
   workflow_dispatch:
     inputs:
       nightly_test:
@@ -248,7 +239,7 @@ jobs:
   # published by `nativedo-build` instead of compiling again.
   nativedo:
     needs: [changes, nativedo-build]
-    if: needs.changes.outputs.nativedo == 'true' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+    if: needs.changes.outputs.nativedo == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -381,7 +372,7 @@ jobs:
   # the Gradle dependency cache that `nativedo-build` saved instead of racing it.
   nativedo-apk:
     needs: [changes, nativedo-build]
-    if: needs.changes.outputs.nativedo == 'true' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+    if: needs.changes.outputs.nativedo == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     permissions:
@@ -555,7 +546,7 @@ jobs:
       - name: Publish nightly pre-release
         # Main pushes publish `nightly`; a branch dispatch can publish the
         # throwaway `nightly-test` to exercise this step without touching it.
-        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.nightly_test)
+        if: github.event_name == 'workflow_dispatch' && (inputs.nightly_test || github.ref == 'refs/heads/main')
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.nightly_test && 'nightly-test' || 'nightly' }}
