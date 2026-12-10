@@ -3800,6 +3800,13 @@ public class TopicFragment extends BaseFragment
 
     @Override
     public void onFragmentDestroy() {
+        if (inputInsets != null) {
+            if (getParentActivity() instanceof NativeDoActivity) {
+                ((NativeDoActivity) getParentActivity()).getRootAnimatedInsetsListener()
+                        .unsubscribeFromWindowInsetsAnimation(inputInsets);
+            }
+            inputInsets.reset();
+        }
         // A dialog nobody dismisses outlives the screen that opened it; the sheet goes with this one.
         if (attachSheet != null) {
             attachSheet.dismissInternal();

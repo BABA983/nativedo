@@ -9,6 +9,7 @@ import android.view.inputmethod.EditorInfo;
 import android.widget.LinearLayout;
 
 import io.github.baba983.nativedo.app.NativeDo;
+import io.github.baba983.nativedo.app.NativeDoActivity;
 import io.github.baba983.nativedo.core.di.AppContainer;
 import io.github.baba983.nativedo.core.model.CategorySummary;
 import io.github.baba983.nativedo.core.model.CreatedTopic;
@@ -210,6 +211,10 @@ public class NewTopicFragment extends BaseFragment {
             }
         });
         inputViews.setWindowInsetsProvider(inputInsets);
+        if (getParentActivity() instanceof NativeDoActivity) {
+            inputInsets.setupAnimatedInsetsProvider(
+                    ((NativeDoActivity) getParentActivity()).getRootAnimatedInsetsListener(), contentView);
+        }
         inputViews.getInputIslandBubbleContainer().setClipChildren(false);
         org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundProvider inputProvider =
                 org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundProviderImpl
@@ -788,6 +793,13 @@ public class NewTopicFragment extends BaseFragment {
 
     @Override
     public void onFragmentDestroy() {
+        if (inputInsets != null) {
+            if (getParentActivity() instanceof NativeDoActivity) {
+                ((NativeDoActivity) getParentActivity()).getRootAnimatedInsetsListener()
+                        .unsubscribeFromWindowInsetsAnimation(inputInsets);
+            }
+            inputInsets.reset();
+        }
         // A write that has not landed yet must not be written into a screen that is gone.
         destroyed = true;
         saveDraft();
@@ -999,8 +1011,8 @@ public class NewTopicFragment extends BaseFragment {
         String typed = titleField == null ? "" : titleField.getText().toString().trim();
         String topicTitle = created.getTitle().isEmpty() ? typed : created.getTitle();
         TopicFragment topic = TopicFragment.forTopic(created.getTopicId(), topicTitle);
-        if (getParentActivity() instanceof io.github.baba983.nativedo.app.NativeDoActivity) {
-            ((io.github.baba983.nativedo.app.NativeDoActivity) getParentActivity()).replace(topic);
+        if (getParentActivity() instanceof NativeDoActivity) {
+            ((NativeDoActivity) getParentActivity()).replace(topic);
         } else {
             presentFragment(topic);
             finishFragment();
