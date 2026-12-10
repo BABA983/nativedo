@@ -10,6 +10,7 @@ import android.view.View;
 import android.view.ViewGroup;
 
 import androidx.annotation.Nullable;
+import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.LiteMode;
@@ -20,6 +21,7 @@ import org.telegram.ui.Components.blur3.DownscaleScrollableNoiseSuppressor;
 import org.telegram.ui.Components.blur3.capture.IBlur3Capture;
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
 import org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundColorProvider;
+import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.chat.ViewPositionWatcher;
 import org.telegram.ui.Components.chat.WallpaperBitmapProvider;
 import org.telegram.utils.glass.GlassEngine;
@@ -115,6 +117,36 @@ public final class GlassPanelHost {
      */
     public GlassPanelHost(View recordedContent, ViewGroup positionRoot) {
         this.recordedContent = recordedContent;
+        // Upstream registers its scrolling list with the glass engine (ChatActivity:7119,
+        // DialogsActivity:4009): scroll and child attach/detach bump the engine's generations so
+        // the capture under a static panel follows the content instead of freezing. TopicFragment
+        // compensates manually (record + invalidate); registering here gives every host the same
+        // driving for free, including screens with no scroll listener of their own.
+        if (recordedContent instanceof RecyclerListView) {
+            RecyclerListView listView = (RecyclerListView) recordedContent;
+            listView.addOnScrollListener(new RecyclerView.OnScrollListener() {
+                @Override
+                public void onScrollStateChanged(RecyclerView recyclerView, int newState) {
+                    engine.invalidate();
+                }
+
+                @Override
+                public void onScrolled(RecyclerView recyclerView, int dx, int dy) {
+                    engine.onScrolled(dx, dy);
+                }
+            });
+            listView.addOnChildAttachStateChangeListener(new RecyclerView.OnChildAttachStateChangeListener() {
+                @Override
+                public void onChildViewAttachedToWindow(View view) {
+                    engine.invalidate();
+                }
+
+                @Override
+                public void onChildViewDetachedFromWindow(View view) {
+                    engine.invalidate();
+                }
+            });
+        }
         this.positionRoot = positionRoot;
         this.positionWatcher = new ViewPositionWatcher(positionRoot);
         // The engine re-reads the colour when the theme generation changes (GlassEngine.onDraw),
