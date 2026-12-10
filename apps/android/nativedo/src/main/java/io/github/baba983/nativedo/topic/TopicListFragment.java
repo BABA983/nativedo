@@ -33,6 +33,7 @@ import org.telegram.ui.Cells.ChatActionCell;
 import org.telegram.ui.Cells.DialogCell;
 import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.EmptyTextProgressView;
+import org.telegram.ui.Components.FeedRefreshLayout;
 import org.telegram.ui.Components.FilterTabsView;
 import org.telegram.ui.Components.FlickerLoadingView;
 import org.telegram.ui.Components.FragmentFloatingButton;
@@ -725,6 +726,8 @@ public class TopicListFragment extends BaseFragment
         /** DialogsActivity's own ViewPage.progressView (373, 4059-4062): the chat-list shimmer. */
         public FlickerLoadingView progressView;
         public TopicListAdapter adapter;
+        /** Pull-to-refresh around this page's list (upstream's FeedRefreshLayout, as NewsActivity wraps its feeds). */
+        public FeedRefreshLayout refreshLayout;
         /** The tab whose feed this page shows (DialogsActivity's own selectedType). */
         public int selectedType = ALL_TAB_ID;
         /** The feed in front of this page, out of {@link #feedCache}. */
@@ -942,7 +945,28 @@ public class TopicListFragment extends BaseFragment
                 requestFeed(page, page.feed);
             }
         });
-        page.addView(page.listView, LayoutHelper.createFrame(
+        // Pull-to-refresh (FeedRefreshLayout, upstream's own feed wrapper in NewsActivity): a pull
+        // past the top re-reads this page's feed, and the drop sits under the header the list
+        // scrolls beneath, so its resting top follows the list padding below. The empty state
+        // stays a sibling above it, so a failed read's tap is never under the refresh wrapper.
+        page.refreshLayout = new FeedRefreshLayout(context, page.listView, resourceProvider, () -> {
+            if (page.feed != null && !page.feed.loading) {
+                requestFeed(page, page.feed);
+            } else if (page.refreshLayout != null) {
+                page.refreshLayout.setRefreshing(false);
+            }
+        }) {
+            @Override
+            public boolean onInterceptTouchEvent(MotionEvent event) {
+                // While the pair is sliding or search owns the screen, a pull on the page behind
+                // must not start a read the reader cannot see finish.
+                if (page != currentPage() || searching || isPageSlideInProgress()) {
+                    return false;
+                }
+                return super.onInterceptTouchEvent(event);
+            }
+        };
+        page.addView(page.refreshLayout, LayoutHelper.createFrame(
                 LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
         page.addView(page.emptyView, LayoutHelper.createFrame(
                 LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.TOP));
@@ -1068,6 +1092,9 @@ public class TopicListFragment extends BaseFragment
                     if (page.feed == feed) {
                         page.adapter.notifyDataSetChanged();
                         updatePageState(page);
+                        if (page.refreshLayout != null) {
+                            page.refreshLayout.setRefreshing(false);
+                        }
                     }
                     if (fromCache) {
                         showCachedFeedNotice(page, feed);
@@ -1090,6 +1117,9 @@ public class TopicListFragment extends BaseFragment
                     FileLog.e("topic list failed", error);
                     if (page.feed == feed) {
                         updatePageState(page);
+                        if (page.refreshLayout != null) {
+                            page.refreshLayout.setRefreshing(false);
+                        }
                     }
                     return kotlin.Unit.INSTANCE;
                 });
@@ -1200,6 +1230,9 @@ public class TopicListFragment extends BaseFragment
         final ViewPage page = currentPage();
         if (page == null || page.feed == null) {
             return;
+        }
+        if (sessionReady && page.refreshLayout != null && page.feed.loaded && !page.feed.loading) {
+            page.refreshLayout.setRefreshing(true);
         }
         requestFeed(page, page.feed);
     }
@@ -2243,6 +2276,9 @@ public class TopicListFragment extends BaseFragment
                             + TAB_STRIP_HEIGHT_DP - 5);
             page.listView.setPadding(0, topPadding, 0,
                     AndroidUtilities.dp(4) + navigationBarHeight + additionNavigationBarHeight);
+            if (page.refreshLayout != null) {
+                page.refreshLayout.setIndicatorTop(topPadding);
+            }
             // The shimmer's own rows start below the header, the way DialogsActivity keeps its
             // progress view under its top panel (2093-2095).
             if (page.progressView != null) {

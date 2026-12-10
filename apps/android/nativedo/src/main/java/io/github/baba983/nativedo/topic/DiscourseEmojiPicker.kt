@@ -5,8 +5,6 @@
 package io.github.baba983.nativedo.topic
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.ColorFilter
 import android.graphics.PixelFormat
@@ -37,15 +35,17 @@ import io.github.baba983.nativedo.core.model.DiscourseEmojiCategory
 import io.github.baba983.nativedo.core.network.EmojiGroupsDto
 import io.github.baba983.nativedo.core.network.toEmojiCategories
 import java.io.File
-import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.telegram.messenger.AndroidUtilities
+import org.telegram.messenger.ImageLoader
+import org.telegram.messenger.ImageLocation
+import org.telegram.messenger.Utilities
+import org.telegram.messenger.ImageReceiver
 import org.telegram.messenger.FileLog
 import org.telegram.messenger.R
 import org.telegram.ui.ActionBar.Theme
@@ -113,14 +113,6 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
     private val imageClient = container.imageOkHttpClient
 
     /**
-     * The dispatcher a tile's `BitmapFactory.decodeFile` runs on. Production decodes on
-     * [Dispatchers.IO]; a test swaps it for a dispatcher it can hold open, so a decode that is still
-     * off the main thread when [destroy] runs can be driven deterministically. It is a seam for the
-     * late-decode guard, not a second code path: production never sets it.
-     */
-    internal var imageDecodeDispatcher: CoroutineDispatcher = Dispatchers.IO
-
-    /**
      * The tile's picture read: the cache lookup and, on a miss, the site fetch. Production goes to
      * the site through [DiscourseReactionEmoji.cache]; a test swaps in a read that returns without
      * suspending, so the read's own timing - and the completion it starts - can be observed
@@ -130,8 +122,10 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
     internal var imageFetcher: suspend (String) -> File? =
         { url -> DiscourseReactionEmoji.cache(imageClient, url) }
 
-    /** Decoded tiles, keyed by the site's URL; small pictures, kept for the panel's life. */
-    private val bitmaps = HashMap<String, Bitmap>()
+    /** Pictures whose bytes are on disk and decodable, keyed by the site's URL. Upstream's own
+     *  [org.telegram.messenger.ImageLoader] decodes and caches them from here; this panel only
+     *  fetches bytes (through the session image cache) and hands the file over. */
+    private val readyFiles = HashMap<String, File>()
 
     /** URLs whose bytes could not be produced: the tile keeps its name instead of retrying. */
     private val failedImages = HashSet<String>()
@@ -522,8 +516,7 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
         insetsController?.resetInAppKeyboardHeight(false)
         insertionTarget = null
         visibility = GONE
-        bitmaps.values.forEach { bitmap -> if (!bitmap.isRecycled) bitmap.recycle() }
-        bitmaps.clear()
+        readyFiles.clear()
         pendingImages.clear()
     }
 
@@ -643,12 +636,15 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
     private inner class CategoryIconDrawable(private val url: String) : Drawable() {
 
         private val size = AndroidUtilities.dp(CATEGORY_ICON_DP.toFloat())
+        private val receiver = ImageReceiver()
+        private var requestedPath: String? = null
 
         init {
             // An ImageSpan built from a ready-made Drawable does not set the drawable's bounds, and
             // DynamicDrawableSpan sizes and places the span from `getBounds()`; without this the
             // span measures zero and draws nothing.
             setBounds(0, 0, size, size)
+            receiver.setDelegate { _, _, _, _ -> invalidateSelf() }
         }
 
         override fun getIntrinsicWidth(): Int = size
@@ -658,10 +654,19 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
         override fun setColorFilter(colorFilter: ColorFilter?) {}
 
         override fun draw(canvas: Canvas) {
-            val bitmap = bitmapFor(url) ?: return
-            if (bounds.width() <= 0 || bounds.height() <= 0) {
-                return
+            val file = readyFileFor(url) ?: return
+            val filter = "${size}_${size}"
+            if (requestedPath != file.absolutePath) {
+                requestedPath = file.absolutePath
+                receiver.setImage(ImageLocation.getForPath(file.absolutePath), filter, null, null, null, 0L, "png", null, 1)
+                receiver.setImageCoords(bounds.left.toFloat(), bounds.top.toFloat(), bounds.width().toFloat(), bounds.height().toFloat())
             }
+            receiver.setImageCoords(bounds.left.toFloat(), bounds.top.toFloat(), bounds.width().toFloat(), bounds.height().toFloat())
+            // The receiver decodes async; the strip redraw that lands the icon reads upstream's
+            // memory cache under the same MD5(path)@filter key the loader publishes, so a decode
+            // that finished between draws is never stranded behind a receiver we never re-ask.
+            val cached = ImageLoader.getInstance().getFromMemCache(Utilities.MD5(file.absolutePath) + "@" + filter)
+            val bitmap = cached?.bitmap ?: receiver.bitmap ?: return
             val scale = minOf(
                 bounds.width().toFloat() / bitmap.width,
                 bounds.height().toFloat() / bitmap.height,
@@ -801,53 +806,40 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
 
     // ------------------------------------------------------------------ tiles
 
-    /** The decoded picture for [url], or null while it is not here yet (the tile shows its name). */
-    private fun bitmapFor(url: String): Bitmap? = bitmaps[url]?.takeIf { bitmap -> !bitmap.isRecycled }
-
     /**
-     * Fetches one tile's picture through the session-authenticated image cache, decodes it and
-     * rebinds. A URL that already failed is not asked for again, and a response that lands after the
-     * panel closed is dropped.
+     * Fetches one tile's picture through the session-authenticated image cache and hands the file
+     * to upstream's own image pipeline ([BackupImageView] over [ImageLoader]): decoding, the
+     * memory cache and recycling are upstream's, not this panel's. A URL that already failed is
+     * not asked for again, and a response that lands after the panel closed is dropped - upstream
+     * would still draw it on a reopened tile, so readiness is recorded only while the panel is open.
+     *
+     * <p>Scheduled, not run inline: this coroutine starts during a bind, and its read can return
+     * without ever suspending. On `Dispatchers.Main.immediate` that completion would run
+     * synchronously inside `onBindViewHolder` and mutate the adapter while the RecyclerView
+     * computes layout, which AndroidX forbids (the device crash in `crash-emoji.txt`).
+     * `Dispatchers.Main` always posts, so the completion lands after the current layout pass.</p>
      */
     private fun requestImage(emoji: DiscourseEmoji) {
         val url = emoji.url
-        if (url.isEmpty() || bitmaps.containsKey(url) || failedImages.contains(url) || pendingImages.contains(url)) {
+        if (url.isEmpty() || readyFiles.containsKey(url) || failedImages.contains(url) || pendingImages.contains(url)) {
             return
         }
+        // A warm reopen finds the bytes the session fetch already put on disk; upstream decodes from
+        // there without asking the site again. The check rides the same scheduled coroutine as the
+        // fetch (never inline during a bind), so a disk hit cannot notify mid-layout either.
+        val generationAtStart = generation
         pendingImages.add(url)
-        // Scheduled, not run inline: this coroutine starts during a bind (the tile has no picture
-        // yet), and its read can return without ever suspending (a disk hit, or a failure that skips
-        // the decode). On the scope's `Dispatchers.Main.immediate` that completion would run
-        // synchronously inside `onBindViewHolder` and call `notifyDataSetChanged()` while the
-        // RecyclerView computes layout, which AndroidX forbids (the device crash in
-        // `crash-emoji.txt`). `Dispatchers.Main` always posts, so the completion lands after the
-        // current layout pass.
         scope.launch(Dispatchers.Main) {
             val file = runCatching { imageFetcher(url) }.getOrNull()
-            if (destroyed || !isOpen()) {
-                pendingImages.remove(url)
+            pendingImages.remove(url)
+            if (destroyed || !isOpen() || generationAtStart != generation) {
                 return@launch
             }
-            val bitmap = file?.let { cached ->
-                withContext(imageDecodeDispatcher) { BitmapFactory.decodeFile(cached.absolutePath) }
-            }
-            // Pictures are URL-keyed for this panel's lifetime, so a reopened live panel can use
-            // its pending decode. Dropping it solely for a new show generation would leave the
-            // reopened panel waiting for a picture it deliberately did not request twice.
-            // Closed/destroyed panels must still discard the decode without repainting.
-            if (destroyed || !isOpen()) {
-                if (bitmap != null && !bitmap.isRecycled) {
-                    bitmap.recycle()
-                }
-                pendingImages.remove(url)
-                return@launch
-            }
-            if (bitmap != null) {
-                bitmaps[url] = bitmap
+            if (file != null) {
+                readyFiles[url] = file
             } else {
                 failedImages.add(url)
             }
-            pendingImages.remove(url)
             // Image completion changes artwork, not catalog positions. Keep a category scroll's
             // target holder valid while cold tiles finish loading.
             adapter.items.forEachIndexed { position, item ->
@@ -858,6 +850,9 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
             invalidateCategoryIcons()
         }
     }
+
+    /** The fetched file for [url], or null while it is not here yet (the tile shows its name). */
+    private fun readyFileFor(url: String): File? = readyFiles[url]
 
     private fun panelHeightPx(): Int {
         val screen = resources.displayMetrics.heightPixels
@@ -903,9 +898,14 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
             // The readable description is the shortcode the reader will get, whether or not the
             // picture arrived; a screen reader and the fallback tile both read it from here.
             contentDescription = ":" + emoji.name + ":"
-            val bitmap = bitmapFor(emoji.url)
-            if (bitmap != null) {
-                image.setImageBitmap(bitmap)
+            val file = readyFileFor(emoji.url)
+            if (file != null) {
+                val side = if (AndroidUtilities.isTablet()) 40 else 32
+                image.setImage(
+                    ImageLocation.getForPath(file.absolutePath),
+                    "${AndroidUtilities.dp(side.toFloat())}_${AndroidUtilities.dp(side.toFloat())}",
+                    null as android.graphics.drawable.Drawable?, null,
+                )
                 image.visibility = VISIBLE
                 label.visibility = GONE
             } else {

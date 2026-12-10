@@ -341,7 +341,10 @@ public class TopicFragment extends BaseFragment
     private Runnable searchReadingRetry;
     private int searchReadingPosition;
     private int searchReadingOffset;
-    private org.telegram.ui.Components.RecyclerAnimationScrollHelper searchScroll;
+    /** Upstream's animated jump-to-position helper for this list (DialogsActivity's own per-page
+     *  helper). One instance for the screen's life: search navigation, a reply's target and an
+     *  opened floor all jump through it, so a jump reads the same wherever it starts. */
+    private org.telegram.ui.Components.RecyclerAnimationScrollHelper floorScroll;
     /**
      * The bar's search width factor (ActionBar:2244): while the search field owns the bar the
      * center glass capsule must span it instead of the avatar container's own width, or the hint
@@ -981,6 +984,7 @@ public class TopicFragment extends BaseFragment
             }
         });
         listView.setAdapter(new PostAdapter());
+        floorScroll = new org.telegram.ui.Components.RecyclerAnimationScrollHelper(listView, layoutManager);
         // One leftward drag on a post is the menu's 回复: the composer opens on that floor.
         listView.setSwipeReplyListener(cell -> {
             int floor = floorOf(cell.getMessageObject());
@@ -3460,7 +3464,7 @@ public class TopicFragment extends BaseFragment
         }
         try {
             org.telegram.ui.Components.BulletinFactory.of(this)
-                    .createSimpleBulletin(org.telegram.messenger.R.drawable.msg_info, text)
+                    .createSimpleBulletin(org.telegram.messenger.R.drawable.msg_info, text, true)
                     .show();
         } catch (Exception bulletinError) {
             org.telegram.messenger.FileLog.e(bulletinError);
@@ -3796,8 +3800,8 @@ public class TopicFragment extends BaseFragment
             DiscourseImageBridge.INSTANCE.clearPhotoStarter(entry.getKey(), entry.getValue());
         }
         photoStarters.clear();
-        if (searchScroll != null) {
-            searchScroll.cancel();
+        if (floorScroll != null) {
+            floorScroll.cancel();
         }
         if (reporter != null) {
             // The screen is gone: the ticker must be too, or it keeps crediting floors of a topic
@@ -3891,13 +3895,19 @@ public class TopicFragment extends BaseFragment
                     }
                     // No unfenced animator-finished callback may scroll an older query after Back.
                     listView.getItemAnimator().endAnimations();
-                    searchScroll.scrollToPosition(index, AndroidUtilities.dp(12), false, true);
+                    floorScroll.scrollToPosition(index, AndroidUtilities.dp(12), false, true);
                     View view = listView.getLayoutManager().findViewByPosition(index);
                     if (view instanceof ChatMessageCell) {
                         ((ChatMessageCell) view).setHighlightedAnimated();
                     }
                 });
             } else {
+                // An opened floor (a notification, a bookmark, a floor link) lands the way it
+                // always has: a synchronous instant jump inside the window bind, because every
+                // caller here is still settling a window read whose paging anchors on the landed
+                // position (proven: animating this landing breaks history paging). The animated
+                // jump is reserved for jumps inside an already-settled list - search navigation
+                // and the reply target - where nothing pages off the landing instant.
                 listView.scrollToPosition(index);
             }
         }
@@ -3973,7 +3983,6 @@ public class TopicFragment extends BaseFragment
             textSelectionHelper.clear();
         }
         listView.stopScroll();
-        searchScroll = new org.telegram.ui.Components.RecyclerAnimationScrollHelper(listView, manager);
         // The bar stays where it is: the search capsule is its own item's field, and the back
         // capsule is what closes it. Only the chat's own bottom islands go away.
         showTopicCapsule(false);
@@ -3996,13 +4005,13 @@ public class TopicFragment extends BaseFragment
                 listPaddingTop, bottomInset,
                 new io.github.baba983.nativedo.search.TopicSearch.Host() {
                     @Override public void queryChanged() {
-                        searchScroll.cancel();
+                        floorScroll.cancel();
                         supersedeWindow();
                         showProgressView(false);
                     }
                     @Override public void navigate(int floor, boolean forward) {
-                        searchScroll.cancel();
-                        searchScroll.setScrollDirection(forward
+                        floorScroll.cancel();
+                        floorScroll.setScrollDirection(forward
                                 ? org.telegram.ui.Components.RecyclerAnimationScrollHelper.SCROLL_DIRECTION_DOWN
                                 : org.telegram.ui.Components.RecyclerAnimationScrollHelper.SCROLL_DIRECTION_UP);
                         boolean loaded = false;
@@ -4095,7 +4104,7 @@ public class TopicFragment extends BaseFragment
     }
 
     private void closeTopicSearch() {
-        searchScroll.cancel();
+        floorScroll.cancel();
         topicSearch.destroy();
         topicSearch = null;
         supersedeWindow();
@@ -4138,7 +4147,22 @@ public class TopicFragment extends BaseFragment
         for (int index = 0; index < bubbleFloors.size(); index++) {
             Integer number = floors.get(bubbleFloors.get(index)).getPostNumber();
             if (number != null && number == floor) {
-                if (listView != null && listView.getLayoutManager() != null) {
+                if (listView != null && listView.getLayoutManager() != null && floorScroll != null) {
+                    final int firstVisible = ((androidx.recyclerview.widget.LinearLayoutManager) listView.getLayoutManager()).findFirstVisibleItemPosition();
+                    floorScroll.setScrollDirection(index >= firstVisible
+                            ? org.telegram.ui.Components.RecyclerAnimationScrollHelper.SCROLL_DIRECTION_DOWN
+                            : org.telegram.ui.Components.RecyclerAnimationScrollHelper.SCROLL_DIRECTION_UP);
+                    final int target = index;
+                    listView.post(() -> {
+                        if (floorScroll != null && listView != null) {
+                            floorScroll.scrollToPosition(target, AndroidUtilities.dp(12), false, true);
+                            View view = listView.getLayoutManager().findViewByPosition(target);
+                            if (view instanceof ChatMessageCell) {
+                                ((ChatMessageCell) view).setHighlightedAnimated();
+                            }
+                        }
+                    });
+                } else if (listView != null && listView.getLayoutManager() != null) {
                     listView.getLayoutManager().scrollToPosition(index);
                 }
                 return;

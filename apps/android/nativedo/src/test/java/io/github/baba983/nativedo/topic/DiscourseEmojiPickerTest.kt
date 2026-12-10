@@ -31,8 +31,6 @@ import io.github.baba983.nativedo.harness.shadows.ShadowSQLiteCursor
 import io.github.baba983.nativedo.harness.shadows.ShadowSQLiteDatabase
 import io.github.baba983.nativedo.harness.shadows.ShadowSQLitePreparedStatement
 import io.github.baba983.nativedo.harness.shadows.ShadowUtilities
-import kotlin.coroutines.CoroutineContext
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
@@ -83,7 +81,7 @@ import java.util.concurrent.TimeUnit
  * <p>Race cases drive the panel directly ([DiscourseEmojiPicker.show]/`dismiss`): that is the same
  * entry point the composer button uses, minus the click. The cold store is dropped before the shell
  * boots, so the read under test is the cold-cache path; the image decode dispatcher seam
- * [DiscourseEmojiPicker.imageDecodeDispatcher] is left available for the late-decode guard.</p>
+ * The fetch seam [DiscourseEmojiPicker.imageFetcher] is left available for the late-fetch guard.</p>
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -739,9 +737,6 @@ internal class DiscourseEmojiPickerTest {
         // layout pass - the device's own warm-start path.
         screen.container.emojiCatalogStore.save(mapOf("smileys" to listOf(EmojiDto("smile", url))))
 
-        // Hold the decode open so the read's own timing is what is observed, not the decoder's.
-        val gate = GatedDecodeDispatcher()
-        screen.picker.imageDecodeDispatcher = gate
         // The read is a disk hit that returns without suspending. Record whether it ran while the
         // RecyclerView was computing layout. Production reads the real cache through
         // DiscourseReactionEmoji.cache; this replaces only the read, so the timing is deterministic
@@ -754,7 +749,6 @@ internal class DiscourseEmojiPickerTest {
 
         openPicker(screen)
         harness.await("the tile's picture read") { harness.layoutApp(); readDuringLayout != null }
-        gate.releaseDecode()
 
         assertFalse(
             "the tile's picture read must not run inline while the RecyclerView computes layout " +
@@ -840,31 +834,35 @@ internal class DiscourseEmojiPickerTest {
     // ------------------------------------------------------------------ late decode
 
     /**
-     * Failure mode: a tile's `BitmapFactory.decodeFile` runs off the main thread; when the panel
-     * closes while it is decoding, the finished bitmap is stored and the adapter is notified, so a
-     * closed panel repaints itself and keeps a tile it no longer shows (a later destroy would
-     * recycle what it holds, but a dismiss only bumps the generation). The decode must recheck
-     * liveness after it returns.
+     * Failure mode: a tile's picture fetch is in flight when the panel closes; when it lands, it
+     * is stored and the adapter is notified, so a closed panel repaints itself and keeps a tile it
+     * no longer shows. The fetch completion must recheck liveness after it returns. (Decoding is
+     * upstream ImageLoader's now; this guards the fetch-to-ready handoff, which is the same race.)
      *
      * <p>A `destroy` cancels the picker's scope, which already stops the coroutine at its next
      * suspension; the liveness recheck is what covers the generation arm, and the same guard covers
      * the destroyed one.</p>
      */
     @Test
-    fun aTileDecodeThatLandsAfterThePanelClosesIsDropped() {
+    fun aTileFetchThatLandsAfterThePanelClosesIsDropped() {
         val screen = openScreen()
         site.serveImage("emoji/smile.png", solidPng(Color.rgb(0, 128, 255), 48))
         site.serveJson("emojis.json", catalog("smileys" to listOf("smile" to imageUrl("smile"))))
 
-        val gate = GatedDecodeDispatcher()
-        screen.picker.imageDecodeDispatcher = gate
+        val fetchStarted = CountDownLatch(1)
+        val fetchRelease = CountDownLatch(1)
+        screen.picker.imageFetcher = { url ->
+            fetchStarted.countDown()
+            kotlinx.coroutines.withContext(Dispatchers.IO) { fetchRelease.await(10, TimeUnit.SECONDS) }
+            DiscourseReactionEmoji.cache(screen.container.imageOkHttpClient, url)
+        }
         openPicker(screen)
         harness.layoutApp()
         harness.await("the tile to bind") {
             harness.layoutApp()
             grid(screen)?.adapter?.itemCount == 3 && cellFor(screen, ":smile:") != null
         }
-        harness.await("the tile decode to be parked off the main thread") { gate.decodeStarted }
+        harness.await("the tile fetch to be parked in flight") { fetchStarted.count == 0L }
 
         var repaints = 0
         val observer = object : RecyclerView.AdapterDataObserver() {
@@ -875,18 +873,17 @@ internal class DiscourseEmojiPickerTest {
         val adapter = grid(screen)!!.adapter!!
         adapter.registerAdapterDataObserver(observer)
 
-        // The panel closes while its tile is still decoding off the main thread.
+        // The panel closes while its tile fetch is still in flight.
         screen.picker.dismiss()
-        gate.releaseDecode()
-        harness.await("the parked decode to finish") { gate.decodeFinished }
+        fetchRelease.countDown()
         harness.idle()
 
         assertEquals(
-            "a decode that lands after the panel closed is not stored",
+            "a fetch that lands after the panel closed is not stored",
             0,
             keptTileCount(screen.picker),
         )
-        assertEquals("a decode that lands after the panel closed does not repaint it", 0, repaints)
+        assertEquals("a fetch that lands after the panel closed does not repaint it", 0, repaints)
         adapter.unregisterAdapterDataObserver(observer)
         harness.assertNoTelegramSideEffects()
     }
@@ -907,8 +904,6 @@ internal class DiscourseEmojiPickerTest {
         site.serveImage("emoji/smile.png", solidPng(red, 96))
         site.serveImage("emoji/book.png", solidPng(green, 96))
         site.serveImage("emoji/leaf.png", solidPng(yellow, 96))
-        val gate = GatedDecodeDispatcher()
-        screen.picker.imageDecodeDispatcher = gate
         site.serveJson(
             "emojis.json",
             catalog(
@@ -919,7 +914,6 @@ internal class DiscourseEmojiPickerTest {
         openPicker(screen)
         harness.layoutApp()
         harness.await("the first catalog's tabs") { tabs(screen)?.tabsCount == 2 }
-        harness.await("the first catalog's parked image decode") { gate.decodeStarted }
         assertEquals("the first catalog drew its own tabs", 2, tabs(screen)!!.tabsCount)
 
         // The kept catalog is refreshed (a topic read re-saved it) with a different set of groups;
@@ -933,7 +927,6 @@ internal class DiscourseEmojiPickerTest {
         )
         screen.picker.dismiss()
         screen.picker.show()
-        gate.releaseDecode()
         harness.layoutApp()
 
         assertEquals(
@@ -944,7 +937,7 @@ internal class DiscourseEmojiPickerTest {
         // The group the refresh added draws its own first emoji as its tab icon, and the group that
         // stayed keeps its own - the strip was rebuilt, not kept.
         harness.await("the refreshed group's icon") { harness.layoutApp(); stripShows(screen, 2, yellow) }
-        harness.await("the retained group's icon after reopening during decode") { harness.layoutApp(); stripShows(screen, 1, green) }
+        harness.await("the retained group's icon after reopening") { harness.layoutApp(); stripShows(screen, 1, green) }
         assertTrue("the group the refresh added draws its first emoji", stripShows(screen, 2, yellow))
         assertTrue("the group that stayed keeps its own icon", stripShows(screen, 1, green))
         assertEquals(
@@ -1272,9 +1265,9 @@ internal class DiscourseEmojiPickerTest {
      */
     @Suppress("UNCHECKED_CAST")
     private fun keptTileCount(picker: DiscourseEmojiPicker): Int {
-        val field = DiscourseEmojiPicker::class.java.getDeclaredField("bitmaps").apply { isAccessible = true }
-        val bitmaps = field.get(picker) as Map<String, Bitmap>
-        return bitmaps.values.count { bitmap -> !bitmap.isRecycled }
+        val field = DiscourseEmojiPicker::class.java.getDeclaredField("readyFiles").apply { isAccessible = true }
+        val files = field.get(picker) as Map<String, File>
+        return files.size
     }
 
     private fun retain(image: File, name: String) {
@@ -1297,41 +1290,5 @@ internal class DiscourseEmojiPickerTest {
         const val EMOJI_PREFS = "nativedo.emoji_catalog"
         const val EMPTY_TEXT = "这个站点还没有表情"
         const val ERROR_TEXT = "表情加载失败，点击重试"
-    }
-}
-
-/**
- * A dispatcher that parks each task handed to it until the test releases it, then runs it on
- * [Dispatchers.IO]. The late-decode test uses it to hold a tile's decode off the main thread while
- * the panel is destroyed, so the post-decode liveness check is exercised deterministically rather
- * than by racing the scheduler.
- */
-private class GatedDecodeDispatcher : CoroutineDispatcher() {
-
-    private val delegate = Dispatchers.IO
-    private val release = CountDownLatch(1)
-
-    @Volatile
-    var decodeStarted = false
-        private set
-
-    @Volatile
-    var decodeFinished = false
-        private set
-
-    override fun dispatch(context: CoroutineContext, block: Runnable) {
-        delegate.dispatch(
-            context,
-            Runnable {
-                decodeStarted = true
-                release.await(10, TimeUnit.SECONDS)
-                block.run()
-                decodeFinished = true
-            },
-        )
-    }
-
-    fun releaseDecode() {
-        release.countDown()
     }
 }

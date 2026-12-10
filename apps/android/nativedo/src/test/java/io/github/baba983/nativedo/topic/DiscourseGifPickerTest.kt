@@ -164,8 +164,8 @@ internal class DiscourseGifPickerTest {
         assertTrue("the GIF panel is the open input", screen.gif.isOpen())
         harness.await("category thumbnails displayed") {
             harness.layoutApp()
-            descendants(requireNotNull(gifGrid(screen))).filterIsInstance<android.widget.ImageView>()
-                .count { it.visibility == View.VISIBLE && it.drawable != null } >= 2
+            descendants(requireNotNull(gifGrid(screen))).filterIsInstance<org.telegram.ui.Components.BackupImageView>()
+                .count { it.visibility == View.VISIBLE && it.imageReceiver.bitmap != null } >= 2
         }
         harness.idleClock(500)
         harness.layoutApp()
@@ -224,8 +224,8 @@ internal class DiscourseGifPickerTest {
         // selection and leaving the text around it untouched.
         harness.await("result thumbnails displayed") {
             harness.layoutApp()
-            descendants(requireNotNull(gifGrid(screen))).filterIsInstance<android.widget.ImageView>()
-                .count { it.visibility == View.VISIBLE && it.drawable != null } >= 2
+            descendants(requireNotNull(gifGrid(screen))).filterIsInstance<org.telegram.ui.Components.BackupImageView>()
+                .count { it.visibility == View.VISIBLE && it.imageReceiver.bitmap != null } >= 2
         }
         harness.idleClock(500)
         harness.layoutApp()

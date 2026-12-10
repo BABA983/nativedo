@@ -338,7 +338,7 @@ public class DiscourseAttachSheet extends ChatAttachAlert
         }
         BulletinFactory.of(base)
                 .createSimpleBulletin(org.telegram.messenger.R.raw.error,
-                        "暂不支持的内容：" + unsupported.getConstruct())
+                        "暂不支持的内容：" + unsupported.getConstruct(), true)
                 .show();
     }
 

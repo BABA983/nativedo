@@ -5,8 +5,6 @@
 package io.github.baba983.nativedo.topic
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
@@ -41,7 +39,9 @@ import kotlinx.coroutines.withContext
 import org.telegram.messenger.AndroidUtilities
 import org.telegram.messenger.FileLog
 import org.telegram.messenger.R
+import org.telegram.messenger.ImageLocation
 import org.telegram.ui.ActionBar.Theme
+import org.telegram.ui.Components.BackupImageView
 import org.telegram.ui.Components.EditTextBoldCursor
 import org.telegram.ui.Components.EmptyTextProgressView
 import org.telegram.ui.Components.LayoutHelper
@@ -118,10 +118,7 @@ class DiscourseGifPicker @JvmOverloads constructor(
     internal var imageFetcher: suspend (String) -> File? =
         { url -> DiscourseReactionEmoji.cache(container.gifImageOkHttpClient, url) }
 
-    /** The dispatcher a tile's decode runs on; a seam for deterministic late-decode tests. */
-    internal var imageDecodeDispatcher: CoroutineDispatcher = Dispatchers.IO
-
-    private val bitmaps = HashMap<String, Bitmap>()
+    private val readyFiles = HashMap<String, File>()
     private val failedImages = HashSet<String>()
     private val pendingImages = HashSet<String>()
 
@@ -404,8 +401,7 @@ class DiscourseGifPicker @JvmOverloads constructor(
         insetsController?.resetInAppKeyboardHeight(false)
         composerField = null
         visibility = GONE
-        bitmaps.values.forEach { bitmap -> if (!bitmap.isRecycled) bitmap.recycle() }
-        bitmaps.clear()
+        readyFiles.clear()
         pendingImages.clear()
     }
 
@@ -703,42 +699,30 @@ class DiscourseGifPicker @JvmOverloads constructor(
     private fun isLive(generationAtStart: Int): Boolean =
         !destroyed && isOpen() && generationAtStart == generation
 
-    private fun bitmapFor(url: String?): Bitmap? =
-        url?.let { key -> bitmaps[key]?.takeIf { bitmap -> !bitmap.isRecycled } }
+    private fun readyFileFor(url: String?): File? = url?.let { readyFiles[it] }
 
     private fun requestImage(url: String?) {
-        if (url.isNullOrEmpty() || bitmaps.containsKey(url) || failedImages.contains(url) ||
+        if (url.isNullOrEmpty() || readyFiles.containsKey(url) || failedImages.contains(url) ||
             pendingImages.contains(url)
         ) {
             return
         }
         pendingImages.add(url)
         val generationAtStart = generation
-        // Scheduled, not run inline: the read may return without suspending (a disk hit, or a
-        // failure that skips the decode), and its completion would then notify the adapter inside
-        // the RecyclerView's layout pass.
+        // Scheduled, not run inline: the read may return without suspending (a disk hit), and its
+        // completion would then notify the adapter inside the RecyclerView's layout pass. Bytes are
+        // fetched here; decoding and caching are upstream ImageLoader's (see DiscourseEmojiPicker).
         scope.launch(Dispatchers.Main) {
             val file = runCatching { imageFetcher(url) }.getOrNull()
+            pendingImages.remove(url)
             if (!isLive(generationAtStart)) {
-                pendingImages.remove(url)
                 return@launch
             }
-            val bitmap = file?.let { cached ->
-                withContext(imageDecodeDispatcher) { BitmapFactory.decodeFile(cached.absolutePath) }
-            }
-            if (!isLive(generationAtStart)) {
-                if (bitmap != null && !bitmap.isRecycled) {
-                    bitmap.recycle()
-                }
-                pendingImages.remove(url)
-                return@launch
-            }
-            if (bitmap != null) {
-                bitmaps[url] = bitmap
+            if (file != null) {
+                readyFiles[url] = file
             } else {
                 failedImages.add(url)
             }
-            pendingImages.remove(url)
             adapter.items.forEachIndexed { index, entry ->
                 if (entry.imageUrl == url) {
                     adapter.notifyItemChanged(index, url)
@@ -749,7 +733,7 @@ class DiscourseGifPicker @JvmOverloads constructor(
 
     private inner class GifCell(context: Context) : FrameLayout(context) {
 
-        private val image = ImageView(context)
+        private val image = BackupImageView(context)
         private val label = TextView(context)
 
         init {
@@ -757,7 +741,6 @@ class DiscourseGifPicker @JvmOverloads constructor(
                 LayoutHelper.MATCH_PARENT,
                 AndroidUtilities.dp(CELL_HEIGHT_DP.toFloat()),
             )
-            image.scaleType = ImageView.ScaleType.CENTER_CROP
             addView(image, LayoutHelper.createFrameMatchParent())
 
             label.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11f)
@@ -788,9 +771,15 @@ class DiscourseGifPicker @JvmOverloads constructor(
             val title = entry.title
             val url = entry.imageUrl
             contentDescription = title
-            val bitmap = bitmapFor(url)
-            if (bitmap != null) {
-                image.setImageBitmap(bitmap)
+            val file = readyFileFor(url)
+            if (file != null) {
+                // Upstream decodes (and animates GIFs with AnimatedFileDrawable) from the local file;
+                // the tile keeps its title overlay for categories.
+                image.setImage(
+                    ImageLocation.getForPath(file.absolutePath),
+                    "${width}_${height}",
+                    null as android.graphics.drawable.Drawable?, null,
+                )
                 image.visibility = VISIBLE
                 label.visibility = if (entry is Entry.Category) VISIBLE else GONE
             } else {

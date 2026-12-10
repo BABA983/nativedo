@@ -475,11 +475,13 @@ class LoginWebViewFragment @JvmOverloads constructor(
                     BulletinFactory.of(this).createSimpleBulletin(
                         org.telegram.messenger.R.raw.ic_download,
                         context.getString(R.string.app_browser_download_started),
+                        true,
                     ).show()
                 }.onFailure {
                     BulletinFactory.of(this).createSimpleBulletin(
                         org.telegram.messenger.R.raw.error,
                         context.getString(R.string.app_browser_download_failed),
+                        true,
                     ).show()
                 }
             }
@@ -680,6 +682,7 @@ class LoginWebViewFragment @JvmOverloads constructor(
         BulletinFactory.of(this).createSimpleBulletin(
             org.telegram.messenger.R.raw.info,
             view.context.getString(R.string.verification_checking),
+            true,
         ).show()
         startLoginCompletion(view, url)
     }
