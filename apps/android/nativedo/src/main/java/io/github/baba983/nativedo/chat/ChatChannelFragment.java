@@ -59,6 +59,7 @@ import io.github.baba983.nativedo.R;
 import io.github.baba983.nativedo.app.GlassPanelHost;
 import io.github.baba983.nativedo.app.NativeDo;
 import io.github.baba983.nativedo.auth.LoginWebViewFragment;
+import io.github.baba983.nativedo.app.NativeDoActivity;
 import io.github.baba983.nativedo.core.di.AppContainer;
 import io.github.baba983.nativedo.core.messagebus.ChatChannelStateHolder;
 import io.github.baba983.nativedo.core.messagebus.ChatLiveEvent;
@@ -148,6 +149,8 @@ public class ChatChannelFragment extends BaseFragment {
     private ChatInputViewsContainer inputViews;
     private WindowInsetsStateHolder inputInsets;
     private GlassPanelHost glassHost;
+    /** Upstream's top fade band, as TopicFragment draws it under the floating header. */
+    private org.telegram.ui.Components.chat.layouts.ChatActivityFadeView fadeView;
     /** The floating header capsule: the channel's picture, name and status or typers. */
     private org.telegram.ui.Components.ChatAvatarContainer avatarContainer;
     private ChatMessageSharedResources sharedResources;
@@ -306,11 +309,47 @@ public class ChatChannelFragment extends BaseFragment {
         overflow.setContentDescription("更多");
         overflow.addSubItem(MENU_ITEM_REFRESH, org.telegram.messenger.R.drawable.msg_retry, "刷新");
 
-        contentView = new SizeNotifierFrameLayout(context);
+        contentView = new SizeNotifierFrameLayout(context) {
+            // ChatActivityFragmentView (17652-17660): the bar floats over the posts, so the
+            // wallpaper starts at the top of the screen instead of below a bar and status bar.
+            @Override
+            protected boolean isActionBarVisible() {
+                return false;
+            }
+
+            @Override
+            protected boolean isStatusBarVisible() {
+                return false;
+            }
+
+            @Override
+            protected void dispatchDraw(android.graphics.Canvas canvas) {
+                // The capsules' blur source records the post list before the frame draws its
+                // children (TopicFragment's own wiring): without it the header glass samples a
+                // stale frame and reads as flat tint instead of blurred posts.
+                if (glassHost != null) {
+                    glassHost.record();
+                }
+                super.dispatchDraw(canvas);
+            }
+        };
+        // The posts sit on the chat wallpaper, as ChatActivity draws them (updateBackground
+        // 44180-44191): the frame is background-gray first, then the wallpaper drawable is
+        // set below once the glass host exists, so the fade band and the capsules sample the
+        // same backdrop the rows do instead of a flat gray plate.
         contentView.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundGray));
 
         listView = new PostListView(context);
-        listView.setLayoutManager(new LinearLayoutManager(context));
+        // PostListView's swipe lockout acts on the chat layout manager (upstream's own), so a
+        // plain LinearLayoutManager would silently disable it here.
+        androidx.recyclerview.widget.GridLayoutManagerFixed chatLayoutManager = listView.createChatLayoutManager(context);
+        chatLayoutManager.setSpanSizeLookup(new androidx.recyclerview.widget.GridLayoutManager.SpanSizeLookup() {
+            @Override
+            public int getSpanSize(int position) {
+                return 1000;
+            }
+        });
+        listView.setLayoutManager(chatLayoutManager);
         listView.setAdapter(new MessageAdapter());
         listView.setVerticalScrollBarEnabled(false);
         listView.setClipToPadding(false);
@@ -329,6 +368,9 @@ public class ChatChannelFragment extends BaseFragment {
 
             @Override
             public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
+                if (glassHost != null) {
+                    glassHost.invalidateAttachedViews();
+                }
                 loadOlderIfNeeded();
                 // Reaching the newest is what makes the arrivals seen; the count and its button go.
                 if (pendingCount > 0 && isAtBottom()) {
@@ -348,6 +390,16 @@ public class ChatChannelFragment extends BaseFragment {
         // The screen's one glass source: the header capsules and the composer island both sample
         // it, so it is built before either (ChatActivity builds it before its views, 2620-2661).
         glassHost = new GlassPanelHost(listView, contentView);
+        updateBackground();
+        // The chat's fade band under the floating header (TopicFragment:1141-1145): the posts
+        // scroll behind it and fade into the wallpaper tone at the top edge, so the glass
+        // capsules read as capsules instead of tinted plates over sharp rows.
+        fadeView = new org.telegram.ui.Components.chat.layouts.ChatActivityFadeView(context);
+        fadeView.setup(glassHost.getWallpaperFactory());
+        fadeView.setFadeHeightTop(AndroidUtilities.dp(48));
+        fadeView.setFadeHeightBottom(AndroidUtilities.dp(48));
+        contentView.addView(fadeView, LayoutHelper.createFrame(
+                LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 
         // The reply target strip, upstream's own reply bar shape: one line under the action bar.
         replyStrip = new android.widget.TextView(context);
@@ -396,6 +448,10 @@ public class ChatChannelFragment extends BaseFragment {
             }
         });
         inputViews.setWindowInsetsProvider(inputInsets);
+        if (getParentActivity() instanceof NativeDoActivity) {
+            inputInsets.setupAnimatedInsetsProvider(
+                    ((NativeDoActivity) getParentActivity()).getRootAnimatedInsetsListener(), contentView);
+        }
         inputViews.getInputIslandBubbleContainer().setClipChildren(false);
         org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundProvider inputProvider =
                 org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundProviderImpl
@@ -484,6 +540,25 @@ public class ChatChannelFragment extends BaseFragment {
 
         fragmentView = contentView;
         ViewCompat.setOnApplyWindowInsetsListener(contentView, this::onInsetsInternal);
+        // The retry pill anchors above the composer island, the way ChatActivity's delegate does
+        // (animated inset + island height + the bubble's own margins), not at the nav-bar inset
+        // underneath it.
+        org.telegram.ui.Components.Bulletin.addDelegate(this, new org.telegram.ui.Components.Bulletin.Delegate() {
+            @Override
+            public int getBottomOffset(int tag) {
+                int island = inputViews != null && inputViews.getInputBubbleHeight() > 0
+                        ? Math.round(inputViews.getInputBubbleHeight())
+                        : AndroidUtilities.dp(44);
+                int inset = inputInsets == null ? navigationBarHeight
+                        : Math.round(inputInsets.getAnimatedMaxBottomInset());
+                return island + AndroidUtilities.dp(org.telegram.ui.Components.chat.ChatInputViewsContainer.INPUT_BUBBLE_BOTTOM + 7) + inset;
+            }
+
+            @Override
+            public boolean allowLayoutChanges() {
+                return false;
+            }
+        });
 
         stateUi = null;
         lastSessionState = container.getSessionCoordinator().getSessionState().getValue();
@@ -990,6 +1065,13 @@ public class ChatChannelFragment extends BaseFragment {
 
     @Override
     public void onFragmentDestroy() {
+        if (inputInsets != null) {
+            if (getParentActivity() instanceof NativeDoActivity) {
+                ((NativeDoActivity) getParentActivity()).getRootAnimatedInsetsListener()
+                        .unsubscribeFromWindowInsetsAnimation(inputInsets);
+            }
+            inputInsets.reset();
+        }
         stopTyping();
         NotificationCenter.getGlobalInstance().removeObserver(themeObserver, NotificationCenter.didSetNewTheme);
         NotificationCenter.getGlobalInstance().removeObserver(themeObserver, NotificationCenter.needSetDayNightTheme);
@@ -2598,6 +2680,10 @@ public class ChatChannelFragment extends BaseFragment {
         // measured height (the status bar is already in it) plus the 4dp upstream's lists keep.
         int top = AndroidUtilities.dp(4) + actionBarHeight();
         listView.setPadding(0, top, 0, bottom + navigationBarHeight + AndroidUtilities.dp(4));
+        if (fadeView != null) {
+            fadeView.setFadeZoneTop(actionBarHeight() + AndroidUtilities.dp(7 - 6));
+            fadeView.setFadeZoneBottom(listView.getPaddingBottom());
+        }
         // The date pill and the reply strip are bands of the list's own top edge; they move down
         // with the floating bar instead of drawing under it.
         if (floatingDateView != null) {
@@ -2617,8 +2703,27 @@ public class ChatChannelFragment extends BaseFragment {
                 : org.telegram.ui.ActionBar.ActionBar.getCurrentActionBarHeight() + AndroidUtilities.statusBarHeight;
     }
 
+    /**
+     * ChatActivity.updateBackground (44180-44191): the frame paints the cached chat wallpaper
+     * under the posts (gray underneath until the drawable lands), and the glass host samples
+     * the same drawable, so header capsules, fade band and rows share one backdrop. Without
+     * this the middle of the chat is a flat gray plate while the fade band floats its green
+     * tone over the rows at the top edge.
+     */
+    private void updateBackground() {
+        if (contentView == null) {
+            return;
+        }
+        final android.graphics.drawable.Drawable wallpaper = Theme.getCachedWallpaper();
+        contentView.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundGray));
+        contentView.setBackgroundImage(wallpaper, Theme.isWallpaperMotion());
+        if (glassHost != null) {
+            glassHost.setWallpaperDrawable(wallpaper);
+        }
+    }
+
     private void updateColors() {
-        if (contentView != null) contentView.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundGray));
+        updateBackground();
         if (actionBar != null) {
             actionBar.setItemsColor(getThemedColor(Theme.key_actionBarDefaultIcon), false);
             actionBar.updateColors();
@@ -2632,6 +2737,7 @@ public class ChatChannelFragment extends BaseFragment {
             updateTypingSubtitle();
         }
         if (glassHost != null) glassHost.updateColors();
+        if (fadeView != null) fadeView.updateColors();
         if (inputViews != null) inputViews.updateColors();
         if (pendingButton != null) pendingButton.updateColors();
         if (composer != null) {
