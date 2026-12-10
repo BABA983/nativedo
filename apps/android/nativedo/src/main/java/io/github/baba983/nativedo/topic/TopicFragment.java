@@ -1237,6 +1237,13 @@ public class TopicFragment extends BaseFragment
             }
         });
         inputViews.setWindowInsetsProvider(inputInsets);
+        // ChatActivity:9153: the holder subscribes to the root's animated inset relay, so the
+        // composer (and the search panel's bottom band, through applyListPadding) follows the
+        // keyboard while it animates instead of jumping between its two end states.
+        if (getParentActivity() instanceof NativeDoActivity) {
+            inputInsets.setupAnimatedInsetsProvider(
+                    ((NativeDoActivity) getParentActivity()).getRootAnimatedInsetsListener(), contentView);
+        }
         inputViews.getInputIslandBubbleContainer().setClipChildren(false);
         org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundProvider inputProvider =
                 org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundProviderImpl
@@ -3342,6 +3349,7 @@ public class TopicFragment extends BaseFragment
         DiscourseLoader.INSTANCE.setTopicBookmark(container, topicId, wanted, () -> {
             topicBookmarked = wanted;
             updateBookmarkMenuItem();
+            showPassingNote(wanted ? "已收藏" : "已取消收藏");
             return kotlin.Unit.INSTANCE;
         }, error -> {
             showError("书签失败", error);
@@ -3457,14 +3465,19 @@ public class TopicFragment extends BaseFragment
         return null;
     }
 
-    /** A short note about something the screen could not do, said in passing. */
+    /** A short note in passing, in the pill bulletin upstream uses for channel actions. */
     private void showPassingNote(String text) {
+        showPassingNote(org.telegram.messenger.R.raw.contact_check, text);
+    }
+
+    /** The same note with its own raw animation icon (all pill call sites upstream pass raw). */
+    private void showPassingNote(int iconRawId, String text) {
         if (getParentActivity() == null) {
             return;
         }
         try {
             org.telegram.ui.Components.BulletinFactory.of(this)
-                    .createSimpleBulletin(org.telegram.messenger.R.drawable.msg_info, text, true)
+                    .createSimpleBulletin(iconRawId, text, true)
                     .show();
         } catch (Exception bulletinError) {
             org.telegram.messenger.FileLog.e(bulletinError);
@@ -3523,6 +3536,8 @@ public class TopicFragment extends BaseFragment
         DiscourseLoader.INSTANCE.setTopicNotificationLevel(container, topicId, wanted, () -> {
             topicNotificationLevel = wanted;
             updateNotificationLevelMenuItem();
+            showPassingNote(wanted == 0 ? org.telegram.messenger.R.raw.ic_mute : org.telegram.messenger.R.raw.ic_unmute,
+                    "通知级别 · " + notificationLevelLabel(wanted));
             return kotlin.Unit.INSTANCE;
         }, error -> {
             org.telegram.messenger.FileLog.e("topic notification level failed", error);

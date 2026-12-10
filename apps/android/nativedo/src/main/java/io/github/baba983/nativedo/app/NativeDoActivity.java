@@ -38,6 +38,7 @@ import org.telegram.ui.ActionBar.INavigationLayout;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ArticleViewer;
 import org.telegram.ui.Components.Easings;
+import org.telegram.ui.Components.inset.WindowAnimatedInsetsProvider;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.ContentPreviewViewer;
 import org.telegram.ui.DialogsActivity;
@@ -79,6 +80,16 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
     private NativeDoHooks.BrowserHost browserHost;
     private DrawerLayoutContainer drawerLayoutContainer;
     private FrameLayout contentView;
+    /**
+     * The root's IME-animation relay, as LaunchActivity holds it (472): fragments subscribe their
+     * {@code WindowInsetsStateHolder}s to it so the animated inset follows the keyboard finger-
+     * for-finger instead of snapping between the two end states.
+     */
+    private WindowAnimatedInsetsProvider rootAnimatedInsetsListener;
+
+    public WindowAnimatedInsetsProvider getRootAnimatedInsetsListener() {
+        return rootAnimatedInsetsListener;
+    }
     /**
      * The back callbacks, held as {@link Object} exactly as upstream's {@code LaunchActivity} holds
      * them (870-871): the API-33 and API-34 types only exist on those platforms, so neither is a
@@ -261,6 +272,7 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
         contentView.addView(browserTabsOverlay, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(contentView);
+        rootAnimatedInsetsListener = new WindowAnimatedInsetsProvider(contentView);
         ViewCompat.setOnApplyWindowInsetsListener(contentView, (view, insets) -> {
             ViewCompat.dispatchApplyWindowInsets(drawerLayoutContainer, insets);
             return WindowInsetsCompat.CONSUMED;
