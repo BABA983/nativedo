@@ -2,8 +2,18 @@ package io.github.baba983.nativedo.core.model
 
 data class NotificationPage(
     val items: List<NotificationItem>,
-    /** How many notifications the reader has in total, before the page's offset was applied. */
-    val totalRows: Int,
+    /**
+     * The cursor the site issued for the next page in `load_more_notifications`, or null on the
+     * last page. The site no longer answers offset pagination (it rejects an `offset`
+     * parameter outright), so paging follows this cursor instead of counting rows.
+     */
+    val nextCursor: NotificationCursor?,
+)
+
+/** One page boundary in the site's own terms: the pair the next read must ask strictly after. */
+data class NotificationCursor(
+    val beforeCreatedAt: String,
+    val beforeId: Long,
 )
 
 /**

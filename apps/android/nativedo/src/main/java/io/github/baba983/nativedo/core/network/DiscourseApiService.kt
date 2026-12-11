@@ -27,6 +27,7 @@ import io.github.baba983.nativedo.core.model.SearchResult
 import io.github.baba983.nativedo.core.model.SearchUserSummary
 import io.github.baba983.nativedo.core.model.MentionCandidate
 import io.github.baba983.nativedo.core.model.MentionSearchResult
+import io.github.baba983.nativedo.core.model.NotificationCursor
 import io.github.baba983.nativedo.core.model.NotificationItem
 import io.github.baba983.nativedo.core.model.NotificationPage
 import io.github.baba983.nativedo.core.model.TopicDetail
@@ -123,9 +124,17 @@ interface DiscourseApiService {
         @Query("type_filter") typeFilter: String? = null,
     ): SearchResponseDto
 
+    /**
+     * One page of the reader's notification history, newest first. The site pages by cursor
+     * (`before_created_at` + `before_id`, both issued in `load_more_notifications`) and rejects
+     * an `offset` parameter with a 400, so no offset is ever sent: the first page carries
+     * neither cursor parameter.
+     */
     @GET("notifications.json")
     suspend fun notifications(
-        @Query("offset") offset: Int,
+        @Query("username") username: String? = null,
+        @Query("before_created_at") beforeCreatedAt: String? = null,
+        @Query("before_id") beforeId: Long? = null,
         @Query("limit") limit: Int,
     ): NotificationsResponseDto
 
@@ -2024,8 +2033,6 @@ data class NotificationDto(
 @Serializable
 data class NotificationsResponseDto(
     val notifications: List<NotificationDto> = emptyList(),
-    @SerialName("total_rows_notifications")
-    val totalRowsNotifications: Int = 0,
     @SerialName("seen_notification_id")
     val seenNotificationId: Long = 0,
     @SerialName("load_more_notifications")
@@ -2088,8 +2095,34 @@ private fun UserActionDto.activityRowIdentity(): String = when {
 
 internal fun NotificationsResponseDto.toModel(): NotificationPage = NotificationPage(
     items = notifications.map(NotificationDto::toModel),
-    totalRows = totalRowsNotifications,
+    nextCursor = loadMoreNotifications?.let(::parseNotificationCursor),
 )
+
+/**
+ * The next page's boundary, read out of the site's own `load_more_notifications` URL
+ * (`/notifications?username=…&before_created_at=…&before_id=…&limit=…`): asking with exactly
+ * the pair the site issued is what keeps the page boundary where the site put it, microsecond
+ * precision included. A URL without a usable pair ends the list rather than guessing one.
+ */
+private fun parseNotificationCursor(loadMore: String): NotificationCursor? {
+    val query = loadMore.substringAfter('?', "")
+    if (query.isBlank()) {
+        return null
+    }
+    val parameters = query.split('&').mapNotNull { part ->
+        val separator = part.indexOf('=')
+        if (separator <= 0) {
+            null
+        } else {
+            java.net.URLDecoder.decode(part.substring(0, separator), "UTF-8") to
+                java.net.URLDecoder.decode(part.substring(separator + 1), "UTF-8")
+        }
+    }.toMap()
+    val beforeCreatedAt = parameters["before_created_at"]?.takeIf { it.isNotBlank() }
+        ?: return null
+    val beforeId = parameters["before_id"]?.toLongOrNull() ?: return null
+    return NotificationCursor(beforeCreatedAt, beforeId)
+}
 
 /**
  * The actor is `data.display_username` and its fallbacks, never `user_id`: the site addresses a

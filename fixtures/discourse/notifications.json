@@ -86,7 +86,6 @@
       }
     }
   ],
-  "total_rows_notifications": 4,
   "seen_notification_id": 4101,
-  "load_more_notifications": "/notifications?offset=4&limit=30&username=baba"
+  "load_more_notifications": "/notifications?username=baba&before_created_at=2024-06-01T21%3A05%3A00.000Z&before_id=4088&limit=30"
 }

@@ -33,6 +33,7 @@ import io.github.baba983.nativedo.app.NativeDo;
 import io.github.baba983.nativedo.app.NativeDoMainTabsActivity;
 import io.github.baba983.nativedo.auth.LoginWebViewFragment;
 import io.github.baba983.nativedo.core.di.AppContainer;
+import io.github.baba983.nativedo.core.model.NotificationCursor;
 import io.github.baba983.nativedo.core.model.NotificationItem;
 import io.github.baba983.nativedo.core.model.NotificationPage;
 import io.github.baba983.nativedo.core.session.AppSessionState;
@@ -99,9 +100,15 @@ public class NotificationsFragment extends BaseFragment
     private boolean loading;
     /** Whether the reader has no notifications at all, which is its own row. */
     private boolean empty;
-    private int offset;
-    /** How many notifications the site has in total; every page moves [offset] towards it. */
-    private int total = Integer.MAX_VALUE;
+    /**
+     * The boundary the next page is asked strictly after, as the site issued it in the previous
+     * page's `load_more_notifications`; both null until a page has been read. The site rejects
+     * offset pagination, so this cursor is the only paging state there is.
+     */
+    private String nextBeforeCreatedAt;
+    private long nextBeforeId;
+    /** Whether a page with a cursor came back non-empty; a missing cursor or an empty page ends it. */
+    private boolean hasMore = true;
 
     /**
      * The explicit session state the list shows in place of rows, or {@code null} while it shows
@@ -341,8 +348,9 @@ public class NotificationsFragment extends BaseFragment
         actors.clear();
         empty = false;
         loading = false;
-        offset = 0;
-        total = Integer.MAX_VALUE;
+        nextBeforeCreatedAt = null;
+        nextBeforeId = 0;
+        hasMore = true;
     }
 
     /** The tap on a state row: recover the session, or read again. */
@@ -703,28 +711,42 @@ public class NotificationsFragment extends BaseFragment
     }
 
     private void loadPage() {
-        if (container == null || loading || offset >= total) {
+        if (container == null || loading || !hasMore) {
             return;
         }
         // Without a usable session there is nothing private to read: the state row is the screen.
         if (!(lastSessionState instanceof AppSessionState.Authenticated)) {
             return;
         }
+        String username = ((AppSessionState.Authenticated) lastSessionState).getUsername();
         loading = true;
-        final int asked = offset;
+        final String askedBeforeCreatedAt = nextBeforeCreatedAt;
+        final long askedBeforeId = nextBeforeId;
         // The account this read is for; if it changes before the page lands, the page is dropped.
         final int epoch = loadEpoch;
-        NotificationsLoader.INSTANCE.page(container, asked, page -> {
+        NotificationsLoader.INSTANCE.page(container, username, askedBeforeCreatedAt,
+                askedBeforeId == 0 ? null : askedBeforeId, page -> {
             if (epoch != loadEpoch) {
                 return kotlin.Unit.INSTANCE;
             }
             loading = false;
             stateUi = null;
-            offset = asked + page.getItems().size();
-            total = page.getTotalRows();
+            int added = page.getItems().size();
             for (NotificationItem item : page.getItems()) {
                 items.add(item);
                 actors.add(actor(item));
+            }
+            // The end of the list is a page that brought nothing new or carried no cursor; a
+            // cursor equal to the one just asked cannot loop the reader through the same page.
+            NotificationCursor cursor = page.getNextCursor();
+            if (cursor != null && added > 0
+                    && !(cursor.getBeforeId() == askedBeforeId
+                        && cursor.getBeforeCreatedAt().equals(askedBeforeCreatedAt))) {
+                nextBeforeCreatedAt = cursor.getBeforeCreatedAt();
+                nextBeforeId = cursor.getBeforeId();
+                hasMore = true;
+            } else {
+                hasMore = false;
             }
             empty = items.isEmpty();
             notifyRowsChanged();
@@ -749,7 +771,7 @@ public class NotificationsFragment extends BaseFragment
 
     /** Asks for the next page once the reader is within a few rows of the end of this one. */
     private void loadNextPageIfNeeded() {
-        if (listView == null || listView.getAdapter() == null || items.isEmpty() || offset >= total) {
+        if (listView == null || listView.getAdapter() == null || items.isEmpty() || !hasMore) {
             return;
         }
         LinearLayoutManager manager = (LinearLayoutManager) listView.getLayoutManager();

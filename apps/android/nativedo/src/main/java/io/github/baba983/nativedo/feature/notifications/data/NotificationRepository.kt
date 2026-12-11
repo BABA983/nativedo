@@ -5,8 +5,9 @@ import io.github.baba983.nativedo.core.network.DiscourseApiClient
 
 /**
  * The reader's own in-app notifications, from Discourse's `notifications.json`; see
- * contracts/discourse/endpoints.md. History is offset-paged: the site answers with the page it was
- * asked for plus the total it has, so the caller's next offset is its own count of what it has read.
+ * contracts/discourse/endpoints.md. History is cursor-paged: the site answers with a page plus
+ * the `load_more_notifications` cursor for the next one, and rejects an `offset` parameter, so
+ * the caller follows the cursor the previous page carried instead of counting rows.
  */
 open class NotificationRepository protected constructor() {
     private lateinit var client: DiscourseApiClient
@@ -15,9 +16,18 @@ open class NotificationRepository protected constructor() {
         this.client = client
     }
 
-    open suspend fun load(offset: Int): Result<NotificationPage> =
+    open suspend fun load(
+        username: String,
+        beforeCreatedAt: String? = null,
+        beforeId: Long? = null,
+    ): Result<NotificationPage> =
         runCatching {
-            client.fetchNotifications(offset = offset, limit = PAGE_SIZE)
+            client.fetchNotifications(
+                username = username,
+                beforeCreatedAt = beforeCreatedAt,
+                beforeId = beforeId,
+                limit = PAGE_SIZE,
+            )
         }
 
     /**

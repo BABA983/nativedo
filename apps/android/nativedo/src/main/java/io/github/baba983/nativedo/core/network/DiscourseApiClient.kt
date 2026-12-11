@@ -977,9 +977,24 @@ class DiscourseApiClient(
             ).toModel()
         }
 
-    suspend fun fetchNotifications(offset: Int, limit: Int): NotificationPage =
-        runWithSessionBoundary {
-            service.notifications(offset = offset, limit = limit).toModel()
+    /**
+     * One page of the reader's notification history. The site pages by the cursor it issued in
+     * the previous page's `load_more_notifications` and rejects an `offset` parameter, so the
+     * first page carries no cursor parameters at all.
+     */
+    suspend fun fetchNotifications(
+        username: String,
+        beforeCreatedAt: String? = null,
+        beforeId: Long? = null,
+        limit: Int,
+    ): NotificationPage =
+        runWithSessionBoundary(requiresAuthentication = true) {
+            service.notifications(
+                username = username,
+                beforeCreatedAt = beforeCreatedAt,
+                beforeId = beforeId,
+                limit = limit,
+            ).toModel()
         }
 
     /**

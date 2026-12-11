@@ -17,15 +17,22 @@ object NotificationsLoader {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    /** One page of the reader's notifications, from [offset] on. */
+    /**
+     * One page of the reader's notifications: the first page when both cursor values are null,
+     * otherwise the page strictly after that boundary.
+     */
     fun page(
         container: AppContainer,
-        offset: Int,
+        username: String,
+        beforeCreatedAt: String?,
+        beforeId: Long?,
         onLoaded: (NotificationPage) -> Unit,
         onFailed: (Throwable) -> Unit,
     ) {
         scope.launch {
-            runCatching { container.notificationRepository.load(offset).getOrThrow() }
+            runCatching {
+                container.notificationRepository.load(username, beforeCreatedAt, beforeId).getOrThrow()
+            }
                 .onSuccess(onLoaded)
                 .onFailure(onFailed)
         }

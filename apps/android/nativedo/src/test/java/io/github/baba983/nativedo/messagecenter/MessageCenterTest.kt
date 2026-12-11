@@ -105,7 +105,7 @@ internal class MessageCenterTest {
      */
     @Test
     fun theSecondMainTabIsOneTitleBarAndOneCapsuleStrip() {
-        site.serveFixture("notifications.json", "notifications.json")
+        serveNotifications()
         val shell = harness.bootApp()
         harness.await("the topic list to load") { harness.visibleFragmentName() == "TopicListFragment" }
         val tabs = findTabs(shell.findViewById(android.R.id.content)) ?: throw AssertionError("no main tabs")
@@ -693,7 +693,7 @@ internal class MessageCenterTest {
                "acting_user_name": "Searcher",
                "acting_user_avatar_template": "/user_avatar/linux.do/searcher/{size}/3.png"}"""
         }
-        return """{"notifications": [$rows], "total_rows_notifications": $count,
+        return """{"notifications": [$rows],
                    "seen_notification_id": 0, "load_more_notifications": null}"""
     }
 
@@ -746,7 +746,16 @@ internal class MessageCenterTest {
             ?: throw AssertionError("the message center is not on top")
 
     private fun serveNotifications() {
-        site.serveFixture("notifications.json", "notifications.json")
+        // The fixture carries a load-more cursor past its last row; the older page it asks for
+        // answers no rows, so the list neither loops nor duplicates the fixture's rows.
+        val notificationsFixture = harness.fixture("notifications.json")
+        site.serveJsonFor("notifications.json") { path ->
+            if (path.contains("before_id=")) {
+                """{"notifications":[],"seen_notification_id":4101}"""
+            } else {
+                notificationsFixture
+            }
+        }
     }
 
     private fun servePrivateMessages() {

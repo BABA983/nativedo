@@ -308,12 +308,14 @@ internal class NotificationsActionsTest {
     fun theAllReadOnlyMarksTheRowsThatExistedWhenItStarted() {
         val releasePage = CountDownLatch(1)
         site.serveJsonFor("notifications.json") { path ->
-            if (path.contains("offset=2")) {
-                // This small list automatically requests page two as soon as it is laid out. Hold
-                // the answer until the all-read starts so the third row really arrives afterward.
+            if (path.contains("before_id=")) {
+                // The site rejects offset pagination, so page two is asked for by the cursor
+                // page one carried. This small list automatically requests it as soon as it is
+                // laid out; hold the answer until the all-read starts so the third row really
+                // arrives afterward.
                 releasePage.await(30, TimeUnit.SECONDS)
                 pageWithThirdNotification()
-            } else notificationsJson(totalRows = 3)
+            } else notificationsJson(hasMore = true)
         }
         val release = CountDownLatch(1)
         site.serveResponse("notifications/mark-read.json") {
@@ -332,6 +334,20 @@ internal class NotificationsActionsTest {
         loadNextPage()
         releasePage.countDown()
         harness.await("the newer notification to join the list") { rowCount() == 3 }
+        // The site rejects offset pagination outright; every page is asked for by the cursor
+        // the previous page issued, and the first page by no cursor at all.
+        val notificationQueries = site.queriesFor("notifications.json")
+        println("notifications: queries = $notificationQueries")
+        assertTrue(
+            "no notifications page is asked for by offset",
+            notificationQueries.none { it.contains("offset=") },
+        )
+        assertTrue(
+            "page two asks strictly after page one's load-more cursor",
+            notificationQueries.any {
+                it.contains("before_id=$BADGE_ID") && it.contains("before_created_at=")
+            },
+        )
         harness.layoutApp()
 
         release.countDown()
@@ -477,19 +493,30 @@ internal class NotificationsActionsTest {
 
     private fun listView(): RecyclerListView? = contentListOf(harness.activity)
 
-    /** Two notifications: a reply on a floor, and a badge the site gave no post. */
-    private fun notificationsJson(readFirst: Boolean = false, totalRows: Int = 2): String = """
+    /**
+     * Two notifications: a reply on a floor, and a badge the site gave no post. With [hasMore]
+     * the answer carries the load-more cursor past the badge row, the boundary the next page is
+     * asked strictly after.
+     */
+    private fun notificationsJson(readFirst: Boolean = false, hasMore: Boolean = false): String {
+        val loadMore = if (hasMore) {
+            ""","load_more_notifications":"/notifications?username=baba&before_created_at=2024-06-01T21%3A05%3A00.000Z&before_id=$BADGE_ID&limit=30""""
+        } else {
+            ""
+        }
+        return """
         {"notifications":[
         {"id":$NOTIFICATION_ID,"user_id":7,"notification_type":2,"read":$readFirst,"high_priority":false,"created_at":"2024-06-03T09:20:00.000Z","post_number":$FLOOR,"topic_id":$TOPIC_ID,"slug":"a-reply","fancy_title":"有回复的话题","data":{"topic_title":"有回复的话题","display_username":"searcher"},"acting_user_name":"Searcher","acting_user_avatar_template":"/user_avatar/linux.do/searcher/{size}/3.png"},
         {"id":$BADGE_ID,"user_id":7,"notification_type":12,"read":false,"high_priority":false,"created_at":"2024-06-01T21:05:00.000Z","topic_id":null,"slug":null,"fancy_title":null,"data":{"badge_name":"热心肠","username":"baba"}}
-        ],"total_rows_notifications":$totalRows}
-    """.trimIndent()
+        ]$loadMore}
+        """.trimIndent()
+    }
 
     /** The next page's single notification: one that arrived after the all-read write started. */
     private fun pageWithThirdNotification(): String = """
         {"notifications":[
         {"id":$NEWEST_ID,"user_id":7,"notification_type":12,"read":false,"high_priority":false,"created_at":"2024-06-05T09:20:00.000Z","topic_id":null,"slug":null,"fancy_title":null,"data":{"badge_name":"热心肠","username":"baba"}}
-        ],"total_rows_notifications":3}
+        ]}
     """.trimIndent()
 
     /** The bootstrap page the badge is seeded from, with the site's own counts. */

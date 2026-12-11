@@ -68,7 +68,16 @@ internal class NotificationsTest {
     @Before
     fun setUp() {
         site.start()
-        site.serveFixture("notifications.json", "notifications.json")
+        // The fixture's own load_more cursor asks past its last row; the site answers that
+        // older page with no rows, the way a reader who read everything would be answered.
+        val notificationsFixture = harness.fixture("notifications.json")
+        site.serveJsonFor("notifications.json") { path ->
+            if (path.contains("before_id=")) {
+                """{"notifications":[],"seen_notification_id":4101}"""
+            } else {
+                notificationsFixture
+            }
+        }
         site.serveFixture("u/baba.json", "user-profile.json")
         // A tap now also marks the notification read, so the write needs an answer.
         site.serveJson("notifications/mark-read.json", """{"success":"OK"}""")
@@ -129,7 +138,8 @@ internal class NotificationsTest {
 
     @Test
     fun anEmptyInboxSaysSo() {
-        site.serveJson("notifications.json", """{"notifications":[],"total_rows_notifications":0}""")
+        // A builder, not serveJson: the setUp builder is consulted before named bodies.
+        site.serveJsonFor("notifications.json") { """{"notifications":[]}""" }
         harness.bootApp()
         harness.await("the topic list to load") { rowCount() == 2 }
 
