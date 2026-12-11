@@ -259,6 +259,13 @@ public class TopicFragment extends BaseFragment
     /** The button's resting bottom offset from the frame's own bottom edge; see [placeThreadStatus]. */
     private int pageDownBottom;
     /**
+     * How far a showing Bulletin has lifted the page buttons off their resting offset, in pixels.
+     * The bulletin keeps its normal place above the composer and the trailing arrow rides above
+     * the bulletin instead (DialogsActivity's floating-button delegate), so a failure hint that
+     * names the arrow's tap retry never covers the arrow itself.
+     */
+    private float bulletinLift;
+    /**
      * The way back to the first floor: the same floating round button with the chevron turned up,
      * floating above the page-down control while the first post is off-screen. Null until the
      * screen is built.
@@ -2554,7 +2561,7 @@ public class TopicFragment extends BaseFragment
         threadPageDown.setAlpha(factor);
         threadPageDown.setScaleX(org.telegram.messenger.AndroidUtilities.lerp(0.7f, 1f, factor));
         threadPageDown.setScaleY(org.telegram.messenger.AndroidUtilities.lerp(0.7f, 1f, factor));
-        threadPageDown.setTranslationY(-pageDownBottom + AndroidUtilities.dp(80) * (1f - factor));
+        threadPageDown.setTranslationY(-pageDownBottom - bulletinLift + AndroidUtilities.dp(80) * (1f - factor));
     }
 
     /**
@@ -2604,7 +2611,7 @@ public class TopicFragment extends BaseFragment
         threadPageUp.setAlpha(factor);
         threadPageUp.setScaleX(org.telegram.messenger.AndroidUtilities.lerp(0.7f, 1f, factor));
         threadPageUp.setScaleY(org.telegram.messenger.AndroidUtilities.lerp(0.7f, 1f, factor));
-        threadPageUp.setTranslationY(-restingBottom + AndroidUtilities.dp(80) * (1f - factor));
+        threadPageUp.setTranslationY(-restingBottom - bulletinLift + AndroidUtilities.dp(80) * (1f - factor));
     }
 
     /** Redraws every visible row that draws a holographic tag. */
@@ -3703,22 +3710,61 @@ public class TopicFragment extends BaseFragment
         }
         // The failure hint is upstream's Bulletin, which anchors itself above whatever the screen's
         // bottom band is; the delegate reports the composer's own height (ChatActivity.java:29789).
+        // Its background is the screen's glass, set the way ChatActivity's delegate sets it, so a
+        // hint reads as the same translucent pill over the posts instead of a solid dark bar.
         org.telegram.ui.Components.Bulletin.addDelegate(this,
                 new org.telegram.ui.Components.Bulletin.Delegate() {
                     @Override
                     public int getBottomOffset(int tag) {
-                        int bottom = bottomInputHeight();
-                        // A retry hint must leave the arrow it names visible and tappable.
-                        if (threadPageDown != null && threadPageDown.getVisibility() == View.VISIBLE) {
-                            bottom = Math.max(bottom, threadAffordanceBottom()
-                                    + threadPageDown.getHeight() + AndroidUtilities.dp(4));
+                        return bottomInputHeight();
+                    }
+
+                    @Override
+                    public void onBottomOffsetChange(float offset) {
+                        // DialogsActivity's floating-button delegate: the bulletin sits at its
+                        // normal height above the composer, and the page buttons ride above the
+                        // bulletin while it shows instead of sitting under it. With transitions
+                        // the offset runs from this delegate's base up by the bulletin's height;
+                        // without them it is passed as the bulletin's height alone.
+                        int base = bottomInputHeight();
+                        if (offset <= 0f) {
+                            bulletinLift = 0f;
+                        } else if (offset > base) {
+                            bulletinLift = offset - base + AndroidUtilities.dp(4);
+                        } else if (offset < base) {
+                            bulletinLift = offset + AndroidUtilities.dp(4);
+                        } else {
+                            bulletinLift = 0f;
                         }
-                        return bottom;
+                        applyPageDownTransform();
+                        applyPageUpTransform();
                     }
 
                     @Override
                     public boolean allowLayoutChanges() {
                         return false;
+                    }
+
+                    @Override
+                    public void onShow(org.telegram.ui.Components.Bulletin bulletin) {
+                        if (glassHost == null || bulletin.getLayout() == null) {
+                            return;
+                        }
+                        bulletin.getLayout().setCustomBackground(glassHost.getFactory()
+                            // fake multiwindow flag because the bulletin's parent is not a child of
+                            // this fragment, as in ChatActivity's own delegate
+                            .create(bulletin.getLayout(), true)
+                            .setColorProvider(bulletin.isPillStyle()
+                                ? new org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundProviderBuilder(resourceProvider)
+                                    .setBackgroundColor((r, dark) -> 0x80000000)
+                                    .setStrokeColorTop(0x1FFFFFFF, 0x1FFFFFFF)
+                                    .setStrokeColorBottom(0x1FFFFFFF, 0x1FFFFFFF)
+                                    .setStrokeWidth(AndroidUtilities.dpf2(.66f), AndroidUtilities.dpf2(.66f))
+                                    .setShadowColor(0x20000000, 0x20000000)
+                                    .setShadowLayer(AndroidUtilities.dp(6), 0, AndroidUtilities.dp(2)).build()
+                                : org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundProviderImpl.bulletin(resourceProvider))
+                            .setRadius(AndroidUtilities.dp(bulletin.isPillStyle() ? 24 : 16))
+                        );
                     }
                 });
         // Upstream's composer holds a keyboard and a set of notification observers; a screen that

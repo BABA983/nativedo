@@ -536,6 +536,38 @@ internal class TopicRepliesThreadTest {
         // The Bulletin hides itself shortly after it appears, so it is watched one task at a time
         // from the moment the page opens, rather than after a full drain.
         val announced = awaitBulletin()
+        // The hint keeps its normal place above the composer, and the page-down arrow it names
+        // rides above the hint instead of sitting under it (DialogsActivity's floating-button
+        // delegate); when the hint goes, the arrow settles back to its resting offset.
+        val bulletin = org.telegram.ui.Components.Bulletin.getVisibleBulletin()
+            ?: throw AssertionError("the failure Bulletin is gone before its lift could be read")
+        harness.layoutApp()
+        val bulletinDelegate = topic.getBulletinDelegate()
+            ?: throw AssertionError("the topic screen has no Bulletin delegate")
+        val arrow = pageDownButton(topic)
+            ?: throw AssertionError("the thread page-down arrow is missing")
+        // The show animation may already have lifted the arrow part-way; settle it first so the
+        // resting place below is read from a known state, not mid-flight.
+        bulletinDelegate.onBottomOffsetChange(0f)
+        val restingTranslation = arrow.translationY
+        val bulletinHeight = bulletin.getLayout().height
+        assertTrue("the failure Bulletin was laid out", bulletinHeight > 0)
+        bulletinDelegate.onBottomOffsetChange(
+            (bulletinDelegate.getBottomOffset(0) + bulletinHeight).toFloat(),
+        )
+        assertEquals(
+            "the arrow rides one Bulletin height (plus its gap) above its resting place",
+            restingTranslation - bulletinHeight - AndroidUtilities.dp(4f),
+            arrow.translationY,
+            1f,
+        )
+        bulletinDelegate.onBottomOffsetChange(0f)
+        assertEquals(
+            "the arrow settles back when the hint leaves",
+            restingTranslation,
+            arrow.translationY,
+            1f,
+        )
         // Put the captured hint fully away before the page is driven on: a Bulletin left up (or its
         // hide timer still pending) would be laid out under a later screen.
         org.telegram.ui.Components.Bulletin.hideVisible()

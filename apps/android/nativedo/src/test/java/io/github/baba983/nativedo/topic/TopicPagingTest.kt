@@ -196,6 +196,14 @@ internal class TopicPagingTest {
             retryButtonOf(bulletin),
         )
         harness.layoutApp()
+        // The screen's delegate gives the hint the screen's glass background (ChatActivity's own
+        // onShow), so it carries a custom background instead of the solid undo colour.
+        val bulletinLayout = bulletin.getLayout() as org.telegram.ui.Components.Bulletin.ButtonLayout
+        assertTrue(
+            "the failure hint wears the screen's glass background, not the solid default",
+            !bulletinLayout.canHaveGlassBackground(),
+        )
+        println("paging-failure: glassBackground=${!bulletinLayout.canHaveGlassBackground()}")
         renderContent("page-failure-bulletin")
 
         // The site answers again: the next scroll re-asks and the page arrives.
