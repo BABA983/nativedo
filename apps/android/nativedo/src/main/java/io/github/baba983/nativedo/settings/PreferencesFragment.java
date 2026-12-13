@@ -107,6 +107,11 @@ public class PreferencesFragment extends BaseFragment {
     }
 
     @Override
+    public boolean isSupportEdgeToEdge() {
+        return true;
+    }
+
+    @Override
     protected View createView(Context context) {
         setHasOwnBackground(true);
         container = NativeDo.container(getParentActivity());

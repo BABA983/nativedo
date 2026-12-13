@@ -285,6 +285,54 @@ internal class HomeTabsTest {
     }
 
     /**
+     * A pushed simple-glass page is an edge-to-edge fragment: the container must hand it the
+     * real system insets (minus the tab strip's own consumption), or its glass list gets a
+     * zero bottom inset and its last rows land under the navigation bar. The failure this
+     * pins: a simple-glass page that never declared edge-to-edge support, so the container
+     * consumed every inset and padded instead — the page's own padding logic then saw zeros.
+     */
+    @Test
+    fun pushedSimpleGlassPagesReceiveTheSystemInsets() {
+        val shell = harness.bootApp()
+        harness.await("the feed") { currentFragmentName() == "TopicListFragment" }
+        val root = (shell.findViewById<ViewGroup>(android.R.id.content)).getChildAt(0)
+        val system = WindowInsetsCompat.Builder()
+            .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, 31, 0, 0))
+            .setInsetsIgnoringVisibility(WindowInsetsCompat.Type.statusBars(), Insets.of(0, 31, 0, 0))
+            .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, 37))
+            .setInsetsIgnoringVisibility(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, 37))
+            .build()
+
+        val storage = io.github.baba983.nativedo.settings.StorageFragment()
+        shell.present(storage)
+        harness.await("the storage page") { currentFragmentName() == "StorageFragment" }
+        ViewCompat.dispatchApplyWindowInsets(root, system)
+        harness.layoutApp()
+        assertEquals(
+            "the storage page's own bottom inset is the dispatched navigation inset",
+            37,
+            storage.bottomInset,
+        )
+
+        shell.onBackPressed()
+        harness.await("back at the feed") { currentFragmentName() == "TopicListFragment" }
+
+        val preferences = io.github.baba983.nativedo.settings.PreferencesFragment(
+            io.github.baba983.nativedo.settings.PreferencesFragment.MODE_PRIVACY,
+        )
+        shell.present(preferences)
+        harness.await("the preferences page") { currentFragmentName() == "PreferencesFragment" }
+        ViewCompat.dispatchApplyWindowInsets(root, system)
+        harness.layoutApp()
+        assertEquals(
+            "the preferences page's own bottom inset is the dispatched navigation inset",
+            37,
+            preferences.bottomInset,
+        )
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /**
      * The failure: the shell handing the strip's height to the fragment layout, which then pads the
      * root at the bottom and paints the padding with the window background, so the list stops above
      * the tabs and a gray band shows behind the glass.

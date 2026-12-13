@@ -214,6 +214,11 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
     }
 
     @Override
+    public boolean isSupportEdgeToEdge() {
+        return true;
+    }
+
+    @Override
     protected View createView(Context context) {
         viewContext = context;
         // Which way this screen was opened: the message center embeds it as one page under the

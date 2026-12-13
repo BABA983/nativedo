@@ -620,11 +620,11 @@ public class TopicListFragment extends BaseFragment
         org.telegram.ui.Components.Bulletin.addDelegate(this, new org.telegram.ui.Components.Bulletin.Delegate() {
             @Override
             public int getBottomOffset(int tag) {
-                int bottom = navigationBarHeight + additionNavigationBarHeight;
-                if (fragmentView != null && startTopicButton != null && startTopicButton.getVisibility() == View.VISIBLE) {
-                    bottom = Math.max(bottom, fragmentView.getHeight() - (int) startTopicButton.getY() + AndroidUtilities.dp(4));
-                }
-                return bottom;
+                // The bulletin keeps its normal place above the tab strip; the compose button
+                // rides above a showing bulletin in onBottomOffsetChange below. Raising the
+                // bulletin above the button as well double-counts the button's height and
+                // floats both into the middle of the list.
+                return navigationBarHeight + additionNavigationBarHeight;
             }
 
             @Override

@@ -63,6 +63,11 @@ public class StorageFragment extends BaseFragment {
     }
 
     @Override
+    public boolean isSupportEdgeToEdge() {
+        return true;
+    }
+
+    @Override
     protected View createView(Context context) {
         setHasOwnBackground(true);
         simpleActionBar.setTitle("存储使用");

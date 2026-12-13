@@ -138,6 +138,11 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
     }
 
     @Override
+    public boolean isSupportEdgeToEdge() {
+        return true;
+    }
+
+    @Override
     protected View createView(Context context) {
         messageCenter = arguments != null && arguments.getBoolean("messageCenter", false);
         hasMainTabs = arguments != null && arguments.getBoolean("hasMainTabs", false);
