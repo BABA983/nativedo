@@ -160,6 +160,14 @@ python3 -m unittest discover -s scripts/tests -t scripts/tests -p 'test_telegram
 `--verify` checks dependency stamps; an unstamped populated tree is unverified,
 not proof of a matching or mismatching pin. The CI jobs are in
 [ci.yml](.github/workflows/ci.yml).
+
+## Acknowledgments
+
+Thanks to the maintainers and contributors of two fellow linux.do clients:
+
+- [FluxDO](https://github.com/Lingyan000/fluxdo) informed how NativeDo uses DNS over HTTPS (DoH) with Encrypted Client Hello (ECH).
+- [CFluxDo](https://github.com/1molchuan/CFluxDo) inspired NativeDo's approach to testing and selecting Cloudflare edge nodes on the device.
+
 ## License, third-party code and disclaimer
 
 NativeDo's own code is licensed under **GPL-2.0-or-later**. The full license text is
