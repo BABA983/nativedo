@@ -138,6 +138,47 @@ internal class SessionGateTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    /**
+     * Key mode cold start: no cookies in the jar at all, but a stored device key whose probe
+     * answers the reader. The gate must still put the root up — the pre-presented root used
+     * to key off cookie presence alone, leaving an empty stack (permanent blank screen)
+     * behind it. The avatar of failure: probe verifies, gate does nothing, nothing renders.
+     */
+    @Test
+    fun withADeviceKeyTheGateOpensTheTopicListWithoutCookies() {
+        // A prefs-less store keeps the key in memory: the host sandbox has no AndroidKeyStore
+        // to seal with, and the gate behavior under test does not depend on the sealing.
+        val keyStore = io.github.baba983.nativedo.auth.device.DeviceKeyStore(prefs = null)
+        assertTrue(
+            "the key stores",
+            keyStore.save("KEY-123", "client-1", listOf("session_info"), null, 0),
+        )
+        NativeDo.setContainerFactory { context ->
+            AppContainer(context, baseUrl, null, null, keyStore)
+        }
+        val container = NativeDo.container(harness.context)
+        container.deviceKeyStore.setKeyModeEnabled(true)
+        assertTrue(
+            "no cookies are present to pre-present the root with",
+            !container.cookieJar.hasAuthenticatedCookies(),
+        )
+        site.serveJson(
+            "session/current.json",
+            """{"current_user":{"username":"baba","name":"Baba","avatar_template":""}}""",
+        )
+
+        harness.bootApp()
+        harness.await("the topic list to load") { rowCount() == 2 }
+
+        assertEquals("TopicListFragment", currentFragmentName())
+        assertEquals("baba", container.sessionStore.snapshot()?.username)
+        assertTrue(
+            "key mode survives the restore",
+            container.deviceKeyStore.isKeyModeEnabled(),
+        )
+        harness.assertNoTelegramSideEffects()
+    }
+
     // ------------------------------------------------------------------ fixtures
 
     private fun containerWithNoSession(): AppContainer {

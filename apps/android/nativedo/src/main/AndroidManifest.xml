@@ -83,6 +83,21 @@
                 <data android:scheme="nativedo" android:host="linux.do" android:pathPrefix="/t/" />
                 <data android:scheme="linuxdo" android:host="linux.do" android:pathPrefix="/t/" />
             </intent-filter>
+
+            <!--
+              The browser-authorization login return: after the reader approves the classic
+              User API Key page in their own browser, the site redirects to
+              `discourse://auth_redirect?payload=...&oneTimePassword=...`. The scheme+host are
+              the site's fixed return address (DiscourseHub's shape, on its default redirect
+              allow list); the payload itself is sealed to this install's key and carries the
+              nonce the attempt minted, so a foreign link cannot complete a login.
+            -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="discourse" android:host="auth_redirect" />
+            </intent-filter>
         </activity>
 
         <!--

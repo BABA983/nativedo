@@ -41,6 +41,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CoroutineScope
 import io.github.baba983.nativedo.core.web.DISCOURSE_ASSETS_ICONS_SCRIPT
@@ -65,6 +66,8 @@ class LoginWebViewFragment @JvmOverloads constructor(
     private var restoreJob: Job? = null
     private var progressJob: Job? = null
     private var hasFinished = false
+    /** The clearance value when this page opened; a change is the solved challenge. */
+    private var clearanceBaseline: String? = null
     private var rendererGone = false
     private var failedUrl: String? = null
     private var navigationGeneration = 0
@@ -79,6 +82,10 @@ class LoginWebViewFragment @JvmOverloads constructor(
         if (recoveryMode) {
             actionBar.setSubtitle(context.getString(R.string.verification_webview_hint))
             actionBar.createMenu().addItem(1, context.getString(R.string.verification_complete))
+        } else {
+            // The alternatives to typing a password here: approve in the reader's own
+            // signed-in browser and return with a cookie session (browser authorization),
+            // or enter with a device-flow key (device code).
         }
         actionBar.setActionBarMenuOnItemClick(object : ActionBar.ActionBarMenuOnItemClick() {
             override fun onItemClick(id: Int) {
@@ -112,8 +119,87 @@ class LoginWebViewFragment @JvmOverloads constructor(
 
         val loginWebView = createLoginWebView(context, root)
         loadAfterCookieSync(loginWebView, initialUrl())
+        if (recoveryMode) {
+            clearanceBaseline = appContainer.cookieJar.cfClearance()
+            startClearanceWatch(loginWebView)
+        }
+        if (!recoveryMode) {
+            // The device-code alternative, offered where the reader actually is: approve in
+            // any signed-in browser and enter with the returned key, no password form here.
+            // Decorative only: a failure here must never take the login page itself down.
+            runCatching {
+            val browserLoginButton = android.widget.Button(context).apply {
+                text = "浏览器授权登录"
+                textSize = 15f
+                isAllCaps = false
+                setTextColor(Theme.getColor(Theme.key_featuredStickers_buttonText))
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = AndroidUtilities.dp(24f).toFloat()
+                    setColor(Theme.getColor(Theme.key_featuredStickers_addButton))
+                }
+                setPadding(
+                    AndroidUtilities.dp(24f),
+                    AndroidUtilities.dp(10f),
+                    AndroidUtilities.dp(24f),
+                    AndroidUtilities.dp(10f),
+                )
+                setOnClickListener {
+                    startBrowserAuthLogin()
+                }
+            }
+            root.addView(
+                browserLoginButton,
+                LayoutHelper.createFrame(
+                    LayoutHelper.WRAP_CONTENT,
+                    LayoutHelper.WRAP_CONTENT,
+                    android.view.Gravity.BOTTOM or android.view.Gravity.CENTER_HORIZONTAL,
+                ).apply {
+                    bottomMargin = AndroidUtilities.navigationBarHeight + AndroidUtilities.dp(76f)
+                },
+            )
+            browserLoginButton.bringToFront()
+            val deviceLoginButton = android.widget.Button(context).apply {
+                text = "使用设备码登录"
+                textSize = 15f
+                isAllCaps = false
+                setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText))
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = AndroidUtilities.dp(24f).toFloat()
+                    setColor(Theme.getColor(Theme.key_windowBackgroundWhite))
+                }
+                setPadding(
+                    AndroidUtilities.dp(24f),
+                    AndroidUtilities.dp(10f),
+                    AndroidUtilities.dp(24f),
+                    AndroidUtilities.dp(10f),
+                )
+                setOnClickListener {
+                    presentFragment(io.github.baba983.nativedo.auth.device.DeviceLoginFragment())
+                }
+            }
+            root.addView(
+                deviceLoginButton,
+                LayoutHelper.createFrame(
+                    LayoutHelper.WRAP_CONTENT,
+                    LayoutHelper.WRAP_CONTENT,
+                    android.view.Gravity.BOTTOM or android.view.Gravity.CENTER_HORIZONTAL,
+                ).apply {
+                    bottomMargin = AndroidUtilities.navigationBarHeight + AndroidUtilities.dp(16f)
+                },
+            )
+            deviceLoginButton.bringToFront()
+            }.onFailure { error ->
+                org.telegram.messenger.FileLog.e("device login button failed", error)
+            }
+        }
         fragmentView = root
         return root
+    }
+
+    /** Opens the classic User API Key authorization page in the reader's own browser. */
+    private fun startBrowserAuthLogin() {
+        val activity = getParentActivity() ?: return
+        appContainer.browserAuthLoginController.startBrowserAuthorization(activity)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -257,6 +343,9 @@ class LoginWebViewFragment @JvmOverloads constructor(
             hasWebHistory = view.canGoBack()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                 CookieManager.getInstance().flush()
+            }
+            if (recoveryMode) {
+                maybeAutoCompleteFromClearance(view, allowPresence = true)
             }
             if (!loginWebCanCompleteNavigation(navigationGeneration, failedNavigationGeneration)) {
                 return
@@ -628,10 +717,23 @@ class LoginWebViewFragment @JvmOverloads constructor(
 
     private fun startLoginCompletion(webView: WebView, currentUrl: String) {
         val generation = navigationGeneration
+        // In key mode the verification page proves the edge, not an account: a solved
+        // challenge leaves a cf_clearance and no _t, and running the cookie completion
+        // would expire the key session it just verified. Clearance presence is the
+        // completion evidence here; the read that follows is the real check. The
+        // navigation-generation guard below must not veto this path: the solve itself
+        // redirects the page, so the generation moves exactly when completion is due.
+        val clearanceCompletion = appContainer.deviceKeyStore.isKeyModeEnabled() &&
+            appContainer.cookieJar.cfClearance() != null
         restoreJob = fragmentScope.launch {
-            val authenticated = appContainer.completeLoginUseCase(webView, currentUrl)
-            if (hasFinished || (recoveryMode && generation != navigationGeneration)) return@launch
+            val authenticated = if (clearanceCompletion) {
+                true
+            } else {
+                appContainer.completeLoginUseCase(webView, currentUrl)
+            }
+            if (hasFinished || (recoveryMode && !clearanceCompletion && generation != navigationGeneration)) return@launch
             if (authenticated) {
+                org.telegram.messenger.FileLog.e("verification completed")
                 hasFinished = true
                 // The hint belongs to the screen the reader comes back to: this page closes here, and
                 // a Bulletin attached to it closes with it. Read that screen before the caller finishes.
@@ -659,6 +761,59 @@ class LoginWebViewFragment @JvmOverloads constructor(
                 ).show()
             }
         }
+    }
+
+    /**
+     * The solved challenge is visible in the shared jar before it is visible on the page:
+     * a new `cf_clearance` value means Cloudflare let this browser through, whatever the
+     * page itself still shows. Completing on that change spares the reader the manual
+     * "完成验证" tap in the common case where the widget solves itself; the tap remains
+     * as the fallback when the value does not change.
+     */
+    private fun startClearanceWatch(watched: WebView) {
+        fragmentScope.launch {
+            while (isActive && !hasFinished) {
+                delay(800)
+                maybeAutoCompleteFromClearance(watched, allowPresence = false)
+            }
+        }
+    }
+
+    /** The last clearance value an automatic completion was already attempted with. */
+    private var autoAttemptedClearance: String? = null
+
+    /**
+     * Automatic completion evidence, in order of strength: the clearance value changed
+     * since this page opened (a fresh mint), or — key mode only, where presence is the
+     * evidence the completion branch already accepts — the page finished navigating away
+     * from the challenge with a clearance in the jar. The manual tap stays as fallback.
+     */
+    private fun maybeAutoCompleteFromClearance(watched: WebView, allowPresence: Boolean) {
+        if (hasFinished || restoreJob?.isActive == true) {
+            return
+        }
+        val current = appContainer.cookieJar.cfClearance() ?: return
+        val changed = current != clearanceBaseline
+        val presence = allowPresence && appContainer.deviceKeyStore.isKeyModeEnabled()
+        if (!changed && !presence) {
+            return
+        }
+        if (!changed && current == autoAttemptedClearance) {
+            return
+        }
+        val url = watched.url.orEmpty()
+        if (!isDiscourseSameOrigin(url, appContainer.baseUrl) || isChallengePath(url)) {
+            return
+        }
+        clearanceBaseline = current
+        autoAttemptedClearance = current
+        org.telegram.messenger.FileLog.e("verification auto-complete: clearance changed")
+        startLoginCompletion(watched, url)
+    }
+
+    private fun isChallengePath(url: String): Boolean {
+        val path = runCatching { android.net.Uri.parse(url).path.orEmpty() }.getOrDefault("")
+        return path.startsWith("/cdn-cgi/") || path == "/challenge" || path.startsWith("/challenge/")
     }
 
     private fun completeVerification() {

@@ -403,13 +403,20 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
         // itself when the session lands; a link is only *read* here, never opened before the gate.
         AppContainer container = NativeDo.container(this);
         if (savedInstanceState == null) {
-            // A linux.do link is the reader saying what to open; it is read before the session is
-            // answered so the answer can act on it.
-            readTopicLink(getIntent());
+            // A browser-authorization return completes the login itself; a linux.do link is the
+            // reader saying what to open, read before the session is answered so the answer can
+            // act on it.
+            if (io.github.baba983.nativedo.auth.device.BrowserAuthLoginController.Companion
+                    .isAuthRedirect(getIntent().getData())) {
+                handleBrowserAuthRedirect(getIntent().getData());
+            } else {
+                readTopicLink(getIntent());
+            }
         } else {
             restoreNavigation(savedInstanceState);
         }
-        if (container.getCookieJar().hasAuthenticatedCookies()) {
+        if (container.getCookieJar().hasAuthenticatedCookies()
+                || container.getDeviceKeyStore().isKeyModeEnabled()) {
             presentRootForRestore();
         }
         // The launch's own gate answers once; this observer is what carries a later recovery (a
@@ -433,10 +440,34 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
     protected void onNewIntent(android.content.Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        if (io.github.baba983.nativedo.auth.device.BrowserAuthLoginController.Companion
+                .isAuthRedirect(intent.getData())) {
+            handleBrowserAuthRedirect(intent.getData());
+            return;
+        }
         if (!readTopicLink(intent) || !sessionAuthenticated) {
             return;
         }
         openPendingTopic();
+    }
+
+    /**
+     * A browser-authorization login returning through {@code discourse://auth_redirect}: the
+     * controller opens the sealed payload, exchanges the one-time password for a cookie
+     * session and commits it through the coordinator. A stale return (a cold-start replay of
+     * an old link) is ignored silently; a real failure leaves the login page up.
+     */
+    private void handleBrowserAuthRedirect(android.net.Uri uri) {
+        AppContainer container = NativeDo.container(this);
+        container.getBrowserAuthLoginController().handleRedirectAsync(uri, result -> {
+            if (result instanceof io.github.baba983.nativedo.auth.device.BrowserAuthLoginController.Result.Success) {
+                completeExternalLoginIfGated();
+                android.widget.Toast.makeText(this, "浏览器授权登录成功", android.widget.Toast.LENGTH_LONG).show();
+            } else if (result instanceof io.github.baba983.nativedo.auth.device.BrowserAuthLoginController.Result.Failed) {
+                android.widget.Toast.makeText(this, "浏览器授权登录失败，请重试", android.widget.Toast.LENGTH_LONG).show();
+            }
+            return kotlin.Unit.INSTANCE;
+        });
     }
 
     /**
@@ -990,10 +1021,22 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
         if (destroyed || signedOutByReader) {
             return;
         }
+        String stateName = state == null ? "null" : state.getClass().getSimpleName();
         if (state instanceof AppSessionState.Authenticated) {
             sessionAuthenticated = true;
             // The home loads itself from the session it observes; only the link this launch held
-            // is opened here, once, over the root that is already up.
+            // is opened here, once, over the root that is already up. The root is only
+            // pre-presented when the jar looked signed-in at launch, which a key-mode session
+            // (no cookies at all) never satisfies - an empty stack here must still present it,
+            // and a login page still showing as root must still swap to it.
+            if (actionBarLayout != null && actionBarLayout.getFragmentStack().isEmpty()) {
+                FileLog.e("session gate: state=" + stateName + " stack empty, presenting root");
+                presentRootForRestore();
+            } else if (actionBarLayout != null && !actionBarLayout.getFragmentStack().isEmpty()
+                    && actionBarLayout.getFragmentStack().get(0) instanceof LoginWebViewFragment) {
+                FileLog.e("session gate: state=" + stateName + " login page is root, swapping to root");
+                showRootOrPendingTopic();
+            }
             openPendingTopic();
         } else if (state instanceof AppSessionState.Expired
                 && isRecoverable((AppSessionState.Expired) state)) {
@@ -1001,12 +1044,25 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
             // SessionUi action (challenge page, or a retry). A link stays pending - private content
             // is never opened on a session that has not been confirmed.
             sessionAuthenticated = false;
+            if (actionBarLayout != null && actionBarLayout.getFragmentStack().isEmpty()) {
+                FileLog.e("session gate: state=" + stateName + " stack empty, presenting root for recovery");
+                presentRootForRestore();
+            }
         } else {
             // A session the site never had, or one it has proven gone (or whose cookies are
             // missing): the login page is where the reader establishes one.
             sessionAuthenticated = false;
             presentLogin();
         }
+        FileLog.e("session gate: state=" + stateName + " top=" + gateTopName());
+    }
+
+    private String gateTopName() {
+        if (actionBarLayout == null) {
+            return "no-layout";
+        }
+        BaseFragment top = actionBarLayout.getLastFragment();
+        return top == null ? "empty" : top.getClass().getSimpleName();
     }
 
     /** Whether an expired session can be recovered in place - a challenge or a transient failure. */
@@ -1046,6 +1102,13 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
             return;
         }
         sessionAuthenticated = state instanceof AppSessionState.Authenticated;
+        // A later recovery (a retry, a verification, a key probe) landing on an empty stack
+        // must still put the root up; the launch gate only answers once.
+        if (sessionAuthenticated && actionBarLayout != null
+                && actionBarLayout.getFragmentStack().isEmpty()) {
+            FileLog.e("session gate: observed Authenticated with empty stack, presenting root");
+            presentRootForRestore();
+        }
         NativeDo.container(this).getBrowserClearanceRefresher().onSessionChanged(
                 state instanceof AppSessionState.Authenticated);
         tryOpenPendingTopic();
@@ -1071,6 +1134,26 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
     }
 
     /**
+     * A login that completed outside the WebView gate (the device-code flow) while the gate
+     * page is the root: the same root swap the WebView login's own callback performs.
+     * Returns false when the gate is not showing, so the caller just pops back to whatever
+     * screen opened it (the settings device-login entry while already signed in).
+     */
+    public boolean completeExternalLoginIfGated() {
+        if (destroyed || actionBarLayout == null) {
+            return false;
+        }
+        java.util.List<BaseFragment> stack = actionBarLayout.getFragmentStack();
+        if (stack.isEmpty() || !(stack.get(0) instanceof LoginWebViewFragment)) {
+            return false;
+        }
+        signedOutByReader = false;
+        sessionAuthenticated = true;
+        showRootOrPendingTopic();
+        return true;
+    }
+
+    /**
      * The login page, for a session the site never had. Its own completion makes the reader signed
      * in: the root is presented (a first launch has none) and the held link opens over it.
      */
@@ -1078,13 +1161,24 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
         if (actionBarLayout == null) {
             return;
         }
-        actionBarLayout.presentFragment(new LoginWebViewFragment(() -> {
+        if (actionBarLayout.getLastFragment() instanceof LoginWebViewFragment) {
+            return;
+        }
+        LoginWebViewFragment login = new LoginWebViewFragment(() -> {
             if (!destroyed) {
                 signedOutByReader = false;
                 sessionAuthenticated = true;
                 showRootOrPendingTopic();
             }
-        }), false);
+        });
+        boolean presented = actionBarLayout.presentFragment(login, false);
+        if (!presented) {
+            // A transition in flight refuses the animated present silently; the gate must
+            // never leave an empty stack behind it, so fall back to the unanimated add.
+            FileLog.e("session gate: presentLogin refused, retrying with addFragmentToStack, top=" + gateTopName());
+            boolean added = actionBarLayout.addFragmentToStack(login);
+            FileLog.e("session gate: presentLogin fallback added=" + added + " top=" + gateTopName());
+        }
     }
 
     /**

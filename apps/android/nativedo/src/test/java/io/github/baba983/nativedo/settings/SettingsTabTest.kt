@@ -6,6 +6,7 @@ import android.widget.TextView
 import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.app.NativeDoActivity
 import io.github.baba983.nativedo.core.di.AppContainer
+import io.github.baba983.nativedo.core.network.DohSettings
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
 import io.github.baba983.nativedo.harness.contentListOf
@@ -223,6 +224,75 @@ internal class SettingsTabTest {
         back()
         harness.await("back on the settings screen") { currentFragmentName(shell) == "SettingsFragment" }
         harness.assertNoTelegramSideEffects()
+    }
+
+    /**
+     * The network section's DoH rows: the switch stores the reader's choice where the DNS
+     * delegate reads it, and the provider row offers the catalogue and stores the pick. The
+     * failure: a switch painted on but wired to nothing, so native lookups keep using the
+     * system resolver while the screen claims otherwise.
+     */
+    @Test
+    fun theDohRowsStoreTheSwitchAndTheProvider() {
+        val shell = harness.bootApp()
+        harness.await("the topic list to load") { currentFragmentName(shell) == "TopicListFragment" }
+        try {
+            DohSettings.setEnabled(harness.activity, false)
+            DohSettings.setProvider(
+                harness.activity,
+                DohSettings.PROVIDERS.first { it.id == "dnspod" },
+            )
+
+            tapTab(2)
+            harness.await("the settings screen") { currentFragmentName(shell) == "SettingsFragment" }
+            harness.layoutApp()
+            assertTrue("the network section carries the DoH switch", hasRow("DoH 解析"))
+            assertTrue("and the provider row", hasRow("DoH 服务商"))
+            assertTrue("and the IP family row", hasRow("IP 协议"))
+            assertTrue("and the custom nodes row", hasRow("自定义节点"))
+            assertTrue("and the re-race action", hasRow("重新优选节点"))
+            assertFalse(
+                "DoH starts off",
+                DohSettings.isEnabled(harness.activity),
+            )
+
+            clickNamedRow("DoH 解析")
+            harness.await("the switch to store off->on") {
+                DohSettings.isEnabled(harness.activity)
+            }
+
+            clickNamedRow("DoH 服务商")
+            val picker = ShadowDialog.getLatestDialog() as? AlertDialog
+                ?: throw AssertionError("choosing a provider asked nothing")
+            val offered = dialogTexts(picker)
+            println("settings: doh providers = $offered")
+            assertTrue("the picker offers DNSPod", "DNSPod" in offered)
+            assertTrue("and Cloudflare", "Cloudflare" in offered)
+            val cloudflare = viewsUnder(picker.window!!.decorView)
+                .filterIsInstance<TextView>()
+                .firstOrNull { it.text.toString() == "Cloudflare" }
+                ?: throw AssertionError("the picker has no Cloudflare row")
+            var clickable: View? = cloudflare
+            while (clickable != null && !clickable.isClickable) {
+                clickable = clickable.parent as? View
+            }
+            (clickable ?: cloudflare).performClick()
+            harness.idle()
+            assertEquals(
+                "the picked provider is the stored one",
+                "cloudflare",
+                DohSettings.provider(harness.activity).id,
+            )
+            harness.layoutApp()
+            harness.renderApp("settings-doh")
+            harness.assertNoTelegramSideEffects()
+        } finally {
+            DohSettings.setEnabled(harness.activity, false)
+            DohSettings.setProvider(
+                harness.activity,
+                DohSettings.PROVIDERS.first { it.id == "dnspod" },
+            )
+        }
     }
 
     @Test

@@ -19,8 +19,10 @@ device-to-device transfer.
 
 The [composition root](../apps/android/nativedo/src/main/java/io/github/baba983/nativedo/core/di/AppContainer.kt)
 shares this boundary with repositories and MessageBus. The device authorization
-experiment produces a separate User API Key; it is **not** the production cookie
-session and does not grant a general read/write mode. See its
+flow produces a separate User API Key; entering the app with it is an explicit
+alternative session (header credential, no cookies, no CSRF), and a WebView cookie
+login supersedes it again. It is not a cookie session and grants nothing beyond
+the scopes the site allowed at approval time. See its
 [contract](../contracts/discourse/device-authorization.md).
 
 ### User-shared session diagnostics

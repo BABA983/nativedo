@@ -20,6 +20,12 @@ object SettingsLoader {
 
     fun signOut(container: AppContainer, onDone: () -> Unit) {
         scope.launch {
+            // Revoke the device key first, while it is still the live credential; a failure
+            // leaves the local copy in place for the coordinator's own cleanup to drop.
+            container.deviceKeyStore.load()?.let { stored ->
+                runCatching { container.deviceAuthApi.revoke(stored.key) }
+            }
+            container.deviceKeyStore.clear()
             container.sessionCoordinator.onLogout().join()
             onDone()
         }

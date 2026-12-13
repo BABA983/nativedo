@@ -4,11 +4,18 @@ Discourse's device flow gives the reader a short-lived code to approve in a
 signed-in browser, then returns a User API Key encrypted to the device's RSA key.
 It resembles RFC 8628 (core PR #40189, Discourse 2026.6+).
 
-This is a separate, revocable **header credential**, not a `_t` cookie session.
-NativeDo's production client remains cookie-based. The experimental settings flow
-stores the key, probes identity and allows revocation; it does not switch normal
-reads/writes to key authentication. See [auth flow](auth-flow.md) and the
-[wire fixture](../../fixtures/discourse/user-api-key-device.json).
+This is a separate, revocable **header credential**, not a `_t` cookie session, and
+it can never be exchanged for one (the device flow forbids `one_time_password`).
+NativeDo's production client remains cookie-based by default. The settings flow
+(`设备码登录`) stores the key and probes identity; its explicit enter step switches
+the native stack to key mode instead: requests carry `User-Api-Key` /
+`User-Api-Client-Id`, send no cookies, and skip CSRF acquisition, while a later
+WebView cookie login supersedes key mode again. Linux.do's allow list is narrower
+than core's (a 2026-10-04 probe saw `read`/`write` refused there), so login asks
+for a broad set first and steps down to `session_info` + `notifications`, then
+`session_info` alone, on a 403; which endpoints actually answer to a key is
+therefore site policy, not a client guarantee. See [auth flow](auth-flow.md) and
+the [wire fixture](../../fixtures/discourse/user-api-key-device.json).
 
 ## Routes and payload
 
@@ -55,9 +62,12 @@ can be requested. `one_time_password` is forbidden by `DISALLOWED_DEVICE_SCOPES`
 this flow cannot mint `_t` through `/session/otp/:token`.
 
 `User-Api-Key` and optional `User-Api-Client-Id` authenticate requests; key-authenticated
-writes are CSRF-exempt, but scope still limits permission. NativeDo currently probes
-only `GET /session/current.json` and stores the credential sealed by AndroidKeyStore.
-Do not infer general API access from a successful identity probe.
+writes are CSRF-exempt, but scope still limits permission. In key mode NativeDo probes
+`GET /session/current.json` with the key to build its session state and sends the key only
+on the routes its scopes can ever answer (session info, topic-tracking-state,
+notifications, message bus); other reads go out unauthenticated, so public browsing keeps
+working while private reads and writes fail as they would for a guest. Do not infer
+general API access from a successful identity probe - the granted scopes decide, per route.
 
 ## Dated linux.do compatibility observations
 
