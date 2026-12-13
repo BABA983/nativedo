@@ -256,6 +256,10 @@ dependencies {
     implementation 'com.squareup.retrofit2:retrofit:2.11.0'
     implementation 'com.jakewharton.retrofit:retrofit2-kotlinx-serialization-converter:1.0.0'
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation 'com.squareup.okhttp3:okhttp-dnsoverhttps:4.12.0'
+    // WebViewCompat/ProxyController for the loopback tunnel override; same version the
+    // Telegram subtree builds against, declared here because this module uses it directly.
+    implementation 'androidx.webkit:webkit:1.14.0'
     implementation 'org.jsoup:jsoup:1.18.1'
     // The voice editor crops/joins a recorded `.m4a` by its container sample table. :TMessagesProj
     // declares isoparser as `implementation`, so it does not leak onto this module's classpath.
@@ -269,5 +273,6 @@ dependencies {
     // The screen tests serve fixtures/discourse/* over a local server, so the whole chain
     // (retrofit client -> models -> stock cells) runs for real instead of being stubbed.
     testImplementation 'com.squareup.okhttp3:mockwebserver:4.12.0'
+    testImplementation 'com.squareup.okhttp3:okhttp-tls:4.12.0'
     testImplementation 'org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1'
 }

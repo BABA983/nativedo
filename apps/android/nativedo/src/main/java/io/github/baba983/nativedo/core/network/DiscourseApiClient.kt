@@ -95,6 +95,20 @@ class DiscourseApiClient(
     private var onSessionInvalidated: suspend (SessionExpiredReason, Int) -> Unit = { _, _ -> }
     private var onLoginRequired: suspend () -> Unit = {}
     private var hasAuthenticatedCookies: () -> Boolean = { true }
+
+    /**
+     * Key mode (device-flow User API Key entered as the live credential): authenticated
+     * writes need no CSRF token and no cookies, so the boundary's cookie demand and every
+     * token fetch stand down. Read live, like the cookie check it sits beside.
+     */
+    private var keyModeActive: () -> Boolean = { false }
+
+    fun setKeyModeActive(active: () -> Boolean) {
+        keyModeActive = active
+    }
+
+    private suspend fun csrfToken(): String =
+        if (keyModeActive()) "" else service.csrf().csrf
     private var readCache: io.github.baba983.nativedo.core.storage.DiscourseReadCache? = null
     private var readCacheScope: () -> ReadCacheScope? = { null }
 
@@ -187,7 +201,7 @@ class DiscourseApiClient(
         fetchCurrentUser()?.username
 
     suspend fun fetchCsrfToken(): String = runWithSessionBoundary {
-        service.csrf().csrf
+        csrfToken()
     }
 
     /**
@@ -197,7 +211,11 @@ class DiscourseApiClient(
      */
     suspend fun markTopicRead(topicId: Long, topicTimeMillis: Long, postTimings: Map<Int, Int>) =
         runWithSessionBoundary(requiresAuthentication = true) {
-            val csrfToken = service.csrf().csrf
+            // Read marks are session writes: with only a device key (whose scopes here
+            // cannot answer them) or no session at all they can only 403, so skip the call
+            // instead of spending a challenged round-trip on it.
+            if (keyModeActive()) return@runWithSessionBoundary
+            val csrfToken = csrfToken()
             service.postTimings(
                 topicId = topicId,
                 topicTime = topicTimeMillis,
@@ -398,8 +416,8 @@ class DiscourseApiClient(
     private suspend fun chatCsrfToken(): String {
         val owner = sessionContextProvider()
         if (!owner.canUseAuthenticatedSession) throw LoginRequiredException()
-        val token = service.csrf().csrf
-        if (sessionContextProvider() != owner || !hasAuthenticatedCookies()) {
+        val token = csrfToken()
+        if (sessionContextProvider() != owner || (!hasAuthenticatedCookies() && !keyModeActive())) {
             throw CancellationException("Session changed while acquiring chat CSRF")
         }
         return token
@@ -491,7 +509,7 @@ class DiscourseApiClient(
         recipients: String,
         raw: String,
     ): CreatedTopic = runWithSessionBoundary(requiresAuthentication = true) {
-        val csrfToken = service.csrf().csrf
+        val csrfToken = csrfToken()
         readableRefusal {
             service.createPrivateMessage(
                 title = title,
@@ -564,7 +582,16 @@ class DiscourseApiClient(
                     if (postNumber == null) {
                         service.topic(topicId, filter)
                     } else {
-                        service.topicAtPost(topicId, postNumber, filter)
+                        try {
+                            service.topicAtPost(topicId, postNumber, filter)
+                        } catch (error: HttpException) {
+                            // The site answers the post-number window with 404 to a
+                            // cookie-less (key-mode) read while the plain topic read
+                            // answers fine, so a jump to a floor must degrade to the
+                            // head read instead of failing the whole topic screen.
+                            if (error.code() != 404) throw error
+                            service.topic(topicId, filter)
+                        }
                     }
                 },
                 map = { response ->
@@ -668,7 +695,7 @@ class DiscourseApiClient(
 
     suspend fun createPost(topicId: Long, raw: String, replyToPostNumber: Int?): Post =
         runWithSessionBoundary(requiresAuthentication = true) {
-            val csrfToken = service.csrf().csrf
+            val csrfToken = csrfToken()
             readableRefusal {
                 service.createPost(
                     topicId = topicId,
@@ -682,7 +709,7 @@ class DiscourseApiClient(
     /** A new topic: the site creates it, and answers with the topic's first floor. */
     suspend fun createTopic(title: String, categoryId: Int, raw: String): Post =
         runWithSessionBoundary(requiresAuthentication = true) {
-            val csrfToken = service.csrf().csrf
+            val csrfToken = csrfToken()
             readableRefusal {
                 service.createTopic(
                     title = title,
@@ -710,7 +737,7 @@ class DiscourseApiClient(
      */
     suspend fun updatePost(postId: Long, raw: String, editReason: String? = null): Post =
         runWithSessionBoundary(requiresAuthentication = true) {
-            val csrfToken = service.csrf().csrf
+            val csrfToken = csrfToken()
             readableRefusal {
                 service.updatePost(
                     id = postId,
@@ -724,7 +751,7 @@ class DiscourseApiClient(
     /** Deletes one of the reader's own posts. Discourse answers 204 with no body. */
     suspend fun deletePost(postId: Long) =
         runWithSessionBoundary(requiresAuthentication = true) {
-            val csrfToken = service.csrf().csrf
+            val csrfToken = csrfToken()
             readableRefusal {
                 service.deletePost(postId, csrfToken)
             }
@@ -733,7 +760,7 @@ class DiscourseApiClient(
     /** Recovers (undeletes) a post. The answer is the recovered post, a bare post like `show`. */
     suspend fun recoverPost(postId: Long): Post =
         runWithSessionBoundary(requiresAuthentication = true) {
-            val csrfToken = service.csrf().csrf
+            val csrfToken = csrfToken()
             readableRefusal {
                 service.recoverPost(postId, csrfToken)
                     .toModel(emojiCatalog = emojiGroupsForDecoration().toEmojiCatalog())
@@ -777,7 +804,7 @@ class DiscourseApiClient(
         uploadType: DiscourseUploadType = DiscourseUploadType.Composer,
         filename: String = file.name,
     ): UploadedFile = runWithSessionBoundary(requiresAuthentication = true) {
-        val csrfToken = service.csrf().csrf
+        val csrfToken = csrfToken()
         val response = service.upload(
             file = MultipartBody.Part.createFormData(
                 "file",
@@ -826,7 +853,7 @@ class DiscourseApiClient(
 
     suspend fun toggleReaction(postId: Long, reactionId: String) =
         runWithSessionBoundary(requiresAuthentication = true) {
-            val csrfToken = service.csrf().csrf
+            val csrfToken = csrfToken()
             service.toggleReaction(
                 postId = postId,
                 reactionId = reactionId,
@@ -836,7 +863,7 @@ class DiscourseApiClient(
 
     suspend fun setPostBookmark(postId: Long, bookmarked: Boolean) =
         runWithSessionBoundary(requiresAuthentication = true) {
-            val csrfToken = service.csrf().csrf
+            val csrfToken = csrfToken()
             if (bookmarked) {
                 service.createBookmark(
                     bookmarkableId = postId,
@@ -859,7 +886,7 @@ class DiscourseApiClient(
      */
     suspend fun setTopicBookmark(topicId: Long, bookmarked: Boolean) =
         runWithSessionBoundary(requiresAuthentication = true) {
-            val csrfToken = service.csrf().csrf
+            val csrfToken = csrfToken()
             if (bookmarked) {
                 service.bookmarkTopic(topicId, csrfToken).close()
             } else {
@@ -870,7 +897,7 @@ class DiscourseApiClient(
     /** Sends the reader's selection; the answer carries the poll's new state. */
     suspend fun votePoll(postId: Long, pollName: String, optionIds: List<String>): PostPoll? =
         runWithSessionBoundary(requiresAuthentication = true) {
-            val csrfToken = service.csrf().csrf
+            val csrfToken = csrfToken()
             val response = service.votePoll(
                 postId = postId,
                 pollName = pollName,
@@ -888,7 +915,7 @@ class DiscourseApiClient(
     /** Retracts the reader's vote; the answer carries the poll's new state. */
     suspend fun removePollVote(postId: Long, pollName: String): PostPoll? =
         runWithSessionBoundary(requiresAuthentication = true) {
-            val csrfToken = service.csrf().csrf
+            val csrfToken = csrfToken()
             service.removePollVote(
                 postId = postId,
                 pollName = pollName,
@@ -919,7 +946,7 @@ class DiscourseApiClient(
      */
     suspend fun updateUserPreferences(username: String, fields: Map<String, String>) =
         runWithSessionBoundary(requiresAuthentication = true) {
-            val csrfToken = service.csrf().csrf
+            val csrfToken = csrfToken()
             readableRefusal {
                 val answer = service.updateUserPreferences(
                     username = username,
@@ -947,7 +974,7 @@ class DiscourseApiClient(
     /** Follows or unfollows with the discourse-follow plugin's own routes. */
     suspend fun setUserFollow(username: String, follow: Boolean) =
         runWithSessionBoundary(requiresAuthentication = true) {
-            val csrfToken = service.csrf().csrf
+            val csrfToken = csrfToken()
             if (follow) {
                 service.follow(username = username, csrfToken = csrfToken).close()
             } else {
@@ -958,7 +985,7 @@ class DiscourseApiClient(
     /** `normal` / `mute` / `ignore`, as `PUT /u/{username}/notification_level.json` names them. */
     suspend fun setUserNotificationLevel(username: String, level: String) =
         runWithSessionBoundary(requiresAuthentication = true) {
-            val csrfToken = service.csrf().csrf
+            val csrfToken = csrfToken()
             service.setNotificationLevel(username = username, level = level, csrfToken = csrfToken).close()
         }
 
@@ -1004,7 +1031,7 @@ class DiscourseApiClient(
      */
     suspend fun markNotificationsRead(id: Long?) =
         runWithSessionBoundary(requiresAuthentication = true) {
-            val csrfToken = service.csrf().csrf
+            val csrfToken = csrfToken()
             readableRefusal {
                 service.markNotificationsRead(id = id, csrfToken = csrfToken).close()
             }
@@ -1016,7 +1043,7 @@ class DiscourseApiClient(
      */
     suspend fun setTopicNotificationLevel(topicId: Long, level: Int) =
         runWithSessionBoundary(requiresAuthentication = true) {
-            val csrfToken = service.csrf().csrf
+            val csrfToken = csrfToken()
             readableRefusal {
                 service.setTopicNotificationLevel(topicId = topicId, level = level, csrfToken = csrfToken).close()
             }
@@ -1108,7 +1135,7 @@ class DiscourseApiClient(
         ) {
             return null
         }
-        if (!hasAuthenticatedCookies()) return null
+        if (!hasAuthenticatedCookies() && !keyModeActive()) return null
         return ReadCacheIdentity(scope.site, scope.username, context.generation)
     }
 
@@ -1146,7 +1173,7 @@ class DiscourseApiClient(
     ): T {
         val requestContext = sessionContextProvider()
         if (requiresAuthentication && requestContext.canUseAuthenticatedSession &&
-            !hasAuthenticatedCookies()
+            !hasAuthenticatedCookies() && !keyModeActive()
         ) {
             // The browser's own logout (or a server deletion) emptied the shared jar. An
             // authenticated call must report the session gone instead of going out anonymous.

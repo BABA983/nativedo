@@ -48,6 +48,33 @@ response in the shared ZIP and access after expiry; isolated checks cover persis
 bounded retention and pending-write isolation. Device sharing remains a separate
 acceptance step.
 
+### DNS resolution is transport, and DoH stays opt-in
+
+The session-aware OkHttp clients resolve through one delegating `Dns`
+([DoHDns](../apps/[REDACTED:secret:NATIVEDO_KEY_PASSWORD]/nativedo/src/main/java/io/github/baba983/nativedo/core/network/DoHDns.kt)).
+With the setting off it is the system resolver, unchanged. With DoH on, lookups go to the
+provider the reader picked in Settings → 网络 (a fixed catalogue, DNSPod first), each with
+its own cache and bootstrap addresses as literals so reaching the resolver never depends on
+the DNS it replaces; any provider failure falls back to the system resolver for that lookup.
+The choice is read live per lookup, so toggling needs no restart or client rebuild.
+
+On top of the resolver, DoH on also turns on edge selection
+([EdgeNodeSelector](../apps/[REDACTED:secret:NATIVEDO_KEY_PASSWORD]/nativedo/src/main/java/io/github/baba983/nativedo/core/network/EdgeNodeSelector.kt)):
+candidates are gathered from the reader's custom nodes, from vendor domains resolved
+through the public providers (accepted only when every answer sits inside Cloudflare's
+published ranges, the anti-poisoning cut), and by sampling those ranges, then raced with a TLS probe asking `/cdn-cgi/trace` for
+`h=linux.do`. The winner is persisted, verified with one probe at the next start, and
+pinned for linux.do and its subdomains in both stacks: natively through the DNS delegate,
+and in WebViews through a loopback CONNECT tunnel
+([WebViewTunnelProxy](../apps/[REDACTED:secret:NATIVEDO_KEY_PASSWORD]/nativedo/src/main/java/io/github/baba983/nativedo/core/network/WebViewTunnelProxy.kt))
+installed process-wide with a reverse bypass list, so the challenge page is minted from the
+same egress the native requests present. The tunnel forwards bytes untouched; there is no
+MITM and no certificate of ours in the path. Races retrigger on network change, on repeated
+connection failures to the pinned address, and from the settings screen; there is no timer.
+What this deliberately does not do is hide the SNI (ECH) or replay a browser TLS fingerprint:
+both need a TLS stack OkHttp does not expose, and stay out until the plain-SNI reset is the
+measured problem rather than a hypothetical one.
+
 ## Reading progress is not the viewport
 
 There are three distinct facts:

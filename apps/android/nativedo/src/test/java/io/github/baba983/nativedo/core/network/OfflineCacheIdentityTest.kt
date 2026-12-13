@@ -274,6 +274,25 @@ internal class OfflineCacheIdentityTest {
         runBlocking { container.sessionCoordinator.completeLoginFromWebViewStaged(username) }
     }
 
+    @Test
+    fun aWindowTheSiteAnswers404FallsBackToTheHeadRead() {
+        val container = site.authenticatedContainer(context)
+        stageLogin(container)
+        site.serveResponse("t/$TOPIC_ID/5.json") {
+            MockResponse()
+                .setResponseCode(404)
+                .setHeader("Content-Type", "application/json")
+                .setBody("""{"errors":["not found"]}""")
+        }
+
+        val detail = runBlocking { container.discourseApiClient.fetchTopic(TOPIC_ID, 5) }
+
+        assertEquals("the head read answers for the refused window", TOPIC_ID, detail.id)
+        val paths = site.recordedRequests
+        assertTrue("the window was asked first", paths.any { it == "GET /t/$TOPIC_ID/5.json" })
+        assertTrue("the head read answered next", paths.any { it == "GET /t/$TOPIC_ID.json" })
+    }
+
     /**
      * A real transport drop: the site reads the request and closes the connection before writing a
      * response, so the client sees a transport [java.io.IOException] with no answer - the outage the

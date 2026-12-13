@@ -30,10 +30,28 @@ import okio.buffer
  *   stale response can never report a logout.</li>
  * </ul>
  */
-class SessionCookieInterceptor(private val cookieJar: SharedCookieJar) : Interceptor {
+class SessionCookieInterceptor(
+    private val cookieJar: SharedCookieJar,
+    private val onSessionHostFailure: ((String) -> Unit)? = null,
+    /**
+     * Key mode: the User API Key is the account credential, so session cookies never ride.
+     * `cf_clearance` still does — it is not an account credential but the edge's own pass,
+     * and without it every anonymous read in key mode is challenged as a bot.
+     */
+    private val keyModeActive: () -> Boolean = { false },
+) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val url = chain.request().url
-        val sentHeader = cookieJar.requestCookieHeader(url)
+        val sentHeader = if (keyModeActive()) {
+            cookieJar.requestCookieHeader(url).let { header ->
+                SharedCookieJar.cookieValue(header, SharedCookieJar.CF_CLEARANCE_COOKIE)
+                    ?.takeIf(String::isNotBlank)
+                    ?.let { "${SharedCookieJar.CF_CLEARANCE_COOKIE}=$it" }
+                    .orEmpty()
+            }
+        } else {
+            cookieJar.requestCookieHeader(url)
+        }
         val sentToken = SharedCookieJar.cookieValue(sentHeader, SharedCookieJar.TOKEN_COOKIE)
             ?.takeIf(String::isNotBlank)
         val request = chain.request().newBuilder().apply {
@@ -43,7 +61,14 @@ class SessionCookieInterceptor(private val cookieJar: SharedCookieJar) : Interce
                 removeHeader("Discourse-Present")
             }
         }.build()
-        val response = chain.proceed(request)
+        val response = try {
+            chain.proceed(request)
+        } catch (error: java.io.IOException) {
+            // A dead pinned edge address surfaces here first; the selector counts covered-host
+            // failures and re-races instead of leaving every later request to fail the same way.
+            onSessionHostFailure?.invoke(url.host)
+            throw error
+        }
         val contentType = response.header("Content-Type").orEmpty()
         val inspectBody = !response.isSuccessful || contentType.contains("text/html", ignoreCase = true)
         val evidence = SessionResponseEvidence.classify(

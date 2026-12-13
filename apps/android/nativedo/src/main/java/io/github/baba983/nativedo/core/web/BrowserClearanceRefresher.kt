@@ -17,6 +17,7 @@ import io.github.baba983.nativedo.core.session.SessionDiagnostics
 import io.github.baba983.nativedo.core.session.SharedCookieJar
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -42,6 +43,11 @@ class BrowserClearanceRefresher(
     private val baseUrl: String,
     private val userAgent: String,
     private val cookieJar: SharedCookieJar,
+    /**
+     * Key mode: anonymous reads still need a clearance, and the identity they ride under is
+     * the device key, not a cookie — clearance work must not stop at "no _t in the jar".
+     */
+    private val keyModeActive: () -> Boolean = { false },
 ) {
     private val mutex = Mutex()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -72,6 +78,18 @@ class BrowserClearanceRefresher(
 
     @Volatile
     private var reactiveRefreshRunning = false
+
+    /** The last clearance a refresh actually minted; the quiet-window shortcut may only replay this one. */
+    @Volatile
+    private var lastMintedClearance: String? = null
+
+    /**
+     * The clearance value a native request was just challenged with. Proactive minting may
+     * replace exactly this value; any other incumbent is healthier than a Turnstile
+     * pre-clearance minted in the background and must not be displaced by it.
+     */
+    @Volatile
+    private var lastChallengedClearance: String? = null
     private var proactiveWidgetReady = false
 
     /** Learns the Turnstile sitekey from homepage or challenge HTML without retaining the HTML. */
@@ -114,20 +132,18 @@ class BrowserClearanceRefresher(
      * before.
      */
     suspend fun refresh(): Boolean {
-        if (!cookieJar.hasAuthenticatedCookies()) {
+        if (!cookieJar.hasAuthenticatedCookies() && !keyModeActive()) {
             stopProactiveOnMain()
             return false
         }
         return mutex.withLock {
             reactiveRefreshRunning = true
             try {
-                // A challenge takes precedence over the background widget. Destroy it before
-                // creating the temporary recovery WebView so two browser stacks never race.
-                stopProactiveOnMain()
                 val now = System.currentTimeMillis()
                 val incumbent = cookieJar.cfClearance(siteUrl)
+                lastChallengedClearance = incumbent
                 if (lastSuccessAt != 0L && now - lastSuccessAt < SUCCESS_QUIET_MILLIS &&
-                    incumbent != null
+                    incumbent != null && incumbent == lastMintedClearance
                 ) {
                     return@withLock true
                 }
@@ -136,11 +152,21 @@ class BrowserClearanceRefresher(
                 }
                 lastAttemptAt = now
                 SessionDiagnostics.record("clearance_refresh_started", cookieJar.revision())
-                val loaded = loadHomePage(incumbent)
-                if (loaded) cookieJar.flush()
-                val refreshed = cookieJar.cfClearance(siteUrl)
-                val usable = loaded && refreshed != null
+                // The background widget first: it may already be warm, and its mint needs no
+                // reader and no second browser stack. Only when it cannot produce a
+                // replacement does the homepage load get its turn (which first destroys the
+                // widget, so two browser stacks never race).
+                var loaded = awaitWidgetMint(incumbent)
+                var refreshed = cookieJar.cfClearance(siteUrl)
+                if (!loaded || refreshed == null || refreshed == incumbent) {
+                    stopProactiveOnMain()
+                    loaded = loadHomePage(incumbent)
+                    if (loaded) cookieJar.flush()
+                    refreshed = cookieJar.cfClearance(siteUrl)
+                }
+                val usable = loaded && refreshed != null && refreshed != incumbent
                 if (usable) {
+                    lastMintedClearance = refreshed
                     lastSuccessAt = System.currentTimeMillis()
                     SessionDiagnostics.record("clearance_refresh_succeeded", cookieJar.revision())
                 } else {
@@ -174,7 +200,7 @@ class BrowserClearanceRefresher(
             ClearanceRenewalState(
                 nowMillis = now,
                 foreground = foreground,
-                authenticated = cookieJar.hasAuthenticatedCookies(),
+                authenticated = cookieJar.hasAuthenticatedCookies() || keyModeActive(),
                 hasClearance = cookieJar.cfClearance(siteUrl) != null,
                 sitekey = key,
                 webViewRunning = false,
@@ -314,7 +340,19 @@ class BrowserClearanceRefresher(
 
     private fun markProactiveAdvanced(generation: Int, webView: WebView, value: String) {
         if (webView !== proactiveWebView || generation != proactiveGeneration) return
+        val baseline = proactiveBaseline
+        if (baseline != null && baseline != lastChallengedClearance) {
+            // The incumbent was never challenged: a Turnstile pre-clearance minted behind
+            // the scenes must not displace it (that swap is what turns one solved challenge
+            // into a re-verification minutes later). Put the incumbent back; the widget
+            // keeps running and may mint again, and each mint is restored the same way.
+            cookieJar.saveSetCookie(siteUrl, "cf_clearance=$baseline; Path=/")
+            cookieJar.flush()
+            proactiveLastAdvanceAt = System.currentTimeMillis()
+            return
+        }
         cookieJar.flush()
+        lastMintedClearance = value
         proactiveBaseline = value
         proactiveLastAdvanceAt = System.currentTimeMillis()
         proactiveLastSuccessAt = proactiveLastAdvanceAt
@@ -337,7 +375,9 @@ class BrowserClearanceRefresher(
         val poll = object : Runnable {
             override fun run() {
                 if (webView !== proactiveWebView || generation != proactiveGeneration) return
-                if (!foreground || !cookieJar.hasAuthenticatedCookies() || cookieJar.cfClearance(siteUrl) == null) {
+                if (!foreground || (!cookieJar.hasAuthenticatedCookies() && !keyModeActive()) ||
+                    cookieJar.cfClearance(siteUrl) == null
+                ) {
                     stopProactiveLocked()
                     return
                 }
@@ -416,6 +456,42 @@ class BrowserClearanceRefresher(
     }
 
     @SuppressLint("SetJavaScriptEnabled")
+    /**
+     * Waits for the background Turnstile widget to mint a replacement clearance. The widget
+     * is (re)loaded on the shared jar's site origin, so a solved invisible challenge lands
+     * in the same jar the native stack reads; the incumbent was just recorded as challenged,
+     * so the stickiness gate accepts its successor. Bounded: the caller falls back to the
+     * visible verification page when no mint arrives in time.
+     */
+    private suspend fun awaitWidgetMint(incumbent: String?): Boolean {
+        val key = sitekey ?: return false
+        withContext(Dispatchers.Main.immediate) {
+            val existing = proactiveWebView
+            if (existing == null) {
+                startProactiveLocked(key)
+            } else {
+                runCatching {
+                    existing.loadDataWithBaseURL(
+                        siteUrl.toString(),
+                        buildTurnstileHtml(key),
+                        "text/html",
+                        "UTF-8",
+                        null,
+                    )
+                }
+            }
+        }
+        val deadline = System.currentTimeMillis() + WIDGET_MINT_WAIT_MILLIS
+        while (System.currentTimeMillis() < deadline) {
+            delay(WIDGET_MINT_POLL_MILLIS)
+            val current = cookieJar.cfClearance(siteUrl)
+            if (current != null && current != incumbent) {
+                return true
+            }
+        }
+        return false
+    }
+
     private suspend fun loadHomePage(previousClearance: String?): Boolean =
         try {
             withContext(Dispatchers.Main.immediate) {
@@ -497,11 +573,12 @@ class BrowserClearanceRefresher(
                         override fun onPageFinished(view: WebView, url: String) {
                             if (completed || !isDiscourseSameOrigin(url, baseUrl)) return
                             if (isChallengePath(url)) return
-                            if (challengeSeen) {
-                                schedulePoll(0, Runnable { pollForClearance() })
-                                return
-                            }
-                            finish(true)
+                            // Even a clean load proves nothing: the WebView passing with the
+                            // incumbent clearance says nothing about the native stack, which
+                            // is what actually got challenged. Only a minted replacement
+                            // counts, challenged or not - otherwise the caller replays the
+                            // same rejected cookie and loops.
+                            schedulePoll(0, Runnable { pollForClearance() })
                         }
 
                         override fun onReceivedError(
@@ -590,5 +667,7 @@ class BrowserClearanceRefresher(
         const val MAX_POLL_ATTEMPTS = 20
         const val ATTEMPT_COOLDOWN_MILLIS = 15_000L
         const val SUCCESS_QUIET_MILLIS = 60_000L
+        const val WIDGET_MINT_WAIT_MILLIS = 8_000L
+        const val WIDGET_MINT_POLL_MILLIS = 400L
     }
 }

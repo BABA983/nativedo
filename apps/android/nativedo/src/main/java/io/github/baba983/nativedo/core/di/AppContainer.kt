@@ -12,7 +12,12 @@ import io.github.baba983.nativedo.core.network.DiscourseApiClient
 import io.github.baba983.nativedo.core.network.DiscourseApiService
 import io.github.baba983.nativedo.core.network.DiscourseGifClient
 import io.github.baba983.nativedo.core.network.DiscourseGifService
+import io.github.baba983.nativedo.core.network.DohSettings
+import io.github.baba983.nativedo.core.network.DoHDns
+import io.github.baba983.nativedo.core.network.EdgeNodeSelector
+import io.github.baba983.nativedo.core.network.WebViewTunnelProxy
 import io.github.baba983.nativedo.core.network.ImageRequestHeadersInterceptor
+import io.github.baba983.nativedo.core.network.KeyAuthInterceptor
 import io.github.baba983.nativedo.core.network.NetworkJson
 import io.github.baba983.nativedo.core.network.ReadCacheScope
 import io.github.baba983.nativedo.core.network.RequestHeadersInterceptor
@@ -58,11 +63,13 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import retrofit2.Retrofit
 
-class AppContainer(
+class AppContainer @JvmOverloads constructor(
     context: Context? = null,
     val baseUrl: String = "https://linux.do/",
     userAgent: String? = null,
     applicationScope: kotlinx.coroutines.CoroutineScope? = null,
+    /** Test seam: host tests seed key-mode state without a real AndroidKeyStore. */
+    deviceKeyStoreOverride: io.github.baba983.nativedo.auth.device.DeviceKeyStore? = null,
 ) {
     private val json: Json = NetworkJson.instance
     private val appContext = context?.applicationContext
@@ -110,6 +117,7 @@ class AppContainer(
                 baseUrl = baseUrl,
                 userAgent = this.userAgent,
                 cookieJar = cookieJar,
+                keyModeActive = { deviceKeyStore.isKeyModeEnabled() },
             )
         }
     val sessionStore: SessionStore =
@@ -170,10 +178,96 @@ class AppContainer(
      * its interceptors, so a caller that needs the same session (the message bus) shares it instead
      * of building a second jar.
      */
+    private val deviceLoginPreferences = appContext?.getSharedPreferences(DEVICE_LOGIN_PREFS, Context.MODE_PRIVATE)
+    private val deviceKeyPreferences = appContext?.getSharedPreferences(DEVICE_KEY_PREFS, Context.MODE_PRIVATE)
+
+    /**
+     * The identifier linux.do's approval page shows for this install. Nothing is registered with
+     * the site under it - that is why the page warns about an unregistered application - but a
+     * stable value keeps one device's grants distinguishable from another's.
+     */
+    val deviceClientId: String =
+        deviceLoginPreferences?.let { preferences ->
+            preferences.getString(DEVICE_CLIENT_ID_KEY, null)?.takeIf(String::isNotBlank)
+                ?: newDeviceClientId().also { clientId ->
+                    preferences.edit().putString(DEVICE_CLIENT_ID_KEY, clientId).apply()
+                }
+        } ?: newDeviceClientId()
+    val deviceKeyStore: DeviceKeyStore = deviceKeyStoreOverride ?: DeviceKeyStore(deviceKeyPreferences)
+
+    /** Picks and persists the one edge address covered hosts are pinned to while DoH is on. */
+    val edgeSelector: EdgeNodeSelector = EdgeNodeSelector(appContext)
+
+    /**
+     * The one DNS both session-aware clients share: system resolution until the reader turns
+     * DoH on in settings, then the pinned winner for the site's hosts and the chosen provider
+     * for everything else, with the system resolver as fallback. Read live per lookup, so the
+     * toggle needs no client rebuild.
+     */
+    val dohDns: DoHDns = DoHDns(
+        appContext,
+        pinnedIp = { host ->
+            if (!DohSettings.isCoveredHost(host)) {
+                null
+            } else {
+                // First covered lookup with nothing pinned kicks the race off in the
+                // background; this lookup itself still goes through the provider path.
+                edgeSelector.winnerIp() ?: run {
+                    edgeSelector.ensureSelectionAsync()
+                    null
+                }
+            }
+        },
+    )
+
+    private var webViewTunnelProxy: WebViewTunnelProxy? = null
+
+    init {
+        // Startup-adjacent work is best-effort: a selector or proxy failure must never take
+        // the container (and with it the first frame) down with it.
+        runCatching {
+            if (DohSettings.isEnabled(appContext)) {
+                edgeSelector.verifyPersistedAsync()
+                applyWebViewProxy()
+            }
+            edgeSelector.startWatching()
+        }
+    }
+
+    /**
+     * Points every WebView at the loopback tunnel for the site's hosts while DoH is on (and
+     * clears the override when it goes off), so a challenge page is minted from the same
+     * pinned egress the native stack presents. No-op without a live context.
+     */
+    fun applyWebViewProxy() {
+        runCatching { applyWebViewProxyInternal() }
+    }
+
+    private fun applyWebViewProxyInternal() {
+        val context = appContext ?: return
+        if (!DohSettings.isEnabled(context)) {
+            WebViewTunnelProxy.applyToAllWebViews(context, -1, enabled = false)
+            return
+        }
+        val proxy = webViewTunnelProxy ?: WebViewTunnelProxy(
+            resolve = { host -> dohDns.lookup(host) },
+            pinnedIp = { host -> if (DohSettings.isCoveredHost(host)) edgeSelector.winnerIp() else null },
+        ).also { webViewTunnelProxy = it }
+        WebViewTunnelProxy.applyToAllWebViews(context, proxy.start(), enabled = true)
+    }
+
     val okHttpClient: OkHttpClient =
         OkHttpClient
             .Builder()
-            .addNetworkInterceptor(SessionCookieInterceptor(cookieJar))
+            .dns(dohDns)
+            .addNetworkInterceptor(
+                SessionCookieInterceptor(
+                    cookieJar,
+                    onSessionHostFailure = { host -> edgeSelector.noteConnectionFailure(host) },
+                    keyModeActive = { deviceKeyStore.isKeyModeEnabled() },
+                ),
+            )
+            .addInterceptor(KeyAuthInterceptor(deviceKeyStore))
             .addInterceptor(
                 RequestHeadersInterceptor(
                     baseUrl = baseUrl,
@@ -186,7 +280,15 @@ class AppContainer(
     val imageOkHttpClient: OkHttpClient =
         OkHttpClient
             .Builder()
-            .addNetworkInterceptor(SessionCookieInterceptor(cookieJar))
+            .dns(dohDns)
+            .addNetworkInterceptor(
+                SessionCookieInterceptor(
+                    cookieJar,
+                    onSessionHostFailure = { host -> edgeSelector.noteConnectionFailure(host) },
+                    keyModeActive = { deviceKeyStore.isKeyModeEnabled() },
+                ),
+            )
+            .addInterceptor(KeyAuthInterceptor(deviceKeyStore))
             .addInterceptor(ImageRequestHeadersInterceptor(
                 baseUrl = baseUrl,
                 userAgent = this.userAgent,
@@ -276,28 +378,27 @@ class AppContainer(
                     }
                     ?: NoCategoryPersistence,
         )
-    private val deviceLoginPreferences = appContext?.getSharedPreferences(DEVICE_LOGIN_PREFS, Context.MODE_PRIVATE)
-    private val deviceKeyPreferences = appContext?.getSharedPreferences(DEVICE_KEY_PREFS, Context.MODE_PRIVATE)
-
-    /**
-     * The identifier linux.do's approval page shows for this install. Nothing is registered with
-     * the site under it - that is why the page warns about an unregistered application - but a
-     * stable value keeps one device's grants distinguishable from another's.
-     */
-    val deviceClientId: String =
-        deviceLoginPreferences?.let { preferences ->
-            preferences.getString(DEVICE_CLIENT_ID_KEY, null)?.takeIf(String::isNotBlank)
-                ?: newDeviceClientId().also { clientId ->
-                    preferences.edit().putString(DEVICE_CLIENT_ID_KEY, clientId).apply()
-                }
-        } ?: newDeviceClientId()
-    val deviceKeyStore: DeviceKeyStore = DeviceKeyStore(deviceKeyPreferences)
 
     /** Lazily built: Keystore RSA generation (and the software fallback) is several hundred ms. */
     val deviceLoginKey: DeviceLoginKey by lazy {
         DeviceLoginKeys.create(deviceKeyPreferences, AndroidKeystoreCipher)
     }
     val deviceAuthApi: DeviceAuthApi by lazy { HttpDeviceAuthApi(baseUrl, this.userAgent, cookieJar) }
+    val browserAuthLoginController: io.github.baba983.nativedo.auth.device.BrowserAuthLoginController by lazy {
+        io.github.baba983.nativedo.auth.device.BrowserAuthLoginController(
+            api = deviceAuthApi,
+            keyStore = deviceKeyStore,
+            loginKey = deviceLoginKey,
+            clientId = deviceClientId,
+            baseUrl = baseUrl,
+            finalizeLogin = { username, displayName, avatarTemplate ->
+                sessionCoordinator.completeLoginFromWebViewStaged(username, displayName, avatarTemplate)
+            },
+            scope = applicationScope ?: kotlinx.coroutines.CoroutineScope(
+                kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default,
+            ),
+        )
+    }
     val sessionCoordinator: SessionCoordinator =
         SessionCoordinator(
             sessionStore = sessionStore,
@@ -306,7 +407,26 @@ class AppContainer(
             applicationScope = applicationScope,
             // A logout (explicit or server-proven) drops the session here, so the reads cached for
             // the reader it belonged to are dropped with it - through the coordinator, not beside it.
-            onSessionCleared = { discourseReadCache.clear() },
+            // A server-proven logout also drops any device key: it is the same reader's credential.
+            onSessionCleared = {
+                discourseReadCache.clear()
+                deviceKeyStore.clear()
+            },
+            keyModeActive = { deviceKeyStore.isKeyModeEnabled() },
+            keyIdentityProbe = {
+                val stored = if (deviceKeyStore.isKeyModeEnabled()) deviceKeyStore.load() else null
+                stored?.let { storedKey ->
+                    val probe = deviceAuthApi.probeSession(storedKey.key, storedKey.clientId)
+                    probe.username?.let { username ->
+                        io.github.baba983.nativedo.core.session.KeyIdentity(
+                            username = username,
+                            displayName = probe.displayName,
+                            avatarTemplate = probe.avatarTemplate,
+                        )
+                    }
+                }
+            },
+            onKeyModeSuperseded = { deviceKeyStore.setKeyModeEnabled(false) },
         )
     val completeLoginUseCase: CompleteLoginUseCase =
         CompleteLoginUseCase(
@@ -352,6 +472,7 @@ class AppContainer(
             onLoginRequired = sessionCoordinator::requestLogin,
             hasAuthenticatedCookies = cookieJar::hasAuthenticatedCookies,
         )
+        discourseApiClient.setKeyModeActive { deviceKeyStore.isKeyModeEnabled() }
         discourseApiClient.setChallengeRecovery {
             browserClearanceRefresher?.refresh() ?: false
         }
