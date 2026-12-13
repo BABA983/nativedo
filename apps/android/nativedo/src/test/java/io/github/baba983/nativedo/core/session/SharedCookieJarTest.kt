@@ -7,6 +7,7 @@ import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import java.io.IOException
 import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.Request
 import okhttp3.mockwebserver.MockResponse
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -255,6 +256,36 @@ internal class SharedCookieJarTest {
     }
 
     // ------------------------------------------------------------------ fixtures
+
+    /**
+     * Key mode on the wire: session cookies stay home (the API key is the credential), but
+     * the edge pass still rides — without it every anonymous read in key mode is challenged
+     * as a bot and the reader is sent through a verification that can never complete as a
+     * cookie login.
+     */
+    @Test
+    fun inKeyModeOnlyTheClearanceCookieRidesTheRequest() {
+        val container = container()
+        jarCookie("_t=browser-token; Path=/; HttpOnly")
+        jarCookie("_forum_session=forum-session; Path=/")
+        jarCookie("cf_clearance=clearance-value; Path=/")
+        container.deviceKeyStore.setKeyModeEnabled(true)
+        site.serveJson("latest.json", "{}")
+
+        container.okHttpClient.newCall(
+            Request.Builder().url(site.baseUrl + "latest.json").build(),
+        ).execute().close()
+
+        val header = site.lastRequestCookieHeader
+        assertTrue(
+            "cf_clearance rides in key mode: $header",
+            header != null && header.contains("cf_clearance=clearance-value"),
+        )
+        assertTrue(
+            "no session cookie rides in key mode: $header",
+            header != null && !header.contains("_t=") && !header.contains("_forum_session="),
+        )
+    }
 
     private fun container(): AppContainer =
         AppContainer(RuntimeEnvironment.getApplication(), site.baseUrl, null, null)

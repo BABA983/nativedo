@@ -20,6 +20,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private const val KEY_PROBE_TIMEOUT_MS = 6_000L
+
 interface SessionBootstrapClient {
     suspend fun fetchBootstrap(): ParsedBootstrap
 
@@ -41,6 +43,13 @@ interface SessionBootstrapClient {
  * is a valid session, so a cold start with an empty [SessionStore] verifies and adopts it; that is
  * the normal path, not a recovery special case.</p>
  */
+/** The identity a key probe proved: username plus whatever display identity the site named. */
+data class KeyIdentity(
+    val username: String,
+    val displayName: String? = null,
+    val avatarTemplate: String? = null,
+)
+
 class SessionCoordinator(
     private val sessionStore: SessionStore,
     private val cookieJar: SharedCookieJar,
@@ -54,6 +63,15 @@ class SessionCoordinator(
      * with it instead of being cleared behind the coordinator's back.
      */
     private val onSessionCleared: () -> Unit = {},
+    /**
+     * Key mode: a device-flow User API Key is the live credential instead of the cookie
+     * session. [keyIdentityProbe] answers the identity behind the stored key, or null when
+     * there is no usable key; [onKeyModeSuperseded] turns key mode off when a WebView cookie
+     * login completes, so the two credentials never compete.
+     */
+    private val keyModeActive: () -> Boolean = { false },
+    private val keyIdentityProbe: suspend () -> KeyIdentity? = { null },
+    private val onKeyModeSuperseded: () -> Unit = {},
 ) {
     private val coordinatorScope = applicationScope
         ?: CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -69,11 +87,48 @@ class SessionCoordinator(
     suspend fun start() {
         // The shared jar is the truth: whatever `_t` it holds (possibly written by the WebView
         // while the app was not running) is verified natively before the app calls itself signed
-        // in. No cached identity is required for this to work.
+        // in. No cached identity is required for this to work. In key mode the stored User
+        // API Key is verified instead and the jar is not consulted at all.
         restore(
             generation = beginOperation(),
             allowCachedFallback = true,
         )
+    }
+
+    /**
+     * Key-mode login completion, mirroring [completeLoginFromWebViewStaged]: the device flow
+     * already probed the key, so the identity it proved is adopted without a cookie check.
+     */
+    suspend fun completeLoginFromDeviceKey(
+        username: String,
+        displayName: String? = null,
+        avatarTemplate: String? = null,
+    ) {
+        val generation = beginOperation()
+        if (generation != currentOperationGeneration()) return
+        val normalizedUsername = username.trim().takeIf(String::isNotBlank)
+        if (normalizedUsername == null) {
+            _sessionState.value = AppSessionState.Anonymous
+            return
+        }
+        val snapshot = mergeCachedIdentity(
+            username = normalizedUsername,
+            displayName = displayName,
+            avatarTemplate = avatarTemplate,
+        )
+        cookieOperationMutex.withLock {
+            if (generation != currentOperationGeneration()) return
+            sessionStore.save(snapshot)
+            withContext(persistenceDispatcher) {
+                sessionStore.flush()
+            }
+            _sessionState.value = AppSessionState.Authenticated(
+                snapshot = snapshot,
+                freshness = SessionFreshness.Verified,
+            )
+            SessionDiagnostics.record("login_committed", cookieJar.revision())
+        }
+        _events.emit(SessionEvent.LoginCompleted(snapshot))
     }
 
     suspend fun completeLoginFromWebView() {
@@ -99,6 +154,8 @@ class SessionCoordinator(
             }
             return
         }
+        // A fresh cookie login supersedes any stored device key: one credential at a time.
+        onKeyModeSuperseded()
         restore(
             generation = generation,
             loginCompletion = true,
@@ -133,6 +190,8 @@ class SessionCoordinator(
             applyMissingAuthenticatedCookies()
             return
         }
+        // A fresh cookie login supersedes any stored device key: one credential at a time.
+        onKeyModeSuperseded()
         val snapshot = mergeCachedIdentity(
             username = normalizedUsername,
             displayName = displayName,
@@ -309,12 +368,73 @@ class SessionCoordinator(
         }
     }
 
+    private suspend fun restoreFromKey(generation: Int, loginCompletion: Boolean) {
+        val cachedSnapshot = sessionStore.snapshot()
+        // Restoring first, as the cookie path does: a dead-key verdict below is a
+        // server-proven logout, which only an authenticated/restoring start may expire into.
+        _sessionState.value = AppSessionState.Restoring(snapshot = cachedSnapshot)
+        val identity = try {
+            // Startup must not sit on a silent network: a probe that outlives the deadline
+            // takes the same recovery path as a failed one, and the next start retries.
+            kotlinx.coroutines.withTimeoutOrNull(KEY_PROBE_TIMEOUT_MS) { keyIdentityProbe() }
+                ?: throw java.io.IOException("key probe timed out")
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            if (generation == currentOperationGeneration()) {
+                keepSessionForRecovery(
+                    cachedSnapshot = cachedSnapshot,
+                    allowCachedFallback = true,
+                    reason = SessionExpiredReason.RecoveryFailed,
+                )
+            }
+            return
+        }
+        if (generation != currentOperationGeneration()) return
+        if (identity == null || identity.username.isBlank()) {
+            // The probe answered definitively: no usable key is stored any more.
+            markExpiredIfCurrent(
+                reason = SessionExpiredReason.ServerLoggedOut,
+                expectedGeneration = generation,
+            )
+            return
+        }
+        val snapshot = mergeCachedIdentity(
+            username = identity.username,
+            displayName = identity.displayName,
+            avatarTemplate = identity.avatarTemplate,
+        )
+        cookieOperationMutex.withLock {
+            if (generation != currentOperationGeneration()) return
+            sessionStore.save(snapshot)
+            withContext(persistenceDispatcher) {
+                sessionStore.flush()
+            }
+        }
+        if (generation != currentOperationGeneration()) return
+        _sessionState.value = AppSessionState.Authenticated(
+            snapshot = snapshot,
+            freshness = SessionFreshness.Verified,
+        )
+        _events.emit(
+            if (loginCompletion) {
+                SessionEvent.LoginCompleted(snapshot)
+            } else {
+                SessionEvent.SessionVerified(snapshot)
+            },
+        )
+    }
+
     private suspend fun restore(
         generation: Int,
         loginCompletion: Boolean = false,
         allowCachedFallback: Boolean,
     ) {
         if (generation != currentOperationGeneration()) return
+        if (keyModeActive()) {
+            restoreFromKey(generation, loginCompletion)
+            return
+        }
         if (!cookieJar.hasAuthenticatedCookies()) {
             applyMissingAuthenticatedCookies()
             return

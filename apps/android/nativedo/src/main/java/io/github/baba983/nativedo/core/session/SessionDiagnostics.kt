@@ -27,7 +27,7 @@ internal object SessionDiagnostics {
         "login_committed", "auth_cookie_missing", "legacy_cookie_migration", "fenced_read_returned",
         "clearance_refresh_started", "clearance_refresh_succeeded", "clearance_refresh_failed",
         "clearance_proactive_started", "clearance_proactive_succeeded", "clearance_proactive_failed",
-        "clearance_proactive_stale") +
+        "clearance_proactive_stale", "doh_fallback", "doh_winner_selected", "doh_race_failed") +
         SessionExpiredReason.values().map { "expired_${it.name}" }
 
     @JvmStatic
