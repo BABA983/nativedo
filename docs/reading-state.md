@@ -38,8 +38,11 @@ remains enabled, subsequent events can create new logs. Already shared copies ca
 be revoked by clearing local files.
 
 The [recorder](../apps/android/nativedo/src/main/java/io/github/baba983/nativedo/core/session/SessionDiagnostics.kt)
-uses the existing fixed session events and response classifications, not arbitrary
-logcat, Telegram's entire logs directory or exception messages. Cookie presence and
+uses fixed session events and response classifications. Native main-site requests and
+the connection test also record starts, HTTP status and failed attempts by stage
+(DNS, TCP, TLS or HTTP), address family and error category. Resolver events identify
+the provider index or number of selected addresses, never IPs or exception text.
+The recorder does not collect arbitrary logcat or Telegram's logs. Cookie presence and
 rotation are booleans/counters; cookie values, full URLs, account identities, request
 and response bodies, databases and drafts are excluded from the archive. File writes
 run on a single background queue; storage failures do not change request/session
@@ -52,30 +55,61 @@ acceptance step.
 
 ### DNS resolution is transport, and DoH stays opt-in
 
-The session-aware OkHttp clients resolve through one delegating `Dns`
-([DoHDns](../apps/[REDACTED:secret:NATIVEDO_KEY_PASSWORD]/nativedo/src/main/java/io/github/baba983/nativedo/core/network/DoHDns.kt)).
-With the setting off it is the system resolver, unchanged. With DoH on, lookups go to the
-provider the reader picked in Settings → 网络 (a fixed catalogue, DNSPod first), each with
-its own cache and bootstrap addresses as literals so reaching the resolver never depends on
-the DNS it replaces; any provider failure falls back to the system resolver for that lookup.
-The choice is read live per lookup, so toggling needs no restart or client rebuild.
+The [routing policy](../apps/android/nativedo/src/main/java/io/github/baba983/nativedo/core/network/NetworkRoutes.kt)
+shares a connection pool and resolver across API, image and device authorization clients,
+without sharing their interceptors. Settings changes evict idle connections; ongoing
+requests can finish. The connection check uses a fresh pool and an anonymous HEAD request
+so a reused connection cannot masquerade as a new lookup. The screen reports the last
+main-site lookup separately from the connected IP and the WebView proxy state.
 
-On top of the resolver, DoH on also turns on edge selection
-([EdgeNodeSelector](../apps/[REDACTED:secret:NATIVEDO_KEY_PASSWORD]/nativedo/src/main/java/io/github/baba983/nativedo/core/network/EdgeNodeSelector.kt)):
+Native lookups use one delegating `Dns`
+([DoHDns](../apps/android/nativedo/src/main/java/io/github/baba983/nativedo/core/network/DoHDns.kt)).
+With the setting off it is the system resolver, unchanged. With DoH on, lookups go to the
+provider the reader picked in Settings → 网络 (DNSPod by default). Known bootstrap IPs
+avoid system resolution of the provider itself; endpoints without literals still need it.
+The HTTP cache keys answers by provider URL and query. Family preference reorders addresses
+without dropping the other family. Clearing the DoH cache cannot clear Android's DNS cache.
+
+For `linux.do`, `ldstatic.com` and their subdomains, the selected resolver looks up
+`cloudflare-ech.com` because direct queries can return unrelated addresses even over HTTPS.
+The [HTTPS record](../apps/android/nativedo/src/main/java/io/github/baba983/nativedo/core/network/SiteService.kt)
+can supply both address hints and an Encrypted Client Hello (ECH) configuration in
+one round trip. Concurrent lookups share that record per provider for at most its
+TTL or five minutes. Clearing the cache drops it. If hints are unavailable, A/AAAA
+queries can still supply addresses within the lookup budget. The resolver keeps only addresses in the
+[Cloudflare ranges](../apps/android/nativedo/src/main/java/io/github/baba983/nativedo/core/network/CfRanges.kt).
+An empty, failed or timed-out lookup falls back to system DNS for the original hostname.
+For these domains the same range check applies there, with an exception for system proxy
+Fake-IP pools (`198.18.0.0/15`, `2001:2::/48`). No usable address means resolution fails.
+This assumes the sites remain on Cloudflare. Other hosts use their own names without this filter.
+
+A correct address alone cannot repair a reset during TLS. With an ECH configuration,
+[native site connections](../apps/android/nativedo/src/main/java/io/github/baba983/nativedo/core/network/SiteTls.kt)
+and node probes require ECH through a scoped Conscrypt provider. The unbundled provider
+requires an explicit domain encryption policy in addition to the key. Android still
+validates the certificate chain, and OkHttp or the probe checks the original hostname.
+Without the configuration they use regular platform TLS. WebView controls its own TLS;
+the tunnel cannot add ECH. No global provider is installed. A fresh feed and a newly
+opened topic with host TUN off are the acceptance check, not the anonymous HEAD status.
+
+Edge selection is a separate opt-in under DoH
+([EdgeNodeSelector](../apps/android/nativedo/src/main/java/io/github/baba983/nativedo/core/network/EdgeNodeSelector.kt)):
 candidates are gathered from the reader's custom nodes, from vendor domains resolved
-through the public providers (accepted only when every answer sits inside Cloudflare's
+through the selected provider (accepted only when every answer sits inside Cloudflare's
 published ranges, the anti-poisoning cut), and by sampling those ranges, then raced with a TLS probe asking `/cdn-cgi/trace` for
 `h=linux.do`. The winner is persisted, verified with one probe at the next start, and
 pinned for linux.do and its subdomains in both stacks: natively through the DNS delegate,
 and in WebViews through a loopback CONNECT tunnel
-([WebViewTunnelProxy](../apps/[REDACTED:secret:NATIVEDO_KEY_PASSWORD]/nativedo/src/main/java/io/github/baba983/nativedo/core/network/WebViewTunnelProxy.kt))
-installed process-wide with a reverse bypass list, so the challenge page is minted from the
-same egress the native requests present. The tunnel forwards bytes untouched; there is no
+([WebViewTunnelProxy](../apps/android/nativedo/src/main/java/io/github/baba983/nativedo/core/network/WebViewTunnelProxy.kt))
+installed while DoH is on, only when WebView supports a site-only override. The tunnel
+uses the same resolver even without a pin. A pin skips address lookups, but native TLS
+can still refresh the HTTPS record for its ECH configuration.
+Both stacks can try up to two other addresses that passed the same race if the first
+connection fails. A winning custom pool only uses custom backups. Only the first
+address persists across restarts; changing networks discards the entire selection.
+The tunnel forwards bytes untouched; there is no
 MITM and no certificate of ours in the path. Races retrigger on network change, on repeated
 connection failures to the pinned address, and from the settings screen; there is no timer.
-What this deliberately does not do is hide the SNI (ECH) or replay a browser TLS fingerprint:
-both need a TLS stack OkHttp does not expose, and stay out until the plain-SNI reset is the
-measured problem rather than a hypothetical one.
 
 ## Reading progress is not the viewport
 

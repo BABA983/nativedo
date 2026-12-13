@@ -19,6 +19,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 private const val KEY_PROBE_TIMEOUT_MS = 6_000L
 
@@ -65,8 +66,8 @@ class SessionCoordinator(
     private val onSessionCleared: () -> Unit = {},
     /**
      * Key mode: a device-flow User API Key is the live credential instead of the cookie
-     * session. [keyIdentityProbe] answers the identity behind the stored key, or null when
-     * there is no usable key; [onKeyModeSuperseded] turns key mode off when a WebView cookie
+     * session. [keyIdentityProbe] returns null only for a missing or definitively rejected
+     * key; inconclusive probes throw. [onKeyModeSuperseded] turns key mode off when a WebView cookie
      * login completes, so the two credentials never compete.
      */
     private val keyModeActive: () -> Boolean = { false },
@@ -372,33 +373,35 @@ class SessionCoordinator(
         val cachedSnapshot = sessionStore.snapshot()
         // Restoring first, as the cookie path does: a dead-key verdict below is a
         // server-proven logout, which only an authenticated/restoring start may expire into.
-        _sessionState.value = AppSessionState.Restoring(snapshot = cachedSnapshot)
+        synchronized(operationLock) {
+            if (generation != operationGeneration) return
+            _sessionState.value = AppSessionState.Restoring(snapshot = cachedSnapshot)
+        }
         val identity = try {
-            // Startup must not sit on a silent network: a probe that outlives the deadline
-            // takes the same recovery path as a failed one, and the next start retries.
-            kotlinx.coroutines.withTimeoutOrNull(KEY_PROBE_TIMEOUT_MS) { keyIdentityProbe() }
-                ?: throw java.io.IOException("key probe timed out")
+            // Reserve the timeout wrapper's null for its own deadline, not a completed rejection.
+            withTimeoutOrNull(KEY_PROBE_TIMEOUT_MS) {
+                val result = keyIdentityProbe() ?: throw SessionLoggedOutException()
+                if (result.username.isBlank()) throw IOException("Missing key identity")
+                result
+            } ?: throw IOException("key probe timed out")
         } catch (error: CancellationException) {
             throw error
-        } catch (error: Throwable) {
-            if (generation == currentOperationGeneration()) {
+        } catch (error: SessionLoggedOutException) {
+            markExpiredIfCurrent(SessionExpiredReason.ServerLoggedOut, generation)
+            return
+        } catch (error: Exception) {
+            val challenge = error is SessionRecoveryRequiredException && error.challenge
+            synchronized(operationLock) {
+                if (generation != operationGeneration) return
                 keepSessionForRecovery(
                     cachedSnapshot = cachedSnapshot,
-                    allowCachedFallback = true,
-                    reason = SessionExpiredReason.RecoveryFailed,
+                    allowCachedFallback = !challenge,
+                    reason = if (challenge) SessionExpiredReason.ChallengeRequired else SessionExpiredReason.RecoveryFailed,
                 )
             }
             return
         }
         if (generation != currentOperationGeneration()) return
-        if (identity == null || identity.username.isBlank()) {
-            // The probe answered definitively: no usable key is stored any more.
-            markExpiredIfCurrent(
-                reason = SessionExpiredReason.ServerLoggedOut,
-                expectedGeneration = generation,
-            )
-            return
-        }
         val snapshot = mergeCachedIdentity(
             username = identity.username,
             displayName = identity.displayName,
@@ -411,11 +414,13 @@ class SessionCoordinator(
                 sessionStore.flush()
             }
         }
-        if (generation != currentOperationGeneration()) return
-        _sessionState.value = AppSessionState.Authenticated(
-            snapshot = snapshot,
-            freshness = SessionFreshness.Verified,
-        )
+        synchronized(operationLock) {
+            if (generation != operationGeneration) return
+            _sessionState.value = AppSessionState.Authenticated(
+                snapshot = snapshot,
+                freshness = SessionFreshness.Verified,
+            )
+        }
         _events.emit(
             if (loginCompletion) {
                 SessionEvent.LoginCompleted(snapshot)

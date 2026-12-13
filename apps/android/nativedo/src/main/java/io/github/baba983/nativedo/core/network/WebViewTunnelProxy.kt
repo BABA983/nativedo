@@ -15,23 +15,24 @@ import java.net.Socket
 import java.util.concurrent.Executors
 
 /**
- * A loopback tunnel for WebView traffic: CONNECTs are dialed to the pinned winner for the
- * site's hosts (the same address the native stack uses, so the egress is one and the same),
- * everything else resolves through the same DNS delegate the native stack uses. Bytes pass
+ * A loopback tunnel for WebView traffic. The native DNS delegate supplies all addresses
+ * in preference order, including any pinned winner and fallback addresses. Bytes pass
  * through untouched — no MITM, no certificate of ours ever stands between the WebView and
  * the site; this buys egress consistency, not TLS inspection.
  *
  * Installed process-wide through `ProxyController` with a reverse bypass list, so only
- * linux.do and its subdomains take the tunnel and every other origin keeps its direct path
+ * linux.do, ldstatic.com and their subdomains take the tunnel and other origins keep their direct path
  * (and its own DNS) exactly as before.
  */
 class WebViewTunnelProxy(
     private val resolve: (String) -> List<InetAddress>,
-    private val pinnedIp: (String) -> InetAddress?,
+    private val onFailure: (String, InetAddress) -> Unit = { _, _ -> },
+    private val onConnected: (String, InetAddress) -> Unit = { _, _ -> },
 ) {
 
-    @Volatile
     private var server: ServerSocket? = null
+    // Guarded by this, including the gap between accepting a client and dialing upstream.
+    private val tunnels = mutableMapOf<Socket, Socket?>()
 
     @Volatile
     var port: Int = -1
@@ -44,6 +45,7 @@ class WebViewTunnelProxy(
     /** Binds the loopback listener once; subsequent calls return the same port. */
     @Synchronized
     fun start(): Int {
+        check(!workers.isShutdown) { "A stopped tunnel cannot be restarted" }
         server?.let { return port }
         val listener = ServerSocket()
         listener.reuseAddress = true
@@ -57,6 +59,20 @@ class WebViewTunnelProxy(
         return port
     }
 
+    /** Terminal: a new configuration gets a new instance. */
+    @Synchronized
+    fun stop() {
+        workers.shutdown()
+        runCatching { server?.close() }
+        server = null
+        port = -1
+        for ((client, upstream) in tunnels) {
+            runCatching { client.close() }
+            runCatching { upstream?.close() }
+        }
+        tunnels.clear()
+    }
+
     private fun acceptLoop(listener: ServerSocket) {
         while (!listener.isClosed) {
             val client = try {
@@ -65,7 +81,20 @@ class WebViewTunnelProxy(
                 if (listener.isClosed) return
                 continue
             }
-            workers.submit { handle(client) }
+            synchronized(this) {
+                if (workers.isShutdown) {
+                    client.close()
+                    return
+                }
+                tunnels[client] = null
+                workers.submit {
+                    try {
+                        handle(client)
+                    } finally {
+                        synchronized(this) { tunnels.remove(client) }
+                    }
+                }
+            }
         }
     }
 
@@ -83,7 +112,7 @@ class WebViewTunnelProxy(
                 val target = parts[1]
                 val host = target.substringBeforeLast(':')
                 val targetPort = target.substringAfterLast(':').toIntOrNull() ?: 443
-                val upstream = dial(host, targetPort) ?: run {
+                val upstream = dial(socket, host, targetPort) ?: run {
                     writeAscii(socket, "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
                     return
                 }
@@ -99,7 +128,7 @@ class WebViewTunnelProxy(
                 val path = "/" + afterScheme.substringAfter('/', "")
                 val host = hostPort.substringBefore(':')
                 val targetPort = hostPort.substringAfter(':', "80").toIntOrNull() ?: 80
-                val upstream = dial(host, targetPort) ?: run {
+                val upstream = dial(socket, host, targetPort) ?: run {
                     writeAscii(socket, "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
                     return
                 }
@@ -122,21 +151,23 @@ class WebViewTunnelProxy(
         }
     }
 
-    /**
-     * The pinned winner first for covered hosts, then the delegate's own resolution: a dead
-     * winner must degrade to ordinary resolution, never blackhole the WebView into a 502.
-     */
-    private fun dial(host: String, targetPort: Int): Socket? {
+    private fun dial(client: Socket, host: String, targetPort: Int): Socket? {
         val resolved = runCatching { resolve(host) }.getOrDefault(emptyList())
-        val candidates = (listOfNotNull(pinnedIp(host)) + resolved).distinct()
-        for (address in candidates) {
-            val socket = Socket()
+        for (address in resolved.distinct()) {
+            val socket = synchronized(this) {
+                if (workers.isShutdown) return null
+                Socket().also { tunnels[client] = it }
+            }
             try {
                 socket.connect(InetSocketAddress(address, targetPort), DIAL_TIMEOUT_MS)
-                return socket
             } catch (error: IOException) {
                 runCatching { socket.close() }
+                if (workers.isShutdown) return null
+                runCatching { onFailure(host, address) }
+                continue
             }
+            if (!workers.isShutdown) runCatching { onConnected(host, socket.inetAddress) }
+            return socket
         }
         return null
     }
@@ -200,32 +231,36 @@ class WebViewTunnelProxy(
 
         /**
          * Points every WebView in the process at the loopback tunnel for the site's hosts only,
-         * or clears the override when DoH is off. No-ops below the API level that supports it.
+         * or clears the override when DoH is off. Success means WebView finished the change.
          */
-        fun applyToAllWebViews(context: Context?, port: Int, enabled: Boolean) {
+        fun applyToAllWebViews(context: Context?, port: Int, enabled: Boolean, onResult: (Boolean) -> Unit) {
             if (context == null || Build.VERSION.SDK_INT < 28) {
+                java.util.concurrent.ForkJoinPool.commonPool().execute { onResult(false) }
                 return
             }
+            val executor = context.mainExecutor
             runCatching {
+                if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE) ||
+                    (enabled && !WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE_REVERSE_BYPASS))
+                ) {
+                    executor.execute { onResult(false) }
+                    return
+                }
                 val controller = ProxyController.getInstance()
-                val directExecutor = java.util.concurrent.Executor { task -> task.run() }
                 if (!enabled) {
-                    controller.clearProxyOverride(directExecutor) {}
+                    controller.clearProxyOverride(executor) { onResult(true) }
                     return
                 }
-                if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
-                    return
-                }
-                val builder = ProxyConfig.Builder()
+                val config = ProxyConfig.Builder()
                     .addProxyRule("127.0.0.1:$port")
-                if (WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE_REVERSE_BYPASS)) {
-                    builder
-                        .setReverseBypassEnabled(true)
-                        .addBypassRule("linux.do")
-                        .addBypassRule("*.linux.do")
-                }
-                controller.setProxyOverride(builder.build(), directExecutor) {}
-            }
+                    .setReverseBypassEnabled(true)
+                    .addBypassRule("linux.do")
+                    .addBypassRule("*.linux.do")
+                    .addBypassRule("ldstatic.com")
+                    .addBypassRule("*.ldstatic.com")
+                    .build()
+                controller.setProxyOverride(config, executor) { onResult(true) }
+            }.onFailure { executor.execute { onResult(false) } }
         }
     }
 }

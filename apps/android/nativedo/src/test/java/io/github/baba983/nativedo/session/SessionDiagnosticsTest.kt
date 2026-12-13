@@ -24,6 +24,26 @@ class SessionDiagnosticsTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
 
     @Test
+    fun failureBeforeHttpIsVisibleWithoutRequestOrExceptionText() {
+        SessionDiagnostics.setEnabled(context, true)
+        val client = io.github.baba983.nativedo.core.network.NetworkRoutes(null).transport.newBuilder()
+            .proxy(java.net.Proxy.NO_PROXY)
+            .dns(object : okhttp3.Dns {
+                override fun lookup(hostname: String): List<java.net.InetAddress> =
+                    throw java.net.UnknownHostException("PRIVATE-ERROR")
+            }).build()
+        val request = okhttp3.Request.Builder().url("https://linux.do/PRIVATE-PATH").build()
+        assertThrows(java.net.UnknownHostException::class.java) { client.newCall(request).execute() }
+        ZipFile(await<File?> { SessionDiagnostics.export(context, it) }!!).use { zip ->
+            val log = zip.getInputStream(zip.getEntry("session.log")).bufferedReader().readText()
+            assertTrue(log.contains("event=site_start"))
+            assertTrue(log.contains("stage=DNS result=UNKNOWN_HOST"))
+            assertFalse(log.contains("PRIVATE-"))
+        }
+        SessionDiagnostics.setEnabled(context, false)
+    }
+
+    @Test
     fun recordingSurvivesRestartAndExportsOnlyBoundedRecentAllowlistedEvents() {
         SessionDiagnostics.initialize(context)
         assertFalse(SessionDiagnostics.isEnabled(context))

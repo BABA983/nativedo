@@ -4,6 +4,7 @@ import android.content.Context
 import io.github.baba983.nativedo.core.session.SessionDiagnostics
 import java.io.File
 import java.net.InetAddress
+import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -26,16 +27,12 @@ data class DohProvider(
     val bootstrapIps: List<String>,
 )
 
-/**
- * The reader's DoH choice: off by default, and read live on every lookup, so flipping the
- * setting reroutes the next connection without rebuilding any client or restarting the app.
- * Turning it on is deliberate: the WebView keeps resolving through the system resolver, so a
- * `cf_clearance` minted there can meet a native request resolved to a different edge address.
- */
+/** Edge selection is a separate opt-in, including for existing DoH users. */
 object DohSettings {
 
     private const val PREFERENCES = "nativedo_settings"
     private const val KEY_ENABLED = "doh_enabled"
+    private const val KEY_EDGE = "doh_edge_enabled"
     private const val KEY_PROVIDER = "doh_provider"
     private const val KEY_FAMILY = "doh_ip_family"
     private const val KEY_CUSTOM_NODES = "doh_custom_nodes"
@@ -51,6 +48,14 @@ object DohSettings {
     /** The site and its subdomains: the hosts node selection pins and the tunnel carries. */
     fun isCoveredHost(host: String): Boolean =
         host == "linux.do" || host.endsWith(".linux.do")
+
+    // Only DNS changes. The request URL, SNI and certificate identity stay on the original host.
+    internal fun queryName(host: String): String {
+        val name = host.removeSuffix(".").lowercase()
+        return if (isCoveredHost(name) || name == "ldstatic.com" || name.endsWith(".ldstatic.com")) {
+            "cloudflare-ech.com"
+        } else host
+    }
 
     /** DNSPod first, the same default order the reference clients ship. */
     val PROVIDERS: List<DohProvider> = listOf(
@@ -91,6 +96,14 @@ object DohSettings {
     fun setEnabled(context: Context, enabled: Boolean) {
         context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
             .edit().putBoolean(KEY_ENABLED, enabled).apply()
+    }
+
+    fun edgeEnabled(context: Context?): Boolean = isEnabled(context) &&
+        context?.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)?.getBoolean(KEY_EDGE, false) == true
+
+    fun setEdgeEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_EDGE, enabled).apply()
     }
 
     fun provider(context: Context?): DohProvider {
@@ -149,38 +162,105 @@ object DohSettings {
 class DoHDns(
     context: Context?,
     private val systemDns: Dns = Dns.SYSTEM,
-    private val dohFactory: (Context?, DohProvider) -> Dns = { ctx, provider -> buildProviderDns(ctx, provider) },
-    private val pinnedIp: (String) -> InetAddress? = { null },
+    private val dohFactory: ((Context?, DohProvider) -> Dns)? = null,
+    private val pinnedIps: (String) -> List<InetAddress> = { emptyList() },
 ) : Dns {
 
     private val appContext: Context? = context?.applicationContext
+    private val cache by lazy { appContext?.let { Cache(File(it.cacheDir, "doh"), 512 * 1024L) } }
     private val delegates = ConcurrentHashMap<String, Dns>()
-    private val lookupExecutor = Executors.newCachedThreadPool { task ->
+    private val lookupExecutor = Executors.newFixedThreadPool(8) { task ->
         Thread(task, "NativeDo-doh-lookup").apply { isDaemon = true }
     }
     private val lastFallbackAtMs = AtomicLong(0)
+    private val generation = AtomicLong()
+
+    @Volatile var lastLookup = ""
+        private set
+
+    fun resetStatus() {
+        generation.incrementAndGet()
+        lastLookup = ""
+    }
+
+    fun clearCache() {
+        delegates.clear()
+        cache?.evictAll()
+    }
+
+    internal fun echConfig(host: String): ByteArray? {
+        if (!DohSettings.isEnabled(appContext) || DohSettings.queryName(host) == host) return null
+        val resolver = providerDns(DohSettings.provider(appContext)) as? ProviderDns ?: return null
+        return resolver.service.lookup()?.ech
+    }
+
+    internal fun providerDns(provider: DohProvider): Dns = delegates.computeIfAbsent(provider.id) {
+        dohFactory?.invoke(appContext, provider) ?: buildProviderDns(cache, provider)
+    }
 
     override fun lookup(hostname: String): List<InetAddress> {
         if (!DohSettings.isEnabled(appContext)) {
             return systemDns.lookup(hostname)
         }
-        pinnedIp(hostname)?.let { winner ->
-            // The winner first; system answers after it are tried by OkHttp only if the
-            // winner refuses, so a dead pin degrades instead of blackholing the host.
-            val fallback = runCatching { systemDns.lookup(hostname) }
-                .getOrDefault(emptyList())
-                .filter { it != winner }
-            return listOf(winner) + fallback
+        val current = generation.get()
+        val start = System.nanoTime()
+        fun record(source: String) {
+            if (hostname == "linux.do" && current == generation.get()) {
+                lastLookup = "$source · ${TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)} ms"
+            }
+        }
+        if (DohSettings.edgeEnabled(appContext)) {
+            val nodes = pinnedIps(hostname)
+            if (nodes.isNotEmpty()) {
+                record("优选节点")
+                if (hostname == "linux.do") SessionDiagnostics.record("doh_nodes", 0, nodes.size)
+                return nodes
+            }
         }
         val provider = DohSettings.provider(appContext)
-        val delegate = delegates.computeIfAbsent(provider.id) { dohFactory(appContext, provider) }
-        val future = lookupExecutor.submit<List<InetAddress>> { delegate.lookup(hostname) }
-        return try {
+        val query = DohSettings.queryName(hostname)
+        val shared = query != hostname
+        val future = lookupExecutor.submit<List<InetAddress>> {
+            val resolver = providerDns(provider)
+            if (shared && resolver is ProviderDns) {
+                val hints = resolver.service.lookup()?.addresses.orEmpty()
+                if (hints.isNotEmpty()) return@submit hints
+            }
+            resolver.lookup(query)
+        }
+        val answers = try {
             future.get(LOOKUP_TIMEOUT_MS, TimeUnit.MILLISECONDS)
         } catch (error: Exception) {
             future.cancel(true)
+            emptyList()
+        }
+        val usable = if (shared) answers.filter(CfRanges::isCloudflare) else answers
+        val addresses = if (usable.isNotEmpty()) {
+            if (hostname == "linux.do") SessionDiagnostics.record("doh_answer", 0, DohSettings.PROVIDERS.indexOf(provider))
+            record("DoH · ${provider.name}" + if (shared) " · 公共入口" else "")
+            usable
+        } else {
             noteFallback(provider)
-            systemDns.lookup(hostname)
+            val reason = if (answers.isEmpty()) "${provider.name} 失败" else "入口地址异常"
+            record("$reason，回落系统 DNS")
+            val fallback = try {
+                systemDns.lookup(hostname)
+            } catch (error: UnknownHostException) {
+                record("$reason，系统 DNS 无可用地址")
+                throw error
+            }
+            val valid = if (shared) fallback.filter { CfRanges.isCloudflare(it) || isFakeIp(it) } else fallback
+            if (valid.isEmpty()) {
+                record("$reason，系统 DNS 无可用地址")
+                throw UnknownHostException(hostname)
+            }
+            record("$reason，已回落系统 DNS" + if (valid.all(::isFakeIp)) "（Fake-IP）" else "")
+            valid
+        }
+        return when (DohSettings.family(appContext)) {
+            DohSettings.FAMILY_V4 -> addresses.sortedBy { it is java.net.Inet6Address }
+            DohSettings.FAMILY_V6 -> addresses.sortedBy { it is java.net.Inet4Address }
+            else -> addresses
         }
     }
 
@@ -194,33 +274,44 @@ class DoHDns(
         }
     }
 
+    private class ProviderDns(val service: SiteService, delegate: Dns) : Dns by delegate
+
     companion object {
         private const val LOOKUP_TIMEOUT_MS = 2_500L
         private const val FALLBACK_LOG_INTERVAL_MS = 60_000L
 
-        /** One provider's resolver, built to fail fast: short timeouts and no OkHttp-level retry. */
-        internal fun buildProviderDns(context: Context?, provider: DohProvider): Dns {
+        // System VPNs can route the original hostname via 198.18.0.0/15 or 2001:2::/48.
+        private fun isFakeIp(address: InetAddress): Boolean {
+            val b = address.address
+            return if (b.size == 4) {
+                b[0] == 198.toByte() && b[1].toInt() in 18..19
+            } else {
+                b[0] == 0x20.toByte() && b[1] == 1.toByte() && b[2] == 0.toByte() &&
+                    b[3] == 2.toByte() && b[4] == 0.toByte() && b[5] == 0.toByte()
+            }
+        }
+
+        /** The provider's own sockets must never recurse into the site resolver. */
+        internal fun buildProviderDns(cache: Cache?, provider: DohProvider): Dns {
+            val endpoint = provider.url.toHttpUrl()
+            val ips = provider.bootstrapIps.map { InetAddress.getByName(it) }
+            val bootstrap = object : Dns {
+                override fun lookup(hostname: String) = if (hostname == endpoint.host && ips.isNotEmpty()) ips
+                    else Dns.SYSTEM.lookup(hostname)
+            }
             val bootstrapClient = OkHttpClient.Builder()
+                .dns(bootstrap)
+                .followRedirects(false)
                 .connectTimeout(2, TimeUnit.SECONDS)
                 .readTimeout(3, TimeUnit.SECONDS)
-                .retryOnConnectionFailure(false)
-                .apply {
-                    if (context != null) {
-                        cache(Cache(File(context.cacheDir, "doh-${provider.id}"), 50 * 1024L))
-                    }
-                }
+                .callTimeout(LOOKUP_TIMEOUT_MS, TimeUnit.MILLISECONDS)
                 .build()
-            return DnsOverHttps.Builder()
-                .client(bootstrapClient)
-                .url(provider.url.toHttpUrl())
-                .apply {
-                    // No bootstrap literals: the bootstrap client resolves the provider's own
-                    // hostname through the system resolver, as browsers do for custom endpoints.
-                    if (provider.bootstrapIps.isNotEmpty()) {
-                        bootstrapDnsHosts(provider.bootstrapIps.map { InetAddress.getByName(it) })
-                    }
-                }
+            val addresses = DnsOverHttps.Builder()
+                .client(bootstrapClient.newBuilder().cache(cache).build())
+                .systemDns(bootstrap)
+                .url(endpoint)
                 .build()
+            return ProviderDns(SiteService(bootstrapClient, endpoint), addresses)
         }
     }
 }

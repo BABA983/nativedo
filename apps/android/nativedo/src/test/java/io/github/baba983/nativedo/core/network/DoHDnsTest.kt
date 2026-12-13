@@ -44,8 +44,8 @@ internal class DoHDnsTest {
         }
     }
 
-    private val systemResult = listOf(InetAddress.getByName("198.51.100.1"))
-    private val dohResult = listOf(InetAddress.getByName("203.0.113.1"))
+    private val systemResult = listOf(InetAddress.getByName("198.18.0.41"))
+    private val dohResult = listOf(InetAddress.getByName("104.18.10.118"))
     private val system = RecordingDns(systemResult)
     private val doh = RecordingDns(dohResult)
     private val brokenDoh = RecordingDns(dohResult, UnknownHostException("resolver blocked"))
@@ -88,7 +88,7 @@ internal class DoHDnsTest {
         assertEquals(dohResult, dns.lookup("linux.do"))
         assertEquals(dohResult, dns.lookup("cdn.ldstatic.com"))
 
-        assertEquals(listOf("linux.do", "cdn.ldstatic.com"), doh.lookups)
+        assertEquals(listOf("cloudflare-ech.com", "cloudflare-ech.com"), doh.lookups)
         assertTrue("the system resolver was not consulted", system.lookups.isEmpty())
         assertEquals("one delegate for the chosen provider", listOf("dnspod"), builtFor)
     }
@@ -99,8 +99,53 @@ internal class DoHDnsTest {
         dohDelegate = brokenDoh
 
         assertEquals(systemResult, dns.lookup("linux.do"))
-        assertEquals(listOf("linux.do"), brokenDoh.lookups)
+        assertEquals(listOf("cloudflare-ech.com"), brokenDoh.lookups)
         assertEquals(listOf("linux.do"), system.lookups)
+    }
+
+    @Test
+    fun onlySiteAndAssetDomainsUseTheSharedEntrance() {
+        DohSettings.setEnabled(context, true)
+        val others = listOf("notlinux.do", "linux.do.example.com", "otherldstatic.com")
+        dohDelegate = RecordingDns(listOf(InetAddress.getByName("203.0.113.1")))
+        others.forEach { assertEquals("203.0.113.1", dns.lookup(it).single().hostAddress) }
+        assertTrue(system.lookups.isEmpty())
+        assertEquals(others, (dohDelegate as RecordingDns).lookups)
+        DohSettings.setProvider(context, DohSettings.PROVIDERS.last())
+        dohDelegate = doh
+        dns.lookup("Connect.LINUX.DO.")
+        dns.lookup("ldstatic.com")
+        assertEquals(listOf("cloudflare-ech.com", "cloudflare-ech.com"), doh.lookups)
+    }
+
+    @Test
+    fun mixedAnswersNeverSupplyOffNetworkBackupAddresses() {
+        DohSettings.setEnabled(context, true)
+        val wrong = InetAddress.getByName("31.13.85.2")
+        dohDelegate = RecordingDns(listOf(wrong) + dohResult + systemResult)
+        assertEquals(dohResult, dns.lookup("linux.do"))
+        assertTrue(system.lookups.isEmpty())
+        DohSettings.setProvider(context, DohSettings.PROVIDERS.last())
+        dohDelegate = RecordingDns(listOf(wrong))
+        assertEquals(systemResult, dns.lookup("linux.do"))
+        assertTrue(dns.lastLookup.contains("回落"))
+        assertTrue(dns.lastLookup.contains("Fake-IP"))
+    }
+
+    @Test
+    fun systemFallbackRejectsUnrelatedAddressesButKeepsProxyPools() {
+        DohSettings.setEnabled(context, true)
+        val wrong = listOf("198.20.0.1", "2001:2:1::1", "199.59.149.136", "2a03:2880::1")
+            .map(InetAddress::getByName)
+        val proxy = listOf("198.19.255.255", "2001:2::1").map(InetAddress::getByName)
+        fun resolver(answers: List<InetAddress>) = DoHDns(context, RecordingDns(answers), { _, _ -> brokenDoh })
+        assertEquals(proxy, resolver(wrong + proxy).lookup("linux.do"))
+        assertEquals(dohResult, resolver(wrong + dohResult).lookup("linux.do"))
+        val blocked = resolver(wrong)
+        assertTrue(runCatching { blocked.lookup("linux.do") }.exceptionOrNull() is UnknownHostException)
+        assertTrue(blocked.lastLookup.contains("无可用地址"))
+        DohSettings.setEnabled(context, false)
+        assertEquals(wrong, blocked.lookup("linux.do"))
     }
 
     @Test
@@ -126,25 +171,46 @@ internal class DoHDnsTest {
     @Test
     fun aPinnedWinnerAnswersCoveredHostsWithoutAnyResolver() {
         DohSettings.setEnabled(context, true)
-        val pinned = InetAddress.getByName("203.0.113.9")
+        DohSettings.setEdgeEnabled(context, true)
+        val pinned = InetAddress.getByName("127.0.0.2")
+        val backup = InetAddress.getByName("127.0.0.1")
         val pinningDns = DoHDns(
             context = context,
             systemDns = system,
             dohFactory = { _, _ -> dohDelegate },
-            pinnedIp = { host -> if (host == "linux.do") pinned else null },
+            pinnedIps = { host -> if (host == "linux.do") listOf(pinned, backup) else emptyList() },
         )
 
-        assertEquals(listOf(pinned) + systemResult, pinningDns.lookup("linux.do"))
+        assertEquals(listOf(pinned, backup), pinningDns.lookup("linux.do"))
+        okhttp3.mockwebserver.MockWebServer().use { server ->
+            server.start(backup, 0)
+            server.enqueue(okhttp3.mockwebserver.MockResponse().setBody("backup"))
+            val client = okhttp3.OkHttpClient.Builder().dns(pinningDns).proxy(java.net.Proxy.NO_PROXY).build()
+            val request = okhttp3.Request.Builder().url("http://linux.do:${server.port}/").build()
+            client.newCall(request).execute().use { assertEquals("backup", it.body!!.string()) }
+            assertEquals(1, server.requestCount)
+        }
         assertTrue("the provider was not consulted for the pinned host", doh.lookups.isEmpty())
-        assertEquals(
-            "system answers ride behind the winner as connection-level fallback",
-            listOf("linux.do"),
-            system.lookups,
-        )
+        assertTrue(system.lookups.isEmpty())
 
         // A host with no pin still takes the provider path.
         assertEquals(dohResult, pinningDns.lookup("cdn.ldstatic.com"))
-        assertEquals(listOf("cdn.ldstatic.com"), doh.lookups)
+        assertEquals(listOf("cloudflare-ech.com"), doh.lookups)
+        DohSettings.setEdgeEnabled(context, false)
+        assertEquals(dohResult, pinningDns.lookup("linux.do"))
+    }
+
+    @Test
+    fun familyPreferenceKeepsTheOtherFamilyAsBackupAndEmptyAnswersFallBack() {
+        val v6 = InetAddress.getByName("2606:4700::9")
+        DohSettings.setEnabled(context, true)
+        DohSettings.setFamily(context, DohSettings.FAMILY_V6)
+        dohDelegate = RecordingDns(dohResult + v6)
+        assertEquals(listOf(v6) + dohResult, dns.lookup("linux.do"))
+        DohSettings.setProvider(context, DohSettings.PROVIDERS.last())
+        dohDelegate = RecordingDns(emptyList())
+        assertEquals(systemResult, dns.lookup("linux.do"))
+        assertTrue(dns.lastLookup.contains("回落"))
     }
 
     @Test

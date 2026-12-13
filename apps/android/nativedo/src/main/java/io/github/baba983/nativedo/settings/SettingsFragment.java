@@ -53,6 +53,8 @@ import io.github.baba983.nativedo.app.NativeDoMainTabsActivity;
 import io.github.baba983.nativedo.auth.LoginWebViewFragment;
 import io.github.baba983.nativedo.bookmarks.BookmarksFragment;
 import io.github.baba983.nativedo.core.di.AppContainer;
+import io.github.baba983.nativedo.core.network.DohSettings;
+import io.github.baba983.nativedo.core.network.EdgeNodeSelector;
 import io.github.baba983.nativedo.core.session.AppSessionState;
 import io.github.baba983.nativedo.core.session.SessionSnapshot;
 import io.github.baba983.nativedo.profile.ProfileQrFragment;
@@ -106,6 +108,9 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
     private static final int ROW_DOH_RERACE = 22;
     /** Browser authorization login: approve in the reader's own signed-in browser. */
     private static final int ROW_BROWSER_LOGIN = 23;
+    private static final int ROW_DOH_EDGE = 24;
+    private static final int ROW_DOH_CLEAR = 25;
+    private static final int ROW_DOH_CHECK = 26;
 
     /** Upstream's header block: a 120dp avatar container and the two titles, 200dp minus the 12dp
      * the list adds above it ({@code SettingsActivity.fillItems}'s {@code asCustomShadow(topView,
@@ -389,6 +394,12 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
         }
     }
 
+    @Override
+    public void onPause() {
+        AndroidUtilities.cancelRunOnUIThread(refreshDohStatus);
+        super.onPause();
+    }
+
     // ------------------------------------------------------------------ session state
 
     /**
@@ -399,6 +410,7 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
     @Override
     public void clearViews() {
         viewsAlive = false;
+        AndroidUtilities.cancelRunOnUIThread(refreshDohStatus);
         stopSessionObservation();
         super.clearViews();
     }
@@ -818,12 +830,22 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
                 IconBackgroundColors.BLUE_LIGHT.top, IconBackgroundColors.BLUE_LIGHT.bottom,
                 org.telegram.messenger.R.drawable.settings_privacy, "IP 协议",
                 dohFamilyLabel(io.github.baba983.nativedo.core.network.DohSettings.INSTANCE.family(getContext()))));
-        items.add(SettingCell.Factory.of(ROW_DOH_CUSTOM,
-                IconBackgroundColors.BLUE_LIGHT.top, IconBackgroundColors.BLUE_LIGHT.bottom,
-                org.telegram.messenger.R.drawable.settings_privacy, "自定义节点",
-                dohCustomLabel()));
-        items.add(UItem.asButton(ROW_DOH_RERACE, "重新优选节点"));
-        items.add(UItem.asShadow(dohStatusText()));
+        AndroidUtilities.cancelRunOnUIThread(refreshDohStatus);
+        if (DohSettings.INSTANCE.isEnabled(getContext())) {
+            boolean edge = DohSettings.INSTANCE.edgeEnabled(getContext());
+            items.add(UItem.asRippleCheck(ROW_DOH_EDGE, "自动优选节点").setChecked(edge));
+            if (edge) {
+                items.add(SettingCell.Factory.of(ROW_DOH_CUSTOM,
+                        IconBackgroundColors.BLUE_LIGHT.top, IconBackgroundColors.BLUE_LIGHT.bottom,
+                        org.telegram.messenger.R.drawable.settings_privacy, "自定义节点", dohCustomLabel()));
+                items.add(UItem.asButton(ROW_DOH_RERACE, "重新优选节点"));
+            }
+            items.add(UItem.asButton(ROW_DOH_CHECK, "测试主站连接"));
+            items.add(UItem.asButton(ROW_DOH_CLEAR, "清除 DNS 缓存"));
+            AndroidUtilities.runOnUIThread(refreshDohStatus, 750);
+        }
+        shownStatus = dohStatusText();
+        items.add(UItem.asShadow(shownStatus));
 
         items.add(UItem.asHeader("我的"));
         items.add(SettingCell.Factory.of(ROW_BOOKMARKS,
@@ -909,16 +931,16 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
             LinkOpenSettings.INSTANCE.setInApp(getContext(), !LinkOpenSettings.INSTANCE.isInApp(getContext()));
             listView.adapter.update(true);
         } else if (item.id == ROW_DOH_ENABLED) {
-            // The DNS every native lookup reads live, so the next connection uses it at once;
-            // turning it on also starts node selection and points WebViews at the tunnel.
-            io.github.baba983.nativedo.core.network.DohSettings.INSTANCE.setEnabled(getContext(),
-                    !io.github.baba983.nativedo.core.network.DohSettings.INSTANCE.isEnabled(getContext()));
-            if (container != null) {
-                container.applyWebViewProxy();
-                if (io.github.baba983.nativedo.core.network.DohSettings.INSTANCE.isEnabled(getContext())) {
-                    container.getEdgeSelector().ensureSelectionAsync();
-                }
-            }
+            DohSettings.INSTANCE.setEnabled(getContext(), !DohSettings.INSTANCE.isEnabled(getContext()));
+            applyDohSettings();
+        } else if (item.id == ROW_DOH_EDGE) {
+            DohSettings.INSTANCE.setEdgeEnabled(getContext(), !DohSettings.INSTANCE.edgeEnabled(getContext()));
+            applyDohSettings();
+        } else if (item.id == ROW_DOH_CHECK) {
+            container.getRoutes().checkSite();
+            listView.adapter.update(true);
+        } else if (item.id == ROW_DOH_CLEAR) {
+            container.getRoutes().clearCache();
             listView.adapter.update(true);
         } else if (item.id == ROW_DOH_PROVIDER) {
             showDohProviderPicker();
@@ -927,12 +949,11 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
         } else if (item.id == ROW_DOH_CUSTOM) {
             showDohCustomEditor();
         } else if (item.id == ROW_DOH_RERACE) {
-            if (container != null) {
-                container.getEdgeSelector().reraceNow();
+            if (!container.getRoutes().getSelector().reraceNow()) {
+                org.telegram.ui.Components.BulletinFactory.of(this)
+                        .createSimpleBulletin(org.telegram.messenger.R.raw.chats_infotip, "请稍后再试", true).show();
             }
-            org.telegram.ui.Components.BulletinFactory.of(this)
-                    .createSimpleBulletin(org.telegram.messenger.R.raw.chats_infotip, "已开始重新优选节点", true)
-                    .show();
+            listView.adapter.update(true);
         } else if (item.id == ROW_PRIVACY) {
             presentFragment(new PreferencesFragment(PreferencesFragment.MODE_PRIVACY));
         } else if (item.id == ROW_NOTIFICATIONS) {
@@ -1046,30 +1067,31 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
         return count == 0 ? "未设置" : count + " 个";
     }
 
-    /** The pinned winner as the reader can act on it, or why there is none yet. */
+    private void applyDohSettings() {
+        container.getRoutes().applySettings();
+        listView.adapter.update(true);
+    }
+
+    private String shownStatus;
+    private final Runnable refreshDohStatus = new Runnable() {
+        @Override public void run() {
+            if (!viewsAlive || listView == null || !DohSettings.INSTANCE.isEnabled(getContext())) return;
+            if (!dohStatusText().equals(shownStatus)) listView.adapter.update(false);
+            else AndroidUtilities.runOnUIThread(this, 750);
+        }
+    };
+
     private String dohStatusText() {
-        if (!io.github.baba983.nativedo.core.network.DohSettings.INSTANCE.isEnabled(getContext())) {
-            return "开启后用加密 DNS 解析并优选固定节点，失败时自动回落系统解析。";
+        if (!DohSettings.INSTANCE.isEnabled(getContext())) {
+            return "开启后使用所选服务商加密解析，失败时回落到系统 DNS。";
         }
-        if (container == null) {
-            return "正在优选节点…";
-        }
-        io.github.baba983.nativedo.core.network.EdgeNodeSelector selector = container.getEdgeSelector();
-        io.github.baba983.nativedo.core.network.EdgeNodeSelector.Winner winner = selector.getWinner();
-        if (winner == null && selector.isRacing()) {
-            return "正在优选节点…";
-        }
-        if (winner == null) {
-            long finishedAt = selector.getLastRaceFinishedAtMs();
-            if (finishedAt > 0 && !selector.getLastRaceSucceeded()) {
-                String time = new java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
-                        .format(new java.util.Date(finishedAt));
-                return "上次优选（" + time + "）未选出节点，当前请求走所选 DoH 服务商；可点“重新优选节点”再试，或开启诊断记录后导出日志查看失败原因。";
-            }
-            return "尚未优选出节点，开启后将自动竞速；优选完成前请求走所选 DoH 服务商。";
-        }
-        return "当前节点 " + winner.getIp().getHostAddress() + " · "
-                + (winner.isV6() ? "IPv6" : "IPv4") + " · " + winner.getLatencyMs() + "ms"
+        String status = container.getRoutes().status();
+        if (!DohSettings.INSTANCE.edgeEnabled(getContext())) return status;
+        EdgeNodeSelector selector = container.getRoutes().getSelector();
+        EdgeNodeSelector.Winner winner = selector.getWinner();
+        if (selector.isRacing()) return status + "\n正在优选节点…";
+        if (winner == null) return status + "\n未选出节点，继续使用 DoH 解析。";
+        return status + "\n优选节点：" + winner.getIp().getHostAddress() + " · " + winner.getLatencyMs() + " ms"
                 + (winner.getCustom() ? "（自定义）" : "");
     }
 
@@ -1087,11 +1109,8 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
         AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
         builder.setTitle("IP 协议");
         builder.setItems(labels, (dialog, which) -> {
-            io.github.baba983.nativedo.core.network.DohSettings.INSTANCE.setFamily(getContext(), values[which]);
-            if (container != null) {
-                container.getEdgeSelector().reraceNow();
-            }
-            listView.adapter.update(true);
+            DohSettings.INSTANCE.setFamily(getContext(), values[which]);
+            applyDohSettings();
         });
         showDialog(builder.create());
     }
@@ -1132,11 +1151,8 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
                     entries.add(entry);
                 }
             }
-            io.github.baba983.nativedo.core.network.DohSettings.INSTANCE.setCustomNodes(getContext(), entries);
-            if (container != null) {
-                container.getEdgeSelector().reraceNow();
-            }
-            listView.adapter.update(true);
+            DohSettings.INSTANCE.setCustomNodes(getContext(), entries);
+            applyDohSettings();
         });
         builder.setNegativeButton("取消", null);
         showDialog(builder.create());
@@ -1156,9 +1172,8 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
         AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
         builder.setTitle("DoH 服务商");
         builder.setItems(labels, (dialog, which) -> {
-            io.github.baba983.nativedo.core.network.DohSettings.INSTANCE.setProvider(
-                    getContext(), providers.get(which));
-            listView.adapter.update(true);
+            DohSettings.INSTANCE.setProvider(getContext(), providers.get(which));
+            applyDohSettings();
         });
         showDialog(builder.create());
     }
@@ -1190,6 +1205,7 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
     @Override
     public void onFragmentDestroy() {
         viewsAlive = false;
+        AndroidUtilities.cancelRunOnUIThread(refreshDohStatus);
         if (actionBarVisibleAnimator != null) {
             actionBarVisibleAnimator.cancel();
             actionBarVisibleAnimator = null;

@@ -32,7 +32,6 @@ import okio.buffer
  */
 class SessionCookieInterceptor(
     private val cookieJar: SharedCookieJar,
-    private val onSessionHostFailure: ((String) -> Unit)? = null,
     /**
      * Key mode: the User API Key is the account credential, so session cookies never ride.
      * `cf_clearance` still does — it is not an account credential but the edge's own pass,
@@ -61,14 +60,7 @@ class SessionCookieInterceptor(
                 removeHeader("Discourse-Present")
             }
         }.build()
-        val response = try {
-            chain.proceed(request)
-        } catch (error: java.io.IOException) {
-            // A dead pinned edge address surfaces here first; the selector counts covered-host
-            // failures and re-races instead of leaving every later request to fail the same way.
-            onSessionHostFailure?.invoke(url.host)
-            throw error
-        }
+        val response = chain.proceed(request)
         val contentType = response.header("Content-Type").orEmpty()
         val inspectBody = !response.isSuccessful || contentType.contains("text/html", ignoreCase = true)
         val evidence = SessionResponseEvidence.classify(

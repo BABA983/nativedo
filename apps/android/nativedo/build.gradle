@@ -240,6 +240,15 @@ androidComponents {
     }
 }
 
+// Robolectric runs on the host JVM, which cannot load the Android JNI library.
+configurations.configureEach {
+    if (name.contains('UnitTest')) {
+        resolutionStrategy.dependencySubstitution {
+            substitute module('org.conscrypt:conscrypt-android') using module('org.conscrypt:conscrypt-openjdk-uber:2.10.0')
+        }
+    }
+}
+
 dependencies {
     implementation project(':TMessagesProj')
     coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'
@@ -257,6 +266,8 @@ dependencies {
     implementation 'com.jakewharton.retrofit:retrofit2-kotlinx-serialization-converter:1.0.0'
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
     implementation 'com.squareup.okhttp3:okhttp-dnsoverhttps:4.12.0'
+    implementation 'dnsjava:dnsjava:3.6.4'
+    implementation 'org.conscrypt:conscrypt-android:2.10.0'
     // WebViewCompat/ProxyController for the loopback tunnel override; same version the
     // Telegram subtree builds against, declared here because this module uses it directly.
     implementation 'androidx.webkit:webkit:1.14.0'

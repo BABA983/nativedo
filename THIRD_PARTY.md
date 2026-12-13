@@ -33,6 +33,9 @@ Declared in `apps/android/nativedo/build.gradle`.
 | `com.squareup.retrofit2:retrofit` | 2.11.0 | Apache-2.0 |
 | `com.jakewharton.retrofit:retrofit2-kotlinx-serialization-converter` | 1.0.0 | Apache-2.0 |
 | `com.squareup.okhttp3:okhttp` | 4.12.0 | Apache-2.0 |
+| `com.squareup.okhttp3:okhttp-dnsoverhttps` | 4.12.0 | Apache-2.0 |
+| `dnsjava:dnsjava` | 3.6.4 | BSD-3-Clause |
+| `org.conscrypt:conscrypt-android` | 2.10.0 | Apache-2.0 |
 | `org.jsoup:jsoup` | 1.18.1 | MIT |
 | `com.googlecode.mp4parser:isoparser` | 1.0.6 | Apache-2.0 |
 
@@ -42,6 +45,7 @@ Declared in `apps/android/nativedo/build.gradle`.
 | :-- | :-- | :-- |
 | `junit:junit` | 4.13.2 | EPL-1.0 |
 | `org.robolectric:robolectric` | 4.15.1 | Apache-2.0 |
+| `org.conscrypt:conscrypt-openjdk-uber` | 2.10.0 | Apache-2.0 |
 | `androidx.test:core` | 1.6.1 | Apache-2.0 |
 | `com.squareup.okhttp3:mockwebserver` | 4.12.0 | Apache-2.0 |
 | `org.jetbrains.kotlinx:kotlinx-coroutines-test` | 1.8.1 | Apache-2.0 |

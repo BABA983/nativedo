@@ -69,6 +69,12 @@ notifications, message bus); other reads go out unauthenticated, so public brows
 working while private reads and writes fail as they would for a guest. Do not infer
 general API access from a successful identity probe - the granted scopes decide, per route.
 
+During restore, an explicit logout, a non-challenge 401, or a successful response with
+`current_user: null` rejects the key even if an identity is cached. A challenge prompts
+recovery. A scope denial alone, malformed response, timeout or transport failure leaves
+the key intact for retry. A cold browser redirect is processed before anonymous startup
+can discard the pending authorization attempt.
+
 ## Dated linux.do compatibility observations
 
 The 2026-10-04 probe returned:

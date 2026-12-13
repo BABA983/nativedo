@@ -3,6 +3,9 @@ package io.github.baba983.nativedo.auth.device
 import io.github.baba983.nativedo.core.network.NetworkJson
 import io.github.baba983.nativedo.core.network.RequestHeadersInterceptor
 import io.github.baba983.nativedo.core.network.SessionCookieInterceptor
+import io.github.baba983.nativedo.core.network.SessionRecoveryRequiredException
+import io.github.baba983.nativedo.core.network.SessionResponseEvidence
+import io.github.baba983.nativedo.core.session.KeyIdentity
 import io.github.baba983.nativedo.core.session.SharedCookieJar
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
@@ -10,6 +13,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -88,7 +94,21 @@ data class KeyProbeResult(
     val errorType: String?,
     val displayName: String? = null,
     val avatarTemplate: String? = null,
-)
+    val challenge: Boolean = false,
+    val loggedOut: Boolean = false,
+) {
+    /** Only a definite rejection may clear the stored reader. An inconclusive probe must retry. */
+    fun identityForRestore(): KeyIdentity? {
+        if (challenge) throw SessionRecoveryRequiredException(challenge = true)
+        if (loggedOut || status == 401 || errorType.equals("not_logged_in", true) ||
+            errorType.equals("logged_out", true)
+        ) return null
+        if (status !in 200..299 || username.isNullOrBlank() || !errorType.isNullOrBlank()) {
+            throw IOException("Inconclusive key probe: HTTP $status")
+        }
+        return KeyIdentity(username, displayName, avatarTemplate)
+    }
+}
 
 /** The identity behind the cookie session in the jar, as the site names it for the reader. */
 data class CookieIdentity(
@@ -128,11 +148,12 @@ class HttpDeviceAuthApi(
     baseUrl: String,
     userAgent: String,
     private val cookieJar: SharedCookieJar,
+    transport: OkHttpClient = OkHttpClient(),
 ) : DeviceAuthApi {
 
     private val root = baseUrl.trimEnd('/') + "/"
 
-    private val client: OkHttpClient = OkHttpClient.Builder()
+    private val client: OkHttpClient = transport.newBuilder()
         // The key probe runs on the startup restore path: bounded so a dead network can
         // never hold the first frame hostage behind the default ten-second timeouts.
         .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
@@ -190,15 +211,20 @@ class HttpDeviceAuthApi(
                 val objectBody = runCatching {
                     NetworkJson.instance.parseToJsonElement(text).jsonObject
                 }.getOrNull()
-                val currentUser = objectBody?.get("current_user")?.jsonObject
+                val evidence = SessionResponseEvidence.classify(response.code, response.headers, text)
+                val user = objectBody?.get("current_user")
+                val currentUser = user as? JsonObject
                 fun field(name: String): String? =
-                    runCatching { currentUser?.get(name)?.jsonPrimitive?.contentOrNull }.getOrNull()
+                    (currentUser?.get(name) as? JsonPrimitive)?.takeIf { it.isString }?.content
                 KeyProbeResult(
                     status = response.code,
                     username = field("username"),
-                    errorType = objectBody?.get("error_type")?.jsonPrimitive?.contentOrNull,
+                    errorType = (objectBody?.get("error_type") as? JsonPrimitive)?.contentOrNull,
                     displayName = field("name"),
                     avatarTemplate = field("avatar_template"),
+                    challenge = evidence == SessionResponseEvidence.Challenge,
+                    loggedOut = evidence == SessionResponseEvidence.LoggedOut ||
+                        (response.isSuccessful && user == JsonNull),
                 )
             }
         }

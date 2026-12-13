@@ -27,7 +27,8 @@ internal object SessionDiagnostics {
         "login_committed", "auth_cookie_missing", "legacy_cookie_migration", "fenced_read_returned",
         "clearance_refresh_started", "clearance_refresh_succeeded", "clearance_refresh_failed",
         "clearance_proactive_started", "clearance_proactive_succeeded", "clearance_proactive_failed",
-        "clearance_proactive_stale", "doh_fallback", "doh_winner_selected", "doh_race_failed") +
+        "clearance_proactive_stale", "doh_fallback", "doh_winner_selected", "doh_race_failed",
+        "doh_nodes", "doh_answer", "doh_pin_failed", "site_start", "site_probe", "site_http") +
         SessionExpiredReason.values().map { "expired_${it.name}" }
 
     @JvmStatic
@@ -76,6 +77,24 @@ internal object SessionDiagnostics {
 
     fun record(event: String, revision: Long, status: Int = 0, accepted: Boolean = true) {
         if (event in events) append("event=$event revision=$revision status=$status accepted=$accepted")
+    }
+
+    enum class Stage { START, DNS, TCP, TLS, HTTP }
+
+    fun siteFailure(stage: Stage, family: Int, error: java.io.IOException, canceled: Boolean, attempt: Boolean) {
+        val result = when {
+            error is java.io.InterruptedIOException -> "TIMEOUT"
+            canceled -> "CANCELED"
+            error is java.net.UnknownHostException -> "UNKNOWN_HOST"
+            error is javax.net.ssl.SSLPeerUnverifiedException -> "CERTIFICATE"
+            error is javax.net.ssl.SSLException -> "SSL"
+            error is java.net.ConnectException -> "CONNECT"
+            error is java.net.SocketException -> "SOCKET"
+            error is java.io.EOFException -> "EOF"
+            else -> "IO"
+        }
+        val event = if (attempt) "site_attempt_failed" else "site_failed"
+        append("event=$event stage=$stage result=$result family=$family")
     }
 
     private fun directory(context: Context) = File(context.noBackupFilesDir, "session-diagnostics")

@@ -249,8 +249,7 @@ internal class SettingsTabTest {
             assertTrue("the network section carries the DoH switch", hasRow("DoH 解析"))
             assertTrue("and the provider row", hasRow("DoH 服务商"))
             assertTrue("and the IP family row", hasRow("IP 协议"))
-            assertTrue("and the custom nodes row", hasRow("自定义节点"))
-            assertTrue("and the re-race action", hasRow("重新优选节点"))
+            assertFalse("no race while disabled", hasRow("重新优选节点"))
             assertFalse(
                 "DoH starts off",
                 DohSettings.isEnabled(harness.activity),
@@ -260,6 +259,9 @@ internal class SettingsTabTest {
             harness.await("the switch to store off->on") {
                 DohSettings.isEnabled(harness.activity)
             }
+            assertTrue(hasRow("自动优选节点"))
+            assertTrue(hasRow("清除 DNS 缓存"))
+            assertFalse("DoH alone never starts an edge race", hasRow("重新优选节点"))
 
             clickNamedRow("DoH 服务商")
             val picker = ShadowDialog.getLatestDialog() as? AlertDialog

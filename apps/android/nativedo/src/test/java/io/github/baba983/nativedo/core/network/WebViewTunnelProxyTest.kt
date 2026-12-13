@@ -1,14 +1,18 @@
 package io.github.baba983.nativedo.core.network
 
+import java.net.ConnectException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -27,10 +31,48 @@ internal class WebViewTunnelProxyTest {
     /** The proxy rule names this literal; the listener must answer on IPv4 loopback. */
     private val ipv4Loopback: InetAddress = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
 
-    private fun proxy() = WebViewTunnelProxy(
-        resolve = { listOf(loopback) },
-        pinnedIp = { null },
-    ).also { it.start() }
+    private var active: WebViewTunnelProxy? = null
+
+    private fun proxy(tunnel: WebViewTunnelProxy = WebViewTunnelProxy(resolve = { listOf(loopback) })) =
+        tunnel.also { active = it; it.start() }
+
+    @After
+    fun stopTunnel() {
+        active?.stop()
+    }
+
+    @Test
+    fun reportsFailedCandidateOnceAndActualConnectionBeforeStopClosesBothEnds() {
+        val unavailable = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 2))
+        val events = CopyOnWriteArrayList<Triple<String, String, InetAddress>>()
+        val tunnel = proxy(
+            WebViewTunnelProxy(
+                resolve = { listOf(unavailable, unavailable, ipv4Loopback) },
+                onFailure = { host, ip -> events.add(Triple("failed", host, ip)) },
+                onConnected = { host, ip -> events.add(Triple("connected", host, ip)) },
+            ),
+        )
+        val port = tunnel.port
+        ServerSocket(0, 1, ipv4Loopback).use { origin ->
+            origin.soTimeout = 5_000
+            Socket(ipv4Loopback, port).use { client ->
+                client.soTimeout = 5_000
+                client.getOutputStream().write("CONNECT linux.do:${origin.localPort} HTTP/1.1\r\n\r\n".toByteArray())
+                assertTrue(readHeader(client).startsWith("HTTP/1.1 200"))
+                origin.accept().use { upstream ->
+                    upstream.soTimeout = 5_000
+                    tunnel.stop()
+                    assertEquals(-1, client.getInputStream().read())
+                    assertEquals(-1, upstream.getInputStream().read())
+                    assertThrows(ConnectException::class.java) { Socket(ipv4Loopback, port).close() }
+                }
+            }
+        }
+        assertEquals(
+            listOf(Triple("failed", "linux.do", unavailable), Triple("connected", "linux.do", ipv4Loopback)),
+            events,
+        )
+    }
 
     @Test
     fun connectTunnelsBytesBothWays() {

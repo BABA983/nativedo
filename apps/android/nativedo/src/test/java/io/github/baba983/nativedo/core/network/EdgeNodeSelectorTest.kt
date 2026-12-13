@@ -2,6 +2,9 @@ package io.github.baba983.nativedo.core.network
 
 import java.net.Inet6Address
 import java.net.InetAddress
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import okhttp3.Dns
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -15,6 +18,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 
 /**
  * Node selection's safety rules. The failures pinned here:
@@ -92,6 +96,74 @@ internal class EdgeNodeSelectorTest {
         assertTrue("the genuine vendor answer is in the pool", genuine in pool)
         assertTrue("every candidate is inside Cloudflare's ranges", pool.all { CfRanges.isCloudflare(it) })
         assertTrue("the pool is capped", pool.size <= 32)
+    }
+
+    @Test
+    fun customDomainsUseOnlySelectedProviderAndIpv6LiteralsNeverReachDns() {
+        val context = RuntimeEnvironment.getApplication()
+        val selected = DohSettings.PROVIDERS.last()
+        DohSettings.setProvider(context, selected)
+        val providers = ConcurrentLinkedQueue<DohProvider>()
+        val queries = ConcurrentLinkedQueue<String>()
+        val answer = InetAddress.getByName("104.21.0.9")
+        val dns = object : Dns {
+            override fun lookup(hostname: String): List<InetAddress> {
+                queries.add(hostname)
+                return when (hostname) {
+                    "edge.invalid" -> listOf(answer)
+                    "mixed.invalid" -> listOf(InetAddress.getByName("104.21.0.6"), InetAddress.getByName("8.8.8.8"))
+                    else -> emptyList()
+                }
+            }
+        }
+        val selector = EdgeNodeSelector(context, publicDohFactory = { providers.add(it); dns })
+        val (custom, _) = selector.gatherCandidates(
+            listOf("edge.invalid:443", "mixed.invalid", "2606:4700::1", "[2606:4700::2]:443", "104.21.0.7:443"),
+        )
+        assertEquals(listOf(selected), providers.toList())
+        assertTrue(queries.containsAll(listOf("edge.invalid", "mixed.invalid", "cloudflare-ech.com")))
+        assertTrue("linux.do" !in queries)
+        assertTrue(queries.none { ':' in it || it == "104.21.0.7" })
+        assertEquals(
+            setOf(answer, InetAddress.getByName("2606:4700::1"), InetAddress.getByName("2606:4700::2"),
+                InetAddress.getByName("104.21.0.7")),
+            custom.toSet(),
+        )
+    }
+
+    @Test
+    fun stalledFirstLookupDoesNotHideCompletedAnswersAtDeadline() {
+        val blocked = CountDownLatch(1)
+        val answer = InetAddress.getByName("104.21.0.8")
+        val dns = object : Dns {
+            override fun lookup(hostname: String): List<InetAddress> {
+                if (hostname == "slow.invalid") blocked.await(10, TimeUnit.SECONDS)
+                return if (hostname == "fast.invalid") listOf(answer) else emptyList()
+            }
+        }
+        try {
+            val (custom, _) = selector(dns).gatherCandidates(listOf("slow.invalid", "fast.invalid"))
+            assertEquals(listOf(answer), custom)
+        } finally {
+            blocked.countDown()
+        }
+    }
+
+    @Test
+    fun disabledSelectionCannotUseOrReverifyAPersistedWinner() {
+        val context = RuntimeEnvironment.getApplication()
+        DohSettings.setEnabled(context, true)
+        DohSettings.setEdgeEnabled(context, false)
+        val prefs = context.getSharedPreferences("nativedo_edge", 0)
+        prefs.edit().putString("winner", """{"ip":"104.21.0.9"}""").apply()
+        val selector = EdgeNodeSelector(context)
+        assertNull(selector.winnerIp())
+        selector.verifyPersistedAsync()
+        selector.ensureSelectionAsync()
+        assertTrue(!selector.reraceNow())
+        selector.reset()
+        assertTrue(!selector.isRacing())
+        assertTrue(!prefs.contains("winner"))
     }
 
     @Test

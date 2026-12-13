@@ -18,8 +18,9 @@ _Last updated: 2026-11-14._
   theme and link-opening choices, drafts, topic read positions, and caches for
   categories, emoji, SVG sprites and read content.
 - **Diagnostics.** The optional session diagnostics and the app's log lines are
-  local. They use fixed event names and status codes, never URLs, request or
-  response bodies, identities or cookie values. Nothing is uploaded automatically;
+  local. Session diagnostics include fixed events, status codes, resolver choice,
+  address family and connection failure categories, never IP addresses, exception
+  messages, URLs, request or response bodies, identities or cookie values. Nothing is uploaded automatically;
   exporting a diagnostics archive is a manual action.
 - **Device authorization.** If you use the forum's device-authorization flow, the
   app keeps a per-install client id and a key pair in app-private storage so the
@@ -45,6 +46,14 @@ device backup or a device-to-device transfer.
   third party that hosts the file; NativeDo does not add analytics or tracking
   parameters.
 - If you open an external link, the browser or the in-app browser loads that site.
+- If you enable encrypted DNS, the provider you select receives DNS queries. For
+  `linux.do`, `ldstatic.com` and their subdomains, NativeDo asks for the shared
+  `cloudflare-ech.com` HTTPS record and, when needed, its addresses. If resolution
+  fails, the system resolver can receive the original name. Native requests and
+  edge probes use Encrypted Client Hello when that record provides a configuration.
+  Otherwise the site name can be visible during TLS. WebView handles its own TLS.
+- Optional edge selection also looks up candidate domains and tests connections to
+  Cloudflare addresses using the forum's public trace endpoint, without account cookies.
 
 NativeDo has no telemetry, analytics, advertising or crash-reporting SDK. It does
 not send your account data, reading history or diagnostics to the project

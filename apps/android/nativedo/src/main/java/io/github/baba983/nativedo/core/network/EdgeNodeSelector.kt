@@ -3,32 +3,31 @@ package io.github.baba983.nativedo.core.network
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
-import android.net.NetworkRequest
 import io.github.baba983.nativedo.core.session.SessionDiagnostics
 import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.Socket
 import java.util.concurrent.Callable
+import java.util.concurrent.ExecutorCompletionService
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
-import javax.net.ssl.SNIHostName
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
 import okhttp3.Dns
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONObject
 
 /**
- * Picks one Cloudflare edge address for linux.do and pins it: every covered host, native and
- * (through the tunnel) WebView alike, dials the winner, so the egress the site's challenge
- * cookie was minted from is the egress every later request presents.
+ * Native and tunneled WebView connections prefer the same edge. Only addresses that
+ * passed the same race can serve as backups, and only on the current network.
  *
  * Candidates are gathered from vendor and community domains hosted on Cloudflare plus the
- * site's own answers, all resolved through the public DoH providers and accepted only when
+ * site's own answers, all resolved through the selected DoH provider and accepted only when
  * every answer sits inside Cloudflare's published ranges (the anti-poisoning cut); the
  * reader's own custom nodes are read the same way, and the rest is sampled from those
- * ranges. Each candidate is raced with a plain TLS probe whose
+ * ranges. Each candidate is raced with a TLS probe whose
  * inner SNI is linux.do, asking `/cdn-cgi/trace` and requiring `h=linux.do`; the fastest
  * pass wins, subject to the family preference. A persisted winner is verified with one probe
  * on the next start instead of being trusted blind.
@@ -38,14 +37,14 @@ import org.json.JSONObject
  */
 class EdgeNodeSelector(
     context: Context?,
-    private val publicDohFactory: (DohProvider) -> Dns =
-        { provider -> DoHDns.buildProviderDns(context, provider) },
+    private val publicDohFactory: (DohProvider) -> Dns = DoHDns(context)::providerDns,
     private val probeSocketFactory: SSLSocketFactory =
         SSLSocketFactory.getDefault() as SSLSocketFactory,
     private val probeExecutor: java.util.concurrent.ExecutorService =
         Executors.newFixedThreadPool(PROBE_CONCURRENCY) { task ->
             Thread(task, "NativeDo-edge-probe").apply { isDaemon = true }
         },
+    private val onWinnerChanged: () -> Unit = {},
 ) {
 
     /** One raced winner: the pinned address, how long its probe took, and when it was picked. */
@@ -54,74 +53,77 @@ class EdgeNodeSelector(
         val latencyMs: Long,
         val atMs: Long,
         val custom: Boolean,
+        val backups: List<InetAddress> = emptyList(),
     ) {
         val isV6: Boolean get() = ip is Inet6Address
     }
 
     private val appContext: Context? = context?.applicationContext
     private val preferences = appContext?.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
-    private val raceExecutor = Executors.newCachedThreadPool { task ->
+    private val raceExecutor = Executors.newSingleThreadExecutor { task ->
         Thread(task, "NativeDo-edge-race").apply { isDaemon = true }
     }
-    private val racing = AtomicBoolean(false)
+    private val gatherExecutor = Executors.newFixedThreadPool(GATHER_CONCURRENCY) { task ->
+        Thread(task, "NativeDo-edge-gather").apply { isDaemon = true }
+    }
+    private var generation = 0L
+    private var active: Future<*>? = null
 
     @Volatile
-    var winner: Winner? = loadPersistedWinner()
-        private set
+    private var pinned = if (DohSettings.edgeEnabled(appContext)) loadPersistedWinner() else null
+    val winner: Winner? get() = if (DohSettings.edgeEnabled(appContext)) pinned else null
 
-    /** When the last race finished, and whether it produced a winner; drives the settings status line. */
-    @Volatile
-    var lastRaceFinishedAtMs: Long = 0L
-        private set
+    @Synchronized
+    fun isRacing(): Boolean = active != null
 
-    @Volatile
-    var lastRaceSucceeded: Boolean = false
-        private set
-
-    fun isRacing(): Boolean = racing.get()
-
-    private val failureLock = Any()
     private val failureTimes = mutableListOf<Long>()
-    @Volatile
     private var lastManualRaceAtMs = 0L
 
     fun winnerIp(): InetAddress? = winner?.ip
 
-    fun clearWinner() {
-        winner = null
-        synchronized(failureLock) { failureTimes.clear() }
+    /** Invalidate even a probe that cannot be interrupted while inside the TLS stack. */
+    @Synchronized
+    fun reset() {
+        generation++
+        active?.cancel(true)
+        active = null
+        val changed = pinned != null
+        pinned = null
+        failureTimes.clear()
+        lastManualRaceAtMs = 0L
         preferences?.edit()?.remove(KEY_WINNER)?.apply()
+        ensureSelectionAsync()
+        if (changed) onWinnerChanged()
     }
 
     /** Starts a race when none is running and no winner is pinned; the lookup path never waits for it. */
+    @Synchronized
     fun ensureSelectionAsync() {
-        if (winner != null) {
-            return
-        }
-        reraceInternal(manual = false)
+        if (pinned == null) reraceInternal()
     }
 
     /** The settings screen's manual re-race, rate-limited so a tap cannot storm probes. */
-    fun reraceNow() {
+    @Synchronized
+    fun reraceNow(): Boolean {
         val now = System.currentTimeMillis()
-        if (now - lastManualRaceAtMs < MANUAL_RACE_COOLDOWN_MS) {
-            return
-        }
+        if (now - lastManualRaceAtMs < MANUAL_RACE_COOLDOWN_MS || !reraceInternal()) return false
         lastManualRaceAtMs = now
-        reraceInternal(manual = true)
+        return true
     }
 
     /** Verifies a persisted winner with a single probe; a dead one is dropped and re-raced. */
+    @Synchronized
     fun verifyPersistedAsync() {
-        val persisted = winner ?: run {
-            ensureSelectionAsync()
-            return
-        }
-        raceExecutor.submit {
+        if (!DohSettings.edgeEnabled(appContext) || active != null) return
+        val persisted = pinned ?: return ensureSelectionAsync()
+        val token = generation
+        active = raceExecutor.submit {
             val latency = probe(persisted.ip)
-            if (latency == null && winner?.ip == persisted.ip) {
-                clearWinner()
-                reraceInternal(manual = false)
+            synchronized(this) {
+                if (token == generation) {
+                    active = null
+                    if (latency == null) reset()
+                }
             }
         }
     }
@@ -131,19 +133,17 @@ class EdgeNodeSelector(
      * dead on this network: drop it and race again instead of failing every request until
      * the next network change.
      */
+    @Synchronized
     fun noteConnectionFailure(host: String) {
         if (!DohSettings.isCoveredHost(host) || winner == null) {
             return
         }
         val now = System.currentTimeMillis()
-        val shouldRerace = synchronized(failureLock) {
-            failureTimes.removeAll { now - it >= FAILURE_WINDOW_MS }
-            failureTimes += now
-            failureTimes.size >= FAILURE_THRESHOLD
-        }
-        if (shouldRerace) {
-            clearWinner()
-            reraceInternal(manual = false)
+        failureTimes.removeAll { now - it >= FAILURE_WINDOW_MS }
+        failureTimes += now
+        if (failureTimes.size >= FAILURE_THRESHOLD) {
+            SessionDiagnostics.record("doh_pin_failed", 0, accepted = false)
+            reset()
         }
     }
 
@@ -151,51 +151,61 @@ class EdgeNodeSelector(
     fun startWatching() {
         val manager = appContext?.getSystemService(ConnectivityManager::class.java) ?: return
         val callback = object : ConnectivityManager.NetworkCallback() {
+            // Registration immediately reports the current network, not a change.
+            private var current = runCatching { manager.activeNetwork }.getOrNull()
+
             override fun onLost(network: Network) {
-                clearWinner()
+                if (network != current) return
+                current = null
+                reset()
             }
 
             override fun onAvailable(network: Network) {
-                if (DohSettings.isEnabled(appContext)) {
-                    ensureSelectionAsync()
-                }
+                if (network == current) return
+                current = network
+                reset()
             }
         }
         runCatching {
-            manager.registerNetworkCallback(NetworkRequest.Builder().build(), callback)
+            manager.registerDefaultNetworkCallback(callback)
         }
     }
 
-    private fun reraceInternal(manual: Boolean): Boolean {
-        if (!racing.compareAndSet(false, true)) {
-            return false
-        }
-        raceExecutor.submit {
+    private fun reraceInternal(): Boolean {
+        if (!DohSettings.edgeEnabled(appContext) || active != null) return false
+        val token = generation
+        active = raceExecutor.submit {
             var candidateCount = 0
-            var picked: Winner? = null
-            try {
+            val picked = try {
                 val customEntries = DohSettings.customNodes(appContext)
                 val (customCandidates, allCandidates) = gatherCandidates(customEntries)
+                if (Thread.currentThread().isInterrupted || !DohSettings.edgeEnabled(appContext)) {
+                    throw InterruptedException()
+                }
                 candidateCount = allCandidates.size
-                picked = race(allCandidates, customCandidates.toSet())
+                race(allCandidates, customCandidates.toSet())
+            } catch (error: Exception) {
+                null
+            }
+            synchronized(this) {
+                if (token != generation) return@synchronized
+                active = null
+                if (!DohSettings.edgeEnabled(appContext)) return@synchronized
                 if (picked != null) {
-                    winner = picked
+                    val changed = pinned?.ip != picked.ip
+                    pinned = picked
                     persistWinner(picked)
+                    if (changed) {
+                        failureTimes.clear()
+                        onWinnerChanged()
+                    }
                     SessionDiagnostics.record(
                         "doh_winner_selected", 0, if (picked.isV6) 6 else 4,
                     )
+                } else {
+                    // The deadline can expire before every candidate has been probed.
+                    SessionDiagnostics.record("doh_race_failed", 0, candidateCount, accepted = false)
                 }
-            } catch (error: Exception) {
-                // Fall through: the failed attempt is recorded below with its candidate count.
-            } finally {
-                lastRaceSucceeded = picked != null
-                lastRaceFinishedAtMs = System.currentTimeMillis()
-                if (picked == null) {
-                    // Status carries how many candidates were probed: 0 means gathering found
-                    // nothing, anything above means every probe failed on this network.
-                    SessionDiagnostics.record("doh_race_failed", 0, candidateCount)
-                }
-                racing.set(false)
             }
         }
         return true
@@ -203,105 +213,60 @@ class EdgeNodeSelector(
 
     /**
      * Custom entries first (literals inside Cloudflare's ranges, domains resolved through the
-     * public providers under the same check), then vendor/community answers, then samples.
+     * selected provider under the same check), then vendor/community answers, then samples.
      * Returns the custom subset alongside the full capped pool.
      */
     internal fun gatherCandidates(customEntries: List<String>): Pair<List<InetAddress>, List<InetAddress>> {
-        val executor = Executors.newCachedThreadPool { task ->
-            Thread(task, "NativeDo-edge-gather").apply { isDaemon = true }
-        }
-        try {
-            val custom = customEntries.flatMap { entry -> resolveEntry(entry, executor) }
-            val futures = mutableListOf<Future<List<InetAddress>>>()
-            // The site itself first: while DoH is on and nothing is pinned yet, every real
-            // request already resolves linux.do through the chosen provider, so asking the
-            // same providers for its addresses (still all-Cloudflare-checked) leaks nothing
-            // new, and they are the resolver's own nearest-edge answers.
-            for (domain in listOf("linux.do") + VENDOR_DOMAINS + COMMUNITY_DOMAINS) {
-                futures += executor.submit<List<InetAddress>> {
-                    resolveThroughPublicDoh(domain)
-                }
-            }
-            val deadline = System.currentTimeMillis() + GATHER_BUDGET_MS
-            val gathered = mutableListOf<InetAddress>()
-            for (future in futures) {
-                val remaining = deadline - System.currentTimeMillis()
-                if (remaining <= 0) {
-                    break
-                }
-                val answers = runCatching {
-                    future.get(remaining, TimeUnit.MILLISECONDS)
-                }.getOrDefault(emptyList())
-                if (CfRanges.allCloudflare(answers)) {
-                    gathered += answers.take(MAX_PER_DOMAIN)
-                }
-                if (gathered.size >= MAX_CANDIDATES) {
-                    break
-                }
-            }
-            val sampled = CfRanges.sampleV4(V4_SAMPLES) + CfRanges.sampleV6(V6_SAMPLES)
-            val pool = (custom + gathered + sampled).distinct().filter { CfRanges.isCloudflare(it) }
-            return custom.distinct().filter { CfRanges.isCloudflare(it) } to pool.take(MAX_CANDIDATES)
-        } finally {
-            executor.shutdownNow()
-        }
-    }
-
-    /** One custom entry: a literal (port/brackets tolerated, range-checked) or a domain via public DoH. */
-    private fun resolveEntry(entry: String, executor: java.util.concurrent.ExecutorService): List<InetAddress> {
-        val literal = entry.removePrefix("[").substringBefore("]").substringBefore(":")
-            .takeIf { it.contains('.') || it.contains(':') }
-        if (literal != null) {
-            val address = runCatching { InetAddress.getByName(literal) }.getOrNull()
-            // getByName on a non-literal falls back to a real lookup; only literal text counts here.
-            return if (address != null && isIpLiteral(literal) && CfRanges.isCloudflare(address)) {
-                listOf(address)
+        val custom = linkedSetOf<InetAddress>()
+        val domains = linkedSetOf<String>()
+        for (entry in customEntries.take(DohSettings.MAX_CUSTOM_NODES)) {
+            if (!NODE_ENTRY.matches(entry)) continue
+            // HttpUrl validates and normalizes IPv6 without resolving host names.
+            val authority = if (!entry.startsWith('[') && entry.count { it == ':' } > 1) "[$entry]" else entry
+            val host = "https://$authority".toHttpUrlOrNull()?.host ?: continue
+            if (':' in host || host.all { it.isDigit() || it == '.' }) {
+                literalAddress(host)?.takeIf { CfRanges.isCloudflare(it) }?.let { custom.add(it) }
             } else {
-                emptyList()
+                domains.add(host)
             }
         }
-        if (!entry.matches(Regex("[A-Za-z0-9.-]+"))) {
-            return emptyList()
+        val dns = publicDohFactory(DohSettings.provider(appContext))
+        val completion = ExecutorCompletionService<List<InetAddress>>(gatherExecutor)
+        val pending = mutableMapOf<Future<List<InetAddress>>, String>()
+        val gathered = linkedSetOf<InetAddress>()
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(GATHER_BUDGET_MS)
+        try {
+            for (domain in domains + "linux.do" + VENDOR_DOMAINS + COMMUNITY_DOMAINS) {
+                pending[completion.submit(Callable { dns.lookup(DohSettings.queryName(domain)) })] = domain
+            }
+            while (pending.isNotEmpty()) {
+                val future = completion.poll(deadline - System.nanoTime(), TimeUnit.NANOSECONDS) ?: break
+                val domain = pending.remove(future) ?: continue
+                val answers = runCatching { future.get() }.getOrNull() ?: continue
+                if (!CfRanges.allCloudflare(answers)) continue
+                val target = if (domain in domains) custom else gathered
+                target.addAll(answers.take(MAX_PER_DOMAIN))
+            }
+        } finally {
+            pending.keys.forEach { it.cancel(true) }
         }
-        val future = executor.submit<List<InetAddress>> { resolveThroughPublicDoh(entry) }
-        val answers = runCatching {
-            future.get(ENTRY_RESOLVE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-        }.getOrDefault(emptyList())
-        return if (CfRanges.allCloudflare(answers)) answers.take(MAX_PER_DOMAIN) else emptyList()
+        val pool = custom + gathered + CfRanges.sampleV4(V4_SAMPLES) + CfRanges.sampleV6(V6_SAMPLES)
+        return custom.toList() to pool.take(MAX_CANDIDATES)
     }
 
-    private fun isIpLiteral(text: String): Boolean =
-        text.all { it.isDigit() || it == '.' || it == ':' || it.lowercaseChar() in 'a'..'f' }
-
-    /** First all-Cloudflare answer across the public providers, raced in parallel. */
-    private fun resolveThroughPublicDoh(domain: String): List<InetAddress> {
-        val executor = Executors.newCachedThreadPool { task ->
-            Thread(task, "NativeDo-edge-doh").apply { isDaemon = true }
+    /** Never let getByName fall through to system DNS, even for malformed stored entries. */
+    private fun literalAddress(host: String): InetAddress? {
+        if (':' in host) {
+            val numeric = "https://[$host]".toHttpUrlOrNull()?.host ?: return null
+            if (':' !in numeric) return null
+            return InetAddress.getByName(numeric)
         }
-        try {
-            val futures = DohSettings.PROVIDERS.map { provider ->
-                executor.submit<List<InetAddress>> {
-                    runCatching { publicDohFactory(provider).lookup(domain) }
-                        .getOrDefault(emptyList())
-                }
-            }
-            val deadline = System.currentTimeMillis() + ENTRY_RESOLVE_TIMEOUT_MS
-            for (future in futures) {
-                val remaining = deadline - System.currentTimeMillis()
-                if (remaining <= 0) {
-                    break
-                }
-                val answers = runCatching {
-                    future.get(remaining, TimeUnit.MILLISECONDS)
-                }.getOrDefault(emptyList())
-                if (CfRanges.allCloudflare(answers)) {
-                    return answers
-                }
-            }
-            return emptyList()
-        } finally {
-            executor.shutdownNow()
+        val parts = host.split('.')
+        if (parts.size != 4) return null
+        val bytes = parts.map { part ->
+            part.toIntOrNull()?.takeIf { it in 0..255 }?.toByte() ?: return null
         }
+        return InetAddress.getByAddress(bytes.toByteArray())
     }
 
     /**
@@ -315,41 +280,29 @@ class EdgeNodeSelector(
         if (candidates.isEmpty()) {
             return null
         }
-        val completion = java.util.concurrent.ExecutorCompletionService<Long?>(probeExecutor)
+        val completion = ExecutorCompletionService<Long?>(probeExecutor)
         val probedFor = mutableMapOf<Future<Long?>, InetAddress>()
         for (candidate in candidates) {
             probedFor[completion.submit(Callable { probe(candidate) })] = candidate
         }
         val passes = mutableListOf<Pair<InetAddress, Long>>()
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(RACE_BUDGET_MS)
-        var firstPassAtNanos = 0L
-        while (probedFor.isNotEmpty()) {
-            val waitNanos = deadline - System.nanoTime()
-            if (waitNanos <= 0) {
-                break
-            }
-            val graceLimit = if (firstPassAtNanos > 0L) {
-                firstPassAtNanos + TimeUnit.MILLISECONDS.toNanos(RACE_GRACE_MS)
-            } else {
-                deadline
-            }
-            if (System.nanoTime() >= graceLimit) {
-                break
-            }
-            val future = completion.poll(
-                minOf(waitNanos, graceLimit - System.nanoTime()),
-                TimeUnit.NANOSECONDS,
-            ) ?: break
-            val ip = probedFor.remove(future) ?: continue
-            val latency = runCatching { future.get() }.getOrNull()
-            if (latency != null) {
-                if (firstPassAtNanos == 0L) {
-                    firstPassAtNanos = System.nanoTime()
+        var limit = deadline
+        try {
+            while (probedFor.isNotEmpty()) {
+                val remaining = limit - System.nanoTime()
+                if (remaining <= 0) break
+                val future = completion.poll(remaining, TimeUnit.NANOSECONDS) ?: break
+                val ip = probedFor.remove(future) ?: continue
+                val latency = runCatching { future.get() }.getOrNull() ?: continue
+                if (passes.isEmpty()) {
+                    limit = minOf(deadline, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(RACE_GRACE_MS))
                 }
                 passes += ip to latency
             }
+        } finally {
+            probedFor.keys.forEach { it.cancel(true) }
         }
-        probedFor.keys.forEach { it.cancel(true) }
         if (passes.isEmpty()) {
             return null
         }
@@ -372,6 +325,7 @@ class EdgeNodeSelector(
             latencyMs = picked.second,
             atMs = System.currentTimeMillis(),
             custom = picked.first in customs,
+            backups = pool.sortedBy { it.second }.map { it.first }.filterNot { it == picked.first }.take(2),
         )
     }
 
@@ -380,19 +334,14 @@ class EdgeNodeSelector(
      * Passes only on a 200 whose body declares `h=linux.do`. Returns elapsed milliseconds.
      */
     internal fun probe(ip: InetAddress, port: Int = 443): Long? {
+        val raw = Socket()
         var socket: SSLSocket? = null
         val started = System.nanoTime()
         return try {
-            socket = probeSocketFactory.createSocket() as SSLSocket
+            raw.connect(InetSocketAddress(ip, port), PROBE_TIMEOUT_MS)
+            socket = probeSocketFactory.createSocket(raw, "linux.do", port, true) as SSLSocket
             socket.soTimeout = PROBE_TIMEOUT_MS
-            val parameters = socket.sslParameters
-            parameters.serverNames = listOf(SNIHostName("linux.do"))
-            socket.sslParameters = parameters
-            socket.connect(InetSocketAddress(ip, port), PROBE_TIMEOUT_MS)
             socket.startHandshake()
-            // Endpoint identification would verify against the dialed IP literal, not the SNI
-            // name; verify against linux.do ourselves instead (the trace check below is the
-            // stronger proof, this keeps a wrong-zone certificate from passing the handshake).
             val hostnameVerifier = javax.net.ssl.HttpsURLConnection.getDefaultHostnameVerifier()
             if (!hostnameVerifier.verify("linux.do", socket.session)) {
                 return null
@@ -432,6 +381,7 @@ class EdgeNodeSelector(
             null
         } finally {
             runCatching { socket?.close() }
+            runCatching { raw.close() }
         }
     }
 
@@ -451,11 +401,7 @@ class EdgeNodeSelector(
         val stored = preferences?.getString(KEY_WINNER, null) ?: return null
         return runCatching {
             val json = JSONObject(stored)
-            val ipText = json.optString("ip")
-            if (!isIpLiteral(ipText)) {
-                return null
-            }
-            val ip = InetAddress.getByName(ipText)
+            val ip = literalAddress(json.optString("ip")) ?: return null
             if (!CfRanges.isCloudflare(ip)) {
                 return null
             }
@@ -476,7 +422,8 @@ class EdgeNodeSelector(
         private const val RACE_BUDGET_MS = 4_000L
         private const val RACE_GRACE_MS = 400L
         private const val GATHER_BUDGET_MS = 4_500L
-        private const val ENTRY_RESOLVE_TIMEOUT_MS = 3_000L
+        private const val GATHER_CONCURRENCY = 4
+        private val NODE_ENTRY = Regex("[A-Za-z0-9.:\\[\\]-]+")
         private const val MAX_CANDIDATES = 32
         private const val MAX_PER_DOMAIN = 4
         private const val V4_SAMPLES = 12
@@ -486,7 +433,7 @@ class EdgeNodeSelector(
         private const val FAILURE_THRESHOLD = 2
         private const val V6_TOLERANCE_MIN_MS = 300L
 
-        /** Vendor domains hosted on Cloudflare; linux.do itself is never asked to public DNS. */
+        /** Vendor domains hosted on Cloudflare. */
         private val VENDOR_DOMAINS = listOf(
             "www.visa.com.hk", "www.visa.com.sg", "www.visa.com.tw",
             "openai.com", "www.shopify.com", "www.digitalocean.com",

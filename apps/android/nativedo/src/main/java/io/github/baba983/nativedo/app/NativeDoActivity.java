@@ -49,6 +49,7 @@ import java.util.List;
 
 import io.github.baba983.nativedo.auth.LoginWebViewFragment;
 import io.github.baba983.nativedo.auth.SessionStarter;
+import io.github.baba983.nativedo.auth.device.BrowserAuthLoginController;
 import io.github.baba983.nativedo.core.di.AppContainer;
 import io.github.baba983.nativedo.core.session.AppSessionState;
 import io.github.baba983.nativedo.core.session.SessionExpiredReason;
@@ -116,6 +117,8 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
      * Ignores stale gate answers after sign-out until the login page confirms a new session.
      */
     private boolean signedOutByReader;
+    // Sign-out and a subsequent sign-in can both finish before an old callback returns.
+    private int gateGeneration;
     /**
      * Watches the session for this shell's whole life: a recovery the launch's own gate did not ask
      * for (a retry from the home, a verification) makes the reader signed in here too, and a session
@@ -406,24 +409,33 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
             // A browser-authorization return completes the login itself; a linux.do link is the
             // reader saying what to open, read before the session is answered so the answer can
             // act on it.
-            if (io.github.baba983.nativedo.auth.device.BrowserAuthLoginController.Companion
-                    .isAuthRedirect(getIntent().getData())) {
-                handleBrowserAuthRedirect(getIntent().getData());
-            } else {
-                readTopicLink(getIntent());
+            if (BrowserAuthLoginController.Companion.isAuthRedirect(getIntent().getData())) {
+                // Anonymous startup clears the pending browser nonce. Let the return consume
+                // it first, and only run the ordinary gate if the return did not sign us in.
+                observeSession(container);
+                handleBrowserAuthRedirect(getIntent().getData(), true);
+                return;
             }
+            readTopicLink(getIntent());
         } else {
             restoreNavigation(savedInstanceState);
-        }
-        if (container.getCookieJar().hasAuthenticatedCookies()
-                || container.getDeviceKeyStore().isKeyModeEnabled()) {
-            presentRootForRestore();
         }
         // The launch's own gate answers once; this observer is what carries a later recovery (a
         // retry from the home, a verification) back to this shell, so a held link still opens.
         observeSession(container);
+        startSessionGate(container);
+    }
+
+    private void startSessionGate(AppContainer container) {
+        if (actionBarLayout.getFragmentStack().isEmpty() && (container.getCookieJar().hasAuthenticatedCookies()
+                || container.getDeviceKeyStore().isKeyModeEnabled())) {
+            presentRootForRestore();
+        }
+        int generation = gateGeneration;
         SessionStarter.INSTANCE.start(container, state -> {
-            onSessionResolved(state);
+            if (generation == gateGeneration && !(state instanceof AppSessionState.Restoring)) {
+                onSessionResolved(state);
+            }
             return kotlin.Unit.INSTANCE;
         });
     }
@@ -440,9 +452,8 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
     protected void onNewIntent(android.content.Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        if (io.github.baba983.nativedo.auth.device.BrowserAuthLoginController.Companion
-                .isAuthRedirect(intent.getData())) {
-            handleBrowserAuthRedirect(intent.getData());
+        if (BrowserAuthLoginController.Companion.isAuthRedirect(intent.getData())) {
+            handleBrowserAuthRedirect(intent.getData(), false);
             return;
         }
         if (!readTopicLink(intent) || !sessionAuthenticated) {
@@ -457,14 +468,30 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
      * session and commits it through the coordinator. A stale return (a cold-start replay of
      * an old link) is ignored silently; a real failure leaves the login page up.
      */
-    private void handleBrowserAuthRedirect(android.net.Uri uri) {
+    private void handleBrowserAuthRedirect(android.net.Uri uri, boolean coldStart) {
         AppContainer container = NativeDo.container(this);
+        int generation = gateGeneration;
         container.getBrowserAuthLoginController().handleRedirectAsync(uri, result -> {
-            if (result instanceof io.github.baba983.nativedo.auth.device.BrowserAuthLoginController.Result.Success) {
-                completeExternalLoginIfGated();
+            if (destroyed || generation != gateGeneration) {
+                return kotlin.Unit.INSTANCE;
+            }
+            AppSessionState state = container.getSessionCoordinator().getSessionState().getValue();
+            if (result instanceof BrowserAuthLoginController.Result.Success
+                    && state instanceof AppSessionState.Authenticated
+                    && ((BrowserAuthLoginController.Result.Success) result).getUsername()
+                        .equals(((AppSessionState.Authenticated) state).getUsername())) {
+                if (!completeExternalLoginIfGated()) {
+                    gateGeneration++;
+                    onSessionResolved(state);
+                }
                 android.widget.Toast.makeText(this, "浏览器授权登录成功", android.widget.Toast.LENGTH_LONG).show();
-            } else if (result instanceof io.github.baba983.nativedo.auth.device.BrowserAuthLoginController.Result.Failed) {
-                android.widget.Toast.makeText(this, "浏览器授权登录失败，请重试", android.widget.Toast.LENGTH_LONG).show();
+            } else {
+                if (result instanceof BrowserAuthLoginController.Result.Failed) {
+                    android.widget.Toast.makeText(this, "浏览器授权登录失败，请重试", android.widget.Toast.LENGTH_LONG).show();
+                }
+                if (coldStart) {
+                    startSessionGate(container);
+                }
             }
             return kotlin.Unit.INSTANCE;
         });
@@ -1147,6 +1174,7 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
         if (stack.isEmpty() || !(stack.get(0) instanceof LoginWebViewFragment)) {
             return false;
         }
+        gateGeneration++;
         signedOutByReader = false;
         sessionAuthenticated = true;
         showRootOrPendingTopic();
@@ -1161,14 +1189,13 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
         if (actionBarLayout == null) {
             return;
         }
-        if (actionBarLayout.getLastFragment() instanceof LoginWebViewFragment) {
-            return;
-        }
+        // A rejected restore may already have pre-presented the tab shell. The gate must
+        // replace it, not leave it reachable with Back or hide the login root from callbacks.
+        actionBarLayout.removeAllFragments();
+        int generation = gateGeneration;
         LoginWebViewFragment login = new LoginWebViewFragment(() -> {
-            if (!destroyed) {
-                signedOutByReader = false;
-                sessionAuthenticated = true;
-                showRootOrPendingTopic();
+            if (generation == gateGeneration) {
+                completeExternalLoginIfGated();
             }
         });
         boolean presented = actionBarLayout.presentFragment(login, false);
@@ -1341,16 +1368,8 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
         // A gate answer still in flight belongs to the session the reader just closed; it is stale
         // and must not re-open the gate (see onSessionResolved).
         signedOutByReader = true;
-        // Nothing behind the login page is usable without a session, so the tab shell goes with it
-        // and comes back when the reader is back.
-        actionBarLayout.removeAllFragments();
-        actionBarLayout.presentFragment(new LoginWebViewFragment(() -> {
-            if (!destroyed) {
-                signedOutByReader = false;
-                sessionAuthenticated = true;
-                showRootOrPendingTopic();
-            }
-        }), false);
+        gateGeneration++;
+        presentLogin();
     }
 
     /** Pushes a screen on top of the current one; back returns to it. */

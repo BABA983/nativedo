@@ -96,7 +96,8 @@ internal class HomeTabsTest {
         // Switching away and back must keep the page: the reader's rows and scroll position cannot
         // be thrown away by a tab tap, and the feed cannot be read again for the same visit.
         val topics = harness.visibleFragment()
-        val feedReads = site.requestPaths.count { it.startsWith("latest.json") }
+        // The short fixture can request page 1 during layout. A reload repeats a page.
+        harness.await("the initial feed request") { "page=0" in site.queriesFor("latest.json") }
         tapTab(tabs, 2)
         harness.await("the settings screen to open") { currentFragmentName() == "SettingsFragment" }
         harness.renderApp("settings")
@@ -104,8 +105,8 @@ internal class HomeTabsTest {
         tapTab(tabs, 0)
         harness.await("the topic list again") { currentFragmentName() == "TopicListFragment" }
         assertSame("the same topic page survives the switch", topics, harness.visibleFragment())
-        assertEquals("and its feed is not read again for it", feedReads,
-            site.requestPaths.count { it.startsWith("latest.json") })
+        val pages = site.queriesFor("latest.json")
+        assertEquals("no feed page is read again on tab switch", pages.distinct(), pages)
 
         // Open a topic the way the list does: the pushed screen owns the window, strip included.
         shell.present(io.github.baba983.nativedo.topic.TopicFragment.forTopic(1L, "A topic"))

@@ -3,6 +3,9 @@ package io.github.baba983.nativedo.auth
 import android.view.ViewGroup
 import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.core.di.AppContainer
+import io.github.baba983.nativedo.core.session.AppSessionState
+import io.github.baba983.nativedo.core.session.SessionExpiredReason
+import io.github.baba983.nativedo.core.session.SessionSnapshot
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
 import io.github.baba983.nativedo.harness.contentListOf
@@ -17,6 +20,8 @@ import io.github.baba983.nativedo.harness.shadows.ShadowSQLiteCursor
 import io.github.baba983.nativedo.harness.shadows.ShadowSQLiteDatabase
 import io.github.baba983.nativedo.harness.shadows.ShadowSQLitePreparedStatement
 import io.github.baba983.nativedo.harness.shadows.ShadowUtilities
+import kotlinx.coroutines.runBlocking
+import okhttp3.mockwebserver.MockResponse
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -90,6 +95,41 @@ internal class SessionGateTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    @Test
+    fun coldBrowserReturnFinishesBeforeAnonymousStartupCanClearItsPendingAttempt() {
+        val container = containerWithNoSession()
+        runBlocking { container.browserAuthLoginController.buildAuthorizeUrl() }
+        val nonce = checkNotNull(container.deviceKeyStore.loadPendingBrowserNonce())
+        fun seal(value: String): String {
+            val cipher = javax.crypto.Cipher.getInstance("RSA/ECB/PKCS1Padding")
+            cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, container.deviceLoginKey.publicKey)
+            return java.util.Base64.getEncoder().encodeToString(cipher.doFinal(value.toByteArray()))
+        }
+        val uri = android.net.Uri.parse("discourse://auth_redirect").buildUpon()
+            .appendQueryParameter("payload", seal("""{"nonce":"$nonce","key":"test"}"""))
+            .appendQueryParameter("oneTimePassword", seal("abc123"))
+            .build()
+        site.serveJson("session/csrf", """{"csrf":"test"}""")
+        site.serveResponse("session/otp/abc123") {
+            MockResponse().setResponseCode(302).setHeader("Set-Cookie", "_t=test; Path=/")
+        }
+        site.serveJson("session/current.json", """{"current_user":{"username":"baba"}}""")
+        site.serveJson("user-api-key/revoke", "{}")
+
+        harness.bootApp(android.content.Intent(android.content.Intent.ACTION_VIEW, uri))
+        harness.await("browser login to open feed") { currentFragmentName() == "TopicListFragment" }
+        assertEquals("baba", container.sessionStore.snapshot()?.username)
+        assertNull(container.deviceKeyStore.loadPendingBrowserNonce())
+    }
+
+    @Test
+    fun staleColdBrowserReturnStillRunsTheGate() {
+        containerWithNoSession()
+        val uri = android.net.Uri.parse("discourse://auth_redirect?payload=stale")
+        harness.bootApp(android.content.Intent(android.content.Intent.ACTION_VIEW, uri))
+        harness.await("normal login gate") { currentFragmentName() == "LoginWebViewFragment" }
+    }
+
     /** With session cookies the gate opens the topic list, and the request carries the cookies. */
     @Test
     fun withASessionTheGateOpensTheTopicListAndRequestsCarryTheCookies() {
@@ -146,22 +186,7 @@ internal class SessionGateTest {
      */
     @Test
     fun withADeviceKeyTheGateOpensTheTopicListWithoutCookies() {
-        // A prefs-less store keeps the key in memory: the host sandbox has no AndroidKeyStore
-        // to seal with, and the gate behavior under test does not depend on the sealing.
-        val keyStore = io.github.baba983.nativedo.auth.device.DeviceKeyStore(prefs = null)
-        assertTrue(
-            "the key stores",
-            keyStore.save("KEY-123", "client-1", listOf("session_info"), null, 0),
-        )
-        NativeDo.setContainerFactory { context ->
-            AppContainer(context, baseUrl, null, null, keyStore)
-        }
-        val container = NativeDo.container(harness.context)
-        container.deviceKeyStore.setKeyModeEnabled(true)
-        assertTrue(
-            "no cookies are present to pre-present the root with",
-            !container.cookieJar.hasAuthenticatedCookies(),
-        )
+        val container = containerWithDeviceKey()
         site.serveJson(
             "session/current.json",
             """{"current_user":{"username":"baba","name":"Baba","avatar_template":""}}""",
@@ -179,7 +204,49 @@ internal class SessionGateTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    @Test
+    fun inconclusiveKeyResponsesKeepTheKeyUntilExplicitLogout() = runBlocking {
+        val container = containerWithDeviceKey()
+        var response = MockResponse().setResponseCode(503)
+        site.serveResponse("session/current.json") { response }
+        suspend fun expect(reason: SessionExpiredReason) {
+            container.sessionCoordinator.start()
+            assertEquals(reason, (container.sessionCoordinator.sessionState.value as AppSessionState.Expired).reason)
+        }
+        expect(SessionExpiredReason.RecoveryFailed)
+        response = MockResponse().setBody("{}")
+        expect(SessionExpiredReason.RecoveryFailed)
+        response = MockResponse().setResponseCode(403).setHeader("cf-mitigated", "challenge")
+        expect(SessionExpiredReason.ChallengeRequired)
+        assertTrue(container.deviceKeyStore.isKeyModeEnabled())
+        container.sessionStore.save(SessionSnapshot("old", "Old", "", 1L))
+        response = MockResponse().setResponseCode(403).setBody("""{"error_type":"not_logged_in"}""")
+        expect(SessionExpiredReason.ServerLoggedOut)
+        assertNull(container.sessionStore.snapshot())
+        assertTrue(!container.deviceKeyStore.hasKey())
+    }
+
     // ------------------------------------------------------------------ fixtures
+
+    private fun containerWithDeviceKey(): AppContainer {
+        // A prefs-less store keeps the key in memory: the host sandbox has no AndroidKeyStore
+        // to seal with, and the gate behavior under test does not depend on the sealing.
+        val keyStore = io.github.baba983.nativedo.auth.device.DeviceKeyStore(prefs = null)
+        assertTrue(
+            "the key stores",
+            keyStore.save("KEY-123", "client-1", listOf("session_info"), null, 0),
+        )
+        NativeDo.setContainerFactory { context ->
+            AppContainer(context, baseUrl, null, null, keyStore)
+        }
+        val container = NativeDo.container(harness.context)
+        container.deviceKeyStore.setKeyModeEnabled(true)
+        assertTrue(
+            "no cookies are present to pre-present the root with",
+            !container.cookieJar.hasAuthenticatedCookies(),
+        )
+        return container
+    }
 
     private fun containerWithNoSession(): AppContainer {
         NativeDo.setContainerFactory { context -> AppContainer(context, baseUrl, null, null) }

@@ -12,10 +12,7 @@ import io.github.baba983.nativedo.core.network.DiscourseApiClient
 import io.github.baba983.nativedo.core.network.DiscourseApiService
 import io.github.baba983.nativedo.core.network.DiscourseGifClient
 import io.github.baba983.nativedo.core.network.DiscourseGifService
-import io.github.baba983.nativedo.core.network.DohSettings
-import io.github.baba983.nativedo.core.network.DoHDns
-import io.github.baba983.nativedo.core.network.EdgeNodeSelector
-import io.github.baba983.nativedo.core.network.WebViewTunnelProxy
+import io.github.baba983.nativedo.core.network.NetworkRoutes
 import io.github.baba983.nativedo.core.network.ImageRequestHeadersInterceptor
 import io.github.baba983.nativedo.core.network.KeyAuthInterceptor
 import io.github.baba983.nativedo.core.network.NetworkJson
@@ -195,75 +192,13 @@ class AppContainer @JvmOverloads constructor(
         } ?: newDeviceClientId()
     val deviceKeyStore: DeviceKeyStore = deviceKeyStoreOverride ?: DeviceKeyStore(deviceKeyPreferences)
 
-    /** Picks and persists the one edge address covered hosts are pinned to while DoH is on. */
-    val edgeSelector: EdgeNodeSelector = EdgeNodeSelector(appContext)
-
-    /**
-     * The one DNS both session-aware clients share: system resolution until the reader turns
-     * DoH on in settings, then the pinned winner for the site's hosts and the chosen provider
-     * for everything else, with the system resolver as fallback. Read live per lookup, so the
-     * toggle needs no client rebuild.
-     */
-    val dohDns: DoHDns = DoHDns(
-        appContext,
-        pinnedIp = { host ->
-            if (!DohSettings.isCoveredHost(host)) {
-                null
-            } else {
-                // First covered lookup with nothing pinned kicks the race off in the
-                // background; this lookup itself still goes through the provider path.
-                edgeSelector.winnerIp() ?: run {
-                    edgeSelector.ensureSelectionAsync()
-                    null
-                }
-            }
-        },
-    )
-
-    private var webViewTunnelProxy: WebViewTunnelProxy? = null
-
-    init {
-        // Startup-adjacent work is best-effort: a selector or proxy failure must never take
-        // the container (and with it the first frame) down with it.
-        runCatching {
-            if (DohSettings.isEnabled(appContext)) {
-                edgeSelector.verifyPersistedAsync()
-                applyWebViewProxy()
-            }
-            edgeSelector.startWatching()
-        }
-    }
-
-    /**
-     * Points every WebView at the loopback tunnel for the site's hosts while DoH is on (and
-     * clears the override when it goes off), so a challenge page is minted from the same
-     * pinned egress the native stack presents. No-op without a live context.
-     */
-    fun applyWebViewProxy() {
-        runCatching { applyWebViewProxyInternal() }
-    }
-
-    private fun applyWebViewProxyInternal() {
-        val context = appContext ?: return
-        if (!DohSettings.isEnabled(context)) {
-            WebViewTunnelProxy.applyToAllWebViews(context, -1, enabled = false)
-            return
-        }
-        val proxy = webViewTunnelProxy ?: WebViewTunnelProxy(
-            resolve = { host -> dohDns.lookup(host) },
-            pinnedIp = { host -> if (DohSettings.isCoveredHost(host)) edgeSelector.winnerIp() else null },
-        ).also { webViewTunnelProxy = it }
-        WebViewTunnelProxy.applyToAllWebViews(context, proxy.start(), enabled = true)
-    }
+    val routes = NetworkRoutes(appContext)
 
     val okHttpClient: OkHttpClient =
-        OkHttpClient
-            .Builder()
-            .dns(dohDns)
+        routes.transport.newBuilder()
             .addNetworkInterceptor(
                 SessionCookieInterceptor(
                     cookieJar,
-                    onSessionHostFailure = { host -> edgeSelector.noteConnectionFailure(host) },
                     keyModeActive = { deviceKeyStore.isKeyModeEnabled() },
                 ),
             )
@@ -278,13 +213,10 @@ class AppContainer @JvmOverloads constructor(
             ).build()
 
     val imageOkHttpClient: OkHttpClient =
-        OkHttpClient
-            .Builder()
-            .dns(dohDns)
+        routes.transport.newBuilder()
             .addNetworkInterceptor(
                 SessionCookieInterceptor(
                     cookieJar,
-                    onSessionHostFailure = { host -> edgeSelector.noteConnectionFailure(host) },
                     keyModeActive = { deviceKeyStore.isKeyModeEnabled() },
                 ),
             )
@@ -302,8 +234,7 @@ class AppContainer @JvmOverloads constructor(
      * `_t`/`_forum_session` must never travel there just because a picker drew a preview.
      */
     val gifImageOkHttpClient: OkHttpClient =
-        OkHttpClient
-            .Builder()
+        routes.transport.newBuilder()
             .addInterceptor(ImageRequestHeadersInterceptor(
                 baseUrl = baseUrl,
                 userAgent = this.userAgent,
@@ -383,7 +314,9 @@ class AppContainer @JvmOverloads constructor(
     val deviceLoginKey: DeviceLoginKey by lazy {
         DeviceLoginKeys.create(deviceKeyPreferences, AndroidKeystoreCipher)
     }
-    val deviceAuthApi: DeviceAuthApi by lazy { HttpDeviceAuthApi(baseUrl, this.userAgent, cookieJar) }
+    val deviceAuthApi: DeviceAuthApi by lazy {
+        HttpDeviceAuthApi(baseUrl, this.userAgent, cookieJar, transport = routes.transport)
+    }
     val browserAuthLoginController: io.github.baba983.nativedo.auth.device.BrowserAuthLoginController by lazy {
         io.github.baba983.nativedo.auth.device.BrowserAuthLoginController(
             api = deviceAuthApi,
@@ -416,14 +349,7 @@ class AppContainer @JvmOverloads constructor(
             keyIdentityProbe = {
                 val stored = if (deviceKeyStore.isKeyModeEnabled()) deviceKeyStore.load() else null
                 stored?.let { storedKey ->
-                    val probe = deviceAuthApi.probeSession(storedKey.key, storedKey.clientId)
-                    probe.username?.let { username ->
-                        io.github.baba983.nativedo.core.session.KeyIdentity(
-                            username = username,
-                            displayName = probe.displayName,
-                            avatarTemplate = probe.avatarTemplate,
-                        )
-                    }
+                    deviceAuthApi.probeSession(storedKey.key, storedKey.clientId).identityForRestore()
                 }
             },
             onKeyModeSuperseded = { deviceKeyStore.setKeyModeEnabled(false) },
