@@ -15,6 +15,8 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import okhttp3.FormBody
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -79,8 +81,21 @@ sealed interface DevicePollOutcome {
     data object Expired : DevicePollOutcome
 }
 
-/** What one authenticated keyed request answered: status and username only, never the key. */
-data class KeyProbeResult(val status: Int, val username: String?, val errorType: String?)
+/** What one authenticated keyed request answered: status and identity only, never the key. */
+data class KeyProbeResult(
+    val status: Int,
+    val username: String?,
+    val errorType: String?,
+    val displayName: String? = null,
+    val avatarTemplate: String? = null,
+)
+
+/** The identity behind the cookie session in the jar, as the site names it for the reader. */
+data class CookieIdentity(
+    val username: String,
+    val displayName: String? = null,
+    val avatarTemplate: String? = null,
+)
 
 interface DeviceAuthApi {
     suspend fun create(request: DeviceCreateRequest): DeviceCreateResponse
@@ -90,6 +105,19 @@ interface DeviceAuthApi {
     suspend fun probeSession(key: String, clientId: String): KeyProbeResult
 
     suspend fun revoke(key: String): Int
+
+    /** The CSRF token the OTP redemption POST must carry; null when the site would not hand one out. */
+    suspend fun fetchCsrfToken(): String?
+
+    /**
+     * Redeems a one-time password for a cookie session: `POST /session/otp/{token}` lands the
+     * new `_t` in the shared jar (answered 302, deliberately not followed). True only when a
+     * session token is in the jar afterwards that differs from the one before the exchange.
+     */
+    suspend fun redeemOtp(otp: String, csrfToken: String): Boolean
+
+    /** The identity behind the cookie session currently in the jar, or null when there is none. */
+    suspend fun probeCookieIdentity(): CookieIdentity?
 }
 
 /**
@@ -99,12 +127,17 @@ interface DeviceAuthApi {
 class HttpDeviceAuthApi(
     baseUrl: String,
     userAgent: String,
-    cookieJar: SharedCookieJar,
+    private val cookieJar: SharedCookieJar,
 ) : DeviceAuthApi {
 
     private val root = baseUrl.trimEnd('/') + "/"
 
     private val client: OkHttpClient = OkHttpClient.Builder()
+        // The key probe runs on the startup restore path: bounded so a dead network can
+        // never hold the first frame hostage behind the default ten-second timeouts.
+        .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+        .readTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+        .callTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
         .addNetworkInterceptor(SessionCookieInterceptor(cookieJar))
         .addInterceptor(
             RequestHeadersInterceptor(
@@ -113,6 +146,12 @@ class HttpDeviceAuthApi(
                 cookieJar = cookieJar,
             ),
         )
+        .build()
+
+    /** The OTP exchange answers 302 with the new `_t`; following it would re-POST to `/` and lose the verdict. */
+    private val noRedirectClient: OkHttpClient = client.newBuilder()
+        .followRedirects(false)
+        .followSslRedirects(false)
         .build()
 
     override suspend fun create(request: DeviceCreateRequest): DeviceCreateResponse {
@@ -151,13 +190,15 @@ class HttpDeviceAuthApi(
                 val objectBody = runCatching {
                     NetworkJson.instance.parseToJsonElement(text).jsonObject
                 }.getOrNull()
+                val currentUser = objectBody?.get("current_user")?.jsonObject
+                fun field(name: String): String? =
+                    runCatching { currentUser?.get(name)?.jsonPrimitive?.contentOrNull }.getOrNull()
                 KeyProbeResult(
                     status = response.code,
-                    username = runCatching {
-                        objectBody?.get("current_user")?.jsonObject
-                            ?.get("username")?.jsonPrimitive?.contentOrNull
-                    }.getOrNull(),
+                    username = field("username"),
                     errorType = objectBody?.get("error_type")?.jsonPrimitive?.contentOrNull,
+                    displayName = field("name"),
+                    avatarTemplate = field("avatar_template"),
                 )
             }
         }
@@ -169,6 +210,53 @@ class HttpDeviceAuthApi(
             .post("{}".toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
         client.newCall(request).execute().use { response -> response.code }
+    }
+
+    override suspend fun fetchCsrfToken(): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val request = Request.Builder().url(root + "session/csrf").get().build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@runCatching null
+                val text = response.body?.string().orEmpty()
+                NetworkJson.instance.parseToJsonElement(text).jsonObject["csrf"]
+                    ?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank)
+            }
+        }.getOrNull()
+    }
+
+    override suspend fun redeemOtp(otp: String, csrfToken: String): Boolean = withContext(Dispatchers.IO) {
+        if (!OTP_TOKEN.matches(otp)) return@withContext false
+        val siteUrl = root.toHttpUrl()
+        val before = cookieJar.authToken(siteUrl)
+        val request = Request.Builder()
+            .url(root + "session/otp/" + otp)
+            .header("X-CSRF-Token", csrfToken)
+            .header("X-Requested-With", "XMLHttpRequest")
+            .post(FormBody.Builder().build())
+            .build()
+        val exchanged = runCatching {
+            noRedirectClient.newCall(request).execute().use { response -> response.code in 200..399 }
+        }.getOrDefault(false)
+        if (!exchanged) return@withContext false
+        val after = cookieJar.authToken(siteUrl)
+        !after.isNullOrBlank() && after != before
+    }
+
+    override suspend fun probeCookieIdentity(): CookieIdentity? = withContext(Dispatchers.IO) {
+        runCatching {
+            val request = Request.Builder().url(root + "session/current.json").get().build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@runCatching null
+                val text = response.body?.string().orEmpty()
+                val currentUser = NetworkJson.instance.parseToJsonElement(text).jsonObject["current_user"]
+                    ?.jsonObject
+                fun field(name: String): String? =
+                    runCatching { currentUser?.get(name)?.jsonPrimitive?.contentOrNull }.getOrNull()
+                val username = field("username")?.takeIf(String::isNotBlank)
+                    ?: return@runCatching null
+                CookieIdentity(username, field("name"), field("avatar_template"))
+            }
+        }.getOrNull()
     }
 
     private suspend fun postJson(path: String, body: String): HttpAnswer = withContext(Dispatchers.IO) {
@@ -183,6 +271,11 @@ class HttpDeviceAuthApi(
                 retryAfterSeconds = response.header("Retry-After")?.toIntOrNull(),
             )
         }
+    }
+
+    private companion object {
+        /** OTP tokens are hex; the route only accepts that shape, anything else cannot redeem. */
+        val OTP_TOKEN = Regex("^[0-9a-f]+$")
     }
 
     private class HttpAnswer(

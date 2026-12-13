@@ -7,8 +7,9 @@ import io.github.baba983.nativedo.core.session.CredentialCipher
 /**
  * Resting place for a device-flow User API Key: the key itself is sealed with the
  * AndroidKeyStore AES/GCM key ([AndroidKeystoreCipher]), its client id and metadata are plain.
- * The store says nothing about how the key is used - the app's cookie session keeps driving it
- * in this round; a key-mode client would read [StoredKey] the same way.
+ * Whether the key is also the live credential is a separate switch on this store
+ * ([isKeyModeEnabled]): the network layer and the session coordinator read it live, and a
+ * WebView cookie login turns it back off.
  */
 class DeviceKeyStore(
     private val prefs: SharedPreferences? = null,
@@ -25,6 +26,39 @@ class DeviceKeyStore(
 
     /** Used when there is no preference file (tests, previews); never the device path. */
     private var inMemory: StoredKey? = null
+    private var inMemoryKeyMode = false
+    private var inMemoryBrowserNonce: String? = null
+
+    /**
+     * The nonce of the browser-authorization login currently in flight. Persisted (not just
+     * in memory) because the return deep link can cold-start the process after the browser
+     * interlude; a consumed nonce is cleared by the flow that used it.
+     */
+    fun savePendingBrowserNonce(nonce: String) {
+        inMemoryBrowserNonce = nonce
+        prefs?.edit()?.putString(KEY_BROWSER_NONCE, nonce)?.apply()
+    }
+
+    fun loadPendingBrowserNonce(): String? =
+        prefs?.getString(KEY_BROWSER_NONCE, null) ?: inMemoryBrowserNonce
+
+    fun clearPendingBrowserNonce() {
+        inMemoryBrowserNonce = null
+        prefs?.edit()?.remove(KEY_BROWSER_NONCE)?.apply()
+    }
+
+    /**
+     * Whether the stored key is the app's live credential (the reader entered the app with it),
+     * as opposed to merely saved from an experiment. The session coordinator and the key
+     * interceptor read this live, so entering/leaving key mode needs no client rebuild.
+     */
+    fun isKeyModeEnabled(): Boolean =
+        prefs?.getBoolean(KEY_MODE, false) ?: inMemoryKeyMode
+
+    fun setKeyModeEnabled(enabled: Boolean) {
+        inMemoryKeyMode = enabled
+        prefs?.edit()?.putBoolean(KEY_MODE, enabled)?.apply()
+    }
 
     fun save(
         key: String,
@@ -66,7 +100,11 @@ class DeviceKeyStore(
 
     fun clear() {
         inMemory = null
+        inMemoryKeyMode = false
+        inMemoryBrowserNonce = null
         prefs?.edit()
+            ?.remove(KEY_BROWSER_NONCE)
+            ?.remove(KEY_MODE)
             ?.remove(KEY_API_KEY)
             ?.remove(KEY_CLIENT_ID)
             ?.remove(KEY_SCOPES)
@@ -76,6 +114,8 @@ class DeviceKeyStore(
     }
 
     private companion object {
+        const val KEY_BROWSER_NONCE = "browser_auth_nonce"
+        const val KEY_MODE = "key_mode_enabled"
         const val KEY_API_KEY = "api_key"
         const val KEY_CLIENT_ID = "client_id"
         const val KEY_SCOPES = "scopes"

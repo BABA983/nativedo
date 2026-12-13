@@ -26,10 +26,21 @@ class DeviceLoginControllerTest {
     ) : DeviceAuthApi {
         var pollCalls = 0
         var lastCreateNonce: String? = null
+        val createdScopes = mutableListOf<String>()
+        var createRejectionsRemaining = 0
+        val rateLimitedOnce = mutableSetOf<String>()
         val probeUsernames = mutableListOf<String?>()
 
         override suspend fun create(request: DeviceCreateRequest): DeviceCreateResponse {
             assertEquals("nativedo-test", request.clientId)
+            createdScopes += request.scopes
+            if (rateLimitedOnce.remove(request.scopes)) {
+                throw DeviceAuthHttpException(429, "rate_limited", "too many requests", 7)
+            }
+            if (createRejectionsRemaining > 0) {
+                createRejectionsRemaining--
+                throw DeviceAuthHttpException(403, "invalid_access", "scope not allowed", null)
+            }
             lastCreateNonce = request.nonce
             return DeviceCreateResponse(
                 deviceCode = "d".repeat(64),
@@ -48,10 +59,23 @@ class DeviceLoginControllerTest {
 
         override suspend fun probeSession(key: String, clientId: String): KeyProbeResult {
             probeUsernames += key
-            return KeyProbeResult(status = 200, username = "example_user", errorType = null)
+            return KeyProbeResult(
+                status = 200,
+                username = "example_user",
+                errorType = null,
+                displayName = "Example User",
+                avatarTemplate = "/user_avatar/example_user/{size}.png",
+            )
         }
 
         override suspend fun revoke(key: String): Int = 200
+
+        override suspend fun fetchCsrfToken(): String? = "csrf-token"
+
+        override suspend fun redeemOtp(otp: String, csrfToken: String): Boolean = true
+
+        override suspend fun probeCookieIdentity(): CookieIdentity? =
+            CookieIdentity("example_user", "Example User", "/user_avatar/example_user/{size}.png")
     }
 
     private fun newKeyPair() = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
@@ -124,6 +148,75 @@ class DeviceLoginControllerTest {
         assertTrue(controller.state.value is DeviceLoginController.State.Authorized)
         assertTrue(store.hasKey())
         assertEquals(listOf("PAYLOAD-KEY"), api.probeUsernames)
+    }
+
+    @Test
+    fun `a refused broad scope set falls back to the narrower login set`() = runTest {
+        val keyPair = newKeyPair()
+        val store = DeviceKeyStore()
+        val api = FakeApi()
+        api.createRejectionsRemaining = 1
+        val controller = DeviceLoginController(
+            api = api,
+            keyStore = store,
+            loginKey = DeviceLoginKeys.softwareForTest(keyPair),
+            clientId = "nativedo-test",
+            now = { testScheduler.currentTime },
+            scope = backgroundScope,
+        )
+
+        controller.startLogin()
+        runCurrent()
+
+        assertEquals(
+            listOf(
+                DeviceLoginController.DEFAULT_LOGIN_SCOPES.joinToString(","),
+                DeviceLoginController.LOGIN_SCOPE_FALLBACKS.first().joinToString(","),
+            ),
+            api.createdScopes,
+        )
+        assertTrue(controller.state.value is DeviceLoginController.State.Waiting)
+
+        val nonce = api.lastCreateNonce ?: error("no nonce in the accepted create request")
+        api.pollOutcome = DevicePollOutcome.Authorized(sealedPayload(keyPair, nonce))
+        advanceTimeBy(5_000)
+        runCurrent()
+
+        val authorized = controller.state.value as DeviceLoginController.State.Authorized
+        assertEquals("/user_avatar/example_user/{size}.png", authorized.avatarTemplate)
+        assertEquals(DeviceLoginController.LOGIN_SCOPE_FALLBACKS.first(), authorized.scopes)
+        assertTrue(store.hasKey())
+    }
+
+    @Test
+    fun `the scope audit retries a rate-limited create instead of recording it as refused`() = runTest {
+        val keyPair = newKeyPair()
+        val api = FakeApi()
+        api.rateLimitedOnce += "notifications"
+        val controller = DeviceLoginController(
+            api = api,
+            keyStore = DeviceKeyStore(),
+            loginKey = DeviceLoginKeys.softwareForTest(keyPair),
+            clientId = "nativedo-test",
+            now = { testScheduler.currentTime },
+            scope = backgroundScope,
+        )
+
+        controller.probeScopes()
+        advanceTimeBy(180_000)
+        runCurrent()
+
+        val results = controller.scopeAudit.value
+        assertEquals(
+            DeviceLoginController.SCOPE_AUDIT_SETS.size,
+            results.size,
+        )
+        val notifications = results.first { it.scopes == "notifications" }
+        assertEquals(
+            "a 429 waited out its Retry-After and then answered",
+            200,
+            notifications.status,
+        )
     }
 
     @Test
