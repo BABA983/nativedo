@@ -48,10 +48,8 @@ body:
     attributes:
       label: Build
       options:
-        - dailyDebug
-        - dailyRelease
-        - previewDebug
-        - previewRelease
+        - release
+        - debug
         - built from source
     validations:
       required: true

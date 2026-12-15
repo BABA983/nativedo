@@ -21,10 +21,10 @@ name: ci
 on:
   workflow_dispatch:
     inputs:
-      nightly_test:
-        description: 'Publish to the throwaway nightly-test pre-release (verification only)'
-        type: boolean
-        default: false
+      release_version:
+        description: 'Publish this main build as release vX.Y.Z (empty: build only)'
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -215,9 +215,9 @@ jobs:
         run: |
           ./apps/android/telegram/gradlew -p apps/android/telegram \
             :TMessagesProj:compileDebugJavaWithJavac \
-            :nativedo:compileDailyDebugUnitTestKotlin \
-            :nativedo:compileDailyDebugUnitTestJavaWithJavac \
-            :nativedo:extractDailyDebugUnitTestJavaRes \
+            :nativedo:compileDebugUnitTestKotlin \
+            :nativedo:compileDebugUnitTestJavaWithJavac \
+            :nativedo:extractDebugUnitTestJavaRes \
             --console=plain
 
       # Saved only on success: a failed run leaves Gradle's cache with the
@@ -325,7 +325,7 @@ jobs:
             # logcat lines and the abort reason) never reaches test-results when the
             # worker dies, and that is exactly the output a crash needs.
             if ./apps/android/telegram/gradlew -p apps/android/telegram \
-              :nativedo:testDailyDebugUnitTest \
+              :nativedo:testDebugUnitTest \
               -Pnativedo.test.maxHeapSize=3g \
               ${{ steps.shard.outputs.args }} --console=plain 2>&1 | tee "$evidence/gradle.log"; then
               rm -rf "$evidence"
@@ -381,6 +381,25 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Check release version
+        # Fails before the long native build, not after it: a release is published only from
+        # `main`, under a SemVer version whose tag does not exist yet.
+        if: inputs.release_version != ''
+        env:
+          VERSION: ${{ inputs.release_version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::releases are published from main, not $GITHUB_REF"; exit 1
+          fi
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::release_version must look like 1.2.3, got '$VERSION'"; exit 1
+          fi
+          if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
+            echo "::error::tag v$VERSION already exists"; exit 1
+          fi
+
       - name: Free disk space
         # The private-repository runner has a 14 GB SSD and preinstalls several
         # SDKs we do not use. The Android build plus Gradle caches otherwise
@@ -446,9 +465,9 @@ jobs:
           path: |
             apps/android/telegram/TMessagesProj/.cxx
             apps/android/telegram/TMessagesProj/build/intermediates/cxx
-          key: nativedo-native-v4-${{ runner.os }}-${{ steps.pin.outputs.pin }}-arm64-v8a-armeabi-v7a-x86_64-${{ steps.native-inputs.outputs.hash }}
+          key: nativedo-native-v5-${{ runner.os }}-${{ steps.pin.outputs.pin }}-release-arm64-v8a-armeabi-v7a-x86_64-${{ steps.native-inputs.outputs.hash }}
           restore-keys: |
-            nativedo-native-v4-${{ runner.os }}-${{ steps.pin.outputs.pin }}-arm64-v8a-armeabi-v7a-x86_64-
+            nativedo-native-v5-${{ runner.os }}-${{ steps.pin.outputs.pin }}-release-arm64-v8a-armeabi-v7a-x86_64-
 
       - name: Materialize pinned Telegram dependency trees
         run: scripts/telegram-deps.sh
@@ -465,40 +484,48 @@ jobs:
           kotlin.compiler.execution.strategy=in-process
           EOF
 
-      - name: Shared signing key (optional)
-        # The key the Mac and orb builds use, when this repository holds it as secrets. With it the
-        # APK can replace an install made on another machine; without it the assemble below still
-        # runs and produces an installable APK signed with Gradle's per-machine debug key (which
-        # cannot update another machine's install).
-        # Secrets: NATIVEDO_KEYSTORE_B64 (base64 of the .jks file), NATIVEDO_KEYSTORE_PASSWORD,
-        # NATIVEDO_KEY_ALIAS, NATIVEDO_KEY_PASSWORD. The materialized files are gitignored and
-        # never land in the uploaded artifacts (those contain only the APK files).
+      - name: Release signing key
+        # The published APKs are signed with the release key, which only these repository secrets
+        # hold: NATIVEDO_RELEASE_KEYSTORE_B64 (base64 of the .jks file),
+        # NATIVEDO_RELEASE_KEYSTORE_PASSWORD, NATIVEDO_RELEASE_KEY_ALIAS and
+        # NATIVEDO_RELEASE_KEY_PASSWORD. Without them the job stops instead of publishing APKs that
+        # could never update a release install. The key file stays outside the workspace and never
+        # reaches the uploaded artifacts (those contain only the APK files).
         env:
-          KEYSTORE_B64: ${{ secrets.NATIVEDO_KEYSTORE_B64 }}
-          STORE_PASSWORD: ${{ secrets.NATIVEDO_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.NATIVEDO_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.NATIVEDO_KEY_PASSWORD }}
+          KEYSTORE_B64: ${{ secrets.NATIVEDO_RELEASE_KEYSTORE_B64 }}
+          STORE_PASSWORD: ${{ secrets.NATIVEDO_RELEASE_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.NATIVEDO_RELEASE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.NATIVEDO_RELEASE_KEY_PASSWORD }}
         run: |
           umask 077
           if [ -z "$KEYSTORE_B64" ]; then
-            echo "no NATIVEDO_KEYSTORE_B64 secret: the APKs use the per-machine debug key"
-            exit 0
+            echo "::error::no NATIVEDO_RELEASE_KEYSTORE_B64 secret: refusing to publish APKs without the release key"
+            exit 1
           fi
-          printf '%s' "$KEYSTORE_B64" | base64 -d > apps/android/nativedo/signing.jks
+          key="$RUNNER_TEMP/nativedo-release.jks"
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$key"
           {
-            echo "storeFile=signing.jks"
-            echo "storePassword=$STORE_PASSWORD"
-            echo "keyAlias=$KEY_ALIAS"
-            echo "keyPassword=${KEY_PASSWORD:-$STORE_PASSWORD}"
-          } > apps/android/nativedo/keystore.properties
+            echo "NATIVEDO_RELEASE_KEYSTORE_FILE=$key"
+            echo "NATIVEDO_RELEASE_KEYSTORE_PASSWORD=$STORE_PASSWORD"
+            echo "NATIVEDO_RELEASE_KEY_ALIAS=$KEY_ALIAS"
+            echo "NATIVEDO_RELEASE_KEY_PASSWORD=${KEY_PASSWORD:-$STORE_PASSWORD}"
+          } >> "$GITHUB_ENV"
 
-      - name: Assemble dailyDebug APKs
-        run: ./apps/android/telegram/gradlew -p apps/android/telegram :nativedo:assembleDailyDebug --quiet
+      # The published APKs are the release build: the debug build is a separate `.debug` package
+      # with developer tools, and `debuggable` would let adb read the app's login cookies.
+      # A published build is named after the version being released; any other run takes the
+      # newest tag's version. versionCode needs the full history this job checks out.
+      - name: Assemble release APKs
+        env:
+          VERSION: ${{ inputs.release_version }}
+        run: |
+          ./apps/android/telegram/gradlew -p apps/android/telegram :nativedo:assembleRelease \
+            ${VERSION:+-Pnativedo.versionName=$VERSION} --quiet
 
       - name: Locate APKs
         id: apks
         run: |
-          dir=apps/android/nativedo/build/outputs/apk/daily/debug
+          dir=apps/android/nativedo/build/outputs/apk/release
           for abi in arm64-v8a armeabi-v7a x86_64 universal; do
             file="$(find "$dir" -maxdepth 1 -name "nativedo-*-${abi}.apk" -print -quit)"
             if [ -z "$file" ]; then
@@ -543,52 +570,42 @@ jobs:
           retention-days: 14
           path: ${{ steps.apks.outputs.universal }}
 
-      - name: Publish nightly pre-release
-        # Main pushes publish `nightly`; a branch dispatch can publish the
-        # throwaway `nightly-test` to exercise this step without touching it.
-        if: github.event_name == 'workflow_dispatch' && (inputs.nightly_test || github.ref == 'refs/heads/main')
+      - name: Publish release
+        # Tags `v<version>` on this commit and publishes it as the latest release. Besides the APKs
+        # it uploads SHA256SUMS and update.json, which the app's update check reads from
+        # https://github.com/<repo>/releases/latest/download/update.json.
+        if: inputs.release_version != ''
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.nightly_test && 'nightly-test' || 'nightly' }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          VERSION: ${{ inputs.release_version }}
         run: |
           set -euo pipefail
-          sha="$GITHUB_SHA"
-          subject="$(git log -1 --format=%s "$sha")"
-          notes="$(printf 'Built from %s on %s.\n\n%s\n\nRun: %s' "$sha" "$GITHUB_REF_NAME" "$subject" "$RUN_URL")"
-          dir=apps/android/nativedo/build/outputs/apk/daily/debug
-          arm64="${{ steps.apks.outputs.arm64_v8a }}"
-          universal="${{ steps.apks.outputs.universal }}"
-          cp "$arm64" "$dir/nativedo-nightly-arm64-v8a.apk"
-          cp "$universal" "$dir/nativedo-nightly-universal.apk"
-          assets=(
-            "$arm64"
-            "${{ steps.apks.outputs.armeabi_v7a }}"
-            "${{ steps.apks.outputs.x86_64 }}"
-            "$universal"
-            "$dir/nativedo-nightly-arm64-v8a.apk"
-            "$dir/nativedo-nightly-universal.apk"
+          tag="v$VERSION"
+          dir=apps/android/nativedo/build/outputs/apk/release
+          version_code="$(git rev-list --count --first-parent HEAD)"
+          previous="$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || true)"
+          notes="$(git log --no-merges --first-parent --format='- %s' ${previous:+"$previous.."}HEAD | head -n 40)"
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/$tag"
+          declare -A apk=(
+            [arm64-v8a]="${{ steps.apks.outputs.arm64_v8a }}"
+            [armeabi-v7a]="${{ steps.apks.outputs.armeabi_v7a }}"
+            [x86_64]="${{ steps.apks.outputs.x86_64 }}"
+            [universal]="${{ steps.apks.outputs.universal }}"
           )
-          # Upload the new set first. A failure here leaves the previous release
-          # assets in place; only a complete upload reaches the cleanup below.
-          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            if gh api "repos/$GITHUB_REPOSITORY/git/refs/tags/$RELEASE_TAG" >/dev/null 2>&1; then
-              gh release create "$RELEASE_TAG" --prerelease --latest=false --title "NativeDo ${RELEASE_TAG}" --notes "$notes" --verify-tag
-            else
-              gh release create "$RELEASE_TAG" --prerelease --latest=false --title "NativeDo ${RELEASE_TAG}" --notes "$notes" --target "$sha"
-            fi
-          fi
-          gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
-          keep="$(printf '%s\n' "${assets[@]}" | xargs -n1 basename | sort)"
-          gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' | while IFS= read -r name; do
-            if ! grep -qxF "$name" <<<"$keep"; then
-              gh release delete-asset "$RELEASE_TAG" "$name" --yes
-            fi
+          apks='{}'
+          for abi in "${!apk[@]}"; do
+            file="${apk[$abi]}"
+            name="$(basename "$file")"
+            apks="$(jq --arg abi "$abi" --arg url "$base/$name" \
+              --arg sha "$(sha256sum "$file" | cut -d' ' -f1)" --argjson size "$(stat -c %s "$file")" \
+              '. + {($abi): {url: $url, sha256: $sha, size: $size}}' <<<"$apks")"
           done
-          # Move the tag and notes only after every asset is in place. Never
-          # mark this release latest: it is always a prerelease.
-          gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$RELEASE_TAG" -f sha="$sha" -F force=true
-          gh release edit "$RELEASE_TAG" --prerelease --latest=false --title "NativeDo ${RELEASE_TAG}" --notes "$notes"
+          (cd "$dir" && sha256sum nativedo-*.apk > SHA256SUMS)
+          jq -n --argjson code "$version_code" --arg name "$VERSION" --arg notes "$notes" \
+            --arg page "https://github.com/$GITHUB_REPOSITORY/releases/tag/$tag" --argjson apks "$apks" \
+            '{versionCode: $code, versionName: $name, notes: $notes, page: $page, apks: $apks}' > "$dir/update.json"
+          gh release create "$tag" --target "$GITHUB_SHA" --latest --title "NativeDo $VERSION" \
+            --notes "$notes" "${apk[@]}" "$dir/SHA256SUMS" "$dir/update.json"
 
       - uses: actions/cache/save@v4
         if: success() && steps.native-cache.outputs.cache-hit != 'true'
@@ -596,4 +613,4 @@ jobs:
           path: |
             apps/android/telegram/TMessagesProj/.cxx
             apps/android/telegram/TMessagesProj/build/intermediates/cxx
-          key: nativedo-native-v4-${{ runner.os }}-${{ steps.pin.outputs.pin }}-arm64-v8a-armeabi-v7a-x86_64-${{ steps.native-inputs.outputs.hash }}
+          key: nativedo-native-v5-${{ runner.os }}-${{ steps.pin.outputs.pin }}-release-arm64-v8a-armeabi-v7a-x86_64-${{ steps.native-inputs.outputs.hash }}

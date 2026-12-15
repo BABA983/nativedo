@@ -186,9 +186,9 @@ jobs:
           set -o pipefail
           ./apps/android/telegram/gradlew -p apps/android/telegram \
             :TMessagesProj:compileDebugJavaWithJavac \
-            :nativedo:compileDailyDebugUnitTestKotlin \
-            :nativedo:compileDailyDebugUnitTestJavaWithJavac \
-            :nativedo:extractDailyDebugUnitTestJavaRes \
+            :nativedo:compileDebugUnitTestKotlin \
+            :nativedo:compileDebugUnitTestJavaWithJavac \
+            :nativedo:extractDebugUnitTestJavaRes \
             --console=plain 2>&1 | tee compile.log
 
       - uses: actions/cache/save@v4

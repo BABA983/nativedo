@@ -1,7 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Debug-only probe for the glass pipeline (GlassProbeActivity); never merged into a release. -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <application>
+<!--
+  The debug build's own label, so its separate `.debug` package is told apart from the release app
+  on the launcher, and the debug-only probe for the glass pipeline (GlassProbeActivity). Never merged
+  into a release.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+          xmlns:tools="http://schemas.android.com/tools">
+    <application android:label="NativeDo Dev" tools:replace="android:label">
         <activity
             android:name="io.github.baba983.nativedo.app.GlassProbeActivity"
             android:exported="true"

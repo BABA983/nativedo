@@ -913,7 +913,8 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
         try {
             PackageInfo info = ApplicationLoader.applicationContext.getPackageManager().getPackageInfo(
                     ApplicationLoader.applicationContext.getPackageName(), 0);
-            return "NativeDo v" + info.versionName + " (" + info.versionCode + ")";
+            return "NativeDo v" + info.versionName + " (" + info.versionCode + ") · "
+                    + io.github.baba983.nativedo.BuildConfig.GIT_COMMIT;
         } catch (Exception e) {
             return "NativeDo";
         }

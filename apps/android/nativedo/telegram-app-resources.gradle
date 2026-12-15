@@ -1,5 +1,5 @@
 // NativeDo: upstream's app plugin now configures its own `minApi`/`afat` variants and APK
-// version codes. This module has one `channel` flavor dimension, so it keeps upstream's three
+// version codes. This module has no flavors, only debug and release, so it keeps upstream's three
 // generation steps here instead: localized string assets and stable resource ids (without them
 // every label is "LOC_ERR:<key>"), the runtime string-id table, and the lottie metadata.
 //

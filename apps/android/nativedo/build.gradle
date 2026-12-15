@@ -35,7 +35,7 @@ apply plugin: 'org.jetbrains.kotlin.plugin.serialization'
 //     keyPassword=...                    # optional; defaults to storePassword
 //
 // or the same four values as `NATIVEDO_KEYSTORE_FILE`, `NATIVEDO_KEYSTORE_PASSWORD`,
-// `NATIVEDO_KEY_ALIAS` and `NATIVEDO_KEY_PASSWORD`. Without either, debug and preview fall back to
+// `NATIVEDO_KEY_ALIAS` and `NATIVEDO_KEY_PASSWORD`. Without either, debug falls back to
 // the per-machine debug key, which is what the warning below says out loud.
 def sharedSigningProps = new Properties()
 def sharedSigningPropsFile = file('keystore.properties')
@@ -64,6 +64,42 @@ if (sharedSigningFile == null) {
         'INSTALL_FAILED_UPDATE_INCOMPATIBLE (-7).')
 }
 
+// --- Release signing key -----------------------------------------------------
+// The app users install is signed with its own key, separate from the shared developer key above:
+// the shared key is a former debug key copied between machines, and a published signature can never
+// change without every user uninstalling. Only CI holds it, as `NATIVEDO_RELEASE_KEYSTORE_FILE`,
+// `NATIVEDO_RELEASE_KEYSTORE_PASSWORD`, `NATIVEDO_RELEASE_KEY_ALIAS` and
+// `NATIVEDO_RELEASE_KEY_PASSWORD`. Without them a release build falls back to the shared key, which
+// installs for testing but cannot update a published install.
+def releaseSigningPath = System.getenv('NATIVEDO_RELEASE_KEYSTORE_FILE')
+def releaseSigningFile = releaseSigningPath ? file(releaseSigningPath) : null
+
+// --- Version -------------------------------------------------------------------
+// `versionName` is SemVer: the release workflow passes the version it publishes as
+// `-Pnativedo.versionName=0.1.1`; any other build takes the newest `v*` tag (`0.1.0` before the
+// first release). A release build's `versionCode` is the number of first-parent commits, so every
+// later build of `main` is an upgrade. The debug build keeps `versionCode` 1 so hand-installed
+// debug APKs replace each other in either direction. The commit is not in either name: it is
+// `BuildConfig.GIT_COMMIT`, shown at the bottom of the settings screen.
+def git = { String... args ->
+    providers.exec { commandLine(['git'] + args.toList()) }.standardOutput.asText.get().trim()
+}
+def gitCommit = git('rev-parse', '--short=10', 'HEAD')
+def gitShallow = git('rev-parse', '--is-shallow-repository') == 'true'
+def gitCommitCount = git('rev-list', '--count', '--first-parent', 'HEAD').toInteger()
+def lastReleaseTag = providers.exec {
+    commandLine('git', 'describe', '--tags', '--abbrev=0', '--match', 'v[0-9]*')
+    ignoreExitValue = true
+}.standardOutput.asText.get().trim()
+def appVersionName = project.findProperty('nativedo.versionName')?.toString() ?:
+    (lastReleaseTag ? lastReleaseTag.substring(1) : '0.1.0')
+def releaseRequested = gradle.startParameter.taskNames.any { it.toLowerCase().contains('release') }
+if (gitShallow && releaseRequested) {
+    // A shallow clone counts only the commits it fetched, so its versionCode would go backwards.
+    throw new GradleException('nativedo: release builds need the full Git history for versionCode; ' +
+        'run `git fetch --unshallow` first.')
+}
+
 android {
     namespace 'io.github.baba983.nativedo'
     compileSdk 36
@@ -81,6 +117,14 @@ android {
                 keyPassword sharedSigningKeyPassword
             }
         }
+        if (releaseSigningFile != null) {
+            release {
+                storeFile releaseSigningFile
+                storePassword System.getenv('NATIVEDO_RELEASE_KEYSTORE_PASSWORD') ?: ''
+                keyAlias System.getenv('NATIVEDO_RELEASE_KEY_ALIAS') ?: ''
+                keyPassword System.getenv('NATIVEDO_RELEASE_KEY_PASSWORD') ?: System.getenv('NATIVEDO_RELEASE_KEYSTORE_PASSWORD') ?: ''
+            }
+        }
     }
 
     // -PabiFilter=arm64-v8a narrows the build to one ABI and skips universal.
@@ -92,8 +136,9 @@ android {
         applicationId 'io.github.baba983.nativedo'
         minSdk 24
         targetSdk 36
-        versionCode 1
-        versionName '0.1.0'
+        versionCode gitCommitCount
+        versionName appVersionName
+        buildConfigField 'String', 'GIT_COMMIT', "\"${gitCommit}\""
         ndk {
             // NativeDo: the APK splits below package these three. x86 is
             // intentionally absent; x86_64 covers the emulator the owner uses.
@@ -144,24 +189,12 @@ android {
         checkReleaseBuilds false
     }
 
-    // Channels are a flavor dimension; build types say only how a variant is produced. `daily` is
-    // the package the app is used from, `preview` the side-by-side trial build (own package, own
-    // login and storage, own label from `src/preview/AndroidManifest.xml`).
-    flavorDimensions += 'channel'
-
-    productFlavors {
-        daily {
-            dimension 'channel'
-        }
-        preview {
-            dimension 'channel'
-            applicationIdSuffix '.preview'
-            versionNameSuffix '-preview'
-        }
-    }
-
+    // Two variants and no flavors: `release` is the app users install, `debug` the developer build.
+    // The suffix gives debug its own package, so it installs next to a signed-in release build
+    // with its own login, drafts and storage, and its own label from `src/debug/AndroidManifest.xml`.
     buildTypes {
         debug {
+            applicationIdSuffix '.debug'
             if (sharedSigningFile != null) {
                 signingConfig signingConfigs.shared
             }
@@ -172,10 +205,11 @@ android {
             versionNameSuffix '-debug'
         }
         release {
-            // The same key as debug on purpose: the signature is what lets the daily package move
-            // between a debug and a release APK in place. Without a key the APK is unsigned and
-            // cannot be installed at all.
-            if (sharedSigningFile != null) {
+            // The release key when CI provides it, else the shared developer key so a local release
+            // build still installs. Without either the APK is unsigned and cannot be installed.
+            if (releaseSigningFile != null) {
+                signingConfig signingConfigs.release
+            } else if (sharedSigningFile != null) {
                 signingConfig signingConfigs.shared
             }
             // R8 stays off: this module compiles the vendored Telegram tree, whose reflection (JNI
@@ -215,13 +249,16 @@ android {
 
 // One flat name for every variant: nativedo-<versionName>-<abi>.apk, with
 // `universal` for the combined package. AGP writes a full multi-ABI package
-// directly to build/outputs/apk/<flavor>/<buildType>/. Its injected single-ABI
+// directly to build/outputs/apk/<buildType>/. Its injected single-ABI
 // build (android.injected.build.abi, the documented arm64 command) still writes
 // the APK to build/intermediates/apk, so only that mode needs the extra copy.
 def injectedAbi = project.findProperty('android.injected.build.abi')
 androidComponents {
     onVariants(selector().all()) { variant ->
         variant.outputs.each { output ->
+            if (variant.buildType == 'debug') {
+                output.versionCode.set(1)
+            }
             def abiFilter = output.filters.find {
                 it.filterType == com.android.build.api.variant.FilterConfiguration.FilterType.ABI
             }
@@ -232,7 +269,7 @@ androidComponents {
             def copyTask = tasks.register("copy${variant.name.capitalize()}Apk", Copy) {
                 from(variant.artifacts.get(com.android.build.api.artifact.SingleArtifact.APK.INSTANCE))
                 include '*.apk'
-                into(project.layout.buildDirectory.dir("outputs/apk/${variant.flavorName}/${variant.buildType}"))
+                into(project.layout.buildDirectory.dir("outputs/apk/${variant.buildType}"))
             }
             tasks.matching { it.name == "assemble${variant.name.capitalize()}" }
                     .configureEach { finalizedBy(copyTask) }

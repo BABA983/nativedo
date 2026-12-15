@@ -29,57 +29,57 @@ NDK `28.2.13676358` for the bundled media3 build, and CMake `3.22.1`. Set
 # Materialize native dependency trees at the subtree's pinned gitlinks.
 ./scripts/telegram-deps.sh
 
-# Build the daily debug APKs: arm64-v8a, armeabi-v7a, x86_64 and universal.
-./apps/android/telegram/gradlew -p apps/android/telegram :nativedo:assembleDailyDebug --quiet
+# Build the debug APKs: arm64-v8a, armeabi-v7a, x86_64 and universal.
+./apps/android/telegram/gradlew -p apps/android/telegram :nativedo:assembleDebug --quiet
 
 # Or a single ABI (comma-separated list works too); skips the universal APK.
-./apps/android/telegram/gradlew -p apps/android/telegram :nativedo:assembleDailyDebug -PabiFilter=arm64-v8a --quiet
+./apps/android/telegram/gradlew -p apps/android/telegram :nativedo:assembleDebug -PabiFilter=arm64-v8a --quiet
 ```
 
-APKs land in `apps/android/nativedo/build/outputs/apk/daily/debug/`:
+APKs land in `apps/android/nativedo/build/outputs/apk/debug/`:
 `nativedo-0.1.0-debug-arm64-v8a.apk`, `...-armeabi-v7a.apk`,
 `...-x86_64.apk` and `...-universal.apk`. `-PabiFilter=<abi>[,<abi>…]` narrows
 the splits to those ABIs and skips the universal APK; plain builds are unchanged.
 
-Alternatively open `apps/android/telegram` in Android Studio and run `nativedo` (`dailyDebug`).
+Alternatively open `apps/android/telegram` in Android Studio and run `nativedo` (`debug`).
 No separate Telegram clone or copied prebuilt `.so` is needed for this build.
 The subtree import is the pin; dependency and hook tools resolve it from Git history.
-CI builds the same APKs on pushes to `main` and on manual runs (`workflow_dispatch`).
+CI builds the release APKs on manual runs (`workflow_dispatch`).
 Each APK is uploaded as its own unzipped artifact named after the file, so the
 download is the `.apk` itself.
 
-A variant is a channel (flavor) × a build type:
+There are two variants and no product flavors:
 
 | Variant | Package | Label | What it is |
 | :-- | :-- | :-- | :-- |
-| `dailyDebug` | `io.github.baba983.nativedo` | NativeDo | The device build: `src/debug`'s developer menu, glass probe, debug Telegram library |
-| `dailyRelease` | same | NativeDo | The distributable build: no dev tools, not `debuggable` |
-| `previewDebug` | `io.github.baba983.nativedo.preview` | NativeDo 测试版 | `dailyDebug` under a separate package: own login, drafts and storage |
-| `previewRelease` | same as `previewDebug` | NativeDo 测试版 | `dailyRelease` under that separate package |
+| `release` | `io.github.baba983.nativedo` | NativeDo | The app users install: no dev tools, not `debuggable` |
+| `debug` | `io.github.baba983.nativedo.debug` | NativeDo Dev | The developer build: `src/debug`'s developer menu, glass probe, debug Telegram library |
 
-The channel decides only the package (and with it the label and the install slot next to a
-signed-in app); the build type decides the dev tools, `debuggable` and which Telegram library the
-build links. The old `preview` build type is therefore two variants now: `previewRelease` when
-the trial build should look like what users get, `previewDebug` when it needs the dev tools.
-
-`preview` builds the same code as `daily`; it exists so a build can be compared next to a
-signed-in install instead of replacing it:
+The `.debug` package installs next to a signed-in release app instead of replacing it, with
+its own login, drafts and storage; signing in to the debug app is a separate login.
 
 ```sh
-./apps/android/telegram/gradlew -p apps/android/telegram :nativedo:assemblePreviewDebug --quiet
+./apps/android/telegram/gradlew -p apps/android/telegram :nativedo:assembleRelease --quiet
 ```
 
 APK names are `nativedo-<versionName>-<abi>.apk`, with `universal` for the
-combined package: `nativedo-0.1.0-debug-arm64-v8a.apk`,
-`nativedo-0.1.0-preview-debug-universal.apk`, `nativedo-0.1.0-universal.apk`.
+combined package: `nativedo-0.1.0-debug-arm64-v8a.apk`, `nativedo-0.1.0-universal.apk`.
 
-Non-release `versionName`s carry only their channel/build suffix (`0.1.0-debug`,
-`0.1.0-preview-debug`); the build's commit is visible in the app's debug settings instead.
-`versionCode` stays `1` on purpose: hand-installed builds must
-replace each other in either direction, and a bumped code would make installing an older build
-fail as a downgrade.
+`versionName` is SemVer: the version being published, else the newest `v*` tag (`0.1.0` before
+the first release); debug adds `-debug`. A release build's `versionCode` is
+the number of first-parent commits on `HEAD`, so a later build always installs as an upgrade; a
+release build from a shallow clone stops rather than count too few. The debug build keeps
+`versionCode` `1` so hand-installed debug APKs replace each other in either direction. Neither name
+carries the commit: the settings screen's footer shows it (`BuildConfig.GIT_COMMIT`).
 
-Every variant signs with the shared key when one is configured, which is what lets an
+Published release APKs are signed with a separate release key that only CI holds, as the
+repository secrets `NATIVEDO_RELEASE_KEYSTORE_B64`, `NATIVEDO_RELEASE_KEYSTORE_PASSWORD`,
+`NATIVEDO_RELEASE_KEY_ALIAS` and `NATIVEDO_RELEASE_KEY_PASSWORD`; the APK job stops without
+them. Losing that key means no published install can ever be updated, so keep an offline backup.
+A local release build without it uses the shared developer key below, which installs for testing
+but cannot update a published install.
+
+The debug build, and a local release build, sign with the shared key when one is configured, which is what lets an
 APK from any builder replace the same package in place instead of failing with
 `INSTALL_FAILED_UPDATE_INCOMPATIBLE` (-7). The key is never committed. The one key every
 builder uses is `~/.nativedo/nativedo-signing.jks` (`CN=Android Debug`, SHA-256
@@ -109,6 +109,7 @@ Each builder points at its own copy:
 A build without this configuration falls back to that machine's Gradle debug key and says so at
 error level, because `--quiet` would otherwise hide it. `:nativedo:signingReport` shows which one
 a build used: `Config: shared` is the shared key, `Config: debug` is the per-machine fallback.
+A release build has no fallback: without the shared key its APKs are unsigned.
 
 Orb setup and the active CI job override upstream's 8 GB Gradle heap with 3 GB,
 2 workers, no project parallelism and in-process Kotlin compilation. This is a
@@ -128,18 +129,16 @@ limit their heap to 3 GB, run one JVM at a time and restart it between classes t
 release native-graphics allocations. Full tests are slower, but do not keep
 accumulating those allocations in one process.
 
-## Nightly builds
+## Releases
 
-Every successful push to `main` replaces the `nightly` prerelease with that run's
-APKs. It is always a prerelease, never "latest". The stable links are:
+There is one channel: GitHub releases. To publish `main`, run the `ci` workflow on `main` from
+the Actions tab (or `gh workflow run ci.yml --ref main -f release_version=0.1.1`) with an unused
+SemVer version. The run tags `v<version>`, builds the release APKs and publishes them as the latest
+release together with `SHA256SUMS` and `update.json`, the file the app's update check reads. A run
+without a version builds and uploads the APKs as artifacts only.
 
-- universal: https://github.com/BABA983/nativedo/releases/download/nightly/nativedo-nightly-universal.apk
-- arm64-v8a: https://github.com/BABA983/nativedo/releases/download/nightly/nativedo-nightly-arm64-v8a.apk
-
-Version-specific assets use the
-`https://github.com/BABA983/nativedo/releases/download/nightly/<name>` pattern
-with `nativedo-<versionName>-<abi>.apk` names. The release notes carry the
-commit, its subject and the run link.
+The newest release is always at
+https://github.com/BABA983/nativedo/releases/latest.
 
 ## Checks
 
@@ -148,7 +147,7 @@ are explained in [testing](docs/testing.md).
 
 ```sh
 # Active app: production UI/network wiring against the fake site on the host JVM.
-./apps/android/telegram/gradlew -p apps/android/telegram :nativedo:testDailyDebugUnitTest --quiet
+./apps/android/telegram/gradlew -p apps/android/telegram :nativedo:testDebugUnitTest --quiet
 # Narrow a run by appending --tests '<fully-qualified test class>'.
 
 # Upstream hook boundary and dependency tooling.

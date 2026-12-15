@@ -28,7 +28,7 @@ Use JDK 17 and the Android SDK described in [README.md](README.md). Run Gradle
 commands sequentially:
 
 ```sh
-./apps/android/telegram/gradlew -p apps/android/telegram :nativedo:testDailyDebugUnitTest --quiet
+./apps/android/telegram/gradlew -p apps/android/telegram :nativedo:testDebugUnitTest --quiet
 ./scripts/telegram-hook-guard.sh
 ```
 
