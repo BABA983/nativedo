@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android 7.x has no adaptive icons: the same N on a round background, as one vector, so no
+  per-density PNGs are needed. The 108 grid is cropped to its visible 72dp centre.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="72"
+    android:viewportHeight="72">
+    <group android:translateX="-18" android:translateY="-18">
+        <path
+            android:pathData="M54,18a36,36 0,1 1,0 72a36,36 0,1 1,0 -72z"
+            android:fillColor="@color/nativedo_icon_background" />
+        <path
+            android:pathData="M38,71V37L70,71"
+            android:strokeColor="@color/nativedo_icon_stroke"
+            android:strokeWidth="12"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M70,37V71"
+            android:strokeColor="@color/nativedo_icon_accent"
+            android:strokeWidth="12"
+            android:strokeLineCap="round" />
+    </group>
+</vector>

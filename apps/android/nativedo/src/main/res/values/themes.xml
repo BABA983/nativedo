@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The launch activity's theme: upstream's start theme, unchanged below Android 12. values-v31 swaps
+  its splash icon (Telegram's paper plane) for the N; upstream's tg_splash_320 itself stays as it is.
+-->
+<resources>
+    <style name="Theme.NativeDo.Start" parent="Theme.TMessages.Start" />
+</resources>

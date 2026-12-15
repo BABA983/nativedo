@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The N mark's three colours. The launcher icon, the splash icon and its circle all read them, so
+  the debug build (src/debug/res) inverts the whole mark by overriding these three values alone.
+-->
+<resources>
+    <color name="nativedo_icon_background">#FAF7F0</color>
+    <color name="nativedo_icon_stroke">#1C1C1E</color>
+    <color name="nativedo_icon_accent">#FFB003</color>
+</resources>

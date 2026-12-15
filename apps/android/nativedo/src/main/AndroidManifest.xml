@@ -24,18 +24,20 @@
 
     <application
         android:label="NativeDo"
+        android:icon="@mipmap/nativedo_launcher"
+        android:roundIcon="@mipmap/nativedo_launcher"
         android:name="io.github.baba983.nativedo.app.NativeDoApplication"
         android:allowBackup="false"
         android:fullBackupContent="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
-        tools:replace="android:name,android:allowBackup">
+        tools:replace="android:name,android:allowBackup,android:icon,android:roundIcon">
         <activity
             android:name="io.github.baba983.nativedo.app.NativeDoActivity"
             android:exported="true"
             android:launchMode="singleTop"
             android:configChanges="keyboard|keyboardHidden|orientation|screenSize|uiMode|smallestScreenSize|screenLayout"
             android:windowSoftInputMode="adjustResize"
-            android:theme="@style/Theme.TMessages.Start">
+            android:theme="@style/Theme.NativeDo.Start">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

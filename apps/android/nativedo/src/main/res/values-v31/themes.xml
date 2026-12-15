@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.NativeDo.Start" parent="Theme.TMessages.Start">
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/nativedo_icon_foreground</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/nativedo_icon_background</item>
+    </style>
+</resources>
