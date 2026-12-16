@@ -156,6 +156,9 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         setTheme(org.telegram.messenger.R.style.Theme_TMessages);
         super.onCreate(savedInstanceState);
+        if (Build.VERSION.SDK_INT >= 31) {
+            getSplashScreen().setOnExitAnimationListener(this::playSplashExit);
+        }
 
         // LaunchActivity:729-730, in upstream's order: the window is told to lay out behind the
         // system bars before the edge-to-edge helper registers the cutout mode and the un-enforced
@@ -898,6 +901,27 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
      * to know it: upstream's fragments are not AndroidX fragments and are only told what the layout
      * is told, so the activity forwards its own lifecycle the way Telegram's shell does.
      */
+    /**
+     * Android 12+: the splash waits for the N to finish drawing itself, then zooms through it while
+     * fading out, so the app is revealed behind the mark instead of the splash just vanishing.
+     */
+    @android.annotation.TargetApi(31)
+    private void playSplashExit(android.window.SplashScreenView splash) {
+        long wait = 0;
+        java.time.Instant start = splash.getIconAnimationStart();
+        java.time.Duration length = splash.getIconAnimationDuration();
+        if (start != null && length != null) {
+            wait = Math.max(0, start.toEpochMilli() + length.toMillis() - System.currentTimeMillis());
+        }
+        View icon = splash.getIconView();
+        if (icon != null) {
+            icon.animate().scaleX(8f).scaleY(8f).setStartDelay(wait).setDuration(450)
+                    .setInterpolator(new android.view.animation.AccelerateInterpolator(1.6f)).start();
+        }
+        splash.animate().alpha(0f).setStartDelay(wait + 150).setDuration(300)
+                .withEndAction(splash::remove).start();
+    }
+
     @Override
     protected void onResume() {
         super.onResume();

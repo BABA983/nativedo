@@ -2,6 +2,6 @@
 <!-- NativeDo Dev: the same N inverted, so it is told apart from the release app at a glance. -->
 <resources>
     <color name="nativedo_icon_background">#1C1C1E</color>
-    <color name="nativedo_icon_stroke">#FAF7F0</color>
+    <color name="nativedo_icon_stroke">#F0F0F0</color>
     <color name="nativedo_icon_accent">#FFB003</color>
 </resources>

@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- The N writes itself on charcoal; NativeDoActivity then zooms through it on exit. -->
     <style name="Theme.NativeDo.Start" parent="Theme.TMessages.Start">
-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/nativedo_icon_foreground</item>
-        <item name="android:windowSplashScreenIconBackgroundColor">@color/nativedo_icon_background</item>
+        <item name="android:windowSplashScreenBackground">@color/nativedo_splash_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/nativedo_splash_animated</item>
+        <item name="android:windowSplashScreenAnimationDuration">550</item>
     </style>
 </resources>
