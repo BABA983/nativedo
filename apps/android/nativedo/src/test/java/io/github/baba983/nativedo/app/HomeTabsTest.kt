@@ -189,14 +189,12 @@ internal class HomeTabsTest {
         tapTab(tabs, 2)
         harness.await("settings") { currentFragmentName() == "SettingsFragment" }
         val original = org.telegram.ui.ActionBar.Theme.getCurrentTheme()
-        shell.present(org.telegram.ui.ThemeActivity(org.telegram.ui.ThemeActivity.THEME_TYPE_BASIC))
-        harness.await("appearance") { currentFragmentName() == "ThemeActivity" }
+        shell.present(io.github.baba983.nativedo.settings.AppearanceFragment())
+        harness.await("appearance") { currentFragmentName() == "AppearanceFragment" }
         harness.layoutApp()
-        val selector = views(root).filterIsInstance<org.telegram.ui.Cells.TextCell>().single {
-            it.textView.text == org.telegram.messenger.LocaleController.getString(org.telegram.messenger.R.string.SettingsSwitchToNightMode)
-        }
+        val selector = views(root).filterIsInstance<org.telegram.ui.Cells.ThemesHorizontalListCell>().single()
         try {
-            selector.performClick()
+            selector.selectTheme(org.telegram.ui.ActionBar.Theme.getTheme("Night"), selector)
             harness.idleClock(400)
             assertTrue("the selector's event applies its theme", org.telegram.ui.ActionBar.Theme.isCurrentThemeDark())
             shell.onBackPressed()

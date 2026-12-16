@@ -138,6 +138,17 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
      */
     private boolean destroyed;
 
+    /** A scheduled night theme's minute check while the shell is in front; see {@link #onResume}. */
+    private final Runnable autoNightTick = new Runnable() {
+        @Override
+        public void run() {
+            if (Theme.selectedAutoNightType == Theme.AUTO_NIGHT_TYPE_SCHEDULED) {
+                Theme.checkAutoNightThemeConditions();
+            }
+            AndroidUtilities.runOnUIThread(this, 60_000);
+        }
+    };
+
     /**
      * How many shell instances are alive, in LaunchActivity's shape (266, 6856-6859): the viewer
      * singletons are torn down only when the last one goes, so a configuration change's replacement
@@ -175,6 +186,7 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
         Theme.createDialogsResources(this);
         Theme.createChatResources(this, false);
         Theme.createCommonMessageResources();
+        BrandAccent.applyOnce(this);
 
         // Upstream's in-app browser finds its host through LaunchActivity: its static instance,
         // its bottom-sheet tabs and the safe last fragment of its ActionBarLayout. This shell is
@@ -687,13 +699,11 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
 
         // The menu's own switch carries the icon's centre; upstream's handler turns that into a
         // circular reveal of the new theme, and the per-view colour animation is skipped for it
-        // (`instant`) because the reveal is what the reader sees. Any other switch (the appearance
-        // page) has no position and keeps the colour animation.
+        // (`instant`) because the reveal is what the reader sees. A switch that arrives while a
+        // reveal is still running is applied without one of its own. Every switch reaches here
+        // with a position: upstream's theme cells and accent views pass the view they start from.
         boolean instant = false;
-        if (pos != null) {
-            if (themeSwitchImageView.getVisibility() == View.VISIBLE) {
-                return;
-            }
+        if (pos != null && themeSwitchImageView.getVisibility() != View.VISIBLE) {
             try {
                 int w = drawerLayoutContainer.getMeasuredWidth();
                 int h = drawerLayoutContainer.getMeasuredHeight();
@@ -761,7 +771,7 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
                 }
                 isNavigationBarColorFrozen = false;
             }
-        } else {
+        } else if (pos == null) {
             DialogsActivity.switchingTheme = false;
         }
 
@@ -936,9 +946,14 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
         NotificationCenter.getGlobalInstance()
                 .postNotificationName(NotificationCenter.startAllHeavyOperations, 4096);
         ApplicationLoader.mainInterfacePaused = false;
-        if (Theme.selectedAutoNightType == Theme.AUTO_NIGHT_TYPE_SYSTEM) {
+        if (Theme.selectedAutoNightType == Theme.AUTO_NIGHT_TYPE_SYSTEM
+                || Theme.selectedAutoNightType == Theme.AUTO_NIGHT_TYPE_SCHEDULED) {
             Theme.checkAutoNightThemeConditions();
         }
+        // LaunchActivity re-checks a schedule from its minute tick; the shell has none, so the
+        // switch time is also caught while the app stays open.
+        AndroidUtilities.cancelRunOnUIThread(autoNightTick);
+        AndroidUtilities.runOnUIThread(autoNightTick, 60_000);
         if (actionBarLayout != null) {
             actionBarLayout.onResume();
             updateSystemBarColors();
@@ -969,6 +984,7 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
         NotificationCenter.getGlobalInstance()
                 .postNotificationName(NotificationCenter.stopAllHeavyOperations, 4096);
         ApplicationLoader.mainInterfacePaused = true;
+        AndroidUtilities.cancelRunOnUIThread(autoNightTick);
         if (actionBarLayout != null) {
             actionBarLayout.onPause();
         }

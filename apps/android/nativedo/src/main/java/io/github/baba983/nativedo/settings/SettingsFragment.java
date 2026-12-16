@@ -42,7 +42,6 @@ import org.telegram.ui.Components.UniversalRecyclerView;
 import org.telegram.ui.DialogsActivity;
 import org.telegram.ui.LiteModeSettingsActivity;
 import org.telegram.ui.SettingsActivity.SettingCell;
-import org.telegram.ui.ThemeActivity;
 import org.telegram.utils.glass.BaseFragmentSimpleGlass;
 
 import java.util.ArrayList;
@@ -954,7 +953,7 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
             return;
         }
         if (item.id == ROW_THEME) {
-            presentFragment(new ThemeActivity(ThemeActivity.THEME_TYPE_BASIC));
+            presentFragment(new AppearanceFragment());
         } else if (item.id == ROW_OPEN_IN_APP) {
             // The reader's choice; the browser hook reads the same preference on the next link.
             LinkOpenSettings.INSTANCE.setInApp(getContext(), !LinkOpenSettings.INSTANCE.isInApp(getContext()));

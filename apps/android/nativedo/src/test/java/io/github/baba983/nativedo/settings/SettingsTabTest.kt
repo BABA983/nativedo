@@ -284,16 +284,23 @@ internal class SettingsTabTest {
         harness.assertNoTelegramSideEffects()
 
         clickNamedRow("主题")
-        harness.await("upstream's appearance page") { currentFragmentName(shell) == "ThemeActivity" }
-        val themeField = org.telegram.ui.ThemeActivity::class.java
-            .getDeclaredField("currentType").apply { isAccessible = true }
-        assertEquals(
-            "the appearance row opens upstream's own page for it",
-            org.telegram.ui.ThemeActivity.THEME_TYPE_BASIC,
-            themeField.get(currentFragment(shell)) as Int,
-        )
+        harness.await("the appearance page") { currentFragmentName(shell) == "AppearanceFragment" }
         harness.layoutApp()
+        harness.drawApp()
+        val appearance = viewsUnder(harness.activity.findViewById(android.R.id.content))
+        assertTrue("the page lists the built-in themes",
+            appearance.any { it is org.telegram.ui.Cells.ThemesHorizontalListCell && it.adapter!!.itemCount >= 4 })
+        assertTrue("and the night-mode entry", "自动夜间模式" in rowTextsAcrossTheList())
+        val theme = org.telegram.ui.ActionBar.Theme.getCurrentTheme()
+        assertEquals("a first run starts on linux.do's gold, not Telegram blue",
+            if (theme.isDark()) 0xFFFFB003.toInt() else 0xFFB57F00.toInt(),
+            theme.getAccent(false)!!.accentColor)
         harness.renderApp("settings-theme")
+        clickNamedRow("自动夜间模式")
+        harness.await("upstream's night-mode page") { currentFragmentName(shell) == "ThemeActivity" }
+        back()
+        harness.await("back on the appearance page") { currentFragmentName(shell) == "AppearanceFragment" }
+        harness.assertNoTelegramSideEffects()
 
         back()
         harness.await("back on the settings screen") { currentFragmentName(shell) == "SettingsFragment" }
