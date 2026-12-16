@@ -924,6 +924,16 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
         if (PhotoViewer.hasInstance() && PhotoViewer.getInstance().isVisible()) {
             PhotoViewer.getInstance().onResume();
         }
+        // At most once a day, a release newer than this build is offered over the screen in front.
+        if (io.github.baba983.nativedo.update.AppUpdates.enabled) {
+            okhttp3.OkHttpClient client = NativeDo.container(this).getRoutes().getTransport();
+            io.github.baba983.nativedo.update.AppUpdates.checkDaily(this, client, info -> {
+                BaseFragment top = actionBarLayout == null ? null : actionBarLayout.getLastFragment();
+                if (top != null && !isFinishing()) {
+                    io.github.baba983.nativedo.update.UpdateDialogs.show(top, info, client);
+                }
+            });
+        }
     }
 
     @Override

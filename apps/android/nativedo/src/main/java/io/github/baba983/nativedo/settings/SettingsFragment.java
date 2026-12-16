@@ -111,6 +111,7 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
     private static final int ROW_DOH_EDGE = 24;
     private static final int ROW_DOH_CLEAR = 25;
     private static final int ROW_DOH_CHECK = 26;
+    private static final int ROW_CHECK_UPDATE = 27;
 
     /** Upstream's header block: a 120dp avatar container and the two titles, 200dp minus the 12dp
      * the list adds above it ({@code SettingsActivity.fillItems}'s {@code asCustomShadow(topView,
@@ -897,6 +898,9 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
         items.add(SettingCell.Factory.of(ROW_HELP_PRIVACY,
                 IconBackgroundColors.GREEN.top, IconBackgroundColors.GREEN.bottom,
                 org.telegram.messenger.R.drawable.settings_policy, "隐私政策"));
+        items.add(SettingCell.Factory.of(ROW_CHECK_UPDATE,
+                IconBackgroundColors.GREEN.top, IconBackgroundColors.GREEN.bottom,
+                org.telegram.messenger.R.drawable.settings_data, "检查更新"));
         items.add(UItem.asShadow(null));
 
         // The dev-tools section is only there in a debug build; in release debugTools is null and
@@ -906,6 +910,30 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
         }
 
         items.add(UItem.asCustomShadow(versionView));
+    }
+
+    /** The reader asked: unlike the daily check, every outcome is answered. */
+    private void checkForUpdate() {
+        if (!io.github.baba983.nativedo.update.AppUpdates.enabled) {
+            showBulletin("调试版不检查更新");
+            return;
+        }
+        okhttp3.OkHttpClient client = container.getRoutes().getTransport();
+        io.github.baba983.nativedo.update.AppUpdates.check(getContext(), client, (newer, error) -> {
+            if (getParentActivity() == null) {
+                return;
+            }
+            if (newer != null) {
+                io.github.baba983.nativedo.update.UpdateDialogs.show(this, newer, client);
+            } else {
+                showBulletin(error != null ? "检查更新失败，请稍后重试" : "已是最新版本");
+            }
+        });
+    }
+
+    private void showBulletin(String text) {
+        org.telegram.ui.Components.BulletinFactory.of(this)
+                .createSimpleBulletin(org.telegram.messenger.R.raw.chats_infotip, text, true).show();
     }
 
     /** The installed app's own version, the way upstream's footer names its build. */
@@ -995,6 +1023,8 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
             openSitePage("/tos");
         } else if (item.id == ROW_HELP_PRIVACY) {
             openSitePage("/privacy");
+        } else if (item.id == ROW_CHECK_UPDATE) {
+            checkForUpdate();
         }
     }
 

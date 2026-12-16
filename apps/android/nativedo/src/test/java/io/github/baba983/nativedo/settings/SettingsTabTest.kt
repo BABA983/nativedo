@@ -86,6 +86,11 @@ internal class SettingsTabTest {
 
     @After
     fun tearDown() {
+        // FileProvider caches each authority's roots in a static map, and Robolectric gives every
+        // test its own cache directory: without this, the second test that shares a file is refused.
+        androidx.core.content.FileProvider::class.java.getDeclaredField("sCache")
+            .apply { isAccessible = true }
+            .let { (it.get(null) as MutableMap<*, *>).clear() }
         NativeDo.setContainerFactory { context -> site.authenticatedContainer(context) }
         site.stop()
     }
@@ -176,6 +181,80 @@ internal class SettingsTabTest {
                 }
             }
         }
+    }
+
+    /**
+     * The failure this pins: an update reaches the system installer only as the exact APK the release
+     * published. A download whose SHA-256 differs from `update.json` is refused and deleted instead of
+     * installed, and the matching one is handed over through this app's FileProvider with a read
+     * grant, byte for byte.
+     */
+    @Test
+    fun anUpdateReachesTheInstallerOnlyWhenItsChecksumMatchesTheRelease() {
+        val published = ByteArray(200_000) { (it * 31 + 7).toByte() }
+        val sha = java.security.MessageDigest.getInstance("SHA-256").digest(published)
+            .joinToString("") { "%02x".format(it) }
+        var served = published.copyOf().also { it[100_000] = (it[100_000] + 1).toByte() }
+        site.serveResponse("update.json") {
+            okhttp3.mockwebserver.MockResponse().setHeader("Content-Type", "application/json").setBody(
+                """{"versionCode":999999,"versionName":"9.9.9","notes":"- faster topics","apks":""" +
+                    """{"mips":{"url":"${site.url("wrong.apk")}","sha256":"00"},""" +
+                    """"universal":{"url":"${site.url("nativedo-9.9.9-universal.apk")}","sha256":"$sha"}}}""",
+            )
+        }
+        site.serveResponse("nativedo-9.9.9-universal.apk") {
+            okhttp3.mockwebserver.MockResponse().setBody(okio.Buffer().write(served))
+        }
+
+        val shell = harness.bootApp()
+        harness.await("the topic list") { currentFragmentName(shell) == "TopicListFragment" }
+        tapTab(2)
+        harness.await("settings") { currentFragmentName(shell) == "SettingsFragment" }
+        io.github.baba983.nativedo.update.AppUpdates.feedUrl = site.url("update.json")
+        io.github.baba983.nativedo.update.AppUpdates.enabled = true
+        try {
+            fun offerUpdate() {
+                clickNamedRow("检查更新")
+                harness.await("the update offer") {
+                    val dialog = ShadowDialog.getLatestDialog() as? AlertDialog
+                    dialog != null && dialog.isShowing && "发现新版本 9.9.9" in dialogTexts(dialog)
+                }
+                val offer = ShadowDialog.getLatestDialog() as AlertDialog
+                assertTrue("the release notes are shown", "- faster topics" in dialogTexts(offer))
+                confirmButton(offer, "更新")
+            }
+
+            offerUpdate()
+            harness.await("the refused download") {
+                val dialog = ShadowDialog.getLatestDialog() as? AlertDialog
+                dialog != null && "更新失败" in dialogTexts(dialog)
+            }
+            assertNull("a corrupted APK never reaches the installer",
+                org.robolectric.Shadows.shadowOf(harness.activity).nextStartedActivity)
+            assertFalse("and is not left in the cache",
+                java.io.File(harness.context.cacheDir, "updates/nativedo-9.9.9.apk").exists())
+            confirmButton(ShadowDialog.getLatestDialog() as AlertDialog, "好")
+
+            served = published
+            offerUpdate()
+            var install: android.content.Intent? = null
+            harness.await("the system installer") {
+                install = org.robolectric.Shadows.shadowOf(harness.activity).nextStartedActivity
+                install != null
+            }
+            assertEquals(android.content.Intent.ACTION_VIEW, install!!.action)
+            assertEquals("application/vnd.android.package-archive", install!!.type)
+            assertTrue("the installer gets a temporary read grant",
+                install!!.flags and android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+            assertEquals("${harness.context.packageName}.provider", install!!.data!!.authority)
+            val bytes = harness.context.contentResolver.openInputStream(install!!.data!!)!!.use { it.readBytes() }
+            assertTrue("the installer reads exactly the published APK", bytes.contentEquals(published))
+        } finally {
+            io.github.baba983.nativedo.update.AppUpdates.enabled = false
+            io.github.baba983.nativedo.update.AppUpdates.feedUrl =
+                io.github.baba983.nativedo.update.AppUpdates.DEFAULT_FEED
+        }
+        harness.assertNoTelegramSideEffects()
     }
 
     @Test
