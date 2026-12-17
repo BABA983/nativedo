@@ -1,5 +1,6 @@
 package io.github.baba983.nativedo.update
 
+import androidx.core.text.HtmlCompat
 import okhttp3.OkHttpClient
 import org.telegram.ui.ActionBar.AlertDialog
 import org.telegram.ui.ActionBar.BaseFragment
@@ -12,7 +13,14 @@ object UpdateDialogs {
         val activity = fragment.parentActivity ?: return
         val builder = AlertDialog.Builder(activity)
         builder.setTitle("发现新版本 ${info.versionName}")
-        builder.setMessage(info.notes.ifBlank { "新版本已发布。" })
+        builder.setMessage(
+            when {
+                info.notesHtml.isNotBlank() ->
+                    HtmlCompat.fromHtml(info.notesHtml, HtmlCompat.FROM_HTML_MODE_COMPACT).trim()
+                info.notes.isNotBlank() -> info.notes
+                else -> "新版本已发布。"
+            },
+        )
         builder.setPositiveButton("更新") { _, _ -> download(fragment, info, client) }
         builder.setNeutralButton("跳过此版本") { _, _ -> AppUpdates.skip(activity, info.versionCode) }
         builder.setNegativeButton("稍后", null)

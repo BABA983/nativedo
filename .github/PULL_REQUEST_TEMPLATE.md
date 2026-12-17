@@ -17,3 +17,4 @@
 - [ ] No credentials, cookies, tokens, signing keys or real personal data are included.
 - [ ] Fixtures are synthetic and contracts are updated with the behavior they describe.
 - [ ] I ran the affected checks and reported the result above.
+- [ ] The title reads as a release-note line for readers, and the PR has a label: `enhancement`, `bug`, `accessibility`, or `documentation` to leave it out of the notes.

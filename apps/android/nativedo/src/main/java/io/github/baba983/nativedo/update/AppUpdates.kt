@@ -29,6 +29,8 @@ data class UpdateInfo(
     val versionCode: Long,
     val versionName: String,
     val notes: String = "",
+    /** [notes] as GitHub renders them on the release page; empty in feeds older than the field. */
+    val notesHtml: String = "",
     val page: String = "",
     val apks: Map<String, UpdateApk> = emptyMap(),
 ) {

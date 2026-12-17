@@ -197,7 +197,9 @@ internal class SettingsTabTest {
         var served = published.copyOf().also { it[100_000] = (it[100_000] + 1).toByte() }
         site.serveResponse("update.json") {
             okhttp3.mockwebserver.MockResponse().setHeader("Content-Type", "application/json").setBody(
-                """{"versionCode":999999,"versionName":"9.9.9","notes":"- faster topics","apks":""" +
+                """{"versionCode":999999,"versionName":"9.9.9","notes":"### 新功能\n* 外观页 in #1",""" +
+                    """"notesHtml":"<h3 dir=\"auto\">新功能</h3>\n<ul dir=\"auto\">\n<li>外观页 in """ +
+                    """<a href=\"https://github.com/BABA983/nativedo/pull/1\">#1</a></li>\n</ul>","apks":""" +
                     """{"mips":{"url":"${site.url("wrong.apk")}","sha256":"00"},""" +
                     """"universal":{"url":"${site.url("nativedo-9.9.9-universal.apk")}","sha256":"$sha"}}}""",
             )
@@ -220,7 +222,17 @@ internal class SettingsTabTest {
                     dialog != null && dialog.isShowing && "发现新版本 9.9.9" in dialogTexts(dialog)
                 }
                 val offer = ShadowDialog.getLatestDialog() as AlertDialog
-                assertTrue("the release notes are shown", "- faster topics" in dialogTexts(offer))
+                // The notes arrive as GitHub rendered them: headings and links, not their markup.
+                val notes = viewsUnder(offer.window!!.decorView).filterIsInstance<TextView>()
+                    .single { "外观页" in it.text }
+                assertFalse("no markup or raw Markdown leaks into the dialog",
+                    "<" in notes.text || "###" in notes.text)
+                assertTrue("the heading and the item both read", "新功能" in notes.text && "外观页 in #1" in notes.text)
+                val links = (notes.text as android.text.Spanned)
+                    .getSpans(0, notes.text.length, android.text.style.URLSpan::class.java)
+                assertEquals("the PR reference stays a link", listOf("https://github.com/BABA983/nativedo/pull/1"),
+                    links.map { it.url })
+                harness.renderComposite(".amp/in/artifacts/nativedo/update-offer.png")
                 confirmButton(offer, "更新")
             }
 

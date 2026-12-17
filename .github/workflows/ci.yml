@@ -613,9 +613,13 @@ jobs:
               -f tag_name="$tag" -f target_commitish="$GITHUB_SHA" \
               ${previous:+-f previous_tag_name="$previous"} --jq .body)"
           fi
+          # The update dialog shows the notes as the release page does: GitHub renders them once here.
+          notes_html="$(gh api markdown -f text="$notes" -f mode=gfm -f context="$GITHUB_REPOSITORY")"
           jq -n --argjson code "$version_code" --arg name "$VERSION" --arg notes "$notes" \
+            --arg html "$notes_html" \
             --arg page "https://github.com/$GITHUB_REPOSITORY/releases/tag/$tag" --argjson apks "$apks" \
-            '{versionCode: $code, versionName: $name, notes: $notes, page: $page, apks: $apks}' > "$dir/update.json"
+            '{versionCode: $code, versionName: $name, notes: $notes, notesHtml: $html, page: $page, apks: $apks}' \
+            > "$dir/update.json"
           gh release create "$tag" --target "$GITHUB_SHA" --latest --title "NativeDo $VERSION" \
             --notes "$notes" "${apk[@]}" "$dir/SHA256SUMS" "$dir/update.json"
 
