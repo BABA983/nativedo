@@ -25,6 +25,10 @@ on:
         description: 'Publish this main build as release vX.Y.Z (empty: build only)'
         type: string
         default: ''
+      release_notes:
+        description: 'Release notes for readers (empty: generated from merged PRs by label)'
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -578,13 +582,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.release_version }}
+          NOTES: ${{ inputs.release_notes }}
         run: |
           set -euo pipefail
           tag="v$VERSION"
           dir=apps/android/nativedo/build/outputs/apk/release
           version_code="$(git rev-list --count --first-parent HEAD)"
-          previous="$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || true)"
-          notes="$(git log --no-merges --first-parent --format='- %s' ${previous:+"$previous.."}HEAD | head -n 40)"
           base="https://github.com/$GITHUB_REPOSITORY/releases/download/$tag"
           declare -A apk=(
             [arm64-v8a]="${{ steps.apks.outputs.arm64_v8a }}"
@@ -601,6 +604,15 @@ jobs:
               '. + {($abi): {url: $url, sha256: $sha, size: $size}}' <<<"$apks")"
           done
           (cd "$dir" && sha256sum nativedo-*.apk > SHA256SUMS)
+          # Hand-written notes win; otherwise GitHub groups the merged PRs by .github/release.yml.
+          if [ -n "$NOTES" ]; then
+            notes="$NOTES"
+          else
+            previous="$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || true)"
+            notes="$(gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
+              -f tag_name="$tag" -f target_commitish="$GITHUB_SHA" \
+              ${previous:+-f previous_tag_name="$previous"} --jq .body)"
+          fi
           jq -n --argjson code "$version_code" --arg name "$VERSION" --arg notes "$notes" \
             --arg page "https://github.com/$GITHUB_REPOSITORY/releases/tag/$tag" --argjson apks "$apks" \
             '{versionCode: $code, versionName: $name, notes: $notes, page: $page, apks: $apks}' > "$dir/update.json"

@@ -1,0 +1,23 @@
+# Groups the PRs merged since the previous release by label when a release is published without
+# hand-written notes (ci.yml, release_notes left empty). Readers see these notes on the release
+# page and in the app's update dialog, so docs-only and rejected PRs are left out.
+changelog:
+  exclude:
+    labels:
+      - documentation
+      - duplicate
+      - invalid
+      - wontfix
+  categories:
+    - title: 新功能
+      labels:
+        - enhancement
+    - title: 修复
+      labels:
+        - bug
+    - title: 无障碍
+      labels:
+        - accessibility
+    - title: 其他改动
+      labels:
+        - "*"

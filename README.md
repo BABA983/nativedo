@@ -137,6 +137,11 @@ SemVer version. The run tags `v<version>`, builds the release APKs and publishes
 release together with `SHA256SUMS` and `update.json`, the file the app's update check reads. A run
 without a version builds and uploads the APKs as artifacts only.
 
+The release notes show on the release page and in the app's update dialog. Pass `release_notes`
+to write them yourself; left empty, GitHub lists the PRs merged since the previous `v*` release,
+grouped by label as [`.github/release.yml`](.github/release.yml) sets out (`enhancement`, `bug`,
+`accessibility`; `documentation` PRs are left out). Label PRs before merging.
+
 The newest release is always at
 https://github.com/BABA983/nativedo/releases/latest.
 
