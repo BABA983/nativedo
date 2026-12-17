@@ -307,7 +307,41 @@ internal class SettingsTabTest {
         assertEquals("a first run starts on linux.do's gold, not Telegram blue",
             if (theme.isDark()) 0xFFFFB003.toInt() else 0xFFB57F00.toInt(),
             theme.getAccent(false)!!.accentColor)
+
+        // Chat background: a colour, then the reader's own photo, then the theme's default again,
+        // each stored on the device only (the closing side-effect check covers all three).
+        val swatches = viewsUnder(harness.activity.findViewById(android.R.id.content))
+            .filter { it.contentDescription == "纯色背景" }
+        swatches[1].performClick()
+        harness.layoutApp()
+        val colour = org.telegram.ui.ActionBar.Theme.getActiveTheme().overrideWallpaper
+        assertTrue("a swatch stores a solid background", colour != null && colour.isColor)
+        assertEquals("of the swatch's own colour", 0xFFF5EBD7.toInt(), colour!!.color)
         harness.renderApp("settings-theme")
+
+        val picked = java.io.File(harness.context.cacheDir, "picked.png")
+        val source = android.graphics.Bitmap.createBitmap(300, 600, android.graphics.Bitmap.Config.ARGB_8888)
+        source.eraseColor(0xFF3366AA.toInt())
+        java.io.FileOutputStream(picked).use { source.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        (currentFragment(shell) as AppearanceFragment).onActivityResultFragment(
+            0x4e44, android.app.Activity.RESULT_OK,
+            android.content.Intent().setData(android.net.Uri.fromFile(picked)))
+        harness.await("the photo background") {
+            val info = org.telegram.ui.ActionBar.Theme.getActiveTheme().overrideWallpaper
+            info != null && !info.isColor && info.fileName.isNotEmpty()
+        }
+        val stored = org.telegram.utils.wallpaper.WallpaperFiles.userPicture(
+            org.telegram.ui.ActionBar.Theme.getActiveTheme().overrideWallpaper.fileName)
+        val pixel = android.graphics.BitmapFactory.decodeFile(stored.path).let { it.getPixel(it.width / 2, it.height / 2) }
+        assertTrue("the stored background is the picked photo",
+            Math.abs(android.graphics.Color.blue(pixel) - 0xAA) < 8 && Math.abs(android.graphics.Color.red(pixel) - 0x33) < 8)
+        assertTrue("and the row says it is in use", "使用中" in rowTextsAcrossTheList())
+
+        viewsUnder(harness.activity.findViewById(android.R.id.content))
+            .single { it.contentDescription == "默认背景" }.performClick()
+        assertNull("default clears the stored background",
+            org.telegram.ui.ActionBar.Theme.getActiveTheme().overrideWallpaper)
+        assertFalse("and deletes the photo it held", stored.exists())
         clickNamedRow("自动夜间模式")
         harness.await("upstream's night-mode page") { currentFragmentName(shell) == "ThemeActivity" }
         back()
