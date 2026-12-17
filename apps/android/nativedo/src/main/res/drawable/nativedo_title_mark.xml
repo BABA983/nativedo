@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The launcher icon as a small rounded badge for the home title: the same N and colours, cropped
+  to the 72-unit square around it so the mark stays legible at title size. The debug build's
+  colour overrides invert it here as they do on the launcher.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="26dp"
+    android:height="26dp"
+    android:viewportWidth="72"
+    android:viewportHeight="72">
+    <path
+        android:fillColor="@color/nativedo_icon_background"
+        android:pathData="M18,0H54A18,18 0,0 1,72 18V54A18,18 0,0 1,54 72H18A18,18 0,0 1,0 54V18A18,18 0,0 1,18 0Z" />
+    <group
+        android:translateX="-18"
+        android:translateY="-18">
+        <path
+            android:pathData="M38,71V37L70,71"
+            android:strokeColor="@color/nativedo_icon_stroke"
+            android:strokeWidth="12"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M70,37V71"
+            android:strokeColor="@color/nativedo_icon_accent"
+            android:strokeWidth="12"
+            android:strokeLineCap="round" />
+    </group>
+</vector>

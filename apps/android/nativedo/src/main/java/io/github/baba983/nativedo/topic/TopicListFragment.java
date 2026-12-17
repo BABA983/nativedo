@@ -362,6 +362,12 @@ public class TopicListFragment extends BaseFragment
         // (3172): the search fades and shrinks that container while it takes the bar over.
         actionBar.setUseContainerForTitles();
         actionBar.setTitle("linux.do");
+        // The app's mark before the site's name on the home list, whose title still says which
+        // forum this is; the 未读 and 新话题 lists name only themselves.
+        if (isFilteredFeed()) {
+            actionBar.getTitleTextView().setLeftDrawable(io.github.baba983.nativedo.R.drawable.nativedo_title_mark);
+            actionBar.getTitleTextView().setDrawablePadding(AndroidUtilities.dp(8));
+        }
         if (!hasMainTabs) {
             actionBar.setBackButtonImage(org.telegram.messenger.R.drawable.ic_ab_back);
         }
