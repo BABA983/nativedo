@@ -477,12 +477,13 @@ jobs:
         run: scripts/telegram-deps.sh
 
       - name: Bound build memory
-        # Native compilation is the long pole here; keep the Gradle daemon small
-        # enough for a ~7 GB private-repository runner and let clang use the rest.
+        # Native compilation is the long pole here, so two workers leave clang most of the 16 GB
+        # public-repository runner. The daemon still needs 4 GB: release dex merging runs D8 in it
+        # over all of Telegram's classes, and at 2 GB it ran out of heap.
         run: |
           mkdir -p ~/.gradle
           cat >> ~/.gradle/gradle.properties <<'EOF'
-          org.gradle.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8
+          org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8
           org.gradle.workers.max=2
           org.gradle.parallel=false
           kotlin.compiler.execution.strategy=in-process
