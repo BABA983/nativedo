@@ -83,14 +83,12 @@ import org.telegram.tgnet.TLRPC;
 public class TopicListFragment extends BaseFragment
         implements NativeDoMainTabsActivity.TabPage, FactorAnimator.Target {
 
-    /** The tag item: it opens the site's tags, and its icon is upstream's own tag filter. */
-    static final int TAG_ITEM = 2;
-
     /**
-     * The item that drops the tag filter. It is in the action bar rather than behind the tag dialog
-     * because dropping a filter is one tap, not a dialog and a row.
+     * The tag item: it opens the site's tags, and its icon is upstream's own tag filter. While a
+     * tag is in hand the icon takes the accent colour, and the sheet it opens is where the tag is
+     * dropped.
      */
-    static final int CLEAR_TAG_ITEM = 3;
+    static final int TAG_ITEM = 2;
 
     /**
      * The bar's search item: what the field collapses into, and the way back into the search from
@@ -176,6 +174,14 @@ public class TopicListFragment extends BaseFragment
                 updateColors();
             };
 
+    /** The tag item says whether a tag narrows the feed: accent while one does, the bar's icon colour otherwise. */
+    private void updateTagIcon() {
+        if (tagItem != null) {
+            tagItem.setIconColor(getThemedColor(selectedTag != null
+                    ? Theme.key_featuredStickers_addButton : Theme.key_actionBarDefaultIcon));
+        }
+    }
+
     /**
      * Re-reads every colour this screen paints from the theme - the way DialogsActivity's own
      * theme delegate does it (12022-12033): the header's band, the bar's glass, the strip, the
@@ -207,6 +213,8 @@ public class TopicListFragment extends BaseFragment
         if (this.startTopicButton != null) {
             this.startTopicButton.updateColors();
         }
+        // The bar's own recolour resets every item; the tag item's accent is put back after it.
+        updateTagIcon();
         // DialogsActivity's theme delegate rebinds its attached DialogCells
         // (12022-12033); the same rows live here, so the same rebind.
         if (viewPages != null) {
@@ -236,7 +244,6 @@ public class TopicListFragment extends BaseFragment
 
     private FragmentFloatingButton startTopicButton;
     private org.telegram.ui.ActionBar.ActionBarMenuItem tagItem;
-    private org.telegram.ui.ActionBar.ActionBarMenuItem clearTagItem;
     /** Upstream's overflow item: the three-dot menu this screen's actions live in. */
     private org.telegram.ui.ActionBar.ActionBarMenuItem optionsItem;
     /** The bar's search icon, shown while the field is collapsed (checkUi_itemSearchVisibility, 14119). */
@@ -381,8 +388,6 @@ public class TopicListFragment extends BaseFragment
                     finishFragment();
                 } else if (id == TAG_ITEM) {
                     pickTag();
-                } else if (id == CLEAR_TAG_ITEM) {
-                    selectTag(null);
                 }
             }
         });
@@ -398,7 +403,6 @@ public class TopicListFragment extends BaseFragment
         // The unfiltered feeds (new/unread) have no such routes on the site, so no such item.
         if (filteredFeed) {
             tagItem = actionBar.createMenu().addItem(TAG_ITEM, org.telegram.messenger.R.drawable.menu_tag_filter);
-            clearTagItem = actionBar.createMenu().addItem(CLEAR_TAG_ITEM, org.telegram.messenger.R.drawable.msg_close);
         }
         // The options item goes last, so it is the rightmost - upstream's chat list puts its own
         // three-dot menu at that edge with the same id and icon.
@@ -2134,8 +2138,6 @@ public class TopicListFragment extends BaseFragment
     private void checkUi_menuItems() {
         final float factor = 1f - animatorSearchVisible.getFloatValue();
         FragmentFloatingButton.setAnimatedVisibility(tagItem, factor);
-        FragmentFloatingButton.setAnimatedVisibility(clearTagItem,
-                selectedTag == null ? 0f : factor);
         FragmentFloatingButton.setAnimatedVisibility(optionsItem, factor);
         updateSearchBarItem();
     }
@@ -3054,23 +3056,7 @@ public class TopicListFragment extends BaseFragment
         @Override
         public void filterByCategory(CategorySummary category) {
             closeSearch();
-            // Search includes children even though the default home strip only lists parents.
-            // Keep the selected category's own slug/id so the tap opens its feed, not its parent.
-            if (categoryOf(category.getId()) == null) {
-                categories.add(category);
-                buildTabs();
-            }
-            // The strip's own selection, completed: this is the same step the reader's tap makes,
-            // so the indicator and the page pair animate the same way. A category already in
-            // front is read again - the search asked for it, which is a statement of its own.
-            if (viewPages[0].selectedType == category.getId()) {
-                refreshCurrentFeed();
-                return;
-            }
-            final int position = categoryTabPosition(category.getId());
-            if (position >= 0 && tabsView != null && tabsView.getTab(position) != null) {
-                tabsView.scrollToTab(tabsView.getTab(position), position);
-            }
+            openCategory(category);
         }
 
         @Override
@@ -3212,39 +3198,12 @@ public class TopicListFragment extends BaseFragment
                 });
     }
 
-    /** The site's tags as a dialog, the way upstream offers a choice of its own. */
+    /** The site's tags in a searchable sheet; the tag in hand is checked and can be dropped there. */
     private void pickTag() {
         if (getParentActivity() == null || tags.isEmpty()) {
             return;
         }
-        // The clear entry first, so the tag rows keep one offset whether or not a tag is in hand.
-        final boolean hasClear = selectedTag != null;
-        final int offset = hasClear ? 1 : 0;
-        CharSequence[] items = new CharSequence[tags.size() + offset];
-        if (hasClear) {
-            items[0] = "清除标签";
-        }
-        for (int index = 0; index < tags.size(); index++) {
-            Tag tag = tags.get(index);
-            items[offset + index] = tag.getCount() > 0
-                    ? "#" + tag.getName() + " · " + tag.getCount()
-                    : "#" + tag.getName();
-        }
-        org.telegram.ui.ActionBar.AlertDialog.Builder builder =
-                new org.telegram.ui.ActionBar.AlertDialog.Builder(getParentActivity());
-        builder.setTitle("按标签筛选");
-        builder.setItems(items, (dialog, which) -> {
-            if (hasClear && which == 0) {
-                selectTag(null);
-                return;
-            }
-            int index = which - offset;
-            if (index >= 0 && index < tags.size()) {
-                selectTag(tags.get(index));
-            }
-        });
-        builder.setNegativeButton("取消", null);
-        showDialog(builder.create());
+        showDialog(new TagFilterSheet(this, tags, selectedTag, this::selectTag));
     }
 
     /** Picks a tag (or drops the one in hand) and reads the list again for it. */
@@ -3260,12 +3219,32 @@ public class TopicListFragment extends BaseFragment
         }
     }
 
-    /** What the tag filter looks like: the tag in the title, and the way out of it in the bar. */
+    /** What the tag filter looks like: the tag in the title, and the tag item in the accent colour. */
     private void updateTagActions() {
-        // The clear item is up while a tag is in hand and the search has not taken the bar; its
-        // alpha and visibility belong to the search fade (checkUi_menuItems).
-        checkUi_menuItems();
+        updateTagIcon();
         updateTitle();
+    }
+
+    /**
+     * Puts [category]'s feed in front. The strip lists only top-level categories, so a subcategory
+     * picked from search or a tab's long press becomes a tab of its own, keeping its own slug and
+     * id so it opens its feed rather than its parent's. The strip's own selection then completes
+     * it - the step the reader's tap makes, so indicator and pages animate the same way - and a
+     * category already in front is read again, since asking for it is a statement of its own.
+     */
+    private void openCategory(CategorySummary category) {
+        if (categoryOf(category.getId()) == null) {
+            categories.add(category);
+            buildTabs();
+        }
+        if (viewPages[0].selectedType == category.getId()) {
+            refreshCurrentFeed();
+            return;
+        }
+        final int position = categoryTabPosition(category.getId());
+        if (position >= 0 && tabsView != null && tabsView.getTab(position) != null) {
+            tabsView.scrollToTab(tabsView.getTab(position), position);
+        }
     }
 
     private CategorySummary categoryOf(int tabId) {
@@ -3452,8 +3431,47 @@ public class TopicListFragment extends BaseFragment
             return 0;
         }
 
+        /**
+         * A long press on a category with subcategories offers them, the way DialogsActivity's
+         * long press on a folder tab offers that folder's actions (3622-3710): the category itself
+         * first, then each child with its colour, the one in front checked.
+         */
         @Override
         public boolean didSelectTab(FilterTabsView.TabView tabView, boolean selected) {
+            CategorySummary parent = categoryOf(tabView.getId());
+            if (parent == null || container == null) {
+                return false;
+            }
+            List<CategorySummary> children = new ArrayList<>();
+            for (CategorySummary category : container.getCategoryStore().cachedCategories()) {
+                Integer parentId = category.getParentCategoryId();
+                if (parentId != null && parentId == parent.getId()) {
+                    children.add(category);
+                }
+            }
+            if (children.isEmpty()) {
+                return false;
+            }
+            // The menu lines up with the tab's edge, so a tab cut off at the strip's edge is
+            // scrolled fully into view first; otherwise the menu would hang off the screen.
+            View strip = tabsView.getTabsContainer();
+            int overRight = tabView.getRight() - (strip.getWidth() - strip.getPaddingRight());
+            int overLeft = tabView.getLeft() - strip.getPaddingLeft();
+            if (overRight > 0) {
+                strip.scrollBy(overRight, 0);
+            } else if (overLeft < 0) {
+                strip.scrollBy(overLeft, 0);
+            }
+            int shown = viewPages[0].selectedType;
+            org.telegram.ui.Components.ItemOptions options =
+                    org.telegram.ui.Components.ItemOptions.makeOptions(TopicListFragment.this, tabView);
+            options.addChecked(shown == parent.getId(), "全部 " + parent.getName(), () -> openCategory(parent));
+            options.addGap();
+            for (CategorySummary child : children) {
+                options.addChecked(shown == child.getId(), CategoryLabels.of(child), () -> openCategory(child));
+            }
+            options.setMaxHeight(AndroidUtilities.dp(360));
+            options.show();
             return true;
         }
 

@@ -28,7 +28,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 import org.telegram.messenger.ApplicationLoader
 import org.telegram.ui.ActionBar.ActionBar
-import org.telegram.ui.ActionBar.AlertDialog
+import org.telegram.ui.Cells.DialogRadioCell
+import org.telegram.ui.Components.RecyclerListView
 
 /**
  * The topic list's tag filter.
@@ -89,11 +90,6 @@ internal class TopicTagsTest {
         harness.await("the site's tags to arrive") { site.requestPaths.contains("tags.json") }
         harness.layoutApp()
         harness.renderApp("topic-tags-all")
-        assertEquals(
-            "no tag is in hand, so the way out of one is not offered",
-            View.GONE,
-            menuItem(TopicListFragment.CLEAR_TAG_ITEM)?.visibility,
-        )
 
         pickTag("#android")
 
@@ -115,14 +111,15 @@ internal class TopicTagsTest {
             "#android",
             title(),
         )
-        assertEquals(
-            "and the bar carries the one-tap way out of it",
-            View.VISIBLE,
-            menuItem(TopicListFragment.CLEAR_TAG_ITEM)?.visibility,
-        )
+        val checked = openSheetRows().filter { (cell, _) -> cell.isChecked }.map { it.second }
+        assertEquals("the sheet checks the tag in hand", listOf("#android"), checked)
+        harness.idleClock(600)
+        harness.renderComposite(".amp/in/artifacts/nativedo/topic-tag-sheet.png")
+        (ShadowDialog.getLatestDialog() as TagFilterSheet).dismiss()
+        harness.idle()
         harness.renderApp("topic-tags")
 
-        clickMenuItem(TopicListFragment.CLEAR_TAG_ITEM)
+        clearTagInSheet()
         harness.await("the unfiltered feed") {
             // The head of the feed, not a later page of it: one read at boot and one when the
             // tag was dropped.
@@ -133,11 +130,6 @@ internal class TopicTagsTest {
             "clearing the tag leaves nothing selected",
             "NativeDo",
             title(),
-        )
-        assertEquals(
-            "and the way out is gone with it",
-            View.GONE,
-            menuItem(TopicListFragment.CLEAR_TAG_ITEM)?.visibility,
         )
         harness.assertNoTelegramSideEffects()
     }
@@ -183,7 +175,7 @@ internal class TopicTagsTest {
         )
         harness.renderApp("topic-category-tag")
 
-        clickMenuItem(TopicListFragment.CLEAR_TAG_ITEM)
+        clearTagInSheet()
         harness.await("the category on its own again") {
             // The category's head, not a later page of it: one read at the tab, one at the drop.
             site.queriesFor("c/develop/4/l/latest.json").count { it.contains("page=0") } == 2
@@ -196,38 +188,86 @@ internal class TopicTagsTest {
         harness.assertNoTelegramSideEffects()
     }
 
-    /** The dialog the bar's tag item opens, with the site's own tags in it. */
+    /**
+     * The strip lists only top-level categories; a long press on one with children offers them,
+     * as Telegram's long press on a folder tab does. The failure modes: a press that offers
+     * nothing, a child whose pick opens its parent's feed, or a child that never gets a tab.
+     */
+    @Test
+    fun aLongPressOnACategoryOffersItsSubcategories() {
+        site.serveFixture("c/domestic-lv1/99/l/latest.json", "category-latest.json")
+        harness.bootApp()
+        harness.await("the topic list to load") { rowCount() == 2 }
+        harness.await("the site's categories to arrive") { site.requestPaths.contains("categories.json") }
+        harness.layoutApp()
+        val strip = viewsUnder(harness.activity.window.decorView)
+            .filterIsInstance<org.telegram.ui.Components.FilterTabsView>().first()
+        val position = (0 until strip.tabsCount).first { strip.getTab(it)!!.title.toString().contains("国内吹水") }
+        val list = strip.tabsContainer
+        val tab = (0 until list.childCount).map { list.getChildAt(it) }
+            .first { it.id == strip.getTab(position)!!.id }
+        assertEquals("the long press is taken", true, list.longClickItem(tab, position))
+        harness.layoutApp()
+
+        val menu = io.github.baba983.nativedo.harness.latestItemOptionsMenu(harness.activity)
+        val labels = io.github.baba983.nativedo.harness.menuItemLabels(menu)
+        println("tags: the category menu offers $labels")
+        assertEquals("the parent first, then its child", 2, labels.size)
+        assertEquals("全部 国内吹水", labels[0])
+        harness.renderComposite(".amp/in/artifacts/nativedo/topic-subcategory-menu.png")
+        io.github.baba983.nativedo.harness.clickMenuItem(menu, labels[1])
+        harness.idle()
+
+        harness.await("the subcategory's own feed") { site.requestPaths.contains("c/domestic-lv1/99/l/latest.json") }
+        harness.idleClock(400)
+        assertEquals("the title names the subcategory", "一号水区", title())
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /** The sheet the bar's tag item opens, with the site's own tags in it: one row tapped. */
     private fun pickTag(label: String) {
-        // The tags arrive over the network, so the first press can land before the list is in hand
-        // and open nothing: press until the dialog is there rather than assume the race went well.
-        var open: AlertDialog? = null
-        for (attempt in 0 until 50) {
-            clickMenuItem(TopicListFragment.TAG_ITEM)
-            open = picker()
-            if (open != null) break
-            java.util.concurrent.locks.LockSupport.parkNanos(2_000_000L)
-        }
-        val picker = open ?: throw AssertionError("the tag item opened no dialog")
-        val rows = pickerRows(picker)
-        println("tags: the picker offers " + rows.map { (_, text) -> text })
-        val row = rows.firstOrNull { (_, text) -> text.startsWith(label) }
-            ?: throw AssertionError("the picker has no $label: " + rows.map { it.second })
-        row.first.performClick()
+        val rows = openSheetRows()
+        println("tags: the sheet offers " + rows.map { it.second })
+        val (cell, _) = rows.firstOrNull { (_, text) -> text == label }
+            ?: throw AssertionError("the sheet has no $label: " + rows.map { it.second })
+        val list = cell.parent as RecyclerListView
+        list.clickItem(cell, list.getChildAdapterPosition(cell))
         harness.idle()
     }
 
-    private fun picker(): AlertDialog? = ShadowDialog.getLatestDialog() as? AlertDialog
+    /** Drops the tag in hand through the sheet section's own 清除. */
+    private fun clearTagInSheet() {
+        openSheetRows()
+        val sheet = ShadowDialog.getLatestDialog() as TagFilterSheet
+        val clear = viewsUnder(sheet.window!!.decorView)
+            .filterIsInstance<org.telegram.ui.Components.AnimatedTextView>()
+            .firstOrNull { it.hasOnClickListeners() && it.text.toString() == "清除" }
+            ?: throw AssertionError("the sheet offers no 清除")
+        clear.performClick()
+        harness.idle()
+    }
 
-    /** The dialog's own rows, each with the text it draws. */
-    private fun pickerRows(picker: AlertDialog): List<Pair<View, String>> {
-        val window = picker.window ?: return emptyList()
-        return viewsUnder(window.decorView)
-            .filterIsInstance<AlertDialog.AlertDialogCell>()
-            .map { cell ->
-                val label = viewsUnder(cell).filterIsInstance<android.widget.TextView>()
-                    .firstOrNull()?.text?.toString().orEmpty()
-                cell as View to label
-            }
+    /** Opens the sheet (the tags arrive over the network, so press until it opens) and reads its rows. */
+    private fun openSheetRows(): List<Pair<DialogRadioCell, String>> {
+        var sheet: TagFilterSheet? = null
+        for (attempt in 0 until 50) {
+            clickMenuItem(TopicListFragment.TAG_ITEM)
+            sheet = ShadowDialog.getLatestDialog() as? TagFilterSheet
+            if (sheet != null && sheet.isShowing) break
+            java.util.concurrent.locks.LockSupport.parkNanos(2_000_000L)
+        }
+        val open = sheet ?: throw AssertionError("the tag item opened no sheet")
+        val decor = open.window!!.decorView
+        decor.measure(
+            View.MeasureSpec.makeMeasureSpec(harness.activity.window.decorView.width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(harness.activity.window.decorView.height, View.MeasureSpec.EXACTLY),
+        )
+        decor.layout(0, 0, decor.measuredWidth, decor.measuredHeight)
+        harness.idle()
+        return viewsUnder(decor).filterIsInstance<DialogRadioCell>().map { cell ->
+            cell to viewsUnder(cell).filterIsInstance<android.widget.TextView>()
+                .first().text.toString()
+        }
     }
 
     /** The action bar's own item for [id], the way its menu holds one. */
