@@ -17,6 +17,8 @@ import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.ImageLoader;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.Utilities;
@@ -50,6 +52,9 @@ public class AppearanceFragment extends BaseFragment {
 
     private static final int ROW_NIGHT = 1;
     private static final int ROW_PHOTO = 2;
+    /** ThemeActivity's own text-size range. */
+    private static final int MIN_FONT_SIZE = 12;
+    private static final int MAX_FONT_SIZE = 30;
     private static final int PICK_WALLPAPER = 0x4e44;
 
     /** Solid backgrounds: the logo's off-white and charcoal, then soft tints for light and dark themes. */
@@ -127,6 +132,10 @@ public class AppearanceFragment extends BaseFragment {
                     items.add(UItem.asCustom(themesCell, 148));
                     items.add(UItem.asCustom(accentsScroll, 64));
                     items.add(UItem.asShadow("强调色跟随当前主题保存，浅色与深色主题可以各选一种。"));
+                    items.add(UItem.asHeader("文字大小"));
+                    items.add(UItem.asIntSlideView(0, MIN_FONT_SIZE, SharedConfig.fontSize, MAX_FONT_SIZE,
+                            size -> String.valueOf(size), this::setFontSize));
+                    items.add(UItem.asShadow("帖子与聊天消息的正文大小，重新打开帖子后生效。"));
                     items.add(UItem.asHeader("聊天背景"));
                     items.add(UItem.asCustom(backgroundsScroll, 88));
                     items.add(UItem.asButton(ROW_PHOTO, "从相册选择图片", isPhotoBackground() ? "使用中" : null));
@@ -159,6 +168,21 @@ public class AppearanceFragment extends BaseFragment {
         NotificationCenter.getGlobalInstance().addObserver(themeObserver, NotificationCenter.didSetNewTheme);
         NotificationCenter.getGlobalInstance().addObserver(themeObserver, NotificationCenter.didSetNewWallpapper);
         return fragmentView;
+    }
+
+    /**
+     * ThemeActivity.setFontSize: the size every message cell reads, kept where upstream keeps it
+     * ({@code mainconfig}/{@code fons_size}), and the shared message paints rebuilt for it.
+     */
+    private void setFontSize(int size) {
+        if (size == SharedConfig.fontSize) {
+            return;
+        }
+        SharedConfig.fontSize = size;
+        SharedConfig.fontSizeIsDefault = false;
+        ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", Activity.MODE_PRIVATE)
+                .edit().putInt("fons_size", size).apply();
+        Theme.createCommonMessageResources();
     }
 
     @Override

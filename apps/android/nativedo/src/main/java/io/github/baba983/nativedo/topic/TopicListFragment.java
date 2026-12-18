@@ -2495,9 +2495,17 @@ public class TopicListFragment extends BaseFragment
         io.addGap();
         io.add(org.telegram.messenger.R.drawable.outline_groups_24, "发新帖", this::presentNewTopic);
         io.add(org.telegram.messenger.R.drawable.outline_saved_24, "书签", this::presentBookmarks);
-        // The site's own new/unread lists: the same topic-list screen, in its unfiltered feed mode.
-        io.add(org.telegram.messenger.R.drawable.outline_groups_24, "新话题", this::presentNewTopics);
-        io.add(org.telegram.messenger.R.drawable.msg_folders_read, "未读", this::presentUnread);
+        // The site's other lists: the same topic-list screen in another feed mode. The one this
+        // screen already shows is not offered again.
+        if (!isFilteredFeed()) {
+            io.add(org.telegram.messenger.R.drawable.msg_list, "最新", () -> presentFeedMode(FEED_LATEST));
+        }
+        if (!FEED_NEW.equals(feedMode)) {
+            io.add(org.telegram.messenger.R.drawable.outline_groups_24, "新话题", this::presentNewTopics);
+        }
+        if (!FEED_UNREAD.equals(feedMode)) {
+            io.add(org.telegram.messenger.R.drawable.msg_folders_read, "未读", this::presentUnread);
+        }
         io.show();
         // Upstream raises its own chat-list menu by this constant; the popup otherwise hangs lower
         // than the icon it belongs to.

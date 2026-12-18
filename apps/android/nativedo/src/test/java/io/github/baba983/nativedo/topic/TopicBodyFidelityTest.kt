@@ -664,6 +664,52 @@ internal class TopicBodyFidelityTest {
     }
 
     /**
+     * The 文字大小 slider changes what a post draws. The failure mode: the value is saved but post
+     * bodies are laid out with a size of their own, so the slider moves and nothing reads bigger.
+     */
+    @Test
+    fun theTextSizeSliderEnlargesAReopenedPost() {
+        val paragraph = "<p>" + "字号要跟着设置变化，".repeat(12) + "</p>"
+        open(paragraph)
+        val before = cell().measuredHeight
+        val sizeBefore = org.telegram.messenger.SharedConfig.fontSize
+        try {
+            harness.present(io.github.baba983.nativedo.settings.AppearanceFragment())
+            harness.await("the appearance screen") { harness.visibleFragmentName() == "AppearanceFragment" }
+            harness.layoutApp()
+            harness.renderApp("appearance-text-size")
+            val slider = allViews(harness.activity.window.decorView)
+                .filterIsInstance<org.telegram.ui.Cells.SlideIntChooseView>().firstOrNull()
+                ?: throw AssertionError("the appearance screen has no text-size slider")
+            @Suppress("UNCHECKED_CAST")
+            val chose = org.telegram.ui.Cells.SlideIntChooseView::class.java
+                .getDeclaredField("whenChanged").apply { isAccessible = true }
+                .get(slider) as org.telegram.messenger.Utilities.Callback<Int>
+            chose.run(sizeBefore + 6)
+            assertEquals("the size is kept where upstream keeps it", sizeBefore + 6,
+                harness.activity.getSharedPreferences("mainconfig", 0).getInt("fons_size", 0))
+
+            harness.present(TopicFragment.forTopic(TOPIC, "Body fidelity"))
+            harness.await("the reopened post") {
+                harness.layoutApp()
+                harness.visibleFragmentName() == "TopicFragment" && cells().isNotEmpty()
+            }
+            val after = cell().measuredHeight
+            harness.renderApp("body-text-size-larger")
+            println("text size: post height $before -> $after")
+            assertTrue("a bigger size draws a taller post ($before -> $after)", after > before * 1.15)
+        } finally {
+            org.telegram.messenger.SharedConfig.fontSize = sizeBefore
+            org.telegram.ui.ActionBar.Theme.createCommonMessageResources()
+        }
+        harness.assertNoTelegramSideEffects()
+    }
+
+    private fun allViews(root: android.view.View): List<android.view.View> =
+        if (root is android.view.ViewGroup) listOf(root) + (0 until root.childCount).flatMap { allViews(root.getChildAt(it)) }
+        else listOf(root)
+
+    /**
      * The expected layout of the plain body, built by upstream's own importer with the test's own
      * text: the same `RichHtml.parse` the topic path ends in, but reached without the site's
      * serializers, so the comparison cannot pass by copying the implementation's own output.

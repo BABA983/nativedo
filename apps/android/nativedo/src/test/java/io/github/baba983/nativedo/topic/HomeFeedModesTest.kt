@@ -133,6 +133,36 @@ internal class HomeFeedModesTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    /**
+     * 默认首页 opens the home tab on the chosen list. The failure modes: the choice saved but the
+     * tab still reading `latest`, or the overflow offering the list already on screen and no way
+     * back to the latest list.
+     */
+    @Test
+    fun theChosenDefaultFeedIsWhatTheHomeTabOpensOn() {
+        val context = org.telegram.messenger.ApplicationLoader.applicationContext
+        io.github.baba983.nativedo.settings.HomeFeedSettings.setFeed(context, "unread")
+        try {
+            harness.bootApp()
+            harness.await("the unread feed to be read") { site.requestPaths.contains("unread.json") }
+            harness.await("its rows") { rowCount() == 2 }
+            harness.layoutApp()
+            val home = harness.visibleFragment() as TopicListFragment
+            assertEquals("the home tab is the unread list", "unread", fragmentField(home, "feedMode"))
+            assertEquals("and it is the root, not a pushed screen", 1, harness.fragmentStack().size)
+
+            openHomeMenu()
+            val rows = popupRowTexts()
+            println("home feed modes: default unread rows = $rows")
+            assertTrue("the overflow offers the latest list", rows.contains("最新"))
+            assertTrue("and new topics", rows.contains("新话题"))
+            assertTrue("but not the list already in front", !rows.contains("未读"))
+            harness.assertNoTelegramSideEffects()
+        } finally {
+            io.github.baba983.nativedo.settings.HomeFeedSettings.setFeed(context, "latest")
+        }
+    }
+
     // ------------------------------------------------------------------ the options menu
 
     private fun openHomeMenu() {

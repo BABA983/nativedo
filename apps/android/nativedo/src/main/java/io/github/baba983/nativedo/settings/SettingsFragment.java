@@ -111,6 +111,7 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
     private static final int ROW_DOH_CLEAR = 25;
     private static final int ROW_DOH_CHECK = 26;
     private static final int ROW_CHECK_UPDATE = 27;
+    private static final int ROW_HOME_FEED = 28;
 
     /** Upstream's header block: a 120dp avatar container and the two titles, 200dp minus the 12dp
      * the list adds above it ({@code SettingsActivity.fillItems}'s {@code asCustomShadow(topView,
@@ -815,9 +816,13 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
         items.add(SettingCell.Factory.of(ROW_STORAGE,
                 IconBackgroundColors.BLUE_DEEP.top, IconBackgroundColors.BLUE_DEEP.bottom,
                 org.telegram.messenger.R.drawable.settings_data, "存储使用", "缓存占用与清理"));
+        items.add(SettingCell.Factory.of(ROW_HOME_FEED,
+                IconBackgroundColors.CYAN.top, IconBackgroundColors.CYAN.bottom,
+                org.telegram.messenger.R.drawable.settings_folders, "默认首页",
+                "启动时打开「" + HomeFeedSettings.label(HomeFeedSettings.feed(getContext())) + "」"));
         items.add(UItem.asRippleCheck(ROW_OPEN_IN_APP, "在应用内打开链接")
                 .setChecked(LinkOpenSettings.INSTANCE.isInApp(getContext())));
-        items.add(UItem.asShadow("关闭后普通链接交给系统的自定义标签页；本站话题链接仍在本应用内打开。"));
+        items.add(UItem.asShadow("默认首页在下次打开应用时生效。关闭“在应用内打开链接”后，普通链接交给系统的自定义标签页；本站话题链接仍在本应用内打开。"));
 
         items.add(UItem.asHeader("网络"));
         items.add(UItem.asRippleCheck(ROW_DOH_ENABLED, "DoH 解析")
@@ -988,6 +993,8 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
             presentFragment(new PreferencesFragment(PreferencesFragment.MODE_NOTIFICATIONS));
         } else if (item.id == ROW_STORAGE) {
             presentFragment(new StorageFragment());
+        } else if (item.id == ROW_HOME_FEED) {
+            chooseHomeFeed();
         } else if (item.id == ROW_DIAGNOSTICS) {
             presentFragment(new DiagnosticsFragment());
         } else if (item.id == ROW_POWER) {
@@ -1244,5 +1251,22 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
                 themeObserver, org.telegram.messenger.NotificationCenter.needSetDayNightTheme);
         stopSessionObservation();
         super.onFragmentDestroy();
+    }
+
+    /** The home tab's list, from the site's three; the tab host applies it on next launch. */
+    private void chooseHomeFeed() {
+        if (getParentActivity() == null) {
+            return;
+        }
+        AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
+        builder.setTitle("默认首页");
+        builder.setItems(HomeFeedSettings.LABELS, (dialog, which) -> {
+            HomeFeedSettings.setFeed(getParentActivity(), HomeFeedSettings.VALUES[which]);
+            if (listView != null && listView.adapter != null) {
+                listView.adapter.update(true);
+            }
+        });
+        builder.setNegativeButton("取消", null);
+        showDialog(builder.create());
     }
 }

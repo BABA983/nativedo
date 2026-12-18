@@ -79,6 +79,9 @@ public class NativeDoMainTabsActivity extends ViewPagerActivity {
     public static Bundle mainTabsArgs() {
         Bundle args = new Bundle();
         args.putBoolean("hasMainTabs", true);
+        // The home tab opens on the list the reader chose; the other tabs ignore the key.
+        args.putString("feed", io.github.baba983.nativedo.settings.HomeFeedSettings.feed(
+                org.telegram.messenger.ApplicationLoader.applicationContext));
         return args;
     }
 
