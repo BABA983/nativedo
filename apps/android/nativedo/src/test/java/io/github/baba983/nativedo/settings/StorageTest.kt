@@ -21,6 +21,7 @@ import io.github.baba983.nativedo.harness.shadows.ShadowSQLiteDatabase
 import io.github.baba983.nativedo.harness.shadows.ShadowSQLitePreparedStatement
 import io.github.baba983.nativedo.harness.shadows.ShadowUtilities
 import org.junit.After
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -96,6 +97,8 @@ internal class StorageTest {
         clickNamedRow("缓存占用与清理")
         harness.await("the storage screen") { currentFragmentName(shell) == "StorageFragment" }
         harness.layoutApp()
+        harness.idleClock(300)
+        harness.renderApp("settings-storage")
         clickNamedRow("清理缓存")
         val confirm = ShadowDialog.getLatestDialog() as? AlertDialog
             ?: throw AssertionError("clearing the cache asked nothing")
@@ -110,6 +113,47 @@ internal class StorageTest {
             "or the identity the app stores",
             container.sessionStore.snapshot(),
         )
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /**
+     * The cleanup upstream runs from its own launch screen runs here when the app comes to the
+     * front. The failure modes: media that outlived the keep period left behind; past the limit,
+     * the newest file deleted instead of the oldest; an abandoned upload copy kept forever, or one
+     * still in use swept; and a sweep wide enough to take the session.
+     */
+    @Test
+    fun theDailySweepExpiresOldMediaAndKeepsTheNewestUnderTheLimit() {
+        val context = org.telegram.messenger.ApplicationLoader.applicationContext
+        context.getSharedPreferences(StorageJanitor.PREFS, 0).edit().putInt("limit_mb", 300).commit()
+        org.telegram.messenger.ImageLoader.getInstance()
+        val cacheDir = FileLoader.checkDirectory(FileLoader.MEDIA_DIR_CACHE)
+            ?: throw AssertionError("the media directories are not initialised")
+        val now = System.currentTimeMillis()
+        val hour = 60L * 60 * 1000
+        fun file(dir: File, name: String, bytes: Long, age: Long): File = File(dir, name).also {
+            dir.mkdirs()
+            java.io.RandomAccessFile(it, "rw").use { raf -> raf.setLength(bytes) }
+            it.setLastModified(now - age)
+        }
+        val expired = file(cacheDir, "sweep-expired.bin", 4096, 10 * 24 * hour)
+        val olderLarge = file(cacheDir, "sweep-older-large.bin", 200L * 1024 * 1024, 24 * hour)
+        val newerLarge = file(cacheDir, "sweep-newer-large.bin", 200L * 1024 * 1024, 2 * hour)
+        val recent = file(cacheDir, "sweep-recent.bin", 4096, hour)
+        val uploads = File(context.cacheDir, "reply-media")
+        val abandoned = file(uploads, "1-abandoned.jpg", 4096, 48 * hour)
+        val inFlight = file(uploads, "2-in-flight.jpg", 4096, 0)
+
+        bootToSettings()
+        harness.await("the sweep") { !olderLarge.exists() && !abandoned.exists() }
+
+        assertFalse("media past the one-week keep period expires", expired.exists())
+        assertTrue("past the 300 MB limit the newest large file stays", newerLarge.exists())
+        assertTrue("and so does recent media", recent.exists())
+        assertTrue("an upload copy from this session is not swept", inFlight.exists())
+        assertTrue("the session's cookies stay", container.cookieJar.hasAuthenticatedCookies())
+        assertNotNull("and so does its identity", container.sessionStore.snapshot())
+        newerLarge.delete()
         harness.assertNoTelegramSideEffects()
     }
 

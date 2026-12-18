@@ -1039,6 +1039,8 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
         super.onStart();
         NativeDo.container(this).getMessageBusSession().onForeground();
         NativeDo.container(this).getBrowserClearanceRefresher().onForeground();
+        // Upstream's daily cache and log cleanup runs from LaunchActivity, which this app replaces.
+        io.github.baba983.nativedo.settings.StorageJanitor.onForeground(this);
     }
 
     @Override

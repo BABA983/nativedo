@@ -53,6 +53,23 @@ response in the shared ZIP and access after expiry; isolated checks cover persis
 bounded retention and pending-write isolation. Device sharing remains a separate
 acceptance step.
 
+### Cache retention
+
+Upstream's cleanup (`AutoDeleteMediaTask`, `SharedConfig.checkLogsToDelete`) runs
+only from `LaunchActivity`, which this app does not host, and its age rule skips the
+cache directory most of our media lives in. The
+[janitor](../apps/android/nativedo/src/main/java/io/github/baba983/nativedo/settings/StorageJanitor.kt)
+replaces it: at most once a day when the app comes to the front, and at once after
+the reader changes a setting under Settings → 存储使用 › 自动清理. Media in upstream's
+cache directories expires after the keep period (default one week), then the oldest
+files by modification time go until the total is under the limit (default 1 GB).
+Files upstream marks in use and its `drafts` directory are skipped. The app's own
+scratch directories (picked uploads, recordings, update packages) lose files older
+than a day, and debug builds' logs older than ten days. Session, cookies, drafts,
+read positions and the bounded read cache are outside its reach. Cached profiles are
+capped at 200 and cleared with the session. Decoded images are dropped from memory
+when the system trims a backgrounded app.
+
 ### DNS resolution is transport, and DoH stays opt-in
 
 The [routing policy](../apps/android/nativedo/src/main/java/io/github/baba983/nativedo/core/network/NetworkRoutes.kt)

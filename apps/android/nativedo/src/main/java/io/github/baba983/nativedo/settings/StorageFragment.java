@@ -34,6 +34,8 @@ public class StorageFragment extends BaseFragment {
     private static final int ROW_DOCUMENTS = 2;
     private static final int ROW_OTHER = 3;
     private static final int ROW_CLEAR = 4;
+    private static final int ROW_KEEP = 5;
+    private static final int ROW_LIMIT = 6;
 
     private UniversalRecyclerView listView;
     private StorageSizes sizes;
@@ -133,6 +135,53 @@ public class StorageFragment extends BaseFragment {
                 : "共 " + sizeText(sizes == null ? 0 : sizes.getTotal())
                         + "。缓存只包含图片、视频与附件；账号、草稿与阅读进度不在其中，清理缓存不会让你退出登录。"));
         items.add(UItem.asButton(ROW_CLEAR, "清理缓存").red());
+
+        Context context = getContext();
+        if (context == null) {
+            return;
+        }
+        items.add(UItem.asHeader("自动清理"));
+        items.add(UItem.asSettingsCell(ROW_KEEP, "保留时间", keepText(StorageJanitor.keepDays(context))));
+        items.add(UItem.asSettingsCell(ROW_LIMIT, "缓存上限", limitText(StorageJanitor.limitMb(context))));
+        items.add(UItem.asShadow("超过保留时间的缓存，以及总量超出上限时最早的缓存，会在打开应用时自动删除，需要时再重新下载。"));
+    }
+
+    private static String keepText(int days) {
+        switch (days) {
+            case 0: return "永久";
+            case 7: return "1 周";
+            case 30: return "1 个月";
+            default: return days + " 天";
+        }
+    }
+
+    private static String limitText(int mb) {
+        if (mb == 0) {
+            return "不限";
+        }
+        return mb >= 1024 ? (mb / 1024) + " GB" : mb + " MB";
+    }
+
+    /** Offers one setting's choices; picking one stores it and sweeps with it at once. */
+    private void choose(String title, int[] values, boolean keep) {
+        Context context = getParentActivity();
+        if (context == null) {
+            return;
+        }
+        String[] labels = new String[values.length];
+        for (int i = 0; i < values.length; i++) {
+            labels[i] = keep ? keepText(values[i]) : limitText(values[i]);
+        }
+        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        builder.setTitle(title);
+        builder.setItems(labels, (dialog, which) -> {
+            int keepDays = keep ? values[which] : StorageJanitor.keepDays(context);
+            int limitMb = keep ? StorageJanitor.limitMb(context) : values[which];
+            StorageJanitor.update(context, keepDays, limitMb, this::loadSizes);
+            notifyRowsChanged();
+        });
+        builder.setNegativeButton("取消", null);
+        showDialog(builder.create());
     }
 
     private String sizeText(long bytes) {
@@ -142,6 +191,10 @@ public class StorageFragment extends BaseFragment {
     private void onClick(UItem item) {
         if (item.id == ROW_CLEAR) {
             confirmClear();
+        } else if (item.id == ROW_KEEP) {
+            choose("保留时间", StorageJanitor.KEEP_DAYS, true);
+        } else if (item.id == ROW_LIMIT) {
+            choose("缓存上限", StorageJanitor.LIMIT_MB, false);
         }
     }
 

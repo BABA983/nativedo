@@ -46,6 +46,23 @@ public class NativeDoApplication extends ApplicationLoader {
         io.github.baba983.nativedo.hooks.NativeDoHooks.setTelegramStorageEnabled(false);
     }
 
+    /**
+     * Once the app's screens are hidden, the decoded images behind them are the memory the system
+     * asks back first; they are read from disk again on return. Upstream frees them the same way
+     * only from its own storage screen.
+     */
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_BACKGROUND) {
+            try {
+                org.telegram.messenger.ImageLoader.getInstance().clearMemory();
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+        }
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();

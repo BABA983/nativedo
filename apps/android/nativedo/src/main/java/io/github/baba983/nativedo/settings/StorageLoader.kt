@@ -1,5 +1,6 @@
 package io.github.baba983.nativedo.settings
 
+import org.telegram.messenger.ApplicationLoader
 import org.telegram.messenger.FileLoader
 import org.telegram.messenger.ImageLoader
 import kotlinx.coroutines.CoroutineScope
@@ -28,14 +29,16 @@ data class StorageSizes(
  * cookie jar and the WebView's own data do not live under them, and clearing a cache is not
  * signing out. The cleanup mirrors upstream's own: files and subdirectories are removed, the
  * directories themselves stay, and a `drafts` directory is left alone (upstream's
- * `CacheControlActivity.cleanDirJava` skips it).</p>
+ * `CacheControlActivity.cleanDirJava` skips it). The app's own scratch directories - picked
+ * uploads, recordings, update packages - are counted as other cache, and clearing drops what in
+ * them is more than an hour old.</p>
  */
 object StorageLoader {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     /** Every cache directory this client writes into, as upstream's FileLoader names them. */
-    private fun cacheDirs(): List<File> {
+    internal fun cacheDirs(): List<File> {
         val types = intArrayOf(
             FileLoader.MEDIA_DIR_IMAGE,
             FileLoader.MEDIA_DIR_IMAGE_PUBLIC,
@@ -80,7 +83,7 @@ object StorageLoader {
                     otherCache = group(
                         FileLoader.MEDIA_DIR_CACHE, FileLoader.MEDIA_DIR_AUDIO,
                         FileLoader.MEDIA_DIR_STORIES,
-                    ),
+                    ) + tempDirs().sumOf { sizeOf(it) },
                 )
             }
             onDone(sizes)
@@ -109,12 +112,22 @@ object StorageLoader {
                         }
                     }
                 }
-                freed
+                // Scratch files written in the last hour may still be an upload or a recording in
+                // progress; anything older is abandoned and goes with the cache.
+                val before = tempDirs().sumOf { sizeOf(it) }
+                StorageJanitor.sweepTemp(ApplicationLoader.applicationContext, System.currentTimeMillis() - HOUR_MS)
+                freed + before - tempDirs().sumOf { sizeOf(it) }
             }
             runCatching { ImageLoader.getInstance().clearMemory() }
             onDone(freed)
         }
     }
+
+    /** The app's own scratch directories under its private cache, which upstream's loader does not name. */
+    private fun tempDirs(): List<File> =
+        StorageJanitor.TEMP_DIRS.map { File(ApplicationLoader.applicationContext.cacheDir, it) }
+
+    private const val HOUR_MS = 60L * 60 * 1000
 
     private fun deleteRecursively(file: File): Boolean {
         if (file.isDirectory) {

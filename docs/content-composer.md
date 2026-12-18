@@ -210,7 +210,9 @@ The receiving screen copies the URI into its own cache before returning the
 grant, and the copy is what the upload reads. Reply, new-topic and private-message
 composers insert it through their existing attachment upload path - the same
 `upload_type=composer` Markdown insertion a gallery pick uses, not a Telegram
-media object. A chat channel stages it for its next message (below). The grant is
+media object. The forum composers delete the copy once its upload succeeds or
+fails; a retry picks the file again. Copies a crash left behind are swept with the
+cache (see [Cache retention](reading-state.md#cache-retention)). A chat channel stages it for its next message (below). The grant is
 released exactly once: after the copy exists, after the copy fails, or when the
 screen can no longer take the file.
 

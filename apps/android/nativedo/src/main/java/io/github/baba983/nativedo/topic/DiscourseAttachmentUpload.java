@@ -88,10 +88,13 @@ public final class DiscourseAttachmentUpload {
             return;
         }
         sink.onUploadStarted();
+        // The copy exists only for this request; a retry picks the file again.
         DiscourseLoader.INSTANCE.uploadReplyMedia(container, picked, markup -> {
+            picked.getFile().delete();
             sink.onUploaded(markup);
             return kotlin.Unit.INSTANCE;
         }, error -> {
+            picked.getFile().delete();
             sink.onUploadFailed(error);
             return kotlin.Unit.INSTANCE;
         });

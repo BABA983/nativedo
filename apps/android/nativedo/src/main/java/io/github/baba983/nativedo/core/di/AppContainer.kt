@@ -343,6 +343,7 @@ class AppContainer @JvmOverloads constructor(
             // A server-proven logout also drops any device key: it is the same reader's credential.
             onSessionCleared = {
                 discourseReadCache.clear()
+                profileRepository.clearCache()
                 deviceKeyStore.clear()
             },
             keyModeActive = { deviceKeyStore.isKeyModeEnabled() },
