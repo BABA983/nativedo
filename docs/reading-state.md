@@ -387,7 +387,8 @@ Horizontal drags switch message categories, while the bottom main tabs remain
 reachable by tap. This avoids two pagers competing for the same gesture.
 
 One title bar owns the current page's actions: mark all notifications read,
-choose the private-message inbox/sent/unread box, or refresh public channels.
+choose the private-message inbox/sent/unread box, or refresh the chat list (the
+reader's direct messages above the public channels).
 Private-message boxes retain independent lists and scroll positions but do not add
 a second row of tabs. Settings' private-message shortcut opens the same center on
 私信. Pushed screens cover the main tab bar; hosted lists and the compose button
@@ -444,3 +445,6 @@ site's bootstrap polling base, channel-local positions and cross-origin credenti
 as specified in the [endpoint contract](../contracts/discourse/endpoints.md).
 Public Discourse Chat is distinct from private-message topics and Telegram channels;
 plugin availability, membership and write permission remain server decisions.
+The chat list's unread counts are the site's: seeded from `me/channels`, replaced by
+each tracking event, and raised locally only by one for each new message from someone
+else, the same rule the site's own sidebar applies until its next tracking event.

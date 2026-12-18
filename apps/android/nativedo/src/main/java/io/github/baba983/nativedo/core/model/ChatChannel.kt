@@ -1,9 +1,10 @@
 package io.github.baba983.nativedo.core.model
 
 /**
- * One public Discourse chat channel, from `GET /chat/api/channels.json` (see
- * `contracts/discourse/endpoints.md`). Public channels are category channels only; a direct-message
- * channel is a different resource and is never mapped here.
+ * One Discourse chat channel (see `contracts/discourse/endpoints.md`): a public category channel
+ * from `GET /chat/api/channels.json`, or one of the reader's direct-message channels from
+ * `GET /chat/api/me/channels.json`. Both read, write and track the same way; a direct message
+ * names its other members in [directMessageUsers] and has no category behind it.
  *
  * <p>[status] is the site's own `open` / `read_only` / `closed` / `archived`. Only `open` accepts a
  * new message, and only a channel the site says the reader may join ([canJoin]) offers to join -
@@ -26,6 +27,13 @@ data class ChatChannel(
     val channelMessageBusLastId: Long? = null,
     /** `meta.message_bus_last_ids.new_messages`, the new-messages channel seed. */
     val newMessagesBusLastId: Long? = null,
+    /** `chatable_type == "DirectMessage"`: a private conversation rather than a category channel. */
+    val isDirectMessage: Boolean = false,
+    /** A direct message's other members (the site leaves the reader out unless they are alone). */
+    val directMessageUsers: List<ChatUser> = emptyList(),
+    /** The reader's unread and mention counts, from `me/channels`' own `tracking`; zero when unknown. */
+    val unreadCount: Int = 0,
+    val mentionCount: Int = 0,
 ) {
     /** Whether the reader is a member; the site's own membership is the only source of this. */
     val isJoined: Boolean get() = currentUserMembership != null
@@ -50,6 +58,8 @@ data class ChatLastMessage(
     val cooked: String = "",
     val createdAt: String = "",
     val user: ChatUser? = null,
+    /** The site's own plain-text excerpt: what a list row shows when [message] is only a link. */
+    val excerpt: String = "",
 )
 
 /** A chat participant, as the message and channel serializers carry one. */
@@ -64,6 +74,19 @@ data class ChatUser(
 data class ChatMembership(
     val following: Boolean = false,
     val lastReadMessageId: Long? = null,
+)
+
+/**
+ * The reader's own channels, from `GET /chat/api/me/channels.json`: the direct messages, newest
+ * first, and the public channels they belong to, each with its unread and mention counts. The two
+ * bus positions seed the list's live updates: `/chat/new-channel` and the reader's own
+ * `/chat/user-tracking-state/{userId}`.
+ */
+data class ChatMyChannels(
+    val directMessages: List<ChatChannel>,
+    val publicChannels: List<ChatChannel>,
+    val newChannelBusLastId: Long? = null,
+    val userTrackingBusLastId: Long? = null,
 )
 
 /** One page of public channels plus the site's own `load_more_url` cursor. */

@@ -119,6 +119,8 @@ public class ProfileActionsView extends View {
     public static final int KEY_FOLLOW = 18;
     public static final int KEY_UNFOLLOW = 19;
     public static final int KEY_BOOKMARKS = 20;
+    /** A chat direct message with the user, the way upstream's Message button opens a chat. */
+    public static final int KEY_CHAT = 21;
 
     private boolean isApplying;
     private boolean isNotificationsEnabled;
@@ -710,6 +712,7 @@ public class ProfileActionsView extends View {
 
         switch (mode) {
             case MODE_USER:
+                insertIfAvailable(out, KEY_CHAT);
                 insertIfAvailable(out, KEY_MESSAGE);
                 insertIfAvailable(out, KEY_FOLLOW);
                 insertIfAvailable(out, KEY_UNFOLLOW);
@@ -831,6 +834,9 @@ public class ProfileActionsView extends View {
         switch (key) {
             case KEY_MESSAGE:
                 newAction = new Action(ActionButton.MESSAGE);
+                break;
+            case KEY_CHAT:
+                newAction = new Action(ActionButton.CHAT);
                 break;
             case KEY_FOLLOW:
                 newAction = new Action(ActionButton.FOLLOW);
@@ -1224,7 +1230,10 @@ public class ProfileActionsView extends View {
     }
 
     public enum ActionButton {
-        MESSAGE(R.string.ProfileActionsMessage, R.drawable.filled_profile_message_24, R.drawable.outline_profile_message_24),
+        // A Discourse private message is a mail-like topic, so it takes the envelope; the chat
+        // direct message takes upstream's own message bubble.
+        MESSAGE("私信", R.drawable.msg2_email, R.drawable.msg2_email),
+        CHAT("聊天", R.drawable.filled_profile_message_24, R.drawable.outline_profile_message_24),
         NOTIFICATION_MUTE(R.string.ProfileButtonMute, R.drawable.filled_profile_mute_24, R.drawable.outline_profile_mute_24),
         NOTIFICATION_UNMUTE(R.string.ProfileButtonUnmute, R.drawable.filled_profile_unmute_24, R.drawable.outline_profile_unmute_24),
         DISCUSS(R.string.ProfileActionsDiscuss, R.drawable.filled_profile_message_24, R.drawable.outline_profile_message_24),

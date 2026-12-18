@@ -124,6 +124,185 @@ internal class PublicChannelsTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    /**
+     * The reader's direct messages lead the list, newest first, named after the other person and
+     * previewed by the site's plain excerpt; every row carries the unread count `me/channels`
+     * tracks, and a direct message opens like any channel. The failures: a conversation missing,
+     * drawn under the channel's raw title, previewed as onebox markup, or with no unread badge.
+     */
+    @Test
+    fun directMessagesLeadTheListWithTheirUnreadCounts() {
+        site.serveJson("chat/api/me/channels.json", harness.fixture("chat-my-channels.json"))
+        site.serveJson("chat/api/channels.json", harness.fixture("chat-channels.json"))
+        site.serveJson("chat/api/channels/302.json", harness.fixture("chat-direct-message-channel.json"))
+        site.serveJson("chat/api/channels/302/messages.json", harness.fixture("chat-messages.json"))
+        site.serveJson("chat/api/channels/302/read.json", harness.fixture("chat-read.json"))
+
+        harness.bootApp()
+        harness.await("the topic list to load") { harness.visibleFragmentName() == "TopicListFragment" }
+        harness.present(PublicChannelsFragment.create())
+        // Two direct messages, then the public page's two channels: 71 is in both answers once.
+        harness.await("the direct messages and the channels") { listRowCount() == 4 }
+        harness.layoutApp()
+        val list = contentListOf(harness.activity)!!
+        val cells = (0 until list.childCount).map { list.getChildAt(it) as DialogCell }
+        assertEquals(
+            "newest conversation first, each named after its other person, then the public channels",
+            listOf("Carol", "bob", "站点反馈", "闲聊"),
+            cells.map { it.nameLayout.text.toString() },
+        )
+        val preview = DialogCell::class.java.getDeclaredField("messageLayout").apply { isAccessible = true }
+        assertEquals(
+            "a link-only message previews as its excerpt, not its onebox markup",
+            "https://example.com/release-notes",
+            (preview.get(cells[0]) as android.text.StaticLayout).text.toString(),
+        )
+        val unread = DialogCell::class.java.getDeclaredField("unreadCount").apply { isAccessible = true }
+        assertEquals(
+            "each row carries the site's own unread count",
+            listOf(2, 0, 5, 0),
+            cells.map { unread.getInt(it) },
+        )
+        list.clickItem(cells[0], 0)
+        harness.await("the direct message the row names") {
+            site.requestPaths.contains("chat/api/channels/302/messages.json")
+        }
+        assertTrue("the conversation screen is on top", harness.visibleFragment() is ChatChannelFragment)
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /**
+     * The list follows the site without a refresh, the way the site's own chat sidebar does. The
+     * failure modes: a message from someone else that does not reach its row or its count; the
+     * reader's own message counted as unread; a replay after a reconnect counted twice; a read on
+     * another device that leaves the badge behind; and a conversation someone just started that
+     * only a refresh would show.
+     */
+    @Test
+    fun theListFollowsNewMessagesReadsAndConversationsLive() {
+        site.serveJson("chat/api/me/channels.json", harness.fixture("chat-my-channels.json"))
+        site.serveJson("chat/api/channels.json", harness.fixture("chat-channels.json"))
+        site.serveBootstrap()
+        val delivered = java.util.concurrent.atomic.AtomicBoolean(false)
+        // Every poll is empty until one subscribes the list's own channels; that poll gets the batch.
+        site.serveMessageBusPoll { path ->
+            val body = site.requestBodyFor(path.trimStart('/').substringBefore('?')).orEmpty()
+            if (body.contains("%2Fchat%2Fnew-channel") && delivered.compareAndSet(false, true)) {
+                busBatch(
+                    busMessage("/chat/301/new-messages", 1, newMessage(301, 9300, 12, "bob", "在吗")),
+                    // Carol's newest message again, as a reconnect replays it: already counted.
+                    busMessage("/chat/302/new-messages", 1, newMessage(302, 9203, 13, "carol", "https://example.com/release-notes")),
+                    busMessage("/chat/71/new-messages", 4201, newMessage(71, 9500, 7, "baba", "我来了")),
+                    busMessage(
+                        "/chat/user-tracking-state/7", 31,
+                        """{"channel_id":302,"last_read_message_id":9203,"thread_id":null,"unread_count":0,"mention_count":0,"watched_threads_unread_count":0}""",
+                    ),
+                    busMessage(
+                        "/chat/new-channel", 21,
+                        """{"channel":{"id":303,"title":"dave","slug":null,"chatable_type":"DirectMessage",
+                          "chatable":{"group":false,"users":[{"id":14,"username":"dave","name":"Dave","avatar_template":"/user_avatar/linux.do/dave/{size}/14_2.png"}]},
+                          "status":"open","memberships_count":2,
+                          "last_message":{"id":9400,"message":"你好，我是 Dave","cooked":"<p>你好，我是 Dave</p>","created_at":"2026-10-03T09:00:00Z","chat_channel_id":303},
+                          "current_user_membership":{"following":false,"last_read_message_id":null},
+                          "meta":{"message_bus_last_ids":{"channel_message_bus_last_id":0,"new_messages":0},"can_join_chat_channel":true}}}""",
+                    ),
+                )
+            } else {
+                "[]"
+            }
+        }
+
+        harness.bootApp()
+        harness.await("the topic list to load") { harness.visibleFragmentName() == "TopicListFragment" }
+        val tabs = harness.activity.findViewById<ViewGroup>(android.R.id.content).let(::mainTabsOf)
+            ?: throw AssertionError("no main tabs")
+        tapMainTab(tabs, 1)
+        harness.await("the message center") { harness.visibleFragmentName() == "MessageCenterFragment" }
+        harness.layoutApp()
+        val center = harness.visibleFragment() as io.github.baba983.nativedo.messagecenter.MessageCenterFragment
+        val strip = findView(center.fragmentView, ScrollSlidingTextTabStrip::class.java)
+            ?: throw AssertionError("no capsule strip")
+        tapTab(strip, "聊天")
+        harness.await("the batch the list subscribed for") { delivered.get() }
+        val page = center.currentVisibleFragment as PublicChannelsFragment
+        val list = page.listViewForTest() ?: throw AssertionError("no list")
+        harness.await("the conversation someone started") {
+            harness.layoutApp()
+            list.adapter?.itemCount == 5 && rowNames(list).firstOrNull() == "Dave"
+        }
+        harness.idleClock(400)
+        harness.layoutApp()
+
+        val pollBodies = site.requestPaths.filter { it.startsWith("message-bus/") }.distinct()
+            .flatMap { site.requestBodiesFor(it) }
+        assertTrue(
+            "the list follows the reader's own counts and new conversations from me/channels' positions",
+            pollBodies.any {
+                it.contains("%2Fchat%2Fnew-channel=20") && it.contains("%2Fchat%2Fuser-tracking-state%2F7=30") &&
+                    it.contains("%2Fchat%2F301%2Fnew-messages=0") && it.contains("%2Fchat%2F71%2Fnew-messages=4200")
+            },
+        )
+        val cells = rowCells(list)
+        assertEquals(
+            "the new conversation opens at the top, bob's news lifts him above Carol, channels keep their place",
+            listOf("Dave", "bob", "Carol", "站点反馈", "闲聊"),
+            cells.map { it.nameLayout.text.toString() },
+        )
+        val preview = DialogCell::class.java.getDeclaredField("messageLayout").apply { isAccessible = true }
+        assertEquals(
+            "each row previews its newest message, the reader's own included",
+            listOf("你好，我是 Dave", "在吗", "https://example.com/release-notes", "baba: 我来了"),
+            cells.take(4).map { (preview.get(it) as android.text.StaticLayout).text.toString() },
+        )
+        val unread = DialogCell::class.java.getDeclaredField("unreadCount").apply { isAccessible = true }
+        assertEquals(
+            "someone else's message counts, the reader's own and a replay do not, and a read clears Carol",
+            listOf(1, 1, 0, 5, 0),
+            cells.map { unread.getInt(it) },
+        )
+        harness.renderApp("chat-direct-messages")
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /**
+     * The profile's 聊天 opens the conversation with that user through the site's start-or-reuse
+     * route, never a second conversation, and only where the site says they can be chatted with.
+     */
+    @Test
+    fun theProfileChatActionOpensTheDirectMessageWithThatUser() {
+        val profile = org.json.JSONObject(harness.fixture("user-profile.json"))
+        profile.getJSONObject("user").apply {
+            put("username", "carol")
+            put("name", "Carol")
+            put("can_chat_user", true)
+        }
+        site.serveJson("u/carol.json", profile.toString())
+        site.serveJson("chat/api/direct-message-channels.json", harness.fixture("chat-direct-message-channel.json"))
+        site.serveJson("chat/api/channels/302.json", harness.fixture("chat-direct-message-channel.json"))
+        site.serveJson("chat/api/channels/302/messages.json", harness.fixture("chat-messages.json"))
+        site.serveJson("chat/api/channels/302/read.json", harness.fixture("chat-read.json"))
+
+        harness.bootApp()
+        harness.await("the topic list to load") { harness.visibleFragmentName() == "TopicListFragment" }
+        harness.present(io.github.baba983.nativedo.profile.ProfileFragment.forUser("carol", "Carol"))
+        harness.await("the profile and its 聊天 action") {
+            (harness.visibleFragment() as? io.github.baba983.nativedo.profile.ProfileFragment)
+                ?.hasAction(io.github.baba983.nativedo.profile.ProfileActionsView.KEY_CHAT) == true
+        }
+        (harness.visibleFragment() as io.github.baba983.nativedo.profile.ProfileFragment)
+            .onActionClicked(io.github.baba983.nativedo.profile.ProfileActionsView.KEY_CHAT, 0f, 0f)
+        harness.await("the conversation") { harness.visibleFragment() is ChatChannelFragment }
+        val body = java.net.URLDecoder.decode(
+            site.requestBodyFor("chat/api/direct-message-channels.json")!!, "UTF-8")
+        assertEquals(
+            "the site is asked for the conversation with exactly this user, reusing one that exists",
+            listOf("target_usernames[]=carol", "upsert=true"),
+            body.split('&').sorted(),
+        )
+        harness.await("its messages") { site.requestPaths.contains("chat/api/channels/302/messages.json") }
+        harness.assertNoTelegramSideEffects()
+    }
+
     // Discourse's NullMessage has explicit null fields inside a non-null last_message object.
     // One empty channel must not prevent its populated neighbour from loading.
     @Test
@@ -558,6 +737,23 @@ internal class PublicChannelsTest {
     }
 
     // ------------------------------------------------------------------ helpers
+
+    /** A `/chat/{id}/new-messages` payload: one plain message from [username] (user [userId]). */
+    private fun newMessage(channelId: Long, id: Long, userId: Long, username: String, text: String): String =
+        """{"type":"channel","channel_id":$channelId,"thread_id":null,"message":{"id":$id,"message":"$text",""" +
+            """"cooked":"<p>$text</p>","created_at":"2026-10-03T08:00:00Z","chat_channel_id":$channelId,""" +
+            """"user":{"id":$userId,"username":"$username","name":"","avatar_template":""}}}"""
+
+    private fun busMessage(channel: String, messageId: Long, data: String): String =
+        """{"global_id":$messageId,"message_id":$messageId,"channel":"$channel","data":$data}"""
+
+    private fun busBatch(vararg messages: String): String = messages.joinToString(",", prefix = "[", postfix = "]")
+
+    /** The list's rows top to bottom, as the reader sees them. */
+    private fun rowCells(list: RecyclerListView): List<DialogCell> =
+        (0 until list.childCount).map(list::getChildAt).filterIsInstance<DialogCell>().sortedBy { it.top }
+
+    private fun rowNames(list: RecyclerListView): List<String> = rowCells(list).map { it.nameLayout.text.toString() }
 
     /** A channels page of [count] public channels, each a plain row with a last message. */
     private fun manyChannels(count: Int): String {

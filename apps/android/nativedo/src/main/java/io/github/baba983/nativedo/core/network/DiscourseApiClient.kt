@@ -9,6 +9,7 @@ import io.github.baba983.nativedo.core.model.ChatChannel
 import io.github.baba983.nativedo.core.model.ChatChannelPage
 import io.github.baba983.nativedo.core.model.ChatMembership
 import io.github.baba983.nativedo.core.model.ChatMessagePage
+import io.github.baba983.nativedo.core.model.ChatMyChannels
 import io.github.baba983.nativedo.core.model.CreatedTopic
 import io.github.baba983.nativedo.core.model.Tag
 import io.github.baba983.nativedo.core.model.SearchResult
@@ -302,7 +303,7 @@ class DiscourseApiClient(
         }
 
     // -----------------------------------------------------------------------------------------
-    // Discourse chat (public channels)
+    // Discourse chat (public channels and direct messages)
     // -----------------------------------------------------------------------------------------
 
     /**
@@ -323,6 +324,31 @@ class DiscourseApiClient(
         runWithSessionBoundary(requiresAuthentication = true) {
             service.chatChannel(channelId).toModel()
                 ?: throw IOException("GET /chat/api/channels/$channelId.json answered no channel")
+        }
+
+    /**
+     * The reader's own channels: every direct message and the followed public channels, each with
+     * its unread and mention counts from the site's `tracking`.
+     */
+    suspend fun fetchMyChatChannels(): ChatMyChannels =
+        runWithSessionBoundary(requiresAuthentication = true) {
+            service.myChatChannels().toModel()
+        }
+
+    /**
+     * The direct message with [username]: the existing conversation when there is one (`upsert`),
+     * otherwise a new one. The site alone decides whether the reader may message that user and
+     * refuses the rest with its own reason through [readableRefusal]. Requires the session's CSRF
+     * token.
+     */
+    suspend fun openDirectMessage(username: String): ChatChannel =
+        runWithSessionBoundary(requiresAuthentication = true) {
+            val csrfToken = chatCsrfToken()
+            readableRefusal {
+                service.createDirectMessageChannel(listOf(username), upsert = true, csrfToken = csrfToken)
+                    .toModel()
+                    ?: throw IOException("POST /chat/api/direct-message-channels.json answered no channel")
+            }
         }
 
     /**

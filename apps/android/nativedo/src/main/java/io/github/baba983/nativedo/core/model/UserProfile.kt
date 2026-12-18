@@ -41,6 +41,8 @@ data class UserProfile(
      * rather than offering an action that would fail.
      */
     val canSendPrivateMessage: Boolean = false,
+    /** The chat plugin's `can_chat_user`: both sides have chat on and the user accepts direct messages. */
+    val canChatUser: Boolean = false,
     val canFollow: Boolean = false,
     val isFollowed: Boolean = false,
     val canMuteUser: Boolean = false,

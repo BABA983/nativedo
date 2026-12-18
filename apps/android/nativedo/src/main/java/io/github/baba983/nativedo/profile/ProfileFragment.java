@@ -187,6 +187,8 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
     private int mediaRow = -1;
     /** The four actions under the header, upstream's own row (ProfileActivity.java:3880-3973). */
     private ProfileActionsView actionsView;
+    /** Set while a 聊天 tap waits for the site, so a second tap opens no second screen. */
+    private boolean openingChat;
     /** The action row's glass, from the fragment's own simple-glass source. */
     private ProfileButtonsGlass buttonsGlass;
     /** The glass capture's root/list are bound once the view tree exists, before its first draw. */
@@ -1612,6 +1614,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
             actionsView.addSettings();
             actionsView.addShare();
         } else {
+            actionsView.set(ProfileActionsView.KEY_CHAT, loaded.getCanChatUser());
             actionsView.set(ProfileActionsView.KEY_MESSAGE, loaded.getCanSendPrivateMessage());
             actionsView.set(ProfileActionsView.KEY_FOLLOW, loaded.getCanFollow() && !isFollowed);
             actionsView.set(ProfileActionsView.KEY_UNFOLLOW, loaded.getCanFollow() && isFollowed);
@@ -1635,6 +1638,9 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
      */
     public void onActionClicked(int key, float x, float y) {
         switch (key) {
+            case ProfileActionsView.KEY_CHAT:
+                openChat();
+                break;
             case ProfileActionsView.KEY_MESSAGE:
                 openNewMessage();
                 break;
@@ -1711,6 +1717,34 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
             return;
         }
         presentFragment(NewTopicFragment.privateMessage(username()));
+    }
+
+    /**
+     * 聊天 opens the chat direct message with this user: the existing conversation when there is
+     * one, otherwise a new one the site creates. It is offered only while the profile says the
+     * user can be chatted with ({@code can_chat_user}); a refusal the site still makes is shown in
+     * its own words.
+     */
+    private void openChat() {
+        if (getParentActivity() == null || container == null || openingChat) {
+            return;
+        }
+        openingChat = true;
+        io.github.baba983.nativedo.chat.ChatLoader.INSTANCE.directMessage(container, username(), channel -> {
+            openingChat = false;
+            if (getParentActivity() != null) {
+                presentFragment(io.github.baba983.nativedo.chat.ChatChannelFragment.forChannel(
+                        channel.getId(), io.github.baba983.nativedo.chat.ChatRows.title(channel)));
+            }
+            return kotlin.Unit.INSTANCE;
+        }, error -> {
+            openingChat = false;
+            FileLog.e("direct message failed: " + error.getClass().getSimpleName());
+            String reason = error instanceof io.github.baba983.nativedo.core.network.DiscourseRefusalException
+                    ? error.getMessage() : null;
+            showBulletin(reason != null && !reason.isEmpty() ? reason : "无法发起聊天，请重试", false);
+            return kotlin.Unit.INSTANCE;
+        });
     }
 
     /** 分享 hands the profile's site URL to the system share sheet, the clipboard as fallback. */

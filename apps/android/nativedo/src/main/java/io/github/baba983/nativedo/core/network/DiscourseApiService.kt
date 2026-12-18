@@ -16,6 +16,7 @@ import io.github.baba983.nativedo.core.model.ChatMembership
 import io.github.baba983.nativedo.core.model.ChatMessage
 import io.github.baba983.nativedo.core.model.ChatMessagePage
 import io.github.baba983.nativedo.core.model.ChatMessageUpload
+import io.github.baba983.nativedo.core.model.ChatMyChannels
 import io.github.baba983.nativedo.core.model.ChatReplyTarget
 import io.github.baba983.nativedo.core.model.ChatUser
 import io.github.baba983.nativedo.core.model.CreatedTopic
@@ -533,6 +534,28 @@ interface DiscourseApiService {
     /** `GET /chat/api/channels/{id}.json`: one channel, with the reader's own membership. */
     @GET("chat/api/channels/{id}.json")
     suspend fun chatChannel(@Path("id") channelId: Long): ChatChannelResponseDto
+
+    /**
+     * `GET /chat/api/me/channels.json` (`current_user_channels#index`): the reader's own channels,
+     * `{public_channels, direct_message_channels, tracking:{channel_tracking:{id:{unread_count,
+     * mention_count}}}}`. The public channels here are only the ones the reader follows.
+     */
+    @GET("chat/api/me/channels.json")
+    suspend fun myChatChannels(): ChatMyChannelsResponseDto
+
+    /**
+     * `POST /chat/api/direct-message-channels.json` (`direct_messages#create`): the direct message
+     * with [targetUsernames]. With `upsert=true` an existing conversation with exactly those
+     * members is answered instead of a second one. Answers `{channel:{...}}`; a recipient who does
+     * not accept direct messages is refused with the site's own `errors`. Requires `X-CSRF-Token`.
+     */
+    @FormUrlEncoded
+    @POST("chat/api/direct-message-channels.json")
+    suspend fun createDirectMessageChannel(
+        @Field("target_usernames[]") targetUsernames: List<String>,
+        @Field("upsert") upsert: Boolean,
+        @Header("X-CSRF-Token") csrfToken: String,
+    ): ChatChannelResponseDto
 
     /**
      * `GET /chat/api/channels/{id}/messages.json`: one window of a channel's messages. With no
@@ -1377,6 +1400,8 @@ data class UserDto(
     val websiteName: String? = null,
     @SerialName("can_send_private_message_to_user")
     val canSendPrivateMessage: Boolean = false,
+    @SerialName("can_chat_user")
+    val canChatUser: Boolean = false,
     @SerialName("can_follow")
     val canFollow: Boolean = false,
     @SerialName("is_followed")
@@ -1741,6 +1766,7 @@ internal fun UserProfileResponseDto.toModel(): UserProfile = UserProfile(
     website = user.website.orEmpty(),
     websiteName = user.websiteName.orEmpty(),
     canSendPrivateMessage = user.canSendPrivateMessage,
+    canChatUser = user.canChatUser,
     canFollow = user.canFollow,
     isFollowed = user.isFollowed,
     canMuteUser = user.canMuteUser,
@@ -2286,7 +2312,8 @@ data class ChatChannelResponseDto(
 data class ChatChannelDto(
     val id: Long,
     val title: String = "",
-    val slug: String = "",
+    // A direct message has no slug: the site sends an explicit null.
+    val slug: String? = null,
     val description: String? = null,
     val status: String = "open",
     @SerialName("memberships_count")
@@ -2296,6 +2323,55 @@ data class ChatChannelDto(
     @SerialName("current_user_membership")
     val currentUserMembership: ChatMembershipDto? = null,
     val meta: ChatChannelMetaDto? = null,
+    @SerialName("chatable_type")
+    val chatableType: String? = null,
+    /** A category for a public channel; `{group, users}` for a direct message. Only users are read. */
+    val chatable: ChatChatableDto? = null,
+)
+
+@Serializable
+data class ChatChatableDto(
+    val users: List<ChatUserDto> = emptyList(),
+)
+
+@Serializable
+data class ChatMyChannelsResponseDto(
+    @SerialName("public_channels")
+    val publicChannels: List<ChatChannelDto> = emptyList(),
+    @SerialName("direct_message_channels")
+    val directMessageChannels: List<ChatChannelDto> = emptyList(),
+    val tracking: ChatTrackingDto? = null,
+    val meta: ChatMyChannelsMetaDto? = null,
+)
+
+@Serializable
+data class ChatMyChannelsMetaDto(
+    @SerialName("message_bus_last_ids")
+    val messageBusLastIds: ChatListBusLastIdsDto? = null,
+)
+
+/** The list-wide bus positions `me/channels` answers next to the channels themselves. */
+@Serializable
+data class ChatListBusLastIdsDto(
+    @SerialName("new_channel")
+    val newChannel: Long? = null,
+    @SerialName("user_tracking_state")
+    val userTrackingState: Long? = null,
+)
+
+@Serializable
+data class ChatTrackingDto(
+    /** Keyed by the channel id, as a string. */
+    @SerialName("channel_tracking")
+    val channelTracking: Map<String, ChatChannelTrackingDto> = emptyMap(),
+)
+
+@Serializable
+data class ChatChannelTrackingDto(
+    @SerialName("unread_count")
+    val unreadCount: Int = 0,
+    @SerialName("mention_count")
+    val mentionCount: Int = 0,
 )
 
 @Serializable
@@ -2325,6 +2401,7 @@ data class ChatLastMessageDto(
     @SerialName("chat_channel_id")
     val chatChannelId: Long? = null,
     val user: ChatUserDto? = null,
+    val excerpt: String? = null,
 )
 
 /** The reader's membership, as the channel serializer and the membership serializer both carry it. */
@@ -2453,7 +2530,7 @@ internal fun ChatChannelResponseDto.toModel(): ChatChannel? = channel?.toModel()
 private fun ChatChannelDto.toModel(): ChatChannel = ChatChannel(
     id = id,
     title = title,
-    slug = slug,
+    slug = slug.orEmpty(),
     description = description.orEmpty(),
     status = status.ifBlank { "open" },
     membershipsCount = membershipsCount,
@@ -2462,7 +2539,34 @@ private fun ChatChannelDto.toModel(): ChatChannel = ChatChannel(
     canJoin = meta?.canJoin == true,
     channelMessageBusLastId = meta?.messageBusLastIds?.channelMessageBusLastId,
     newMessagesBusLastId = meta?.messageBusLastIds?.newMessages,
+    isDirectMessage = chatableType == "DirectMessage",
+    directMessageUsers = if (chatableType == "DirectMessage") {
+        chatable?.users.orEmpty().map(ChatUserDto::toModel)
+    } else {
+        emptyList()
+    },
 )
+
+/**
+ * The reader's channels with each one's tracking applied. Direct messages come newest first, the
+ * order a conversation list keeps; a conversation with no message yet sorts last.
+ */
+internal fun ChatMyChannelsResponseDto.toModel(): ChatMyChannels {
+    fun ChatChannelDto.tracked(): ChatChannel {
+        val counts = tracking?.channelTracking?.get(id.toString())
+        return toModel().copy(
+            unreadCount = counts?.unreadCount ?: 0,
+            mentionCount = counts?.mentionCount ?: 0,
+        )
+    }
+    return ChatMyChannels(
+        directMessages = directMessageChannels.map { it.tracked() }
+            .sortedByDescending { it.lastMessage?.createdAt.orEmpty() },
+        publicChannels = publicChannels.map { it.tracked() },
+        newChannelBusLastId = meta?.messageBusLastIds?.newChannel,
+        userTrackingBusLastId = meta?.messageBusLastIds?.userTrackingState,
+    )
+}
 
 private fun ChatLastMessageDto.toModel(): ChatLastMessage? {
     val messageId = id ?: return null
@@ -2472,6 +2576,7 @@ private fun ChatLastMessageDto.toModel(): ChatLastMessage? {
         cooked = cooked.orEmpty(),
         createdAt = createdAt,
         user = user?.toModel(),
+        excerpt = excerpt.orEmpty(),
     )
 }
 
@@ -2577,6 +2682,50 @@ fun decodeChatMessageBusEvent(element: JsonElement): ChatBusEvent? = runCatching
 fun decodeChatNewMessagesEvent(element: JsonElement): ChatBusEvent? = runCatching {
     val dto = NetworkJson.instance.decodeFromJsonElement(ChatMessageBusNewMessagesDto.serializer(), element)
     ChatBusEvent(type = dto.type, message = dto.message?.toModel())
+}.getOrNull()
+
+/** The reader's own counts for one channel, as `/chat/user-tracking-state/{userId}` publishes them. */
+data class ChatTrackingUpdate(
+    val channelId: Long,
+    val unreadCount: Int,
+    val mentionCount: Int,
+)
+
+@Serializable
+internal data class ChatUserTrackingDto(
+    @SerialName("channel_id")
+    val channelId: Long = 0L,
+    @SerialName("unread_count")
+    val unreadCount: Int = 0,
+    @SerialName("mention_count")
+    val mentionCount: Int = 0,
+)
+
+/**
+ * `/chat/user-tracking-state/{userId}`: one channel's counts after the reader read it (on any
+ * device). A thread-only update carries `thread_id` and the channel's counts all the same.
+ */
+fun decodeChatTrackingEvent(element: JsonElement): ChatTrackingUpdate? = runCatching {
+    val dto = NetworkJson.instance.decodeFromJsonElement(ChatUserTrackingDto.serializer(), element)
+    if (dto.channelId <= 0L) null else ChatTrackingUpdate(dto.channelId, dto.unreadCount, dto.mentionCount)
+}.getOrNull()
+
+/** `/chat/bulk-user-tracking-state/{userId}`: the same counts for several channels, keyed by id. */
+fun decodeChatBulkTrackingEvent(element: JsonElement): List<ChatTrackingUpdate> = runCatching {
+    NetworkJson.instance.decodeFromJsonElement(
+        kotlinx.serialization.builtins.MapSerializer(String.serializer(), ChatUserTrackingDto.serializer()),
+        element,
+    ).mapNotNull { (key, dto) ->
+        key.toLongOrNull()?.let { ChatTrackingUpdate(it, dto.unreadCount, dto.mentionCount) }
+    }
+}.getOrDefault(emptyList())
+
+/**
+ * `/chat/new-channel`: a channel the reader was just added to - most often a direct message
+ * someone else started - serialized as `{channel:{...}}` for this reader alone.
+ */
+fun decodeChatNewChannelEvent(element: JsonElement): ChatChannel? = runCatching {
+    NetworkJson.instance.decodeFromJsonElement(ChatChannelResponseDto.serializer(), element).toModel()
 }.getOrNull()
 
 /**

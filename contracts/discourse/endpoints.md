@@ -104,11 +104,13 @@ content mutations. Private-message lists and notification lists are not cached b
 MessageBus remains foreground long-polling. This client does not claim OS-level background push
 delivery: no native subscription bridge or push gateway is configured.
 
-## Discourse Chat (public channels)
+## Discourse Chat
 
-NativeDo's `:nativedo` client reads the discourse-chat plugin's public (category) channels and
-their conversations. A **public channel** is a `Category` chatable; a DirectMessage channel is a
-different resource and is never in these lists. The plugin is optional: when it is absent, or the
+NativeDo's `:nativedo` client reads the discourse-chat plugin's public (category) channels, the
+reader's direct messages, and their conversations. A **public channel** is a `Category` chatable; a
+**direct message** is a `DirectMessage` chatable, listed only by `me/channels` and opened by
+`direct-message-channels`. Once open, a direct message is read, written, uploaded to and marked
+read through exactly the same channel routes as a public one. The plugin is optional: when it is absent, or the
 reader may not see a channel, the routes answer the ordinary 403/404 and the screen says so. All of
 these require a session; there is no anonymous chat read here.
 
@@ -124,6 +126,18 @@ Source (pinned to discourse main at the time of writing):
   <https://github.com/discourse/discourse/blob/main/plugins/chat/app/controllers/chat/api/channels_current_user_membership_controller.rb>
 - `plugins/chat/app/controllers/chat/api/channels_read_controller.rb`
   <https://github.com/discourse/discourse/blob/main/plugins/chat/app/controllers/chat/api/channels_read_controller.rb>
+- `plugins/chat/app/controllers/chat/api/current_user_channels_controller.rb`
+  <https://github.com/discourse/discourse/blob/main/plugins/chat/app/controllers/chat/api/current_user_channels_controller.rb>
+- `plugins/chat/app/controllers/chat/api/direct_messages_controller.rb`
+  <https://github.com/discourse/discourse/blob/main/plugins/chat/app/controllers/chat/api/direct_messages_controller.rb>
+- `plugins/chat/app/serializers/chat/structured_channel_serializer.rb`
+  <https://github.com/discourse/discourse/blob/main/plugins/chat/app/serializers/chat/structured_channel_serializer.rb>
+- `plugins/chat/app/serializers/chat/direct_message_serializer.rb`
+  <https://github.com/discourse/discourse/blob/main/plugins/chat/app/serializers/chat/direct_message_serializer.rb>
+- `plugins/chat/app/services/chat/create_direct_message_channel.rb`
+  <https://github.com/discourse/discourse/blob/main/plugins/chat/app/services/chat/create_direct_message_channel.rb>
+- `plugins/chat/plugin.rb` (`can_chat_user` on the user card and profile)
+  <https://github.com/discourse/discourse/blob/main/plugins/chat/plugin.rb>
 - `plugins/chat/app/serializers/chat/channel_serializer.rb`
   <https://github.com/discourse/discourse/blob/main/plugins/chat/app/serializers/chat/channel_serializer.rb>
 - `plugins/chat/app/serializers/chat/messages_serializer.rb`
@@ -169,6 +183,32 @@ Source (pinned to discourse main at the time of writing):
     `cf-mitigated: challenge` or the challenge HTML on a 403/429/503; a challenge page served with
     `200` is not detected there today and reads as the malformed-answer state, not as a logout.
 
+- `GET /chat/api/me/channels.json` (`current_user_channels#index`, `Chat::StructuredChannelSerializer`)
+  - the reader's own channels: `{public_channels:[...], direct_message_channels:[...],
+  tracking:{channel_tracking:{"<id>":{unread_count, mention_count, watched_threads_unread_count}},
+  thread_tracking}, meta, unread_thread_overview, has_threads}`. `public_channels` are only the
+  channels the reader follows; the full public list stays `channels.json`. Each entry is the channel
+  serializer above plus `chatable_type` and `chatable`. A direct message's `chatable` is
+  `{group, users:[...]}` (`Chat::DirectMessageSerializer`): the other members as
+  `ChatableUserSerializer` entries (`id`, `username`, `name`, `avatar_template`), with the reader
+  left out unless they are alone in it; its `title` is the site's own label (the usernames) and its
+  `slug` is null. The reader is always a member, so `current_user_membership` is present. A
+  link-only last message's `cooked` is a whole onebox block; its `excerpt` is the plain text a list
+  row shows. Unread counts live only in `tracking`, keyed by the channel id as a string; the
+  channel objects carry none. The client lists direct messages newest first (`last_message.created_at`)
+  above the public channels and applies the tracked unread count to every row; a failure of this
+  route leaves the public list working. `global_presence_channel_state` may also be present and is
+  not read. Fixture at `fixtures/discourse/chat-my-channels.json`.
+- `POST /chat/api/direct-message-channels.json` (`direct_messages#create`) - form fields
+  `target_usernames[]` (or `target_groups[]`), optional `name`, and `upsert`; requires
+  `X-CSRF-Token`. With `upsert=true` an existing direct message with exactly those members is
+  answered instead of a new one, which is what the profile's 聊天 action sends. The answer is
+  `{channel:{...}}` in the channel serializer's shape. Refusals carry the site's own reason:
+  `400` for too many members or `chat.errors.invalid_direct_message`, and a `json_error` body when
+  the reader's or a recipient's settings refuse direct messages; an unknown user is `404`. Whether
+  to offer the action at all is the profile's `can_chat_user` (both sides have chat enabled, the
+  reader may direct-message, and the recipient allows it); the site still decides on the write.
+  Fixture at `fixtures/discourse/chat-direct-message-channel.json`.
 - `GET /chat/api/channels/{id}.json` - one channel, the same serializer, answered as `{channel:{...}}`
   with the reader's own `current_user_membership` and `meta`; `channels#show` first runs
   `guardian.ensure_can_join_chat_channel!`, so a channel the reader may not see is a 403/404 rather
@@ -264,6 +304,18 @@ Foreground live updates ride the app's existing message-bus poller, subscribed a
 `deleted_id`), and on `/chat/{id}/new-messages` a `{type:"channel", message:{...}}` event. This is
 foreground long-polling only, exactly like the rest of the message bus: no OS-level push is claimed,
 and a readback or explicit refresh remains the fallback.
+
+The chat list follows the channels the site's own sidebar follows (`chat-subscriptions-manager.js`),
+seeded from `me/channels`: each listed channel's `/chat/{id}/new-messages` from its
+`meta.message_bus_last_ids.new_messages`; `/chat/new-channel` from the envelope's
+`meta.message_bus_last_ids.new_channel`, which publishes `{channel:{...}}` to each member when a
+conversation is created (a direct message someone else started arrives here with
+`following:false`, which the sidebar counts as one unread); and the reader's
+`/chat/user-tracking-state/{userId}` and `/chat/bulk-user-tracking-state/{userId}` from
+`meta.message_bus_last_ids.user_tracking_state`. A tracking event is `{channel_id,
+last_read_message_id, thread_id, unread_count, mention_count, ...}` (the bulk one is a map keyed by
+channel id) and replaces the row's counts. Only `type:"channel"` new-message events move a row; a
+message from the reader or with an id at or below the row's last message changes no count.
 
 ## Site GIFs (composer)
 

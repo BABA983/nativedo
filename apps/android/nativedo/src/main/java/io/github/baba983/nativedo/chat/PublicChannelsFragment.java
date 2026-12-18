@@ -26,15 +26,20 @@ import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.DialogsActivity;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import io.github.baba983.nativedo.R;
 import io.github.baba983.nativedo.app.NativeDo;
 import io.github.baba983.nativedo.auth.LoginWebViewFragment;
 import io.github.baba983.nativedo.core.di.AppContainer;
+import io.github.baba983.nativedo.core.messagebus.ChatListEvent;
+import io.github.baba983.nativedo.core.messagebus.ChatListStateHolder;
 import io.github.baba983.nativedo.core.model.ChatChannel;
+import io.github.baba983.nativedo.core.model.ChatUser;
 import io.github.baba983.nativedo.core.session.AppSessionState;
 import io.github.baba983.nativedo.feature.chat.data.ChatChannelsMalformedException;
 import io.github.baba983.nativedo.feature.chat.data.ChatChannelsUnavailableException;
@@ -45,10 +50,12 @@ import io.github.baba983.nativedo.sessionui.SessionUiState;
 import io.github.baba983.nativedo.topic.DiscourseAvatars;
 
 /**
- * The public linux.do chat channels, the way the site lists them: a scrollable list of channels,
- * each a stock {@link DialogCell} row carrying the channel's title and its last message.
+ * The reader's linux.do chat: their direct messages first, newest first, then the public channels
+ * the way the site lists them - each a stock {@link DialogCell} row carrying the title, the last
+ * message and the reader's unread count.
  *
- * <p>Public channels are category channels only - a direct-message channel is not in this list.
+ * <p>The direct messages and every unread count come from {@code me/channels}, read once before
+ * the first page of public channels; a site that cannot answer it still lists its public channels.
  * The row is the same {@code DialogCell} a topic list draws, the shimmer is DialogsActivity's own,
  * and a channel that did not arrive is its own explicit state rather than a blank list. Tapping a
  * channel opens {@link ChatChannelFragment}, which is where joining, reading and writing happen.</p>
@@ -82,6 +89,12 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
     private final List<ChatChannel> channels = new ArrayList<>();
     private final List<TLRPC.User> avatars = new ArrayList<>();
     private final Set<Long> seenIds = new HashSet<>();
+    /** The reader's unread count per channel id, from {@code me/channels}' tracking. */
+    private final Map<Long, Integer> unreadById = new HashMap<>();
+    /** Whether this load already read the reader's own channels ({@code me/channels}). */
+    private boolean myChannelsRead;
+    /** The list's live updates, started from this load's {@code me/channels} positions. */
+    private ChatListStateHolder liveList;
 
     private AppContainer container;
     private boolean loading;
@@ -151,7 +164,7 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
 
         if (!messageCenter) {
             actionBar.setTitle("聊天");
-            actionBar.setSubtitle("公开频道");
+            actionBar.setSubtitle("私聊与频道");
             actionBar.setBackButtonImage(org.telegram.messenger.R.drawable.ic_ab_back);
             actionBar.setAllowOverlayTitle(true);
             actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
@@ -229,6 +242,7 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
         NotificationCenter.getGlobalInstance().removeObserver(themeObserver, NotificationCenter.didSetNewTheme);
         NotificationCenter.getGlobalInstance().removeObserver(themeObserver, NotificationCenter.needSetDayNightTheme);
         stopSessionObservation();
+        closeLiveList();
         loadEpoch++;
         if (progressView != null && listView != null) {
             listView.setEmptyView(null);
@@ -273,9 +287,12 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
     }
 
     private void resetForReload() {
+        closeLiveList();
         channels.clear();
         avatars.clear();
         seenIds.clear();
+        unreadById.clear();
+        myChannelsRead = false;
         empty = false;
         loading = false;
         offset = 0;
@@ -356,7 +373,7 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
         if (getParentActivity() == null) {
             return;
         }
-        presentFragment(ChatChannelFragment.forChannel(channel.getId(), channel.getTitle()));
+        presentFragment(ChatChannelFragment.forChannel(channel.getId(), ChatRows.title(channel)));
     }
 
     private void loadPage() {
@@ -367,8 +384,45 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
             return;
         }
         loading = true;
-        final int asked = offset;
         final int epoch = loadEpoch;
+        if (myChannelsRead) {
+            loadPublicPage(epoch);
+            return;
+        }
+        ChatLoader.INSTANCE.myChannels(container, mine -> {
+            if (epoch != loadEpoch) {
+                return kotlin.Unit.INSTANCE;
+            }
+            myChannelsRead = true;
+            startLiveList(mine.getNewChannelBusLastId(), mine.getUserTrackingBusLastId());
+            for (ChatChannel channel : mine.getPublicChannels()) {
+                unreadById.put(channel.getId(), channel.getUnreadCount());
+                liveList.watchChannel(channel.getId(), channel.getNewMessagesBusLastId());
+            }
+            for (ChatChannel channel : mine.getDirectMessages()) {
+                unreadById.put(channel.getId(), channel.getUnreadCount());
+                liveList.watchChannel(channel.getId(), channel.getNewMessagesBusLastId());
+                if (seenIds.add(channel.getId())) {
+                    channels.add(channel);
+                    avatars.add(avatar(channel));
+                }
+            }
+            loadPublicPage(epoch);
+            return kotlin.Unit.INSTANCE;
+        }, error -> {
+            if (epoch != loadEpoch) {
+                return kotlin.Unit.INSTANCE;
+            }
+            // The public channels do not depend on it: the list goes on without direct messages.
+            FileLog.e("my chat channels failed: " + error.getClass().getSimpleName());
+            myChannelsRead = true;
+            loadPublicPage(epoch);
+            return kotlin.Unit.INSTANCE;
+        });
+    }
+
+    private void loadPublicPage(int epoch) {
+        final int asked = offset;
         ChatLoader.INSTANCE.channels(container, asked, loaded -> {
             if (epoch != loadEpoch) {
                 return kotlin.Unit.INSTANCE;
@@ -431,40 +485,150 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
     }
 
     private TLRPC.User avatar(ChatChannel channel) {
-        String username = channel.getSlug();
+        ChatUser person = channel.isDirectMessage() ? ChatRows.avatarUser(channel) : null;
+        String username = person != null ? person.getUsername() : channel.getSlug();
         if (username == null || username.isEmpty()) {
             username = channel.getTitle();
         }
-        String template = channel.getLastMessage() == null || channel.getLastMessage().getUser() == null
-                ? "" : channel.getLastMessage().getUser().getAvatarTemplate();
         return DiscourseAvatars.INSTANCE.user(
                 username,
-                channel.getTitle(),
-                template == null ? "" : template,
+                ChatRows.title(channel),
+                avatarTemplate(channel),
                 container.getBaseUrl());
+    }
+
+    private static String avatarTemplate(ChatChannel channel) {
+        ChatUser user = ChatRows.avatarUser(channel);
+        String template = user == null ? null : user.getAvatarTemplate();
+        return template == null ? "" : template;
     }
 
     private void fetchAvatars() {
         for (int index = 0; index < avatars.size(); index++) {
-            final int row = index;
-            String template = index < channels.size()
-                    ? (channels.get(index).getLastMessage() == null
-                            || channels.get(index).getLastMessage().getUser() == null
-                            ? "" : channels.get(index).getLastMessage().getUser().getAvatarTemplate())
-                    : "";
+            final TLRPC.User user = avatars.get(index);
+            String template = index < channels.size() ? avatarTemplate(channels.get(index)) : "";
             String url = DiscourseAvatars.INSTANCE.url(
-                    template == null ? "" : template, container.getBaseUrl(), DiscourseAvatars.DEFAULT_SIZE);
+                    template, container.getBaseUrl(), DiscourseAvatars.DEFAULT_SIZE);
             if (url == null || DiscourseAvatars.INSTANCE.isCached(avatars.get(index))) {
                 continue;
             }
             final String avatarUrl = url;
             io.github.baba983.nativedo.topic.DiscourseLoader.INSTANCE.cacheAvatar(
                     container, avatarUrl, avatars.get(index), () -> {
-                        if (listView != null && listView.getAdapter() != null) {
-                            listView.getAdapter().notifyItemChanged(row);
+                        // A live arrival may have moved the row since the fetch began.
+                        int at = avatars.indexOf(user);
+                        if (at >= 0 && listView != null && listView.getAdapter() != null) {
+                            listView.getAdapter().notifyItemChanged(at);
                         }
                         return kotlin.Unit.INSTANCE;
                     });
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Live updates
+    // ---------------------------------------------------------------------------------------------
+
+    private void startLiveList(Long newChannelLastId, Long trackingLastId) {
+        closeLiveList();
+        final int epoch = loadEpoch;
+        liveList = new ChatListStateHolder(container.getMessageBusSession(), event -> {
+            if (epoch == loadEpoch) {
+                applyLiveEvent(event);
+            }
+        });
+        liveList.watchList(newChannelLastId, trackingLastId);
+    }
+
+    private void closeLiveList() {
+        if (liveList != null) {
+            liveList.close();
+            liveList = null;
+        }
+    }
+
+    /**
+     * One change the site published: a message moves its row's preview and, from someone else,
+     * adds to its unread count, and a direct message with news rises to the top as Telegram's
+     * list does; a read anywhere sets the counts the site now has; a new conversation opens at the
+     * top. Public channels keep the site's own order.
+     */
+    private void applyLiveEvent(ChatListEvent event) {
+        if (event instanceof ChatListEvent.Tracking) {
+            ChatListEvent.Tracking tracking = (ChatListEvent.Tracking) event;
+            long id = tracking.getUpdate().getChannelId();
+            unreadById.put(id, tracking.getUpdate().getUnreadCount());
+            notifyRowChanged(indexOfChannel(id));
+        } else if (event instanceof ChatListEvent.NewMessage) {
+            applyNewMessage((ChatListEvent.NewMessage) event);
+        } else if (event instanceof ChatListEvent.NewChannel) {
+            ChatChannel channel = ((ChatListEvent.NewChannel) event).getChannel();
+            if (!channel.isDirectMessage() || !seenIds.add(channel.getId())) {
+                return;
+            }
+            liveList.watchChannel(channel.getId(), channel.getNewMessagesBusLastId());
+            // The site's own sidebar counts a conversation the reader has not opened yet as unread.
+            boolean following = channel.getCurrentUserMembership() != null
+                    && channel.getCurrentUserMembership().getFollowing();
+            unreadById.put(channel.getId(), following ? 0 : 1);
+            insertAtTop(channel, avatar(channel));
+            fetchAvatars();
+        }
+    }
+
+    private void applyNewMessage(ChatListEvent.NewMessage event) {
+        int index = indexOfChannel(event.getChannelId());
+        if (index < 0) {
+            return;
+        }
+        ChatChannel before = channels.get(index);
+        ChatChannel after = ChatRows.withLastMessage(before, event.getMessage());
+        if (after == before) {
+            return;
+        }
+        if (!event.getFromReader()) {
+            Integer unread = unreadById.get(before.getId());
+            unreadById.put(before.getId(), (unread == null ? 0 : unread) + 1);
+        }
+        if (before.isDirectMessage() && index > 0) {
+            channels.remove(index);
+            channels.add(0, after);
+            avatars.add(0, avatars.remove(index));
+            if (listView != null && listView.getAdapter() != null && !showsFailureRow()) {
+                listView.getAdapter().notifyItemMoved(index, 0);
+            }
+            notifyRowChanged(0);
+            return;
+        }
+        channels.set(index, after);
+        notifyRowChanged(index);
+    }
+
+    private void insertAtTop(ChatChannel channel, TLRPC.User avatar) {
+        channels.add(0, channel);
+        avatars.add(0, avatar);
+        if (empty) {
+            empty = false;
+            notifyRowsChanged();
+            return;
+        }
+        if (listView != null && listView.getAdapter() != null && !showsFailureRow()) {
+            listView.getAdapter().notifyItemInserted(0);
+        }
+    }
+
+    private int indexOfChannel(long id) {
+        for (int index = 0; index < channels.size(); index++) {
+            if (channels.get(index).getId() == id) {
+                return index;
+            }
+        }
+        return -1;
+    }
+
+    private void notifyRowChanged(int index) {
+        if (index >= 0 && listView != null && listView.getAdapter() != null && !showsFailureRow()) {
+            listView.getAdapter().notifyItemChanged(index);
         }
     }
 
@@ -587,16 +751,18 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
                         ? holder.itemView.getContext().getString(failureMessageRes)
                         : stateUi != null
                                 ? SessionUi.text(holder.itemView.getContext(), stateUi).toString()
-                                : "还没有公开频道";
+                                : "还没有私聊或频道";
                 ((TextInfoPrivacyCell) holder.itemView).setText(text);
                 return;
             }
             ChatChannel channel = channels.get(position);
             DialogCell cell = (DialogCell) holder.itemView;
-            cell.setDialog(ChatRows.channelRow(channel));
-            if (ChatRows.isJoined(channel)) {
-                cell.setDialogSelected(true);
+            DialogCell.CustomDialog row = ChatRows.channelRow(channel);
+            Integer unread = unreadById.get(channel.getId());
+            if (unread != null) {
+                row.unread_count = unread;
             }
+            cell.setDialog(row);
             TLRPC.User user = avatars.get(position);
             ImageLocation av = DiscourseAvatars.INSTANCE.imageLocation(user);
             if (av != null) {

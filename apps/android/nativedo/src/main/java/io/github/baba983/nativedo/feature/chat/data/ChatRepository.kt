@@ -4,15 +4,16 @@ import io.github.baba983.nativedo.core.model.ChatChannel
 import io.github.baba983.nativedo.core.model.ChatChannelPage
 import io.github.baba983.nativedo.core.model.ChatMembership
 import io.github.baba983.nativedo.core.model.ChatMessagePage
+import io.github.baba983.nativedo.core.model.ChatMyChannels
 import io.github.baba983.nativedo.core.model.UploadedFile
 import io.github.baba983.nativedo.core.network.DiscourseApiClient
 import io.github.baba983.nativedo.core.network.DiscourseUploadType
 import java.io.File
 
 /**
- * The reader's public chat channels and their messages, over the chat API routes (see
- * `contracts/discourse/endpoints.md`). Direct-message channels are a different resource and are not
- * read here.
+ * The reader's chat channels - public category channels and direct messages - and their messages,
+ * over the chat API routes (see `contracts/discourse/endpoints.md`). Once open, a direct message is
+ * read and written exactly as a public channel is.
  *
  * <p>Every call carries the session - there is nothing public about a chat channel to a signed-out
  * app - and every failure is kept as the site's own distinction (a challenge, a refusal, an outage)
@@ -57,6 +58,14 @@ class ChatRepository(
             fetchFromLastRead = fetchFromLastRead,
         )
     }
+
+    /** The reader's direct messages and followed channels, with their unread counts. */
+    suspend fun myChannels(): Result<ChatMyChannels> =
+        runCatching { client.fetchMyChatChannels() }
+
+    /** The direct message with [username], the existing one when there is one. */
+    suspend fun directMessage(username: String): Result<ChatChannel> =
+        runCatching { client.openDirectMessage(username) }
 
     /** Joins the channel; the site decides whether this reader may. */
     suspend fun join(channelId: Long): Result<ChatMembership> =

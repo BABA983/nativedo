@@ -1,8 +1,10 @@
 package io.github.baba983.nativedo.chat
 
 import io.github.baba983.nativedo.core.model.ChatChannel
+import io.github.baba983.nativedo.core.model.ChatLastMessage
 import io.github.baba983.nativedo.core.model.ChatMessage
 import io.github.baba983.nativedo.core.model.ChatReplyTarget
+import io.github.baba983.nativedo.core.model.ChatUser
 import io.github.baba983.nativedo.core.model.Post
 import org.telegram.ui.Cells.DialogCell
 import java.text.ParsePosition
@@ -23,32 +25,64 @@ import java.util.TimeZone
 object ChatRows {
 
     /**
-     * One public channel as a chat-list row: its title, its last message's own text and when that
-     * message arrived. A channel the reader has not joined says so in the second line rather than
-     * pretending to be an ongoing conversation.
+     * One channel as a chat-list row: its title, its last message's own text, when that message
+     * arrived and the reader's unread count. A direct message is named after the people in it; a
+     * channel the reader has not joined says so in the second line rather than pretending to be an
+     * ongoing conversation.
      */
     @JvmStatic
     fun channelRow(channel: ChatChannel): DialogCell.CustomDialog {
         val row = DialogCell.CustomDialog()
         row.id = (channel.id and 0x7fffffffL).toInt()
-        row.name = channel.title
+        row.name = title(channel)
         row.message = lastMessageLine(channel)
         row.date = epochSeconds(channel.lastMessage?.createdAt)
-        row.unread_count = 0
+        row.unread_count = channel.unreadCount
         row.pinned = false
         row.muted = false
         return row
     }
 
-    /** Whether a channel row draws the joined marker the reader's own membership decides. */
+    /**
+     * [channel] with [message] as its newest message, the way a live arrival moves its row; an
+     * older or repeated message (a replay after a reconnect) leaves it as it was.
+     */
     @JvmStatic
-    fun isJoined(channel: ChatChannel): Boolean = channel.isJoined
+    fun withLastMessage(channel: ChatChannel, message: ChatMessage): ChatChannel {
+        val current = channel.lastMessage
+        if (current != null && message.id <= current.id) return channel
+        return channel.copy(
+            lastMessage = ChatLastMessage(
+                id = message.id,
+                message = message.message,
+                cooked = message.cooked,
+                createdAt = message.createdAt,
+                user = message.user,
+            ),
+        )
+    }
+
+    /** A direct message's title is its people, display names first; a public channel keeps its own. */
+    @JvmStatic
+    fun title(channel: ChatChannel): String {
+        if (!channel.isDirectMessage || channel.directMessageUsers.isEmpty()) return channel.title
+        return channel.directMessageUsers.joinToString("、") { it.name.ifBlank { it.username } }
+    }
+
+    /**
+     * Whose photo the row draws: the other person in a direct message. A public channel has no
+     * photo of its own here, so it draws its title's initials, as Telegram draws a group without one.
+     */
+    @JvmStatic
+    fun avatarUser(channel: ChatChannel): ChatUser? =
+        if (channel.isDirectMessage) channel.directMessageUsers.firstOrNull() else null
 
     private fun lastMessageLine(channel: ChatChannel): String {
         val last = channel.lastMessage
         if (last != null) {
-            val who = last.user?.username.orEmpty()
-            val text = last.message.ifBlank { plainText(last.cooked) }
+            // In a direct message the row is already named after the other person.
+            val who = if (channel.isDirectMessage) "" else last.user?.username.orEmpty()
+            val text = last.message.ifBlank { last.excerpt.ifBlank { plainText(last.cooked) } }
             return when {
                 who.isNotEmpty() && text.isNotEmpty() -> "$who: $text"
                 text.isNotEmpty() -> text

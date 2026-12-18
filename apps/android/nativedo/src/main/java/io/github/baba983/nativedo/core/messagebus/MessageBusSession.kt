@@ -80,6 +80,14 @@ class MessageBusSession(
      */
     val runningClientFlow: StateFlow<MessageBusClient?> = _runningClient.asStateFlow()
 
+    /**
+     * The signed-in reader's user id from the bootstrap that started [runningClient], or null while
+     * no session runs. Per-user channels such as `/chat/user-tracking-state/{userId}` need it.
+     */
+    @Volatile
+    var currentUserId: Long? = null
+        private set
+
     /** The running client's id, or null while no session is running; diagnostics and tests. */
     val clientId: String?
         get() = client?.clientId
@@ -301,6 +309,7 @@ class MessageBusSession(
                 sharedSessionKey = bootstrap.sharedSessionKey,
             )
             client = bus
+            currentUserId = bootstrap.currentUserId
             _runningClient.value = bus
             attachHolders(bus, bootstrap, counts, startedGeneration)
             MessageBusDiagnostics.event(
@@ -367,6 +376,7 @@ class MessageBusSession(
         // Last, so a caller that sees no client also sees the cleared state: this is what the
         // screens' observers read on a sign-out.
         client = null
+        currentUserId = null
         _runningClient.value = null
         MessageBusDiagnostics.event("session_stopped")
     }

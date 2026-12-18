@@ -9,6 +9,7 @@ import io.github.baba983.nativedo.core.model.ChatChannel
 import io.github.baba983.nativedo.core.model.ChatChannelPage
 import io.github.baba983.nativedo.core.model.ChatMembership
 import io.github.baba983.nativedo.core.model.ChatMessagePage
+import io.github.baba983.nativedo.core.model.ChatMyChannels
 import io.github.baba983.nativedo.core.model.UploadedFile
 import java.io.File
 import java.io.IOException
@@ -75,6 +76,33 @@ object ChatLoader {
                 direction = direction,
                 fetchFromLastRead = fetchFromLastRead,
             ).onSuccess(onLoaded).onFailure(onFailed)
+        }
+    }
+
+    /** The reader's direct messages and followed channels, with their unread counts. */
+    fun myChannels(
+        container: AppContainer,
+        onLoaded: (ChatMyChannels) -> Unit,
+        onFailed: (Throwable) -> Unit,
+    ) {
+        scope.launch {
+            container.chatRepository.myChannels()
+                .onSuccess(onLoaded)
+                .onFailure(onFailed)
+        }
+    }
+
+    /** The direct message with [username], the existing one when there is one. */
+    fun directMessage(
+        container: AppContainer,
+        username: String,
+        onOpened: (ChatChannel) -> Unit,
+        onFailed: (Throwable) -> Unit,
+    ) {
+        scope.launch {
+            container.chatRepository.directMessage(username)
+                .onSuccess(onOpened)
+                .onFailure(onFailed)
         }
     }
 

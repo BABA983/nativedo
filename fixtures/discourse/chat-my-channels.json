@@ -1,0 +1,98 @@
+{
+  "public_channels": [
+    {
+      "id": 71,
+      "title": "站点反馈",
+      "slug": "feedback",
+      "chatable_type": "Category",
+      "chatable_id": 4,
+      "chatable": { "id": 4, "name": "开发调优", "slug": "develop" },
+      "status": "open",
+      "memberships_count": 42,
+      "last_message": {
+        "id": 9003,
+        "message": "构建脚本的事我们在这里聊",
+        "cooked": "<p>构建脚本的事我们在这里聊</p>",
+        "excerpt": "构建脚本的事我们在这里聊",
+        "created_at": "2026-10-02T09:02:00Z",
+        "chat_channel_id": 71
+      },
+      "current_user_membership": { "following": true, "last_read_message_id": 9002 },
+      "meta": {
+        "message_bus_last_ids": { "channel_message_bus_last_id": 4100, "new_messages": 4200, "new_mentions": 3 },
+        "can_join_chat_channel": true
+      }
+    }
+  ],
+  "direct_message_channels": [
+    {
+      "id": 301,
+      "title": "bob",
+      "slug": null,
+      "chatable_type": "DirectMessage",
+      "chatable_id": 290,
+      "chatable_url": null,
+      "chatable": {
+        "group": false,
+        "users": [
+          { "id": 12, "username": "bob", "name": "", "avatar_template": "/user_avatar/linux.do/bob/{size}/12_2.png", "can_chat": true, "has_chat_enabled": true }
+        ]
+      },
+      "status": "open",
+      "memberships_count": 2,
+      "last_message": {
+        "id": 9101,
+        "message": "周末见",
+        "cooked": "<p>周末见</p>",
+        "excerpt": "周末见",
+        "created_at": "2026-10-01T20:00:00Z",
+        "chat_channel_id": 301
+      },
+      "current_user_membership": { "following": true, "last_read_message_id": 9101 },
+      "meta": {
+        "message_bus_last_ids": { "channel_message_bus_last_id": 0, "new_messages": 0, "new_mentions": 0 },
+        "can_join_chat_channel": true
+      }
+    },
+    {
+      "id": 302,
+      "title": "carol",
+      "slug": null,
+      "chatable_type": "DirectMessage",
+      "chatable_id": 291,
+      "chatable_url": null,
+      "chatable": {
+        "group": false,
+        "users": [
+          { "id": 13, "username": "carol", "name": "Carol", "avatar_template": "/user_avatar/linux.do/carol/{size}/13_2.png", "can_chat": true, "has_chat_enabled": true }
+        ]
+      },
+      "status": "open",
+      "memberships_count": 2,
+      "last_message": {
+        "id": 9203,
+        "message": "https://example.com/release-notes",
+        "cooked": "<aside class=\"onebox allowlistedgeneric\" data-onebox-src=\"https://example.com/release-notes\"><header class=\"source\"><a href=\"https://example.com/release-notes\">example.com</a></header><article class=\"onebox-body\"><h3><a href=\"https://example.com/release-notes\">Release notes</a></h3></article></aside>",
+        "excerpt": "https://example.com/release-notes",
+        "created_at": "2026-10-02T10:30:00Z",
+        "chat_channel_id": 302
+      },
+      "current_user_membership": { "following": true, "last_read_message_id": 9201 },
+      "meta": {
+        "message_bus_last_ids": { "channel_message_bus_last_id": 0, "new_messages": 0, "new_mentions": 0 },
+        "can_join_chat_channel": true
+      }
+    }
+  ],
+  "tracking": {
+    "channel_tracking": {
+      "71": { "mention_count": 0, "unread_count": 5, "watched_threads_unread_count": 0 },
+      "301": { "mention_count": 0, "unread_count": 0, "watched_threads_unread_count": 0 },
+      "302": { "mention_count": 1, "unread_count": 2, "watched_threads_unread_count": 0 }
+    },
+    "thread_tracking": {}
+  },
+  "meta": { "message_bus_last_ids": { "channel_metadata": 10, "new_channel": 20, "user_tracking_state": 30 } },
+  "unread_thread_overview": {},
+  "has_threads": false
+}

@@ -50,18 +50,22 @@ Position restoration must yield to a user drag. Legacy debug builds offer a from
 entry that ignores and does not overwrite the stored viewport; `NativeDoTopicScroll`
 logs programmatic positioning and layout movement without post content or account identity.
 
-## Discourse Chat (public channels)
+## Discourse Chat
 
-- `ChatChannel` - one public (category) chat channel from `GET /chat/api/channels.json`, mapped from
+- `ChatChannel` - one chat channel, public (`GET /chat/api/channels.json`) or a direct message
+  (`GET /chat/api/me/channels.json`, `POST /chat/api/direct-message-channels.json`), mapped from
   `Chat::ChannelSerializer`: `id`, `title` (the serializer's `name || title`), `slug`, optional
   `description`, `status` (`open` / `read_only` / `closed` / `archived`, the site's own enum), the
   site's `memberships_count` (`user_count`), the last message as `ChatLastMessage`, the reader's own
-  `currentUserMembership` (null when they are not a member), and the live-update seeds. A DirectMessage
-  channel never maps here. `isJoined` is `currentUserMembership != null`, `isOpen` is `status == "open"`,
+  `currentUserMembership` (null when they are not a member), and the live-update seeds.
+  `isDirectMessage` is `chatable_type == "DirectMessage"`, and `directMessageUsers` are its
+  `chatable.users` (the other members); a direct message's row and screen title are those users'
+  names (falling back to usernames), not the site's `title`. `unreadCount` and `mentionCount` are
+  filled only from `me/channels`' `tracking` and are zero elsewhere. `isJoined` is `currentUserMembership != null`, `isOpen` is `status == "open"`,
   `canPost` is `isJoined && isOpen`, and `canJoin` comes from `meta.can_join_chat_channel` - the site
   alone decides whether this reader may join, so the client never guesses it from the status.
-- `ChatLastMessage` - the channel's own preview: `id`, raw `message`, `cooked`, `createdAt` and the
-  author as `ChatUser`. It is what the channel row draws; it is not a loaded message. Discourse's
+- `ChatLastMessage` - the channel's own preview: `id`, raw `message`, `cooked`, `createdAt`, the
+  author as `ChatUser`, and the site's plain `excerpt`, which a row shows when `message` is blank. It is what the channel row draws; it is not a loaded message. Discourse's
   [NullMessage](https://github.com/discourse/discourse/blob/630b787ebdedf7a2357b336ced427d3af60c98c2/plugins/chat/app/models/chat/null_message.rb)
   represents an empty channel as a `last_message` object whose `id`, `message` and `cooked` are
   explicitly null, not just a missing object. The wire DTO accepts these nulls and maps an object
@@ -71,6 +75,10 @@ logs programmatic positioning and layout movement without post content or accoun
   `username`, optional `name`, `avatarTemplate`.
 - `ChatMembership` - the reader's own membership: `following` and `lastReadMessageId` (absent, not
   zero, when the site names none).
+- `ChatMyChannels` - `me/channels`' answer: `directMessages` newest first and the followed
+  `publicChannels`, each with its tracked counts, plus `newChannelBusLastId` and
+  `userTrackingBusLastId` from the envelope's `meta.message_bus_last_ids`, which seed the list's live
+  updates. Fixture: `fixtures/discourse/chat-my-channels.json`.
 - `ChatChannelPage` - a page of `ChatChannel`s plus the envelope's own `loadMoreUrl`. The site sends
   that cursor on every page (it is the next `offset`, not an end-of-list flag), so the list ends on a
   page that brings no channel it has not already drawn - exactly like a topic feed, whose
