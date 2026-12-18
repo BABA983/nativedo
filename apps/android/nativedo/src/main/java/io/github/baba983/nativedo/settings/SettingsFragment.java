@@ -50,7 +50,6 @@ import io.github.baba983.nativedo.app.NativeDo;
 import io.github.baba983.nativedo.app.NativeDoActivity;
 import io.github.baba983.nativedo.app.NativeDoMainTabsActivity;
 import io.github.baba983.nativedo.auth.LoginWebViewFragment;
-import io.github.baba983.nativedo.bookmarks.BookmarksFragment;
 import io.github.baba983.nativedo.core.di.AppContainer;
 import io.github.baba983.nativedo.core.network.DohSettings;
 import io.github.baba983.nativedo.core.network.EdgeNodeSelector;
@@ -78,7 +77,6 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
 
     private static final int ROW_THEME = 1;
     private static final int ROW_OPEN_IN_APP = 2;
-    private static final int ROW_BOOKMARKS = 3;
     private static final int ROW_VERIFY = 4;
     private static final int ROW_DEVICE_LOGIN = 5;
     private static final int ROW_SIGN_OUT = 6;
@@ -93,7 +91,6 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
     /** Signing in, offered in the account section whenever the session is not usable. */
     private static final int ROW_SIGN_IN = 15;
     /** The reader's private messages: the inbox, the sent box and the unread ones. */
-    private static final int ROW_MESSAGES = 16;
     private static final int ROW_DIAGNOSTICS = 17;
     /** The DoH switch: encrypted DNS for the native stack, off until the reader turns it on. */
     private static final int ROW_DOH_ENABLED = 18;
@@ -856,15 +853,6 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
         shownStatus = dohStatusText();
         items.add(UItem.asShadow(shownStatus));
 
-        items.add(UItem.asHeader("我的"));
-        items.add(SettingCell.Factory.of(ROW_BOOKMARKS,
-                IconBackgroundColors.BLUE_ALT.top, IconBackgroundColors.BLUE_ALT.bottom,
-                org.telegram.messenger.R.drawable.outline_saved_24, "书签", "收藏的话题"));
-        items.add(SettingCell.Factory.of(ROW_MESSAGES,
-                IconBackgroundColors.GREEN.top, IconBackgroundColors.GREEN.bottom,
-                org.telegram.messenger.R.drawable.settings_devices, "私信", "收件箱、已发送与未读"));
-        items.add(UItem.asShadow(null));
-
         items.add(UItem.asHeader("账号"));
         if (authenticated) {
             items.add(SettingCell.Factory.of(ROW_VERIFY,
@@ -1007,13 +995,6 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
             // Upstream's own power-saving page: its flags are what this shell's blur, liquid glass
             // and list compression read (SharedConfig/LiteMode), so the page changes this client.
             presentFragment(new LiteModeSettingsActivity());
-        } else if (item.id == ROW_BOOKMARKS) {
-            presentFragment(new BookmarksFragment());
-        } else if (item.id == ROW_MESSAGES) {
-            // The old 私信 screen is a page of the message center now, so the entry opens the center
-            // on that page (the center carries 通知/私信/聊天 under one bar).
-            presentFragment(io.github.baba983.nativedo.messagecenter.MessageCenterFragment.create(
-                    io.github.baba983.nativedo.messagecenter.MessageCenterFragment.PAGE_MESSAGES));
         } else if (item.id == ROW_VERIFY) {
             openSessionWebView(true);
         } else if (item.id == ROW_SIGN_IN) {

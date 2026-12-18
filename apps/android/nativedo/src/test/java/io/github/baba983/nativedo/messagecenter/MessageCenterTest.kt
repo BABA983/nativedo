@@ -624,33 +624,6 @@ internal class MessageCenterTest {
         harness.assertNoTelegramSideEffects()
     }
 
-    /**
-     * The settings 私信 entry still opens the private messages it names - now as the message center's
-     * 私信 page, under the center's own bar, and back returns to settings. The failure: the entry left
-     * opening nothing, or opening the center on the wrong page.
-     */
-    @Test
-    fun theSettingsMessageEntryOpensTheCenterOnTheMessagesPage() {
-        servePrivateMessages()
-        val shell = harness.bootApp()
-        harness.await("the topic list to load") { harness.visibleFragmentName() == "TopicListFragment" }
-        tapMainTab(findTabs(shell.findViewById(android.R.id.content))!!, 2)
-        harness.await("the settings screen") { harness.visibleFragmentName() == "SettingsFragment" }
-        harness.layoutApp()
-
-        clickNamedRow("私信")
-        harness.await("the message center") { harness.topFragment() is MessageCenterFragment }
-        harness.layoutApp()
-        val center = harness.topFragment() as MessageCenterFragment
-        assertEquals("the settings entry opens the 私信 page", "PrivateMessagesFragment", center.currentVisibleFragment.javaClass.simpleName)
-        harness.await("the inbox route") { site.requestPaths.contains("topics/private-messages/baba.json") }
-        assertTrue("and nothing else was built for it", site.requestPaths.none { it == "notifications.json" })
-
-        shell.onBackPressed()
-        harness.await("back on settings") { harness.visibleFragmentName() == "SettingsFragment" }
-        harness.assertNoTelegramSideEffects()
-    }
-
     // ------------------------------------------------------------------ helpers
 
     private fun stripOf(center: MessageCenterFragment): ScrollSlidingTextTabStrip =

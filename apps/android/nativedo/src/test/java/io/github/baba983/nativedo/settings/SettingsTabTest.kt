@@ -282,7 +282,7 @@ internal class SettingsTabTest {
         println("settings: rows = $rows")
         assertTrue("the settings tab is this client's own screen", "外观" in rows)
         assertTrue("and it carries the appearance entry", "主题" in rows)
-        assertTrue("the bookmarks entry is kept here as well", "书签" in rows)
+        assertFalse("书签 and 私信 live on the profile and the 消息 tab, not here", "书签" in rows || "私信" in rows)
         assertTrue("with the account the session belongs to", rows.any { it.startsWith("@baba") })
         assertTrue("and the in-app link choice", "在应用内打开链接" in rows)
         // The session fixture has no avatar URL; its header must still draw initials, not a hole.
@@ -347,11 +347,6 @@ internal class SettingsTabTest {
         back()
         harness.await("back on the appearance page") { currentFragmentName(shell) == "AppearanceFragment" }
         harness.assertNoTelegramSideEffects()
-
-        back()
-        harness.await("back on the settings screen") { currentFragmentName(shell) == "SettingsFragment" }
-        clickNamedRow("书签")
-        harness.await("the bookmark list") { currentFragmentName(shell) == "BookmarksFragment" }
 
         back()
         harness.await("back on the settings screen") { currentFragmentName(shell) == "SettingsFragment" }
