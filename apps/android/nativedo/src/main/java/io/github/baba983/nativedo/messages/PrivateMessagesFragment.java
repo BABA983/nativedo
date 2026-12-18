@@ -43,7 +43,6 @@ import java.util.Set;
 
 import io.github.baba983.nativedo.app.NativeDo;
 import io.github.baba983.nativedo.auth.LoginWebViewFragment;
-import io.github.baba983.nativedo.chat.PublicChannelsFragment;
 import io.github.baba983.nativedo.core.di.AppContainer;
 import io.github.baba983.nativedo.core.model.TopicSummary;
 import io.github.baba983.nativedo.core.session.AppSessionState;
@@ -539,13 +538,13 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
         ensureLoaded(pages[currentTab]);
     }
 
-    /** The standalone overflow: which box is shown (checked) and the public channels screen. */
+    /** The standalone overflow: which box is shown (checked). */
     private void showItemOptions() {
         if (optionsItem == null) {
             return;
         }
         ItemOptions io = ItemOptions.makeOptions(this, optionsItem);
-        buildBoxMenu(io, true);
+        buildBoxMenu(io);
         io.show();
         // Upstream raises its own menu by this constant; the popup otherwise hangs lower than the
         // icon it belongs to (DialogsActivity's own options menu).
@@ -564,15 +563,12 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
             return;
         }
         ItemOptions io = ItemOptions.makeOptions(this, anchor);
-        buildBoxMenu(io, false);
+        buildBoxMenu(io);
         io.show();
     }
 
-    /**
-     * The box choice both menus offer: the three entries, the box on screen checked, and - for the
-     * standalone screen only - the public channels screen.
-     */
-    private void buildBoxMenu(ItemOptions io, boolean includeChannels) {
+    /** The box choice both menus offer: the three entries, the box on screen checked. */
+    private void buildBoxMenu(ItemOptions io) {
         PrivateMessageBox box = BOXES[currentTab];
         io.setColors(getThemedColor(Theme.key_actionBarDefaultTitle), getThemedColor(Theme.key_actionBarDefaultTitle));
         io.setDimAlpha(0x08);
@@ -587,11 +583,6 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
         io.addChecked(box == PrivateMessageBox.Unread,
                 org.telegram.messenger.R.drawable.settings_sounds, boxLabel(PrivateMessageBox.Unread),
                 () -> selectBox(PrivateMessageBox.Unread));
-        if (includeChannels) {
-            io.addGap();
-            io.add(org.telegram.messenger.R.drawable.msg_channel, "公共频道",
-                    () -> presentFragment(new PublicChannelsFragment()));
-        }
     }
 
     /**

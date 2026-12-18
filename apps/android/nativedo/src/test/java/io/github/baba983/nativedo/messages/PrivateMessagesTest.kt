@@ -821,11 +821,11 @@ internal class PrivateMessagesTest {
     }
 
     /**
-     * The overflow keeps the box choice and adds the public channels screen. The entry is the only
-     * thing this screen knows about it: the screen itself is the channels worker's.
+     * The overflow offers the box choice and nothing else: the chats are the message center's own
+     * 聊天 page, so a second way into them would only repeat it.
      */
     @Test
-    fun theOverflowOffersTheBoxesAndThePublicChannels() {
+    fun theOverflowOffersTheBoxesAndNotThePublicChannels() {
         site.serveJsonFor("topics/private-messages/baba.json") { path ->
             if (path.contains("page=1")) EMPTY_PAGE else harness.fixture("private-messages.json")
         }
@@ -839,7 +839,7 @@ internal class PrivateMessagesTest {
         harness.layoutApp()
         val labels = menuItemLabels(latestItemOptionsMenu(harness.activity))
         assertTrue("the overflow offers the three boxes", labels.containsAll(listOf("收件箱", "已发送", "未读")))
-        assertTrue("and the public channels screen", labels.contains("公共频道"))
+        assertFalse("and not the public channels, which have their own page", labels.contains("公共频道"))
         harness.renderComposite(".amp/in/artifacts/nativedo/pm-telegram-menu.png")
         harness.assertNoTelegramSideEffects()
     }
