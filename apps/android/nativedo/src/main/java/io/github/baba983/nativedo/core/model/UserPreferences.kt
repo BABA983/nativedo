@@ -38,4 +38,35 @@ data class UserPreferences(
      * preferences page does.
      */
     val hideProfile: Boolean = false,
-)
+    /**
+     * `email_level`: mail for replies, mentions and other notifications. Discourse's
+     * `UserOption.email_level_types`: 0 always, 1 only when away, 2 never.
+     */
+    val emailLevel: Int = 1,
+    /** `email_messages_level`: mail for private messages, with the same three values. */
+    val emailMessagesLevel: Int = 0,
+    /** `email_digests`: the activity summary is sent at all; off is the site's "never". */
+    val emailDigests: Boolean = true,
+    /** `digest_after_minutes`: how often the summary is sent, one of the site's digest frequencies. */
+    val digestAfterMinutes: Int = 10080,
+) {
+    /**
+     * These preferences after the site accepted [value] for [field], the option's own snake-case
+     * name. The screens write one field at a time and redraw from this, so the field name is the
+     * only key a row needs; a field this model does not carry leaves it unchanged.
+     */
+    fun withField(field: String, value: String): UserPreferences = when (field) {
+        "like_notification_frequency" -> copy(likeNotificationFrequency = value.toInt())
+        "notify_on_linked_posts" -> copy(notifyOnLinkedPosts = value.toBoolean())
+        "notification_level_when_replying" -> copy(notificationLevelWhenReplying = value.toInt())
+        "auto_track_topics_after_msecs" -> copy(autoTrackTopicsAfterMsecs = value.toInt())
+        "new_topic_duration_minutes" -> copy(newTopicDurationMinutes = value.toInt())
+        "allow_private_messages" -> copy(allowPrivateMessages = value.toBoolean())
+        "hide_profile" -> copy(hideProfile = value.toBoolean())
+        "email_level" -> copy(emailLevel = value.toInt())
+        "email_messages_level" -> copy(emailMessagesLevel = value.toInt())
+        "email_digests" -> copy(emailDigests = value.toBoolean())
+        "digest_after_minutes" -> copy(digestAfterMinutes = value.toInt())
+        else -> this
+    }
+}

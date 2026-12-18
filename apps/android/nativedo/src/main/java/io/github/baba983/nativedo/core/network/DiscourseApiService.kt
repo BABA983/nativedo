@@ -1322,6 +1322,14 @@ data class UserOptionDto(
     val allowPrivateMessages: Boolean? = null,
     @SerialName("hide_profile")
     val hideProfile: Boolean? = null,
+    @SerialName("email_level")
+    val emailLevel: Int? = null,
+    @SerialName("email_messages_level")
+    val emailMessagesLevel: Int? = null,
+    @SerialName("email_digests")
+    val emailDigests: Boolean? = null,
+    @SerialName("digest_after_minutes")
+    val digestAfterMinutes: Int? = null,
 )
 
 /** `PUT /u/{username}.json` answers `{"success":"OK",...}` and the updated user. */
@@ -1340,6 +1348,10 @@ internal fun UserPreferencesResponseDto.toModel(): UserPreferences? {
         newTopicDurationMinutes = option.newTopicDurationMinutes ?: 2880,
         allowPrivateMessages = option.allowPrivateMessages ?: true,
         hideProfile = option.hideProfile ?: false,
+        emailLevel = option.emailLevel ?: 1,
+        emailMessagesLevel = option.emailMessagesLevel ?: 0,
+        emailDigests = option.emailDigests ?: true,
+        digestAfterMinutes = option.digestAfterMinutes ?: 10080,
     )
 }
 

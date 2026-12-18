@@ -139,6 +139,53 @@ internal class PreferencesTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    /**
+     * 活动摘要 is one choice over two site fields. The failure modes: "never" written as a
+     * frequency of 0 (the site rejects it) or leaving `email_digests` on, and a frequency chosen
+     * after "never" that leaves the summary switched off.
+     */
+    @Test
+    fun theDigestChoiceWritesBothOfTheSitesFields() {
+        val shell = bootToSettings()
+        clickNamedRow("点赞、提及与跟踪")
+        harness.await("the notification preferences") { currentFragmentName(shell) == "PreferencesFragment" }
+        harness.layoutApp()
+        site.serveResponse("u/baba.json") {
+            MockResponse().setHeader("Content-Type", "application/json").setBody("""{"success":"OK"}""")
+        }
+
+        clickRow("活动摘要")
+        pickDialogItem("从不")
+        harness.await("the first write") { site.requestBodiesFor("u/baba.json").size == 1 }
+        clickRow("活动摘要")
+        pickDialogItem("每天")
+        harness.await("the second write") { site.requestBodiesFor("u/baba.json").size == 2 }
+        harness.layoutApp()
+        harness.renderApp("preferences-email")
+
+        val (off, daily) = site.requestBodiesFor("u/baba.json")
+        println("preferences: digest writes = [$off] [$daily]")
+        assertEquals("never switches the summary off and keeps the frequency", "email_digests=false", off)
+        assertTrue("a frequency switches it back on", "email_digests=true" in daily)
+        assertTrue("at that frequency", "digest_after_minutes=1440" in daily)
+        val list = contentListOf(harness.activity) ?: throw AssertionError("no list")
+        val row = (0 until list.childCount).map { list.getChildAt(it) }
+            .firstOrNull { "活动摘要" in textsOf(it) } ?: throw AssertionError("no digest row")
+        assertTrue("the row shows what the site now holds", "每天" in textsOf(row))
+        harness.assertNoTelegramSideEffects()
+    }
+
+    private fun pickDialogItem(label: String) {
+        harness.await("the $label choice") { (ShadowDialog.getLatestDialog() as? AlertDialog)?.isShowing == true }
+        harness.layoutApp()
+        val dialog = ShadowDialog.getLatestDialog() as AlertDialog
+        val cell = viewsUnder(dialog.window!!.decorView)
+            .filterIsInstance<AlertDialog.AlertDialogCell>()
+            .firstOrNull { label in textsOf(it) } ?: throw AssertionError("the dialog offers no $label")
+        cell.performClick()
+        harness.idle()
+    }
+
     // ------------------------------------------------------------------ shell traversal
 
     private fun bootToSettings(): NativeDoActivity {

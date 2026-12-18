@@ -53,6 +53,9 @@ public class PreferencesFragment extends BaseFragment {
     private static final int ROW_NEW_TOPIC = 14;
     private static final int ROW_HIDE_PROFILE = 20;
     private static final int ROW_ALLOW_PM = 21;
+    private static final int ROW_EMAIL_LEVEL = 30;
+    private static final int ROW_EMAIL_MESSAGES = 31;
+    private static final int ROW_DIGEST = 32;
 
     /*
      * The site's own enums, not re-numbered: UserOption::like_notification_frequency_type,
@@ -68,6 +71,12 @@ public class PreferencesFragment extends BaseFragment {
     private static final int[] NEW_TOPIC_VALUES = {-1, 1440, 2880, 10080, 20160, -2};
     private static final String[] NEW_TOPIC_LABELS =
             {"尚未查看的", "1 天内的", "2 天内的", "1 周内的", "2 周内的", "我上次访问后的"};
+    /* UserOption.email_level_types and DigestEmailSiteSetting, with 0 standing for "never". */
+    private static final int[] EMAIL_LEVEL_VALUES = {0, 1, 2};
+    private static final String[] EMAIL_LEVEL_LABELS = {"总是", "仅在我离开时", "从不"};
+    private static final int[] DIGEST_VALUES = {30, 60, 1440, 10080, 43200, 259200, 0};
+    private static final String[] DIGEST_LABELS =
+            {"每 30 分钟", "每小时", "每天", "每周", "每月", "每六个月", "从不"};
 
     private final int mode;
     private AppContainer container;
@@ -217,6 +226,15 @@ public class PreferencesFragment extends BaseFragment {
             items.add(UItem.asSettingsCell(ROW_NEW_TOPIC, "新话题的判定", chooseValue(
                     NEW_TOPIC_VALUES, NEW_TOPIC_LABELS, preferences.getNewTopicDurationMinutes())));
             items.add(UItem.asShadow(null));
+
+            items.add(UItem.asHeader("邮件"));
+            items.add(UItem.asSettingsCell(ROW_EMAIL_LEVEL, "回复与提及", chooseValue(
+                    EMAIL_LEVEL_VALUES, EMAIL_LEVEL_LABELS, preferences.getEmailLevel())));
+            items.add(UItem.asSettingsCell(ROW_EMAIL_MESSAGES, "私信", chooseValue(
+                    EMAIL_LEVEL_VALUES, EMAIL_LEVEL_LABELS, preferences.getEmailMessagesLevel())));
+            items.add(UItem.asSettingsCell(ROW_DIGEST, "活动摘要", chooseValue(
+                    DIGEST_VALUES, DIGEST_LABELS, digestValue(preferences))));
+            items.add(UItem.asShadow("「仅在我离开时」指你没有在 linux.do 上活跃的时候；活动摘要汇总你没看到的热门话题。"));
         } else {
             items.add(UItem.asHeader("资料"));
             items.add(UItem.asCheck(ROW_HIDE_PROFILE, "隐藏公开资料与在线状态")
@@ -250,103 +268,81 @@ public class PreferencesFragment extends BaseFragment {
         }
         switch (item.id) {
             case ROW_LIKE_FREQUENCY:
-                choose("点赞通知", LIKE_FREQUENCY_VALUES, LIKE_FREQUENCY_LABELS,
-                        preferences.getLikeNotificationFrequency(), value -> {
-                            write("like_notification_frequency", String.valueOf(value),
-                                    new UserPreferences(value, preferences.getNotifyOnLinkedPosts(),
-                                            preferences.getNotificationLevelWhenReplying(),
-                                            preferences.getAutoTrackTopicsAfterMsecs(),
-                                            preferences.getNewTopicDurationMinutes(),
-                                            preferences.getAllowPrivateMessages(),
-                                            preferences.getHideProfile()));
-                            return kotlin.Unit.INSTANCE;
-                        });
+                chooseField("点赞通知", "like_notification_frequency", LIKE_FREQUENCY_VALUES,
+                        LIKE_FREQUENCY_LABELS, preferences.getLikeNotificationFrequency());
                 break;
             case ROW_LINKED_POSTS:
-                flipBoolean(!preferences.getNotifyOnLinkedPosts(), "notify_on_linked_posts",
-                        checked -> new UserPreferences(preferences.getLikeNotificationFrequency(), checked,
-                                preferences.getNotificationLevelWhenReplying(),
-                                preferences.getAutoTrackTopicsAfterMsecs(),
-                                preferences.getNewTopicDurationMinutes(),
-                                preferences.getAllowPrivateMessages(),
-                                preferences.getHideProfile()));
+                flip("notify_on_linked_posts", !preferences.getNotifyOnLinkedPosts());
                 break;
             case ROW_REPLY_LEVEL:
-                choose("回复话题时", REPLY_LEVEL_VALUES, REPLY_LEVEL_LABELS,
-                        preferences.getNotificationLevelWhenReplying(), value -> {
-                            write("notification_level_when_replying", String.valueOf(value),
-                                    new UserPreferences(preferences.getLikeNotificationFrequency(),
-                                            preferences.getNotifyOnLinkedPosts(), value,
-                                            preferences.getAutoTrackTopicsAfterMsecs(),
-                                            preferences.getNewTopicDurationMinutes(),
-                                            preferences.getAllowPrivateMessages(),
-                                            preferences.getHideProfile()));
-                            return kotlin.Unit.INSTANCE;
-                        });
+                chooseField("回复话题时", "notification_level_when_replying", REPLY_LEVEL_VALUES,
+                        REPLY_LEVEL_LABELS, preferences.getNotificationLevelWhenReplying());
                 break;
             case ROW_AUTO_TRACK:
-                choose("自动跟踪我阅读的话题", AUTO_TRACK_VALUES, AUTO_TRACK_LABELS,
-                        preferences.getAutoTrackTopicsAfterMsecs(), value -> {
-                            write("auto_track_topics_after_msecs", String.valueOf(value),
-                                    new UserPreferences(preferences.getLikeNotificationFrequency(),
-                                            preferences.getNotifyOnLinkedPosts(),
-                                            preferences.getNotificationLevelWhenReplying(), value,
-                                            preferences.getNewTopicDurationMinutes(),
-                                            preferences.getAllowPrivateMessages(),
-                                            preferences.getHideProfile()));
-                            return kotlin.Unit.INSTANCE;
-                        });
+                chooseField("自动跟踪我阅读的话题", "auto_track_topics_after_msecs", AUTO_TRACK_VALUES,
+                        AUTO_TRACK_LABELS, preferences.getAutoTrackTopicsAfterMsecs());
                 break;
             case ROW_NEW_TOPIC:
-                choose("新话题的判定", NEW_TOPIC_VALUES, NEW_TOPIC_LABELS,
-                        preferences.getNewTopicDurationMinutes(), value -> {
-                            write("new_topic_duration_minutes", String.valueOf(value),
-                                    new UserPreferences(preferences.getLikeNotificationFrequency(),
-                                            preferences.getNotifyOnLinkedPosts(),
-                                            preferences.getNotificationLevelWhenReplying(),
-                                            preferences.getAutoTrackTopicsAfterMsecs(), value,
-                                            preferences.getAllowPrivateMessages(),
-                                            preferences.getHideProfile()));
-                            return kotlin.Unit.INSTANCE;
-                        });
+                chooseField("新话题的判定", "new_topic_duration_minutes", NEW_TOPIC_VALUES,
+                        NEW_TOPIC_LABELS, preferences.getNewTopicDurationMinutes());
+                break;
+            case ROW_EMAIL_LEVEL:
+                chooseField("回复与提及邮件", "email_level", EMAIL_LEVEL_VALUES,
+                        EMAIL_LEVEL_LABELS, preferences.getEmailLevel());
+                break;
+            case ROW_EMAIL_MESSAGES:
+                chooseField("私信邮件", "email_messages_level", EMAIL_LEVEL_VALUES,
+                        EMAIL_LEVEL_LABELS, preferences.getEmailMessagesLevel());
+                break;
+            case ROW_DIGEST:
+                choose("活动摘要", DIGEST_VALUES, DIGEST_LABELS, digestValue(preferences), value -> {
+                    // The site's own page shows one "never" choice for two fields: it switches the
+                    // summary off and leaves the frequency alone, or switches it on at a frequency.
+                    Map<String, String> fields = new LinkedHashMap<>();
+                    fields.put("email_digests", value == 0 ? "false" : "true");
+                    if (value != 0) {
+                        fields.put("digest_after_minutes", String.valueOf(value));
+                    }
+                    write(fields);
+                });
                 break;
             case ROW_HIDE_PROFILE:
-                flipBoolean(!preferences.getHideProfile(), "hide_profile",
-                        checked -> new UserPreferences(preferences.getLikeNotificationFrequency(),
-                                preferences.getNotifyOnLinkedPosts(),
-                                preferences.getNotificationLevelWhenReplying(),
-                                preferences.getAutoTrackTopicsAfterMsecs(),
-                                preferences.getNewTopicDurationMinutes(),
-                                preferences.getAllowPrivateMessages(), checked));
+                flip("hide_profile", !preferences.getHideProfile());
                 break;
             case ROW_ALLOW_PM:
-                flipBoolean(!preferences.getAllowPrivateMessages(), "allow_private_messages",
-                        checked -> new UserPreferences(preferences.getLikeNotificationFrequency(),
-                                preferences.getNotifyOnLinkedPosts(),
-                                preferences.getNotificationLevelWhenReplying(),
-                                preferences.getAutoTrackTopicsAfterMsecs(),
-                                preferences.getNewTopicDurationMinutes(), checked,
-                                preferences.getHideProfile()));
+                flip("allow_private_messages", !preferences.getAllowPrivateMessages());
                 break;
         }
     }
 
-    /**
-     * A switch the reader flipped: drawn in its new state at once, and put back when the site
-     * does not confirm the write. A switch that stays flipped after a refused write is the one
-     * wrong answer this screen must not give - the reader would believe the site holds a setting
-     * it never took.
-     */
-    private interface PreferenceChange {
-        UserPreferences apply(boolean checked);
+    /** The digest row's value: 0 when the summary is off, its frequency otherwise. */
+    private static int digestValue(UserPreferences preferences) {
+        return preferences.getEmailDigests() ? preferences.getDigestAfterMinutes() : 0;
     }
 
-    private void flipBoolean(boolean next, String field, PreferenceChange change) {
+    private void flip(String field, boolean next) {
+        write(Collections.singletonMap(field, next ? "true" : "false"));
+    }
+
+    private void chooseField(String title, String field, int[] values, String[] labels, int current) {
+        choose(title, values, labels, current,
+                value -> write(Collections.singletonMap(field, String.valueOf(value))));
+    }
+
+    /**
+     * Draws the new values at once and puts them back when the site does not confirm the write.
+     * A row left changed after a refused write is the one wrong answer this screen must not give -
+     * the reader would believe the site holds a setting it never took.
+     */
+    private void write(Map<String, String> fields) {
         UserPreferences before = preferences;
-        preferences = change.apply(next);
+        UserPreferences updated = preferences;
+        for (Map.Entry<String, String> field : fields.entrySet()) {
+            updated = updated.withField(field.getKey(), field.getValue());
+        }
+        preferences = updated;
         notifyRowsChanged();
-        PreferencesLoader.INSTANCE.save(container, username,
-                Collections.singletonMap(field, next ? "true" : "false"),
+        PreferencesLoader.INSTANCE.save(container, username, fields,
                 () -> kotlin.Unit.INSTANCE,
                 error -> {
                     preferences = before;
@@ -357,24 +353,7 @@ public class PreferencesFragment extends BaseFragment {
     }
 
     private interface ValueChoice {
-        kotlin.Unit apply(int value);
-    }
-
-    /** Writes the chosen value and puts the row back when the site refuses. */
-    private void write(String field, String value, UserPreferences updated) {
-        UserPreferences before = preferences;
-        preferences = updated;
-        notifyRowsChanged();
-        Map<String, String> fields = new LinkedHashMap<>();
-        fields.put(field, value);
-        PreferencesLoader.INSTANCE.save(container, username, fields,
-                () -> kotlin.Unit.INSTANCE,
-                error -> {
-                    preferences = before;
-                    notifyRowsChanged();
-                    showSaveFailure(error);
-                    return kotlin.Unit.INSTANCE;
-                });
+        void apply(int value);
     }
 
     /** Upstream's own single-choice dialog: an item list the way Telegram asks for one value. */
