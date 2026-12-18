@@ -112,6 +112,8 @@ public class TopicListFragment extends BaseFragment
 
     /** The site's filterable latest list; the home tab's own feed. */
     private static final String FEED_LATEST = "latest";
+    /** The home list's title while no category or tag is picked. */
+    static final String HOME_TITLE = "NativeDo";
     /** The home overflow's new-topics entrance: `/new.json`, no category or tag filter. */
     private static final String FEED_NEW = "new";
     /** The home overflow's unread entrance: `/unread.json`, no category or tag filter. */
@@ -361,9 +363,8 @@ public class TopicListFragment extends BaseFragment
         // The title lives in the bar's own container, as DialogsActivity gives its own bar
         // (3172): the search fades and shrinks that container while it takes the bar over.
         actionBar.setUseContainerForTitles();
-        actionBar.setTitle("linux.do");
-        // The app's mark before the site's name on the home list, whose title still says which
-        // forum this is; the 未读 and 新话题 lists name only themselves.
+        actionBar.setTitle(HOME_TITLE);
+        // The app's mark before the home list's title; the 未读 and 新话题 lists name only themselves.
         if (isFilteredFeed()) {
             actionBar.getTitleTextView().setLeftDrawable(io.github.baba983.nativedo.R.drawable.nativedo_title_mark);
             actionBar.getTitleTextView().setDrawablePadding(AndroidUtilities.dp(8));
@@ -3170,15 +3171,20 @@ public class TopicListFragment extends BaseFragment
             actionBar.setTitle(FEED_UNREAD.equals(feedMode) ? "未读" : "新话题");
             return;
         }
+        // The app's own name while nothing is picked (the search field still names the site);
+        // a picked category or tag is the whole title, with no site prefix to crowd it.
         CategorySummary category = categoryOf(selectedTabId);
-        StringBuilder title = new StringBuilder("linux.do");
+        StringBuilder title = new StringBuilder();
         if (category != null) {
-            title.append(" · ").append(category.getName());
+            title.append(category.getName());
         }
         if (selectedTag != null) {
-            title.append(" · #").append(selectedTag.getName());
+            if (title.length() > 0) {
+                title.append(" · ");
+            }
+            title.append('#').append(selectedTag.getName());
         }
-        actionBar.setTitle(title.toString());
+        actionBar.setTitle(title.length() > 0 ? title.toString() : HOME_TITLE);
     }
 
     /**

@@ -112,7 +112,7 @@ internal class TopicTagsTest {
         harness.idleClock(400)
         assertEquals(
             "the tag in hand is named in the title",
-            "linux.do · #android",
+            "#android",
             title(),
         )
         assertEquals(
@@ -131,7 +131,7 @@ internal class TopicTagsTest {
         harness.await("the list to hold it again") { rowCount() == 2 }
         assertEquals(
             "clearing the tag leaves nothing selected",
-            "linux.do",
+            "NativeDo",
             title(),
         )
         assertEquals(
@@ -178,7 +178,7 @@ internal class TopicTagsTest {
         harness.idleClock(400)
         assertEquals(
             "the title names both filters",
-            "linux.do · $CATEGORY · #android",
+            "$CATEGORY · #android",
             title(),
         )
         harness.renderApp("topic-category-tag")
@@ -190,7 +190,7 @@ internal class TopicTagsTest {
         }
         assertEquals(
             "dropping the tag keeps the category",
-            "linux.do · $CATEGORY",
+            "$CATEGORY",
             title(),
         )
         harness.assertNoTelegramSideEffects()
