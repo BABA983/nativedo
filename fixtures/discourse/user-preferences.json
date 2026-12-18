@@ -3,6 +3,11 @@
     "username": "example_user",
     "name": "Example User",
     "trust_level": 3,
+    "muted_usernames": [
+      "noisy_user"
+    ],
+    "ignored_usernames": [],
+    "can_ignore_users": true,
     "user_option": {
       "user_id": 10001,
       "mailing_list_mode": false,

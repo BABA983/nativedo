@@ -49,7 +49,27 @@ data class UserPreferences(
     val emailDigests: Boolean = true,
     /** `digest_after_minutes`: how often the summary is sent, one of the site's digest frequencies. */
     val digestAfterMinutes: Int = 10080,
+    /** `muted_usernames`, beside `user_option`: users whose notifications and messages are dropped. */
+    val mutedUsernames: List<String> = emptyList(),
+    /** `ignored_usernames`: users whose posts are hidden too, each until a date the site keeps. */
+    val ignoredUsernames: List<String> = emptyList(),
+    /** `can_ignore_users`: the site lets this reader ignore (trust level gated on linux.do). */
+    val canIgnoreUsers: Boolean = false,
 ) {
+    /**
+     * These preferences after the site accepted [level] for [username]. The site keeps a user in
+     * at most one list - muting lifts an ignore and the other way round - and `normal` lifts both.
+     */
+    fun withUserLevel(username: String, level: String): UserPreferences {
+        val muted = mutedUsernames.filterNot { it.equals(username, ignoreCase = true) }
+        val ignored = ignoredUsernames.filterNot { it.equals(username, ignoreCase = true) }
+        return when (level) {
+            "mute" -> copy(mutedUsernames = muted + username, ignoredUsernames = ignored)
+            "ignore" -> copy(mutedUsernames = muted, ignoredUsernames = ignored + username)
+            else -> copy(mutedUsernames = muted, ignoredUsernames = ignored)
+        }
+    }
+
     /**
      * These preferences after the site accepted [value] for [field], the option's own snake-case
      * name. The screens write one field at a time and redraw from this, so the field name is the

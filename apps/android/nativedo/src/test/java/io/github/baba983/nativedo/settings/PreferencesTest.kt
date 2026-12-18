@@ -175,6 +175,68 @@ internal class PreferencesTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    /**
+     * 屏蔽 and 忽略 lists on the privacy screen. The failure modes: an ignore sent without the
+     * `expiring_at` the site requires (it answers 400), a user left in both lists after moving
+     * from mute to ignore, and an unmute that writes nothing or the wrong user.
+     */
+    @Test
+    fun mutingIgnoringAndLiftingWriteTheSitesUserLevel() {
+        for (name in listOf("spam_user", "noisy_user")) {
+            site.serveResponse("u/$name/notification_level.json") {
+                MockResponse().setHeader("Content-Type", "application/json").setBody("""{"success":"OK"}""")
+            }
+        }
+        val shell = bootToSettings()
+        clickNamedRow("资料可见性与私信")
+        harness.await("the privacy preferences") { currentFragmentName(shell) == "PreferencesFragment" }
+        harness.layoutApp()
+
+        clickRow("屏蔽用户")
+        typeIntoDialog("@spam_user")
+        harness.await("the mute") { site.requestBodiesFor("u/spam_user/notification_level.json").size == 1 }
+        clickRow("忽略用户")
+        typeIntoDialog("spam_user")
+        pickDialogItem("永久")
+        harness.await("the ignore") { site.requestBodiesFor("u/spam_user/notification_level.json").size == 2 }
+        harness.layoutApp()
+        harness.renderApp("preferences-users")
+        val (mute, ignore) = site.requestBodiesFor("u/spam_user/notification_level.json")
+        println("preferences: user level writes = [$mute] [$ignore]")
+        assertEquals("a mute is the site's own level, without the @", "notification_level=mute", mute)
+        assertTrue("an ignore is the site's level", ignore.startsWith("notification_level=ignore&expiring_at="))
+        val year = Regex("expiring_at=(\\d{4})").find(ignore)?.groupValues?.get(1)?.toInt() ?: 0
+        assertTrue("and forever is a date far out, not missing ($year)", year > 2900)
+        assertEquals("the site's CSRF token", "csrf-token-demo", site.csrfHeaderFor("u/spam_user/notification_level.json"))
+        val texts = rowTexts()
+        assertEquals("ignoring moved the user out of the muted list, not into both", 1, texts.count { it == "spam_user" })
+        assertTrue("the ignored list sits after the muted one",
+            texts.indexOf("spam_user") > texts.indexOf("屏蔽用户"))
+
+        clickRow("noisy_user")
+        harness.await("the lift prompt") { (ShadowDialog.getLatestDialog() as? AlertDialog)?.isShowing == true }
+        (ShadowDialog.getLatestDialog() as AlertDialog).getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
+        harness.await("the unmute") { site.requestBodiesFor("u/noisy_user/notification_level.json").size == 1 }
+        assertEquals("notification_level=normal", site.requestBodyFor("u/noisy_user/notification_level.json"))
+        harness.layoutApp()
+        assertFalse("and the row is gone", "noisy_user" in rowTexts())
+        harness.assertNoTelegramSideEffects()
+    }
+
+    private fun rowTexts(): List<String> {
+        val list = contentListOf(harness.activity) ?: throw AssertionError("no list")
+        return (0 until list.childCount).flatMap { textsOf(list.getChildAt(it)) }
+    }
+
+    private fun typeIntoDialog(text: String) {
+        harness.await("the username prompt") { (ShadowDialog.getLatestDialog() as? AlertDialog)?.isShowing == true }
+        val dialog = ShadowDialog.getLatestDialog() as AlertDialog
+        val input = viewsUnder(dialog.window!!.decorView).filterIsInstance<android.widget.EditText>().first()
+        input.setText(text)
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
+        harness.idle()
+    }
+
     private fun pickDialogItem(label: String) {
         harness.await("the $label choice") { (ShadowDialog.getLatestDialog() as? AlertDialog)?.isShowing == true }
         harness.layoutApp()

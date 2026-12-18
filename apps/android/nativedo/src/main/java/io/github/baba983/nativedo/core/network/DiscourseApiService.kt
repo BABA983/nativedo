@@ -493,13 +493,15 @@ interface DiscourseApiService {
 
     /**
      * `PUT /u/{username}/notification_level.json`: `mute`, `ignore` or `normal`. The site answers
-     * with the reader's new notification level for that user.
+     * with the reader's new notification level for that user. `ignore` requires `expiring_at`;
+     * a null one is left out of the form.
      */
     @FormUrlEncoded
     @PUT("u/{username}/notification_level.json")
     suspend fun setNotificationLevel(
         @Path("username") username: String,
         @Field("notification_level") level: String,
+        @Field("expiring_at") expiringAt: String?,
         @Header("X-CSRF-Token") csrfToken: String,
     ): ResponseBody
 
@@ -1304,6 +1306,12 @@ data class PreferencesUserDto(
     val username: String = "",
     @SerialName("user_option")
     val userOption: UserOptionDto? = null,
+    @SerialName("muted_usernames")
+    val mutedUsernames: List<String> = emptyList(),
+    @SerialName("ignored_usernames")
+    val ignoredUsernames: List<String> = emptyList(),
+    @SerialName("can_ignore_users")
+    val canIgnoreUsers: Boolean = false,
 )
 
 @Serializable
@@ -1352,6 +1360,9 @@ internal fun UserPreferencesResponseDto.toModel(): UserPreferences? {
         emailMessagesLevel = option.emailMessagesLevel ?: 0,
         emailDigests = option.emailDigests ?: true,
         digestAfterMinutes = option.digestAfterMinutes ?: 10080,
+        mutedUsernames = user.mutedUsernames,
+        ignoredUsernames = user.ignoredUsernames,
+        canIgnoreUsers = user.canIgnoreUsers,
     )
 }
 

@@ -1008,11 +1008,21 @@ class DiscourseApiClient(
             }
         }
 
-    /** `normal` / `mute` / `ignore`, as `PUT /u/{username}/notification_level.json` names them. */
-    suspend fun setUserNotificationLevel(username: String, level: String) =
+    /**
+     * Mutes, ignores until [expiringAt] (ISO 8601, required by the site for `ignore`) or returns a
+     * user to `normal`, which lifts either. A refusal keeps the site's message.
+     */
+    suspend fun setUserNotificationLevel(username: String, level: String, expiringAt: String? = null) =
         runWithSessionBoundary(requiresAuthentication = true) {
             val csrfToken = csrfToken()
-            service.setNotificationLevel(username = username, level = level, csrfToken = csrfToken).close()
+            readableRefusal {
+                service.setNotificationLevel(
+                    username = username,
+                    level = level,
+                    expiringAt = expiringAt,
+                    csrfToken = csrfToken,
+                ).close()
+            }
         }
 
     suspend fun fetchUserActions(

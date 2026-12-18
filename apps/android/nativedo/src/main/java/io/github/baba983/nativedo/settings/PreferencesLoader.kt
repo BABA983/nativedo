@@ -50,6 +50,28 @@ object PreferencesLoader {
         }
     }
 
+    /** Mutes, ignores until [expiringAt] or lifts either (`normal`) for [target]. */
+    fun setUserLevel(
+        container: AppContainer,
+        target: String,
+        level: String,
+        expiringAt: String?,
+        onSaved: () -> Unit,
+        onFailed: (Throwable) -> Unit,
+    ) {
+        scope.launch {
+            runCatching { container.discourseApiClient.setUserNotificationLevel(target, level, expiringAt) }
+                .onSuccess {
+                    log("user_level_saved", "level=$level")
+                    onSaved()
+                }
+                .onFailure { error ->
+                    log("user_level_failed", "level=$level type=${error.javaClass.simpleName}")
+                    onFailed(error)
+                }
+        }
+    }
+
     /** One option's new value, written with the site's own field name and enum value. */
     fun save(
         container: AppContainer,

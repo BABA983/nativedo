@@ -53,6 +53,11 @@ public class PreferencesFragment extends BaseFragment {
     private static final int ROW_NEW_TOPIC = 14;
     private static final int ROW_HIDE_PROFILE = 20;
     private static final int ROW_ALLOW_PM = 21;
+    private static final int ROW_ADD_MUTED = 40;
+    private static final int ROW_ADD_IGNORED = 41;
+    /** One row per listed user; the username rides on {@code UItem.object2} ({@code object} would be read as a sticker). */
+    private static final int ROW_MUTED_USER = 1000;
+    private static final int ROW_IGNORED_USER = 5000;
     private static final int ROW_EMAIL_LEVEL = 30;
     private static final int ROW_EMAIL_MESSAGES = 31;
     private static final int ROW_DIGEST = 32;
@@ -75,6 +80,12 @@ public class PreferencesFragment extends BaseFragment {
     private static final int[] EMAIL_LEVEL_VALUES = {0, 1, 2};
     private static final String[] EMAIL_LEVEL_LABELS = {"总是", "仅在我离开时", "从不"};
     private static final int[] DIGEST_VALUES = {30, 60, 1440, 10080, 43200, 259200, 0};
+    /*
+     * The ignore lengths of the site's own ignore dialog (its time shortcuts), in days; the
+     * site requires a date, and its "forever" is a date a thousand years out.
+     */
+    private static final int[] IGNORE_DAYS = {14, 30, 90, 180, 365, 365250};
+    private static final String[] IGNORE_LABELS = {"两周", "一个月", "三个月", "半年", "一年", "永久"};
     private static final String[] DIGEST_LABELS =
             {"每 30 分钟", "每小时", "每天", "每周", "每月", "每六个月", "从不"};
 
@@ -245,6 +256,28 @@ public class PreferencesFragment extends BaseFragment {
             items.add(UItem.asCheck(ROW_ALLOW_PM, "允许用户给我发私信")
                     .setChecked(preferences.getAllowPrivateMessages()));
             items.add(UItem.asShadow("关闭后其他用户不能给你发站内私信；管理人员仍可通过其他方式联系你。"));
+
+            items.add(UItem.asHeader("已屏蔽的用户"));
+            addUserRows(items, preferences.getMutedUsernames(), ROW_MUTED_USER);
+            items.add(UItem.asButton(ROW_ADD_MUTED, org.telegram.messenger.R.drawable.msg_add, "屏蔽用户").accent());
+            items.add(UItem.asShadow("屏蔽后不再收到对方的通知和私信。点按名字可以取消屏蔽。"));
+
+            if (preferences.getCanIgnoreUsers() || !preferences.getIgnoredUsernames().isEmpty()) {
+                items.add(UItem.asHeader("已忽略的用户"));
+                addUserRows(items, preferences.getIgnoredUsernames(), ROW_IGNORED_USER);
+                if (preferences.getCanIgnoreUsers()) {
+                    items.add(UItem.asButton(ROW_ADD_IGNORED, org.telegram.messenger.R.drawable.msg_add, "忽略用户").accent());
+                }
+                items.add(UItem.asShadow("忽略还会隐藏对方的帖子和回复，到期后自动解除。"));
+            }
+        }
+    }
+
+    private static void addUserRows(ArrayList<UItem> items, java.util.List<String> usernames, int baseId) {
+        for (int index = 0; index < usernames.size(); index++) {
+            UItem row = UItem.asButton(baseId + index, org.telegram.messenger.R.drawable.msg_block, usernames.get(index));
+            row.object2 = usernames.get(index);
+            items.add(row);
         }
     }
 
@@ -266,7 +299,31 @@ public class PreferencesFragment extends BaseFragment {
         if (preferences == null) {
             return;
         }
+        if (item.id >= ROW_IGNORED_USER && item.object2 instanceof String) {
+            confirmLift((String) item.object2, "取消忽略");
+            return;
+        }
+        if (item.id >= ROW_MUTED_USER && item.object2 instanceof String) {
+            confirmLift((String) item.object2, "取消屏蔽");
+            return;
+        }
         switch (item.id) {
+            case ROW_ADD_MUTED:
+                askUsername("屏蔽用户", target -> setUserLevel(target, "mute", null));
+                break;
+            case ROW_ADD_IGNORED:
+                askUsername("忽略用户", target -> {
+                    if (getParentActivity() == null) {
+                        return;
+                    }
+                    AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
+                    builder.setTitle("忽略 " + target + " 多久");
+                    builder.setItems(IGNORE_LABELS, (dialog, which) ->
+                            setUserLevel(target, "ignore", expiringAt(IGNORE_DAYS[which])));
+                    builder.setNegativeButton("取消", null);
+                    showDialog(builder.create());
+                });
+                break;
             case ROW_LIKE_FREQUENCY:
                 chooseField("点赞通知", "like_notification_frequency", LIKE_FREQUENCY_VALUES,
                         LIKE_FREQUENCY_LABELS, preferences.getLikeNotificationFrequency());
@@ -313,6 +370,85 @@ public class PreferencesFragment extends BaseFragment {
                 flip("allow_private_messages", !preferences.getAllowPrivateMessages());
                 break;
         }
+    }
+
+    private interface UsernameEntered {
+        void apply(String username);
+    }
+
+    /** A username, typed the way the site shows it; a leading @ and the reader's own name are refused. */
+    private void askUsername(String title, UsernameEntered onEntered) {
+        if (getParentActivity() == null) {
+            return;
+        }
+        org.telegram.ui.Components.EditTextBoldCursor input =
+                new org.telegram.ui.Components.EditTextBoldCursor(getParentActivity());
+        input.setHint("用户名");
+        input.setSingleLine(true);
+        input.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 16);
+        input.setTextColor(org.telegram.ui.ActionBar.Theme.getColor(
+                org.telegram.ui.ActionBar.Theme.key_dialogTextBlack, getResourceProvider()));
+        input.setHintTextColor(org.telegram.ui.ActionBar.Theme.getColor(
+                org.telegram.ui.ActionBar.Theme.key_dialogTextHint, getResourceProvider()));
+        input.setCursorColor(org.telegram.ui.ActionBar.Theme.getColor(
+                org.telegram.ui.ActionBar.Theme.key_dialogTextBlack, getResourceProvider()));
+        input.setLineColors(
+                org.telegram.ui.ActionBar.Theme.getColor(org.telegram.ui.ActionBar.Theme.key_dialogInputField, getResourceProvider()),
+                org.telegram.ui.ActionBar.Theme.getColor(org.telegram.ui.ActionBar.Theme.key_dialogInputFieldActivated, getResourceProvider()),
+                org.telegram.ui.ActionBar.Theme.getColor(org.telegram.ui.ActionBar.Theme.key_text_RedBold, getResourceProvider()));
+        input.setBackground(null);
+        FrameLayout inputContainer = new FrameLayout(getParentActivity());
+        inputContainer.addView(input, LayoutHelper.createFrame(
+                LayoutHelper.MATCH_PARENT, 36, Gravity.LEFT | Gravity.TOP, 24, 4, 24, 8));
+        AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
+        builder.setTitle(title);
+        builder.setView(inputContainer);
+        builder.setPositiveButton("确定", (dialog, which) -> {
+            String target = input.getText().toString().trim();
+            while (target.startsWith("@")) {
+                target = target.substring(1).trim();
+            }
+            if (target.isEmpty() || target.equalsIgnoreCase(username)) {
+                return;
+            }
+            onEntered.apply(target);
+        });
+        builder.setNegativeButton("取消", null);
+        showDialog(builder.create());
+    }
+
+    private void confirmLift(String target, String action) {
+        if (getParentActivity() == null) {
+            return;
+        }
+        AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
+        builder.setTitle(action);
+        builder.setMessage(action + " " + target + "？");
+        builder.setPositiveButton(action, (dialog, which) -> setUserLevel(target, "normal", null));
+        builder.setNegativeButton("取消", null);
+        showDialog(builder.create());
+    }
+
+    /** An ISO 8601 instant [days] from now, the form the site's ignore takes. */
+    private static String expiringAt(int days) {
+        java.text.SimpleDateFormat format = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US);
+        format.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+        return format.format(new java.util.Date(System.currentTimeMillis() + days * 86_400_000L));
+    }
+
+    /** Draws the lists as the site will hold them and puts them back when it refuses. */
+    private void setUserLevel(String target, String level, String expiringAt) {
+        UserPreferences before = preferences;
+        preferences = preferences.withUserLevel(target, level);
+        notifyRowsChanged();
+        PreferencesLoader.INSTANCE.setUserLevel(container, target, level, expiringAt,
+                () -> kotlin.Unit.INSTANCE,
+                error -> {
+                    preferences = before;
+                    notifyRowsChanged();
+                    showSaveFailure(error);
+                    return kotlin.Unit.INSTANCE;
+                });
     }
 
     /** The digest row's value: 0 when the summary is off, its frequency otherwise. */
