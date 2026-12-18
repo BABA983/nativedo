@@ -1025,6 +1025,15 @@ class DiscourseApiClient(
             }
         }
 
+    /** Signs the reader's device [tokenId] out; the site refuses this app's own session. */
+    suspend fun revokeLoginDevice(username: String, tokenId: Long) =
+        runWithSessionBoundary(requiresAuthentication = true) {
+            val csrfToken = csrfToken()
+            readableRefusal {
+                service.revokeAuthToken(username = username, tokenId = tokenId, csrfToken = csrfToken).close()
+            }
+        }
+
     suspend fun fetchUserActions(
         username: String,
         filter: String,

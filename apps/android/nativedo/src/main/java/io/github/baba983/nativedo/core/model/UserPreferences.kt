@@ -55,7 +55,12 @@ data class UserPreferences(
     val ignoredUsernames: List<String> = emptyList(),
     /** `can_ignore_users`: the site lets this reader ignore (trust level gated on linux.do). */
     val canIgnoreUsers: Boolean = false,
+    /** `user_auth_tokens`: where the reader is signed in, this app's own session included. */
+    val devices: List<LoginDevice> = emptyList(),
 ) {
+    /** These preferences after the site signed device [id] out. */
+    fun withoutDevice(id: Long): UserPreferences = copy(devices = devices.filterNot { it.id == id })
+
     /**
      * These preferences after the site accepted [level] for [username]. The site keeps a user in
      * at most one list - muting lifts an ignore and the other way round - and `normal` lifts both.

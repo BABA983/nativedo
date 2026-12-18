@@ -190,7 +190,7 @@ internal class PreferencesTest {
         val shell = bootToSettings()
         clickNamedRow("资料可见性与私信")
         harness.await("the privacy preferences") { currentFragmentName(shell) == "PreferencesFragment" }
-        harness.layoutApp()
+        harness.await("the site's lists") { harness.layoutApp(); "noisy_user" in rowTexts() }
 
         clickRow("屏蔽用户")
         typeIntoDialog("@spam_user")
@@ -220,6 +220,43 @@ internal class PreferencesTest {
         assertEquals("notification_level=normal", site.requestBodyFor("u/noisy_user/notification_level.json"))
         harness.layoutApp()
         assertFalse("and the row is gone", "noisy_user" in rowTexts())
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /**
+     * 登录设备 lists `user_auth_tokens` with upstream's session rows. The failure modes: a revoke
+     * sent without `token_id` (the site then signs out every session, this app's included), the
+     * current session offered for sign-out (the site refuses it), and an IP drawn on screen.
+     */
+    @Test
+    fun aDeviceIsSignedOutByItsOwnTokenAndTheCurrentOneIsNot() {
+        site.serveResponse("u/baba/preferences/revoke-auth-token") {
+            MockResponse().setHeader("Content-Type", "application/json").setBody("""{"success":"OK"}""")
+        }
+        val shell = bootToSettings()
+        clickNamedRow("管理在哪里登录了 linux.do")
+        harness.await("the devices screen") { currentFragmentName(shell) == "PreferencesFragment" }
+        harness.await("its rows") { harness.layoutApp(); "Safari" in rowTexts() }
+        harness.renderApp("preferences-devices")
+        val before = rowTexts()
+        println("preferences: devices = $before")
+        assertTrue("other devices are listed", "Firefox" in before)
+        assertFalse("no address reaches the screen", before.any { "203.0.113" in it || "198.51.100" in it })
+
+        clickRow("Google Chrome")
+        harness.idle()
+        assertFalse("the current session asks nothing",
+            (ShadowDialog.getLatestDialog() as? AlertDialog)?.isShowing == true)
+
+        clickRow("Safari")
+        harness.await("the sign-out prompt") { (ShadowDialog.getLatestDialog() as? AlertDialog)?.isShowing == true }
+        (ShadowDialog.getLatestDialog() as AlertDialog).getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
+        harness.await("the revoke") { site.requestBodiesFor("u/baba/preferences/revoke-auth-token").size == 1 }
+        assertEquals("exactly that device's token", "token_id=7002",
+            site.requestBodyFor("u/baba/preferences/revoke-auth-token"))
+        assertEquals("csrf-token-demo", site.csrfHeaderFor("u/baba/preferences/revoke-auth-token"))
+        harness.layoutApp()
+        assertFalse("and its row is gone", "Safari" in rowTexts())
         harness.assertNoTelegramSideEffects()
     }
 
@@ -303,7 +340,7 @@ internal class PreferencesTest {
             harness.layoutApp()
             child = find()
         }
-        val row = child ?: throw AssertionError("no $label row")
+        val row = child ?: throw AssertionError("no $label row in " + (0 until list.childCount).flatMap { textsOf(list.getChildAt(it)) } + " on " + harness.visibleFragmentName())
         list.clickItem(row, list.getChildAdapterPosition(row))
         harness.idle()
     }

@@ -72,6 +72,27 @@ object PreferencesLoader {
         }
     }
 
+    /** Signs one of the reader's other devices out. */
+    fun revokeDevice(
+        container: AppContainer,
+        username: String,
+        tokenId: Long,
+        onSaved: () -> Unit,
+        onFailed: (Throwable) -> Unit,
+    ) {
+        scope.launch {
+            runCatching { container.discourseApiClient.revokeLoginDevice(username, tokenId) }
+                .onSuccess {
+                    log("device_revoked", "ok=true")
+                    onSaved()
+                }
+                .onFailure { error ->
+                    log("device_revoke_failed", "type=${error.javaClass.simpleName}")
+                    onFailed(error)
+                }
+        }
+    }
+
     /** One option's new value, written with the site's own field name and enum value. */
     fun save(
         container: AppContainer,

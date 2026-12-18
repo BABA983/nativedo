@@ -43,6 +43,8 @@ public class PreferencesFragment extends BaseFragment {
     public static final int MODE_NOTIFICATIONS = 0;
     /** The reader's profile visibility and private-message options. */
     public static final int MODE_PRIVACY = 1;
+    /** Where the reader is signed in, from {@code user_auth_tokens}, with sign-out per device. */
+    public static final int MODE_DEVICES = 2;
 
     private static final int ROW_LOADING = 1;
     private static final int ROW_RETRY = 2;
@@ -58,6 +60,7 @@ public class PreferencesFragment extends BaseFragment {
     /** One row per listed user; the username rides on {@code UItem.object2} ({@code object} would be read as a sticker). */
     private static final int ROW_MUTED_USER = 1000;
     private static final int ROW_IGNORED_USER = 5000;
+    private static final int ROW_DEVICE = 9000;
     private static final int ROW_EMAIL_LEVEL = 30;
     private static final int ROW_EMAIL_MESSAGES = 31;
     private static final int ROW_DIGEST = 32;
@@ -140,7 +143,7 @@ public class PreferencesFragment extends BaseFragment {
             username = container.getSessionStore().snapshot().getUsername();
         }
 
-        simpleActionBar.setTitle(mode == MODE_NOTIFICATIONS ? "通知" : "隐私");
+        simpleActionBar.setTitle(mode == MODE_NOTIFICATIONS ? "通知" : mode == MODE_DEVICES ? "登录设备" : "隐私");
         simpleActionBar.setBackButtonImage(org.telegram.messenger.R.drawable.ic_ab_back);
         simpleActionBar.setActionBarMenuOnItemClick(new org.telegram.ui.ActionBar.ActionBar.ActionBarMenuOnItemClick() {
             @Override
@@ -221,6 +224,28 @@ public class PreferencesFragment extends BaseFragment {
             return;
         }
 
+        if (mode == MODE_DEVICES) {
+            java.util.List<io.github.baba983.nativedo.core.model.LoginDevice> current = new ArrayList<>();
+            java.util.List<io.github.baba983.nativedo.core.model.LoginDevice> others = new ArrayList<>();
+            for (io.github.baba983.nativedo.core.model.LoginDevice device : preferences.getDevices()) {
+                (device.getCurrent() ? current : others).add(device);
+            }
+            items.add(UItem.asHeader("当前设备"));
+            for (io.github.baba983.nativedo.core.model.LoginDevice device : current) {
+                items.add(LoginDeviceCell.Factory.of(ROW_DEVICE + items.size(), device));
+            }
+            items.add(UItem.asShadow(null));
+            if (!others.isEmpty()) {
+                items.add(UItem.asHeader("其他设备"));
+                for (io.github.baba983.nativedo.core.model.LoginDevice device : others) {
+                    items.add(LoginDeviceCell.Factory.of(ROW_DEVICE + items.size(), device));
+                }
+            }
+            items.add(UItem.asShadow(others.isEmpty()
+                    ? "没有其他登录中的设备。"
+                    : "点按一台设备可以让它退出登录。位置由 linux.do 根据网络粗略推断。"));
+            return;
+        }
         if (mode == MODE_NOTIFICATIONS) {
             items.add(UItem.asHeader("通知"));
             items.add(UItem.asSettingsCell(ROW_LIKE_FREQUENCY, "点赞通知", chooseValue(
@@ -297,6 +322,10 @@ public class PreferencesFragment extends BaseFragment {
             return;
         }
         if (preferences == null) {
+            return;
+        }
+        if (item.id >= ROW_DEVICE && item.object instanceof io.github.baba983.nativedo.core.model.LoginDevice) {
+            confirmRevoke((io.github.baba983.nativedo.core.model.LoginDevice) item.object);
             return;
         }
         if (item.id >= ROW_IGNORED_USER && item.object2 instanceof String) {
@@ -427,6 +456,38 @@ public class PreferencesFragment extends BaseFragment {
         builder.setPositiveButton(action, (dialog, which) -> setUserLevel(target, "normal", null));
         builder.setNegativeButton("取消", null);
         showDialog(builder.create());
+    }
+
+    /** The site refuses to revoke this app's own session, so the current row asks nothing. */
+    private void confirmRevoke(io.github.baba983.nativedo.core.model.LoginDevice device) {
+        if (device.getCurrent() || getParentActivity() == null) {
+            return;
+        }
+        String name = device.getBrowser().isEmpty() ? device.getDevice() : device.getBrowser() + " · " + device.getOs();
+        AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
+        builder.setTitle("退出这台设备");
+        builder.setMessage("让「" + name + "」退出 linux.do 登录？");
+        builder.setPositiveButton("退出登录", (dialog, which) -> {
+            UserPreferences before = preferences;
+            preferences = preferences.withoutDevice(device.getId());
+            notifyRowsChanged();
+            PreferencesLoader.INSTANCE.revokeDevice(container, username, device.getId(),
+                    () -> kotlin.Unit.INSTANCE,
+                    error -> {
+                        preferences = before;
+                        notifyRowsChanged();
+                        showSaveFailure(error);
+                        return kotlin.Unit.INSTANCE;
+                    });
+        });
+        builder.setNegativeButton("取消", null);
+        AlertDialog alert = builder.create();
+        showDialog(alert);
+        android.view.View positive = alert.getButton(DialogInterface.BUTTON_POSITIVE);
+        if (positive instanceof android.widget.TextView) {
+            ((android.widget.TextView) positive).setTextColor(org.telegram.ui.ActionBar.Theme.getColor(
+                    org.telegram.ui.ActionBar.Theme.key_text_RedBold, getResourceProvider()));
+        }
     }
 
     /** An ISO 8601 instant [days] from now, the form the site's ignore takes. */

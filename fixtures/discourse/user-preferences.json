@@ -8,6 +8,44 @@
     ],
     "ignored_usernames": [],
     "can_ignore_users": true,
+    "user_auth_tokens": [
+      {
+        "id": 7001,
+        "client_ip": "203.0.113.10",
+        "location": "示例城市",
+        "browser": "Google Chrome",
+        "device": "Android 设备",
+        "os": "Android",
+        "icon": "fab-android",
+        "created_at": "2026-12-01T00:00:00.000Z",
+        "seen_at": "2026-12-17T09:00:00.000Z",
+        "is_active": true
+      },
+      {
+        "id": 7002,
+        "client_ip": "198.51.100.20",
+        "location": "示例城市",
+        "browser": "Safari",
+        "device": "Mac",
+        "os": "macOS",
+        "icon": "fab-apple",
+        "created_at": "2026-11-20T00:00:00.000Z",
+        "seen_at": "2026-12-10T08:00:00.000Z",
+        "is_active": false
+      },
+      {
+        "id": 7003,
+        "client_ip": "192.0.2.30",
+        "location": "另一座城市",
+        "browser": "Firefox",
+        "device": "Windows 计算机",
+        "os": "Microsoft Windows",
+        "icon": "fab-windows",
+        "created_at": "2026-10-02T00:00:00.000Z",
+        "seen_at": "2026-11-02T08:00:00.000Z",
+        "is_active": false
+      }
+    ],
     "user_option": {
       "user_id": 10001,
       "mailing_list_mode": false,

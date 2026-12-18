@@ -112,6 +112,7 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
     private static final int ROW_DOH_CHECK = 26;
     private static final int ROW_CHECK_UPDATE = 27;
     private static final int ROW_HOME_FEED = 28;
+    private static final int ROW_DEVICES = 29;
 
     /** Upstream's header block: a 120dp avatar container and the two titles, 200dp minus the 12dp
      * the list adds above it ({@code SettingsActivity.fillItems}'s {@code asCustomShadow(topView,
@@ -816,6 +817,9 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
         items.add(SettingCell.Factory.of(ROW_STORAGE,
                 IconBackgroundColors.BLUE_DEEP.top, IconBackgroundColors.BLUE_DEEP.bottom,
                 org.telegram.messenger.R.drawable.settings_data, "存储使用", "缓存占用与清理"));
+        items.add(SettingCell.Factory.of(ROW_DEVICES,
+                IconBackgroundColors.ORANGE.top, IconBackgroundColors.ORANGE.bottom,
+                org.telegram.messenger.R.drawable.settings_devices, "登录设备", "管理在哪里登录了 linux.do"));
         items.add(SettingCell.Factory.of(ROW_HOME_FEED,
                 IconBackgroundColors.CYAN.top, IconBackgroundColors.CYAN.bottom,
                 org.telegram.messenger.R.drawable.settings_folders, "默认首页",
@@ -993,6 +997,8 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
             presentFragment(new PreferencesFragment(PreferencesFragment.MODE_NOTIFICATIONS));
         } else if (item.id == ROW_STORAGE) {
             presentFragment(new StorageFragment());
+        } else if (item.id == ROW_DEVICES) {
+            presentFragment(new PreferencesFragment(PreferencesFragment.MODE_DEVICES));
         } else if (item.id == ROW_HOME_FEED) {
             chooseHomeFeed();
         } else if (item.id == ROW_DIAGNOSTICS) {

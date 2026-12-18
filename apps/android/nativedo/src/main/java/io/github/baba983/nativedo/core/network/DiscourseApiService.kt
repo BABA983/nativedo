@@ -1,5 +1,6 @@
 package io.github.baba983.nativedo.core.network
 
+import io.github.baba983.nativedo.core.model.LoginDevice
 import io.github.baba983.nativedo.core.model.Post
 import io.github.baba983.nativedo.core.model.PostPoll
 import io.github.baba983.nativedo.core.model.PostPollOption
@@ -502,6 +503,18 @@ interface DiscourseApiService {
         @Path("username") username: String,
         @Field("notification_level") level: String,
         @Field("expiring_at") expiringAt: String?,
+        @Header("X-CSRF-Token") csrfToken: String,
+    ): ResponseBody
+
+    /**
+     * Signs one device out: `users#revoke_auth_token` with `token_id`. Without `token_id` the
+     * same route signs out every session, this app's included, so the parameter is not optional.
+     */
+    @FormUrlEncoded
+    @POST("u/{username}/preferences/revoke-auth-token")
+    suspend fun revokeAuthToken(
+        @Path("username") username: String,
+        @Field("token_id") tokenId: Long,
         @Header("X-CSRF-Token") csrfToken: String,
     ): ResponseBody
 
@@ -1312,6 +1325,22 @@ data class PreferencesUserDto(
     val ignoredUsernames: List<String> = emptyList(),
     @SerialName("can_ignore_users")
     val canIgnoreUsers: Boolean = false,
+    @SerialName("user_auth_tokens")
+    val userAuthTokens: List<UserAuthTokenDto> = emptyList(),
+)
+
+/** One entry of `user_auth_tokens`; `client_ip` is deliberately not read. */
+@Serializable
+data class UserAuthTokenDto(
+    val id: Long,
+    val browser: String? = null,
+    val os: String? = null,
+    val device: String? = null,
+    val location: String? = null,
+    @SerialName("seen_at")
+    val seenAt: String? = null,
+    @SerialName("is_active")
+    val isActive: Boolean = false,
 )
 
 @Serializable
@@ -1363,6 +1392,17 @@ internal fun UserPreferencesResponseDto.toModel(): UserPreferences? {
         mutedUsernames = user.mutedUsernames,
         ignoredUsernames = user.ignoredUsernames,
         canIgnoreUsers = user.canIgnoreUsers,
+        devices = user.userAuthTokens.map { token ->
+            LoginDevice(
+                id = token.id,
+                browser = token.browser.orEmpty(),
+                os = token.os.orEmpty(),
+                device = token.device.orEmpty(),
+                location = token.location.orEmpty(),
+                seenAt = token.seenAt?.let { runCatching { java.time.Instant.parse(it).epochSecond }.getOrNull() } ?: 0L,
+                current = token.isActive,
+            )
+        },
     )
 }
 
