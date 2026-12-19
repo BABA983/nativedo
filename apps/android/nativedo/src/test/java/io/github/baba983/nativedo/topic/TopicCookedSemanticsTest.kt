@@ -178,6 +178,19 @@ internal class TopicCookedSemanticsTest {
             auto.language.isNullOrEmpty())
         assertEquals("plain", RichMessageLayout.getString(auto.text).toString())
         harness.renderApp("cooked-code-language")
+        // Tap the header's copy icon, not the post's long-press copy action.
+        val cell = cell()
+        val x = cell.textX + cell.messageObject.richLayout.minWidth - org.telegram.messenger.AndroidUtilities.dp(19f)
+        val y = cell.textY + org.telegram.messenger.AndroidUtilities.dp(23f)
+        val now = SystemClock.uptimeMillis()
+        for (action in intArrayOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(now, now, action, x.toFloat(), y.toFloat(), 0)
+            cell.onTouchEvent(event)
+            event.recycle()
+        }
+        val clipboard = harness.activity.getSystemService(android.content.ClipboardManager::class.java)
+        assertEquals("only the tapped block, with indentation", "val x = 1\n  indented\nline3",
+            clipboard.primaryClip?.getItemAt(0)?.text?.toString())
         harness.assertNoTelegramSideEffects()
     }
 

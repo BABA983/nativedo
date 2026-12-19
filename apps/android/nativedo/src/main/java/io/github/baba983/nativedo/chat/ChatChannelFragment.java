@@ -10,8 +10,6 @@ import android.content.Intent;
 import android.graphics.Paint;
 import android.net.Uri;
 import android.os.Bundle;
-import android.text.style.CharacterStyle;
-import android.text.style.URLSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -83,6 +81,7 @@ import io.github.baba983.nativedo.sessionui.SessionUi;
 import io.github.baba983.nativedo.sessionui.SessionUiAction;
 import io.github.baba983.nativedo.sessionui.SessionUiState;
 import io.github.baba983.nativedo.topic.ArticlePhotoViewer;
+import io.github.baba983.nativedo.topic.RichCellDelegate;
 import io.github.baba983.nativedo.topic.DiscourseAvatars;
 import io.github.baba983.nativedo.topic.DiscourseComposerDelegate;
 import io.github.baba983.nativedo.topic.DiscourseComposerTools;
@@ -129,6 +128,7 @@ public class ChatChannelFragment extends BaseFragment {
 
     /** The system picker's own request code; the chat screen never shares it with a topic. */
     private static final int PICK_ATTACHMENT_REQUEST = 0x4e48;
+    private final CellDelegate cellDelegate = new CellDelegate();
 
     /** A chat message carries a few files, not a gallery: the band stays readable and bounded. */
     private static final int MAX_STAGED_ATTACHMENTS = 4;
@@ -2062,6 +2062,7 @@ public class ChatChannelFragment extends BaseFragment {
     /** The picker's answer. A cancelled pick stages nothing and leaves the draft as it was. */
     @Override
     public void onActivityResultFragment(int requestCode, int resultCode, Intent data) {
+        if (cellDelegate.handleSaveResult(requestCode, resultCode, data)) return;
         if (requestCode != PICK_ATTACHMENT_REQUEST) {
             super.onActivityResultFragment(requestCode, resultCode, data);
             return;
@@ -3045,7 +3046,7 @@ public class ChatChannelFragment extends BaseFragment {
             }
             ChatMessageCell cell = new ChatMessageCell(
                     context, currentAccount, false, sharedResources, resourceProvider);
-            cell.setDelegate(new CellDelegate());
+            cell.setDelegate(cellDelegate);
             cell.isChat = true;
             cell.hasDiscussion = false;
             cell.linkedChatId = 0;
@@ -3131,7 +3132,8 @@ public class ChatChannelFragment extends BaseFragment {
      * received voice message's own audio link is played here. A clip this screen fetched may only
      * open something while this screen is still the one in front of the reader.</p>
      */
-    private class CellDelegate implements ChatMessageCell.ChatMessageCellDelegate {
+    private class CellDelegate extends RichCellDelegate {
+        CellDelegate() { super(ChatChannelFragment.this); }
         @Override
         public void forceUpdate(ChatMessageCell cell, boolean anchorScroll) {
             cell.forceResetMessageObject();
@@ -3199,14 +3201,8 @@ public class ChatChannelFragment extends BaseFragment {
          * screen; every other link opens in the host's browser, which is the signed-in page.
          */
         @Override
-        public void didPressUrl(ChatMessageCell cell, CharacterStyle url, boolean longPress) {
-            if (longPress || isFinished || container == null || !(url instanceof URLSpan)) {
-                return;
-            }
-            String target = ((URLSpan) url).getURL();
-            if (target == null || target.isEmpty()) {
-                return;
-            }
+        protected void openLink(String target) {
+            if (isFinished || container == null) return;
             if (playReceivedAudio(target)) {
                 return;
             }

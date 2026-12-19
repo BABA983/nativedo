@@ -1,0 +1,118 @@
+package io.github.baba983.nativedo.topic
+
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.graphics.RectF
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.CharacterStyle
+import android.text.style.URLSpan
+import java.io.File
+import java.io.IOException
+import org.telegram.messenger.AndroidUtilities
+import org.telegram.messenger.MessageObject
+import org.telegram.messenger.R
+import org.telegram.messenger.Utilities
+import org.telegram.tgnet.TLRPC
+import org.telegram.ui.ActionBar.BaseFragment
+import org.telegram.ui.Cells.ChatMessageCell
+import org.telegram.ui.Components.BulletinFactory
+import org.telegram.ui.Components.ItemOptions
+import org.telegram.ui.Components.URLSpanMono
+import org.telegram.utils.code.highlight.CodeHighlighting
+
+/** One delegate per screen: the document picker can outlive the row that opened it. */
+abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCell.ChatMessageCellDelegate {
+    private var pendingSave: File? = null
+
+    override fun didPressCodeCopy(cell: ChatMessageCell, block: MessageObject.TextLayoutBlock) {
+        didPressRichCodeCopy(cell, block.textLayout?.text?.toString() ?: return, block.language)
+    }
+
+    override fun didPressRichCodeCopy(cell: ChatMessageCell, code: String, language: String?) {
+        if (code.isEmpty()) return
+        val text = SpannableString(code)
+        text.setSpan(CodeHighlighting.Span(false, 0, null, language, code), 0, code.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        AndroidUtilities.addToClipboard(text)
+        BulletinFactory.of(owner).createCopyBulletin("代码已复制").show()
+    }
+
+    protected abstract fun openLink(target: String)
+
+    override fun didPressUrl(cell: ChatMessageCell, url: CharacterStyle, longPress: Boolean) {
+        if (owner.isFinished || owner.parentActivity == null) return
+        if (url is URLSpanMono) {
+            url.copyToClipboard()
+            BulletinFactory.of(owner).createCopyBulletin("代码已复制").show()
+            return
+        }
+        val target = (url as? URLSpan)?.url?.takeIf { it.isNotBlank() } ?: return
+        if (!longPress) return openLink(target)
+        cell.resetPressedLink(-1)
+        ItemOptions.makeOptions(owner, cell)
+            .add(R.drawable.msg_openin, "打开链接") { openLink(target) }
+            .add(R.drawable.msg_link, "复制链接") {
+                AndroidUtilities.addToClipboard(target)
+                BulletinFactory.of(owner).createCopyBulletin("链接已复制").show()
+            }.show()
+    }
+
+    override fun canSaveRichDocument(cell: ChatMessageCell) = !owner.isFinished
+
+    override fun didPressRichDocumentOptions(cell: ChatMessageCell, document: TLRPC.Document, blockBounds: RectF) {
+        val source = document.localPath?.let(::File) ?: return
+        cell.setScrimBlockBounds(blockBounds)
+        ItemOptions.makeOptions(owner, cell)
+            .add(R.drawable.msg_download, "另存为…") {
+                if (!source.isFile || source.length() == 0L) {
+                    notice("附件尚未下载完成")
+                    return@add
+                }
+                val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType(document.mime_type ?: "application/octet-stream")
+                    .putExtra(Intent.EXTRA_TITLE, source.name.substringAfter('_'))
+                pendingSave = source
+                try {
+                    owner.startActivityForResult(intent, SAVE_ATTACHMENT)
+                } catch (_: ActivityNotFoundException) {
+                    pendingSave = null
+                    notice("无法打开系统文件选择器")
+                }
+            }.setOnDismiss {
+                if (cell.scrimBlockBounds === blockBounds) cell.setScrimBlockBounds(null)
+            }.show()
+    }
+
+    fun handleSaveResult(request: Int, result: Int, data: Intent?): Boolean {
+        if (request != SAVE_ATTACHMENT) return false
+        val source = pendingSave ?: return true
+        pendingSave = null
+        val uri = data?.data ?: return true
+        if (result != Activity.RESULT_OK || uri.scheme != "content") return true
+        val resolver = owner.parentActivity?.contentResolver ?: return true
+        Utilities.globalQueue.postRunnable {
+            val message = try {
+                source.inputStream().use { input ->
+                    val output = resolver.openOutputStream(uri) ?: throw IOException()
+                    output.use { input.copyTo(it) }
+                }
+                "附件已保存"
+            } catch (_: IOException) {
+                "保存失败，请重试"
+            } catch (_: SecurityException) {
+                "没有权限写入所选位置"
+            }
+            AndroidUtilities.runOnUIThread { notice(message) }
+        }
+        return true
+    }
+
+    private fun notice(message: String) {
+        if (!owner.isFinished && owner.parentActivity != null) {
+            BulletinFactory.of(owner).createSimpleBulletin(R.raw.info, message).show()
+        }
+    }
+
+    private companion object { const val SAVE_ATTACHMENT = 0x4e53 }
+}

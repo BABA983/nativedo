@@ -3,8 +3,6 @@ package io.github.baba983.nativedo.topic;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.RectF;
-import android.text.style.CharacterStyle;
-import android.text.style.URLSpan;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -103,6 +101,7 @@ public class TopicFragment extends BaseFragment
 
     /** The document picker's request code; both attach entry points start it. */
     private static final int PICK_ATTACHMENT_REQUEST = 0x4e44;
+    private final PostCellDelegate postCellDelegate = new PostCellDelegate();
 
     /** The height of our own attach strip, which sits on top of the composer. */
     private static final int STRIP_HEIGHT_DP = 36;
@@ -705,6 +704,7 @@ public class TopicFragment extends BaseFragment
      */
     @Override
     public void onActivityResultFragment(int requestCode, int resultCode, android.content.Intent data) {
+        if (postCellDelegate.handleSaveResult(requestCode, resultCode, data)) return;
         if (requestCode != PICK_ATTACHMENT_REQUEST
                 || resultCode != android.app.Activity.RESULT_OK
                 || data == null) {
@@ -6943,7 +6943,7 @@ public class TopicFragment extends BaseFragment
             }
             ChatMessageCell cell = new ChatMessageCell(
                     parent.getContext(), currentAccount, false, sharedResources, resourceProvider);
-            cell.setDelegate(new PostCellDelegate());
+            cell.setDelegate(postCellDelegate);
             cell.isChat = true;
             // The stock cell draws the reply/comment footer only when the screen tells it the chat
             // has a linked discussion. This screen's "discussion" is the topic itself, and there is
@@ -7043,7 +7043,8 @@ public class TopicFragment extends BaseFragment
     }
 
     /** Upstream's own callbacks; a tap on a photo or a link leaves for upstream's viewers. */
-    private class PostCellDelegate implements ChatMessageCell.ChatMessageCellDelegate {
+    private class PostCellDelegate extends RichCellDelegate {
+        PostCellDelegate() { super(TopicFragment.this); }
 
         @Override
         public void forceUpdate(ChatMessageCell cell, boolean anchorScroll) {
@@ -7262,11 +7263,7 @@ public class TopicFragment extends BaseFragment
         }
 
         @Override
-        public void didPressUrl(ChatMessageCell cell, CharacterStyle url, boolean longPress) {
-            if (longPress || !(url instanceof URLSpan)) {
-                return;
-            }
-            String target = ((URLSpan) url).getURL();
+        protected void openLink(String target) {
             // A link to this site's own topic opens the topic, not a web page: the reader asked
             // for the topic, and the app can draw it natively whether or not the in-app browser is
             // turned on. Plain same-site user profiles also have a native destination.

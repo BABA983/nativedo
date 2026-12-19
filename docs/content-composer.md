@@ -31,6 +31,12 @@ is not a second Discourse post. Polls still need separate bubbles because upstre
 cannot draw a poll as a rich-text block. [DiscourseRows](../apps/android/nativedo/src/main/java/io/github/baba983/nativedo/topic/DiscourseRows.java)
 then adapts posts into the presentation objects upstream `ChatMessageCell` draws.
 
+Topic and channel screens share a [cell delegate](../apps/android/nativedo/src/main/java/io/github/baba983/nativedo/topic/RichCellDelegate.kt).
+It copies the tapped code block or inline span, and offers open and copy on a long-pressed
+link. Opening uses the same screen-specific route as a tap. Attachment options export the
+cached file through Android's document picker. The screen retains the selected file across
+row recycling, without requesting broad storage permissions or Telegram file transfers.
+
 A post's own `user_title` is drawn where a chat draws a sender's tag: the title goes
 into the message's `from_rank`, and the stock cell lays it out at the end of the name
 line - the slot a group's admin rank uses, so the bubble's metrics stay upstream's. A title
