@@ -793,6 +793,9 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
      * personal items, account and help. Telegram-only account controls are not exposed.
      */
     private void fillItems(ArrayList<UItem> items) {
+        // A theme switch rebuilds this list while the screen sits under another one, detached
+        // from the activity; the local choices are read from the application's preferences then.
+        Context context = getContext() != null ? getContext() : ApplicationLoader.applicationContext;
         items.add(UItem.asCustomShadow(topView, HEADER_HEIGHT_DP));
 
         items.add(UItem.asHeader("外观"));
@@ -820,25 +823,25 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
         items.add(SettingCell.Factory.of(ROW_HOME_FEED,
                 IconBackgroundColors.CYAN.top, IconBackgroundColors.CYAN.bottom,
                 org.telegram.messenger.R.drawable.settings_folders, "默认首页",
-                "启动时打开「" + HomeFeedSettings.label(HomeFeedSettings.feed(getContext())) + "」"));
+                "启动时打开「" + HomeFeedSettings.label(HomeFeedSettings.feed(context)) + "」"));
         items.add(UItem.asRippleCheck(ROW_OPEN_IN_APP, "在应用内打开链接")
-                .setChecked(LinkOpenSettings.INSTANCE.isInApp(getContext())));
+                .setChecked(LinkOpenSettings.INSTANCE.isInApp(context)));
         items.add(UItem.asShadow("默认首页在下次打开应用时生效。关闭“在应用内打开链接”后，普通链接交给系统的自定义标签页；本站话题链接仍在本应用内打开。"));
 
         items.add(UItem.asHeader("网络"));
         items.add(UItem.asRippleCheck(ROW_DOH_ENABLED, "DoH 解析")
-                .setChecked(io.github.baba983.nativedo.core.network.DohSettings.INSTANCE.isEnabled(getContext())));
+                .setChecked(io.github.baba983.nativedo.core.network.DohSettings.INSTANCE.isEnabled(context)));
         items.add(SettingCell.Factory.of(ROW_DOH_PROVIDER,
                 IconBackgroundColors.BLUE_LIGHT.top, IconBackgroundColors.BLUE_LIGHT.bottom,
                 org.telegram.messenger.R.drawable.settings_privacy, "DoH 服务商",
-                io.github.baba983.nativedo.core.network.DohSettings.INSTANCE.provider(getContext()).getName()));
+                io.github.baba983.nativedo.core.network.DohSettings.INSTANCE.provider(context).getName()));
         items.add(SettingCell.Factory.of(ROW_DOH_FAMILY,
                 IconBackgroundColors.BLUE_LIGHT.top, IconBackgroundColors.BLUE_LIGHT.bottom,
                 org.telegram.messenger.R.drawable.settings_privacy, "IP 协议",
-                dohFamilyLabel(io.github.baba983.nativedo.core.network.DohSettings.INSTANCE.family(getContext()))));
+                dohFamilyLabel(io.github.baba983.nativedo.core.network.DohSettings.INSTANCE.family(context))));
         AndroidUtilities.cancelRunOnUIThread(refreshDohStatus);
-        if (DohSettings.INSTANCE.isEnabled(getContext())) {
-            boolean edge = DohSettings.INSTANCE.edgeEnabled(getContext());
+        if (DohSettings.INSTANCE.isEnabled(context)) {
+            boolean edge = DohSettings.INSTANCE.edgeEnabled(context);
             items.add(UItem.asRippleCheck(ROW_DOH_EDGE, "自动优选节点").setChecked(edge));
             if (edge) {
                 items.add(SettingCell.Factory.of(ROW_DOH_CUSTOM,

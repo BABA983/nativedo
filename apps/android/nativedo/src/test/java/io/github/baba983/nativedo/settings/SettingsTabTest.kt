@@ -303,6 +303,16 @@ internal class SettingsTabTest {
         assertTrue("the page lists the built-in themes",
             appearance.any { it is org.telegram.ui.Cells.ThemesHorizontalListCell && it.adapter!!.itemCount >= 4 })
         assertTrue("and the night-mode entry", "自动夜间模式" in rowTextsAcrossTheList())
+        // Picking a theme rebuilds the settings list underneath, detached from the activity; the
+        // device crash was that rebuild reading its local choices through a null context.
+        val themes = viewsUnder(harness.activity.findViewById(android.R.id.content))
+            .filterIsInstance<org.telegram.ui.Cells.ThemesHorizontalListCell>().single()
+        val before = org.telegram.ui.ActionBar.Theme.getCurrentTheme()
+        themes.selectTheme(org.telegram.ui.ActionBar.Theme.getTheme("Day"), themes.getChildAt(1))
+        repeat(3) { harness.idle(); harness.layoutApp(); harness.drawApp() }
+        assertEquals("the pick applies", "Day", org.telegram.ui.ActionBar.Theme.getCurrentTheme().getKey())
+        themes.selectTheme(before, themes.getChildAt(0))
+        repeat(3) { harness.idle(); harness.layoutApp(); harness.drawApp() }
         val theme = org.telegram.ui.ActionBar.Theme.getCurrentTheme()
         assertEquals("a first run starts on linux.do's gold, not Telegram blue",
             if (theme.isDark()) 0xFFFFB003.toInt() else 0xFFB57F00.toInt(),
