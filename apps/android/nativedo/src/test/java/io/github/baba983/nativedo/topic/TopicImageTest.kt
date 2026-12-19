@@ -921,7 +921,8 @@ internal class TopicImageTest {
     @Test
     fun aSinglePictureOpensWithoutAStrip() {
         site.serveImage("uploads/solo.png", solidPng(400, 300, Color.GREEN))
-        site.serveCooked(TOPIC_ID, picturePost(listOf("uploads/solo.png")))
+        site.serveCooked(TOPIC_ID, "<figure><img src='/uploads/solo.png' width='400' height='300'>" +
+            "<figcaption>Caption from the post</figcaption></figure>")
         harness.bootApp()
         harness.await("home") { rowCount() == 2 }
         harness.present(TopicFragment.forTopic(TOPIC_ID, "Solo picture"))
@@ -929,6 +930,8 @@ internal class TopicImageTest {
         assertTrue(openTheImageAt(0))
         harness.idleClock(400)
         assertFalse("one picture must not show a strip", strip().hasPhotos())
+        val adapter = field(PhotoViewer.getInstance(), "pageBlocksAdapter") as PhotoViewer.PageBlocksAdapter
+        assertEquals("Caption from the post", adapter.getCaption(0).toString())
         assertEquals("and it has no cells", 0, strip().count)
         harness.await("the single picture to be drawn") {
             (field(PhotoViewer.getInstance(), "centerImage") as ImageReceiver).bitmap

@@ -46,7 +46,11 @@ object DiscourseOnebox {
         val parts = ArrayList<Element>()
         if (siteName.isNotEmpty()) parts += linkedParagraph(url, siteName)
         if (thumbnail != null) parts += thumbnail.clone()
-        if (title.isNotEmpty()) parts += linkedParagraph(url, title)
+        if (title.isNotEmpty()) {
+            val heading = linkedParagraph(url, title)
+            heading.child(0).wrap("<strong></strong>")
+            parts += heading
+        }
         if (description.isNotEmpty()) parts += Element(Tag.valueOf("p"), "").text(description)
         return parts
     }

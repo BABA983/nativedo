@@ -1367,7 +1367,32 @@ public class TopicFragment extends BaseFragment
         // Upstream's selection, wired the way ChatActivity wires it: the overlay is a child of the
         // content view, the message list is its parent (that is where a handle's coordinates are
         // computed from), and the callback ends a sliding gesture that the selection supersedes.
-        textSelectionHelper = new org.telegram.ui.Cells.TextSelectionHelper.ChatListTextSelectionHelper();
+        textSelectionHelper = new org.telegram.ui.Cells.TextSelectionHelper.ChatListTextSelectionHelper() {
+            @Override
+            protected boolean canShowQuote() {
+                if (composer == null || editFloor >= 0 || getSelectedCell() == null
+                        || composer.isRecordingAudioVideo() || composer.hasAudioToSend()) return false;
+                int floor = floorOf(getSelectedCell().getMessageObject());
+                return floor >= 0 && floors.get(floor).getPostNumber() != null;
+            }
+
+            @Override
+            protected void onQuoteClick(MessageObject message, int start, int end, CharSequence text) {
+                if (!canShowQuote() || android.text.TextUtils.isEmpty(text)) return;
+                int floor = floorOf(message);
+                Post post = floors.get(floor);
+                String author = post.getAuthorUsername();
+                if (author == null) author = "";
+                int cursor = Math.max(0, composer.getCursorPosition());
+                String prefix = cursor == 0 ? "" : "\n\n";
+                // Literal BBCode in the selection must not terminate the new quote.
+                String body = text.toString().replaceAll("(?i)\\[(?=/?quote(?:=|\\]))", "&#91;");
+                String quote = prefix + "[quote=\"" + author + ", post:" + post.getPostNumber()
+                        + ", topic:" + topicId + "\"]\n" + body + "\n[/quote]\n\n";
+                composer.replaceWithText(cursor, 0, quote, true);
+                replyTo(floor);
+            }
+        };
         textSelectionHelper.setCallback(new org.telegram.ui.Cells.TextSelectionHelper.Callback() {
             @Override
             public void onStateChanged(boolean isSelected) {
@@ -5464,7 +5489,7 @@ public class TopicFragment extends BaseFragment
         final Post reactionPost = floors.get(floor);
         java.util.List<DiscourseReactionUi.Action> actions = new java.util.ArrayList<>();
         actions.add(new DiscourseReactionUi.Action(org.telegram.messenger.R.drawable.msg_copy, "复制",
-                () -> AndroidUtilities.addToClipboard(plainText(floor))));
+                () -> copyPost(reactionPost)));
         actions.add(new DiscourseReactionUi.Action(org.telegram.messenger.R.drawable.msg_link, "复制链接", () -> {
             android.content.ClipboardManager clipboard = (android.content.ClipboardManager)
                     getParentActivity().getSystemService(Context.CLIPBOARD_SERVICE);
@@ -5570,10 +5595,24 @@ public class TopicFragment extends BaseFragment
         });
     }
 
-    /** What a copy takes: the floor's own text, without its markup. */
-    private String plainText(int floor) {
-        String cooked = floors.get(floor).getCookedHtml();
-        return org.jsoup.Jsoup.parse(cooked == null ? "" : cooked).text();
+    private void copyPost(Post post) {
+        // A poll splits a floor into several rows, and closed details omit hidden text from selection.
+        String cooked = post.getCookedHtml();
+        int floor = floors.indexOf(post);
+        if (floor >= 0 && post.getPolls().isEmpty() && (cooked == null || !cooked.contains("<details"))) {
+            for (int i = 0; i < bubbles.size(); i++) {
+                if (bubbleFloors.get(i) == floor && !isDividerRow(i) && bubbles.get(i).richLayout != null) {
+                    RichMessageLayout rich = bubbles.get(i).richLayout;
+                    if (rich.joinedText.length() > 0) {
+                        AndroidUtilities.addToClipboard(rich.joinedText, rich.getSelectionHtml(0, rich.joinedText.length()));
+                        return;
+                    }
+                }
+            }
+        }
+        org.jsoup.nodes.Element body = org.jsoup.Jsoup.parseBodyFragment(cooked == null ? "" : cooked).body();
+        body.select("p,li,pre,summary,tr").after("\n");
+        AndroidUtilities.addToClipboard(body.wholeText().strip());
     }
 
     private String postUrl(int floor) {

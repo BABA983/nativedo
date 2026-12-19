@@ -25,7 +25,7 @@ not hide their children from the parser; semantic containers must not be flatten
 indiscriminately. [DiscoursePostBody](../apps/android/nativedo/src/main/java/io/github/baba983/nativedo/topic/DiscoursePostBody.kt)
 splits polls and handles Discourse-specific markup. Link previews (oneboxes) stay
 inside the post's rich bubble, between its surrounding paragraphs: site name,
-thumbnail, linked title and description. Only the matching bare-link placeholder
+thumbnail, bold linked title and description. Only the matching bare-link placeholder
 is removed; ordinary links and other previews remain in authored order. A preview
 is not a second Discourse post. Polls still need separate bubbles because upstream
 cannot draw a poll as a rich-text block. [DiscourseRows](../apps/android/nativedo/src/main/java/io/github/baba983/nativedo/topic/DiscourseRows.java)
@@ -36,6 +36,13 @@ It copies the tapped code block or inline span, and offers open and copy on a lo
 link. Opening uses the same screen-specific route as a tap. Attachment options export the
 cached file through Android's document picker. The screen retains the selected file across
 row recycling, without requesting broad storage permissions or Telegram file transfers.
+
+The topic selection toolbar inserts a Discourse quote at the draft cursor and
+targets the original floor. It is unavailable while editing or recording. Copy
+uses Telegram's text and HTML selection exports, including code indentation.
+For a split poll or closed details the whole post needs the original cooked text,
+since the cell exposes only the visible text in one bubble. PhotoViewer reads
+the selected media block's authored figure caption, not its file name.
 
 A post's own `user_title` is drawn where a chat draws a sender's tag: the title goes
 into the message's `from_rank`, and the stock cell lays it out at the end of the name

@@ -1,6 +1,8 @@
 package io.github.baba983.nativedo.topic
 
 import androidx.recyclerview.widget.RecyclerView
+import org.robolectric.annotation.GraphicsMode
+import org.telegram.ui.Components.ChatActivityEnterView
 import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
@@ -81,6 +83,7 @@ internal class PostMenuTest {
 
     @Test
     fun longPressShowsThePostMenuAndCopyTakesThePostText() {
+        site.serveCooked(TOPIC_ID, "<p>Hello <strong>world</strong></p><pre><code>one\n  two</code></pre>")
         harness.bootApp()
         harness.await("the topic list to load") { rowCount() == 2 }
         harness.present(TopicFragment.forTopic(TOPIC_ID, "Menu"))
@@ -108,7 +111,39 @@ internal class PostMenuTest {
             as android.content.ClipboardManager
         val copied = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
         println("menu: clipboard after copy = $copied")
-        assertEquals("the post's text is on the clipboard", "Hello from a linux.do post.", copied)
+        assertEquals("the post keeps lines and indentation", "Hello world\none\n  two", copied)
+        assertTrue(clipboard.primaryClip!!.getItemAt(0).htmlText.orEmpty().contains("<pre"))
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun quoteFromSelectionInsertsTheSelectedRangeWithoutReplacingTheDraft() {
+        site.serveTopic(TOPIC_ID) { it.put("username", "alice").put("post_number", 7)
+            .put("cooked", "<p>before selected after</p>") }
+        harness.bootApp()
+        harness.await("home") { rowCount() == 2 }
+        val topic = TopicFragment.forTopic(TOPIC_ID, "Quote")
+        harness.present(topic)
+        harness.await("post") { laidOutCells().isNotEmpty() }
+        val composer = TopicFragment::class.java.getDeclaredField("composer")
+            .apply { isAccessible = true }.get(topic) as ChatActivityEnterView
+        composer.setFieldText("draft")
+        val cell = laidOutCells().first()
+        val helper = cell.delegate.textSelectionHelper
+        helper.isRich = true
+        helper.select(cell, 7, 15)
+        // Robolectric does not open the platform floating toolbar. Dispatch its real Quote action.
+        val callback = org.telegram.ui.Cells.TextSelectionHelper::class.java.getDeclaredMethod("createActionCallback")
+            .apply { isAccessible = true }.invoke(helper) as android.view.ActionMode.Callback
+        val menu = android.widget.PopupMenu(harness.activity, cell).menu
+        callback.onCreateActionMode(null, menu)
+        callback.onPrepareActionMode(null, menu)
+        val quote = menu.findItem(org.telegram.messenger.R.id.menu_quote)
+        assertTrue(quote.isVisible)
+        callback.onActionItemClicked(null, quote)
+        assertEquals("draft\n\n[quote=\"alice, post:7, topic:707\"]\nselected\n[/quote]\n\n", composer.fieldText.toString())
+        harness.renderApp("post-quote-reply")
         harness.assertNoTelegramSideEffects()
     }
 

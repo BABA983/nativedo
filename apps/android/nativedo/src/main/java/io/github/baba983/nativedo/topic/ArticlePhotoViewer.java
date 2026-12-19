@@ -286,7 +286,10 @@ public final class ArticlePhotoViewer {
 
         @Override
         public CharSequence getCaption(int index) {
-            return null;
+            TL_iv.PageBlock item = block(index);
+            if (item == null || item.caption == null || item.caption.text == null) return null;
+            CharSequence text = org.telegram.ui.iv.RichTextStyle.toSpannable(item.caption.text);
+            return android.text.TextUtils.isEmpty(text) ? null : text;
         }
 
         @Override
