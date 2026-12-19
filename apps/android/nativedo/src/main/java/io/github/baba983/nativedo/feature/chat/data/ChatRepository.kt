@@ -78,6 +78,15 @@ class ChatRepository(
      * this reader and that the channel allows uploads, and [message] may be blank when there are
      * uploads.
      */
+    suspend fun react(channelId: Long, messageId: Long, emoji: String, add: Boolean): Result<Unit> =
+        runCatching { client.reactChatMessage(channelId, messageId, emoji, add) }
+
+    suspend fun edit(channelId: Long, messageId: Long, message: String): Result<Unit> =
+        runCatching { client.editChatMessage(channelId, messageId, message) }
+
+    suspend fun delete(channelId: Long, messageId: Long): Result<Unit> =
+        runCatching { client.deleteChatMessage(channelId, messageId) }
+
     suspend fun send(
         channelId: Long,
         message: String,

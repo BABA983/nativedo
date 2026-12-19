@@ -34,6 +34,10 @@ data class ChatChannel(
     /** The reader's unread and mention counts, from `me/channels`' own `tracking`; zero when unknown. */
     val unreadCount: Int = 0,
     val mentionCount: Int = 0,
+    /** `meta.can_delete_self` / `can_delete_others` / `user_silenced`; the write re-checks each. */
+    val canDeleteSelf: Boolean = false,
+    val canDeleteOthers: Boolean = false,
+    val userSilenced: Boolean = false,
 ) {
     /** Whether the reader is a member; the site's own membership is the only source of this. */
     val isJoined: Boolean get() = currentUserMembership != null
@@ -115,6 +119,9 @@ data class ChatMessage(
      * session-aware client for local playback.
      */
     val uploads: List<ChatMessageUpload> = emptyList(),
+    /** The site's own reaction groups, with whether the reader is among them. */
+    val reactions: List<PostReaction> = emptyList(),
+    val edited: Boolean = false,
 )
 
 /**

@@ -113,6 +113,7 @@ object ChatRows {
         authorAvatarTemplate = message.user?.avatarTemplate.orEmpty(),
         createdAt = message.createdAt,
         cookedHtml = message.cooked,
+        reactions = message.reactions,
     )
 
     /** The message [message] answers, as the snapshot the reply preview draws. */

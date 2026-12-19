@@ -304,6 +304,7 @@ object DiscoursePostBody {
                 element.normalName() == "audio" || isAudioUpload(type, path) -> {
                     val name = label.ifEmpty { path.substringAfterLast('/') }
                     element.replaceWith(link.attr("data-post-audio", "").text("播放音频" + if (name.isBlank()) "" else " · $name"))
+                    isolateInParagraph(link)
                 }
                 type.startsWith("video/") || path.substringAfterLast('.', "").lowercase() in setOf("mp4", "webm", "mov", "m4v") -> {
                     element.tagName("video").empty().attr("src", href)
@@ -311,6 +312,30 @@ object DiscoursePostBody {
                 else -> element.replaceWith(link.text(label.ifEmpty { source }))
             }
         }
+    }
+
+    /**
+     * Splits [link]'s paragraph around it, so audio written among text becomes its own paragraph -
+     * the shape the importer turns into a player row - with the text before and after kept in order.
+     */
+    private fun isolateInParagraph(link: Element) {
+        val paragraph = link.parent()?.takeIf { it.normalName() == "p" } ?: return
+        if (paragraph.childNodeSize() == 1) return
+        val before = Element(Tag.valueOf("p"), "")
+        val after = Element(Tag.valueOf("p"), "")
+        var seen = false
+        for (node in paragraph.childNodes().toList()) {
+            when {
+                node === link -> seen = true
+                seen -> after.appendChild(node)
+                else -> before.appendChild(node)
+            }
+        }
+        // A line break that only separated the text from the audio is not content of its own.
+        before.childNodes().lastOrNull()?.takeIf { it is Element && it.normalName() == "br" }?.remove()
+        after.childNodes().firstOrNull()?.takeIf { it is Element && it.normalName() == "br" }?.remove()
+        if (before.text().isNotBlank() || before.select("img, a, video").isNotEmpty()) paragraph.before(before)
+        if (after.text().isNotBlank() || after.select("img, a, video").isNotEmpty()) paragraph.after(after)
     }
 
     private fun embedSource(element: Element): String = when (element.normalName()) {

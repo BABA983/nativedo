@@ -75,14 +75,16 @@ attribution opens the original floor when the site supplied only an excerpt.
 
 Standalone audio uses Telegram's `RichAudioBlock` for layout without supplying a
 Telegram document. `PostMediaCell` places `PlayPauseDrawable` and `SeekBarView`
-there and uses the same controls on video. Audio embedded in running text keeps
-its seekable dialog. Long press still offers the original address.
+there and uses the same controls on video. Audio written among paragraph text is
+split into its own paragraph so it gets the same row; audio inside a list, quote
+or table keeps the seekable dialog. Long press still offers the original address.
 Channel voice rows use the same player with a session-downloaded file. Telegram’s
 FFmpeg loader supplies real peaks to `SeekBarWaveform`; until decoded, the
 regular seek bar remains usable. Starting another item, recording or leaving
 the screen invalidates pending playback. Direct video embeds use
 the video block; web embeds keep a link instead of running third-party HTML.
-Table cells only hold rich text. Their source links stay in place and open photos
+Table cells only hold rich text. Media becomes a short labeled link (🖼 alt text or
+▶ 视频) at its authored position, opening photos
 in PhotoViewer and videos fullscreen on demand, outside the post's gallery.
 While a document is missing, its download button shows the HTTP transfer's
 progress and known size. Tap to cancel or retry through NativeDo. The upstream block opens the
@@ -167,7 +169,18 @@ message selection and, in writable channels, the same reply panel as a swipe.
 Selection uses ChatActivity's action mode and cell checkboxes; copy and share join
 the picked messages in channel order. Long-pressing an avatar offers profile and,
 where the composer is writable, an @mention at the caret. In topics a double tap
-toggles the topic's first allowed reaction on another author's post. The draft stores the Discourse message id. Tapping a reply
+toggles the topic's first allowed reaction on another author's post.
+
+Channel messages carry the site's reaction groups (`reactions`, with the reader's
+`reacted`) as Telegram reaction chips; a chip press or a double tap on another
+author's message adds or removes through `PUT /chat/{channel}/react/{message}`.
+Edit (`PUT /chat/api/channels/{c}/messages/{m}`) is offered on the reader's own
+messages while the composer is writable; it borrows the composer and reply panel
+like ChatActivity's edit mode and restores the draft when it ends. Delete
+(`DELETE` on the same path) appears only when the channel's `meta.can_delete_self`
+or `can_delete_others` allows it. Every write is re-read from the site. Checklist
+toggling stays off: upstream gates its checkbox hook behind Telegram Premium, and the
+site's `/checklist/toggle` needs the post's raw and revision baseline. The draft stores the Discourse message id. Tapping a reply
 highlights its loaded row or previews an older message separately, so a lookup
 cannot replace the live window or move its read cursor.
 

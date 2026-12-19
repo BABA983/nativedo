@@ -82,6 +82,19 @@ internal class TopicBodyFidelityTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    @Test
+    fun audioWrittenAmongTextBecomesAPlayerRowBetweenItsText() {
+        open("<p>前文<br><audio controls src='/uploads/song.mp3'></audio><br>后文</p>")
+        val layout = cell().messageObject.richLayout
+        val audio = layout.blocks.indexOfFirst { it is RichMessageLayout.RichAudioBlock }
+        assertTrue("the audio is a player row, not a dialog link in the text", audio > 0)
+        val text = layout.joinedText.toString()
+        assertTrue("the text keeps its order around the row: $text",
+            text.indexOf("前文") in 0 until text.indexOf("后文"))
+        assertTrue("no blank paragraph is left by the split: ${layout.blocks.size}", layout.blocks.size <= audio + 2)
+        harness.assertNoTelegramSideEffects()
+    }
+
     /**
      * Paragraph whitespace is browser whitespace, not the pretty-printer's. A real linux.do body
      * carries `<br>\n` (the site's own cook writes the newline after the break), a newline between
@@ -442,8 +455,8 @@ internal class TopicBodyFidelityTest {
             rich.blocks.none { it is TL_iv.pageBlockPhoto })
         val table = rich.blocks.filterIsInstance<TL_iv.pageBlockTable>().firstOrNull()
         assertNotNull("the generic wrapper must keep the table a grid", table)
-        assertEquals("the cell reads as its surrounding text with the source link in place",
-            listOf("before-cell", "cell-alpha ${site.url(photo)} cell-omega", "after-cell"),
+        assertEquals("the cell reads as its surrounding text with a compact media entry in place",
+            listOf("before-cell", "cell-alpha 🖼 图片 cell-omega", "after-cell"),
             table!!.rows[0].cells.map { TableModel.readPlainText(it) })
         val styled = TableModel.readStyledText(table.rows[0].cells[1]) as android.text.Spannable
         val links = styled.getSpans(0, styled.length, URLSpanReplacement::class.java)
@@ -453,7 +466,7 @@ internal class TopicBodyFidelityTest {
             cell().messageObject.richLayout.blocks.none { it is RichMessageLayout.RichPhotoBlock })
         renderTo("body-table-cell-source-link")
         // 13.2.1 balances a table's columns to the bubble and only scrolls when the cells cannot
-        // wrap enough. This grid still overflows (the source link is long), so drag the production
+        // wrap enough. When this grid overflows, drag the production
         // cell, rather than changing private scroll fields, to show the trailing column is
         // reachable; a grid that fits already draws it inside the bubble.
         val tableBlock = cell().messageObject.richLayout.blocks

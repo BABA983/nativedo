@@ -128,6 +128,28 @@ object ChatLoader {
      * [message] may be blank when there are uploads.
      */
     @JvmOverloads
+    /** One message write other than a send: a reaction, an edit or a delete. */
+    @JvmStatic
+    fun write(
+        container: AppContainer,
+        channelId: Long,
+        messageId: Long,
+        kind: String,
+        value: String?,
+        add: Boolean,
+        onDone: () -> Unit,
+        onFailed: (Throwable) -> Unit,
+    ) {
+        scope.launch {
+            val repository = container.chatRepository
+            when (kind) {
+                "react" -> repository.react(channelId, messageId, value.orEmpty(), add)
+                "edit" -> repository.edit(channelId, messageId, value.orEmpty())
+                else -> repository.delete(channelId, messageId)
+            }.onSuccess { onDone() }.onFailure(onFailed)
+        }
+    }
+
     fun send(
         container: AppContainer,
         channelId: Long,

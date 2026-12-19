@@ -177,6 +177,10 @@ public class ChatChannelFragment extends BaseFragment {
 
     /** The message a swipe asked to answer, or null when the next message is a plain one. */
     private Long replyTargetId;
+    /** The reader's own message the composer is revising (ChatActivity's edit mode), or null. */
+    private Long editingMessageId;
+    /** The draft the composer held before an edit took the field; restored when the edit ends. */
+    private CharSequence draftBeforeEdit;
     private DiscourseReplyPanel replyPanel;
     private TextSelectionHelper.ChatListTextSelectionHelper selection;
 
@@ -392,8 +396,12 @@ public class ChatChannelFragment extends BaseFragment {
         listView.setClipToPadding(false);
         listView.setAvatarSource(senderId -> users.get(senderId));
         listView.setSwipeReplyListener(this::onSwipeReply);
+        // ChatActivity's quick reaction; the site's default is the heart.
         listView.setDoubleTapListener(cell -> {
-            if (selectedIds.isEmpty()) cellDelegate.didLongPress(cell, 0, 0);
+            int index = bubbles.indexOf(cell.getMessageObject());
+            if (!selectedIds.isEmpty() || index < 0 || isOwn(chatMessages.get(index))) return;
+            cell.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
+            toggleReaction(cell.getMessageObject(), "heart");
         });
         // Plain text doesn't arm ChatMessageCell's long press. The list handles that area.
         listView.setOnItemLongClickListener((view, position) -> {
@@ -1051,6 +1059,10 @@ public class ChatChannelFragment extends BaseFragment {
             if (invoked) clearMessageSelection();
             return false;
         }
+        if (editingMessageId != null) {
+            if (invoked) endEdit();
+            return false;
+        }
         if (selection != null && selection.isInSelectionMode()) {
             if (invoked) selection.clear();
             return false;
@@ -1693,7 +1705,14 @@ public class ChatChannelFragment extends BaseFragment {
             replyTo = DiscourseRows.replySnapshot(
                     target, channelId, users, container.getBaseUrl(), message.getInReplyTo().getExcerpt());
         }
-        return DiscourseRows.postMessage(post, channelId, users, body, container.getBaseUrl(), replyTo);
+        MessageObject bubble = DiscourseRows.postMessage(post, channelId, users, body, container.getBaseUrl(), replyTo);
+        DiscourseRows.attachReactions(bubble, post);
+        if (message.getEdited() && bubble.messageOwner != null) {
+            // The cell draws Telegram's "edited" beside the time from these two fields.
+            bubble.messageOwner.flags |= TLRPC.MESSAGE_FLAG_EDITED;
+            bubble.messageOwner.edit_date = bubble.messageOwner.date;
+        }
+        return bubble;
     }
 
     private void notifyRowsChanged() {
@@ -2292,6 +2311,17 @@ public class ChatChannelFragment extends BaseFragment {
             showError("暂时无法发送", new java.io.IOException("请先发送或取消当前的语音消息"));
             return;
         }
+        if (editingMessageId != null) {
+            if (message.isEmpty()) return;
+            long id = editingMessageId;
+            sending = true;
+            updateComposerVisibility();
+            writeChange(id, "edit", message, false, () -> {
+                endEdit();
+                loadMessages(id, null, true, true);
+            });
+            return;
+        }
         sending = true;
         final int epoch = loadEpoch;
         final Long inReplyTo = replyTargetId;
@@ -2453,7 +2483,103 @@ public class ChatChannelFragment extends BaseFragment {
 
     private void clearReplyTarget() {
         replyTargetId = null;
+        if (editingMessageId != null) {
+            endEdit();
+            return;
+        }
         if (replyPanel != null) replyPanel.hide();
+    }
+
+    private String ownUsername() {
+        SessionSnapshot owner = container == null ? null : container.getSessionStore().snapshot();
+        return owner == null || owner.getUsername() == null ? "" : owner.getUsername();
+    }
+
+    private boolean isOwn(ChatMessage message) {
+        String own = ownUsername();
+        return !own.isEmpty() && message.getUser() != null && own.equals(message.getUser().getUsername());
+    }
+
+    /** Puts the reader's own message into the composer, as ChatActivity's edit mode does. */
+    private void startEdit(MessageObject object) {
+        int index = bubbles.indexOf(object);
+        if (index < 0 || composer == null || !isComposerShown() || sending) return;
+        ChatMessage message = chatMessages.get(index);
+        if (editingMessageId == null) draftBeforeEdit = composer.getFieldText();
+        replyTargetId = null;
+        editingMessageId = message.getId();
+        composer.setFieldText(message.getMessage());
+        replyPanel.show("编辑消息", excerptOf(message), () -> jumpToMessage(message.getId()));
+        composer.setFieldFocused();
+        AndroidUtilities.showKeyboard(composer.getEditField());
+    }
+
+    private void endEdit() {
+        editingMessageId = null;
+        if (replyPanel != null) replyPanel.hide();
+        if (composer != null) composer.setFieldText(draftBeforeEdit == null ? "" : draftBeforeEdit);
+        draftBeforeEdit = null;
+        restoreDraftReplyTarget();
+    }
+
+    /** The reply target the saved draft carried, back on the panel after an edit. */
+    private void restoreDraftReplyTarget() {
+        if (container == null || draftOwner == null) return;
+        io.github.baba983.nativedo.feature.chat.data.ChatDraft draft = container.getChatDraftStore().load(draftOwner);
+        if (draft != null && draft.getInReplyToId() != null) {
+            replyTargetId = draft.getInReplyToId();
+            bindReplyTarget();
+        }
+    }
+
+    /**
+     * A reaction, edit or delete. The site re-checks every permission; on success the window is read
+     * again around the message so the cooked result, chips and edit mark are the site's own.
+     */
+    private void writeChange(long id, String kind, String value, boolean add, Runnable done) {
+        if (container == null) return;
+        final int epoch = loadEpoch;
+        ChatLoader.write(container, channelId, id, kind, value, add, () -> {
+            if (epoch != loadEpoch || isFinished) return kotlin.Unit.INSTANCE;
+            sending = false;
+            updateComposerVisibility();
+            if (done != null) done.run();
+            else loadMessages(id, null, true, false);
+            return kotlin.Unit.INSTANCE;
+        }, error -> {
+            if (epoch != loadEpoch || isFinished) return kotlin.Unit.INSTANCE;
+            sending = false;
+            updateComposerVisibility();
+            showError(kind.equals("react") ? "回应失败" : kind.equals("edit") ? "编辑失败" : "删除失败", error);
+            return kotlin.Unit.INSTANCE;
+        });
+    }
+
+    /** Toggles [emoji] the way a reaction chip does: off when the reader is already among them. */
+    private void toggleReaction(MessageObject object, String emoji) {
+        int index = bubbles.indexOf(object);
+        if (index < 0 || channel == null || !channel.isJoined() || channel.getUserSilenced()) return;
+        ChatMessage message = chatMessages.get(index);
+        boolean reacted = false;
+        for (io.github.baba983.nativedo.core.model.PostReaction r : message.getReactions()) {
+            if (r.getId().equals(emoji)) reacted = r.getReacted();
+        }
+        writeChange(message.getId(), "react", emoji, !reacted, null);
+    }
+
+    private void confirmDelete(MessageObject object) {
+        int index = bubbles.indexOf(object);
+        if (index < 0 || getParentActivity() == null) return;
+        long id = chatMessages.get(index).getId();
+        AlertDialog dialog = new AlertDialog.Builder(getParentActivity(), resourceProvider)
+                .setTitle("删除消息")
+                .setMessage("确定要删除这条消息吗？")
+                .setPositiveButton("删除", (d, w) -> writeChange(id, "delete", null, false, null))
+                .setNegativeButton("取消", null)
+                .create();
+        showDialog(dialog);
+        android.widget.TextView button = (android.widget.TextView) dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+        if (button != null) button.setTextColor(getThemedColor(Theme.key_text_RedBold));
     }
 
     /** The site's own permalink for a message: /chat/c/{slug}/{channel}/{message}. */
@@ -2605,6 +2731,7 @@ public class ChatChannelFragment extends BaseFragment {
     // ---------------------------------------------------------------------------------------------
 
     private void saveDraft() {
+        if (editingMessageId != null) return;
         if (container == null || channelId <= 0L || draftOwner == null) {
             return;
         }
@@ -3334,7 +3461,16 @@ public class ChatChannelFragment extends BaseFragment {
                 });
                 menu.add(org.telegram.messenger.R.drawable.msg_share, "分享", () -> shareText(link));
             }
+            int index = bubbles.indexOf(object);
+            ChatMessage message = chatMessages.get(index);
+            boolean own = isOwn(message);
+            if (own && channel != null && !channel.getUserSilenced() && isComposerShown() && !sending) {
+                menu.add(org.telegram.messenger.R.drawable.msg_edit, "编辑", () -> startEdit(object));
+            }
             menu.add(org.telegram.messenger.R.drawable.msg_select, "选择", () -> toggleMessageSelection(object));
+            if (channel != null && (own ? channel.getCanDeleteSelf() : channel.getCanDeleteOthers())) {
+                menu.add(org.telegram.messenger.R.drawable.msg_delete, "删除", true, () -> confirmDelete(object));
+            }
             menu.show();
         }
 
@@ -3346,6 +3482,13 @@ public class ChatChannelFragment extends BaseFragment {
         @Override
         protected void mention(String username) {
             io.github.baba983.nativedo.topic.TopicFragment.insertMention(composer, username);
+        }
+
+        @Override
+        public void didPressReaction(ChatMessageCell cell, TLRPC.ReactionCount reaction, boolean longpress, float x, float y) {
+            if (isFinished || longpress || reaction == null || !(reaction.reaction instanceof TLRPC.TL_reactionEmoji)) return;
+            toggleReaction(cell.getMessageObject(), io.github.baba983.nativedo.topic.DiscourseReactions.INSTANCE.idOf(
+                    ((TLRPC.TL_reactionEmoji) reaction.reaction).emoticon));
         }
 
         @Override

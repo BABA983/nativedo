@@ -257,6 +257,14 @@ Source (pinned to discourse main at the time of writing):
 - `PUT /chat/api/channels/{id}/read.json` - advances the reader's own last-read position; the form
   field is `message_id` and it answers `{success:"OK"}`. Requires `X-CSRF-Token`. Fixture at
   `fixtures/discourse/chat-read.json`.
+- Message writes beyond sending (plugin `config/routes.rb`, `chat_controller#react`,
+  `api/channel_messages#update/destroy`), each with `X-CSRF-Token`:
+  `PUT /chat/{channel}/react/{message}.json` with form `emoji` and `react_action` `add`/`remove`;
+  `PUT /chat/api/channels/{channel}/messages/{message}.json` with form `message`;
+  `DELETE /chat/api/channels/{channel}/messages/{message}.json`. Messages carry
+  `reactions[]` (`emoji`, `count`, `reacted`) and `edited`; the channel's `meta` carries
+  `can_delete_self`, `can_delete_others` and `user_silenced`. Editing is the author's own
+  (or an admin's); the site re-checks every write.
 - Typing presence is Discourse's core presence backend, not a chat route: `GET /presence/get` and
   `POST /presence/update` (`config/routes.rb`, `app/controllers/presence_controller.rb`,
   `lib/presence_channel.rb`). `GET /presence/get?channels[]=/chat-reply/{id}` takes a required

@@ -115,7 +115,7 @@ object DiscourseImageBridge {
         val tablePhotos = mutableMapOf<String, PostImage>()
         val tableVideos = mutableSetOf<String>()
         // Table cells carry rich text, not PageBlocks. Keep media at its authored position as a
-        // source link, rather than silently dropping it or moving it outside the table.
+        // labeled link to its source, rather than silently dropping it or moving it outside the table.
         for (element in body.select("td img, th img, td video, th video")) {
             if (element.hasClass("emoji") || element.hasClass("avatar")) continue
             val source = if (element.normalName() == "img") originalSource(element, baseUrl)
@@ -127,7 +127,10 @@ object DiscourseImageBridge {
                 else tablePhotos[source] = PostImage(idOf(source), source,
                     element.attr("width").toIntOrNull()?.coerceAtLeast(1) ?: 1,
                     element.attr("height").toIntOrNull()?.coerceAtLeast(1) ?: 1, extensionOf(source))
-                val link = Element(Tag.valueOf("a"), "").attr("href", source).text(source)
+                // A compact entry, as a chat cell names its media rather than spelling out its URL.
+                val alt = element.attr("alt").trim().takeIf { it.isNotEmpty() && !it.startsWith("image") }
+                val label = if (element.normalName() == "video") "▶ 视频" else "🖼 " + (alt ?: "图片")
+                val link = Element(Tag.valueOf("a"), "").attr("href", source).text(label)
                 val replacement = if (element.hasAttr("data-spoiler"))
                     Element(Tag.valueOf("spoiler"), "").appendChild(link) else link
                 element.replaceWith(replacement)

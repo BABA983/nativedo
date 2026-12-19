@@ -23,6 +23,7 @@ import io.github.baba983.nativedo.harness.shadows.ShadowSQLitePreparedStatement
 import io.github.baba983.nativedo.harness.shadows.ShadowUtilities
 import io.github.baba983.nativedo.harness.clickMenuItem
 import io.github.baba983.nativedo.harness.latestItemOptionsMenu
+import io.github.baba983.nativedo.harness.menuItemLabels
 import io.github.baba983.nativedo.topic.DiscourseImageBridge
 import io.github.baba983.nativedo.topic.RichCellDelegate
 import io.github.baba983.nativedo.topic.TopicFragment
@@ -539,14 +540,79 @@ internal class ChatMediaTest {
         assertSame(fragment, harness.visibleFragment())
     }
 
+    @Test
+    fun reactionsEditAndDeleteFollowTheSitesOwnPermissions() {
+        val channel = JSONObject(harness.fixture("chat-channel.json")).apply {
+            getJSONObject("channel").getJSONObject("meta").put("can_delete_self", true).put("can_delete_others", false)
+        }.toString()
+        site.serveJson("session/csrf", "{\"csrf\":\"token\"}")
+        site.serveJson("chat/71/react/9001.json", "{\"success\":\"OK\"}")
+        site.serveJson("chat/api/channels/71/messages/9002.json", "{\"success\":\"OK\",\"message_id\":9002}")
+        val fragment = openChannel(messagesJson(
+            chatMessageJson(9001, "<p>别人的</p>") {
+                it.put("reactions", JSONArray().put(JSONObject().put("emoji", "heart").put("count", 2).put("reacted", true)))
+            },
+            chatMessageJson(9002, "<p>旧文本</p>", author = "baba") { it.put("message", "旧文本").put("edited", true) },
+        ), channel)
+        harness.drawApp()
+        val other = cellOf(fragment, 9001)
+        val chip = other.messageObject.messageOwner.reactions.results.single()
+        assertEquals("the site's own reacted flag is the chip's chosen state", 1, chip.chosen_order)
+        assertTrue("an edited message says so", cellOf(fragment, 9002).messageObject.isEdited)
+
+        // Pressing the reader's own chip removes it; adding would double-count the reader.
+        val reads = site.recordedRequests.count { it.contains("/messages.json") }
+        other.delegate.didPressReaction(other, chip, false, 0f, 0f)
+        harness.await("the reaction write") { site.requestBodyFor("chat/71/react/9001.json") != null }
+        // The site's own counts come back with a fresh window; only its rows can be pressed.
+        harness.await("the window read again") { site.recordedRequests.count { it.contains("/messages.json") } > reads }
+        harness.idleClock(300); harness.layoutApp()
+        val body = site.requestBodyFor("chat/71/react/9001.json")!!
+        assertTrue(body, body.contains("emoji=heart") && body.contains("react_action=remove"))
+
+        val reloaded = cellOf(fragment, 9001)
+        reloaded.delegate.didLongPress(reloaded, 20f, 20f)
+        val otherRows = latestItemOptionsMenu(harness.activity)
+        val otherItems = menuItemLabels(otherRows)
+        assertFalse("no edit or delete the site would refuse", otherItems.contains("编辑") || otherItems.contains("删除"))
+        clickMenuItem(otherRows, "复制"); harness.idleClock(400)
+
+        fragment.setComposerTextForTest("草稿")
+        val own = cellOf(fragment, 9002)
+        own.delegate.didLongPress(own, 20f, 20f)
+        clickMenuItem(latestItemOptionsMenu(harness.activity), "编辑")
+        harness.idle()
+        assertEquals("the raw text is what is edited", "旧文本", fragment.composerTextForTest())
+        assertFalse(fragment.onBackPressed(true))
+        assertEquals("leaving the edit gives the draft back", "草稿", fragment.composerTextForTest())
+
+        own.delegate.didLongPress(own, 20f, 20f)
+        clickMenuItem(latestItemOptionsMenu(harness.activity), "编辑")
+        harness.idle()
+        fragment.sendForTest("新文本")
+        harness.await("the edit write") { site.recordedRequests.contains("PUT /chat/api/channels/71/messages/9002.json") }
+        assertTrue(site.requestBodyFor("chat/api/channels/71/messages/9002.json")!!.contains("message=%E6%96%B0"))
+        harness.await("the edit to end") { fragment.composerTextForTest() == "草稿" }
+
+        val again = cellOf(fragment, 9002)
+        again.delegate.didLongPress(again, 20f, 20f)
+        clickMenuItem(latestItemOptionsMenu(harness.activity), "删除")
+        harness.idle()
+        val dialog = fragment.visibleDialog as org.telegram.ui.ActionBar.AlertDialog
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
+        harness.await("the delete") { site.recordedRequests.contains("DELETE /chat/api/channels/71/messages/9002.json") }
+        harness.assertNoTelegramSideEffects()
+    }
+
     private fun View.findViewsWithTextForAccessibility(label: String): View =
         ArrayList<View>().also { findViewsWithText(it, label, View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION) }.single()
 
-    private fun chatMessageJson(id: Long, cooked: String, uploads: JSONArray? = null): String {
+    private fun chatMessageJson(id: Long, cooked: String, uploads: JSONArray? = null,
+            author: String = "alice", edit: (JSONObject) -> Unit = {}): String {
         val user = JSONObject()
             .put("id", 8)
-            .put("username", "alice")
-            .put("name", "Alice")
+            .put("username", author)
+            .put("name", author)
             .put("avatar_template", "/user_avatar/linux.do/alice/{size}/2.png")
         val message = JSONObject()
             .put("id", id)
@@ -558,6 +624,7 @@ internal class ChatMediaTest {
         if (uploads != null) {
             message.put("uploads", uploads)
         }
+        edit(message)
         return message.toString()
     }
 
@@ -581,8 +648,8 @@ internal class ChatMediaTest {
         </div>
     """.trimIndent()
 
-    private fun openChannel(messages: String): ChatChannelFragment {
-        site.serveJson("chat/api/channels/71.json", harness.fixture("chat-channel.json"))
+    private fun openChannel(messages: String, channel: String = harness.fixture("chat-channel.json")): ChatChannelFragment {
+        site.serveJson("chat/api/channels/71.json", channel)
         site.serveJson("chat/api/channels/71/read.json", harness.fixture("chat-read.json"))
         site.serveJson("chat/api/channels/71/messages.json", messages)
         harness.bootApp()

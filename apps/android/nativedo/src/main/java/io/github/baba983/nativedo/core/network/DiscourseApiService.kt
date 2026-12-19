@@ -606,6 +606,35 @@ interface DiscourseApiService {
      * acknowledgement only (`{success:"OK", message_id}`) - not the cooked message - so a client
      * reads the accepted id back rather than drawing the write. Requires `X-CSRF-Token`.
      */
+    /** `PUT /chat/{channel}/react/{message}.json` (`chat#react`): `emoji`, `react_action` add/remove. */
+    @FormUrlEncoded
+    @PUT("chat/{channel}/react/{message}.json")
+    suspend fun reactChatMessage(
+        @Path("channel") channelId: Long,
+        @Path("message") messageId: Long,
+        @Field("emoji") emoji: String,
+        @Field("react_action") action: String,
+        @Header("X-CSRF-Token") csrfToken: String,
+    ): ChatWriteAckDto
+
+    /** `PUT /chat/api/channels/{channel}/messages/{message}` (`channel_messages#update`). */
+    @FormUrlEncoded
+    @PUT("chat/api/channels/{channel}/messages/{message}.json")
+    suspend fun editChatMessage(
+        @Path("channel") channelId: Long,
+        @Path("message") messageId: Long,
+        @Field("message") message: String,
+        @Header("X-CSRF-Token") csrfToken: String,
+    ): ChatWriteAckDto
+
+    /** `DELETE /chat/api/channels/{channel}/messages/{message}` (`channel_messages#destroy`). */
+    @DELETE("chat/api/channels/{channel}/messages/{message}.json")
+    suspend fun deleteChatMessage(
+        @Path("channel") channelId: Long,
+        @Path("message") messageId: Long,
+        @Header("X-CSRF-Token") csrfToken: String,
+    ): retrofit2.Response<Unit>
+
     @FormUrlEncoded
     @POST("chat/{id}.json")
     suspend fun createChatMessage(
@@ -2443,6 +2472,13 @@ data class ChatChannelMetaDto(
     val canJoin: Boolean = false,
     @SerialName("message_bus_last_ids")
     val messageBusLastIds: ChatMessageBusLastIdsDto? = null,
+    /** `ChannelSerializer#meta`: what the reader may do to messages here; the write re-checks. */
+    @SerialName("can_delete_self")
+    val canDeleteSelf: Boolean = false,
+    @SerialName("can_delete_others")
+    val canDeleteOthers: Boolean = false,
+    @SerialName("user_silenced")
+    val userSilenced: Boolean = false,
 )
 
 @Serializable
@@ -2543,6 +2579,17 @@ data class ChatMessageDto(
     // serializer). A recorded voice message is one of these, identified by its extension, which is
     // why the model carries them rather than dropping them.
     val uploads: List<UploadResponseDto> = emptyList(),
+    /** `MessageSerializer#reactions`: one entry per emoji, omitted when the message has none. */
+    val reactions: List<ChatReactionDto> = emptyList(),
+    /** `MessageSerializer#edited`: the message was revised after it was sent. */
+    val edited: Boolean = false,
+)
+
+@Serializable
+data class ChatReactionDto(
+    val emoji: String,
+    val count: Int = 0,
+    val reacted: Boolean = false,
 )
 
 @Serializable
@@ -2600,6 +2647,9 @@ private fun ChatChannelDto.toModel(): ChatChannel = ChatChannel(
     lastMessage = lastMessage?.toModel(),
     currentUserMembership = currentUserMembership?.toModel(),
     canJoin = meta?.canJoin == true,
+    canDeleteSelf = meta?.canDeleteSelf == true,
+    canDeleteOthers = meta?.canDeleteOthers == true,
+    userSilenced = meta?.userSilenced == true,
     channelMessageBusLastId = meta?.messageBusLastIds?.channelMessageBusLastId,
     newMessagesBusLastId = meta?.messageBusLastIds?.newMessages,
     isDirectMessage = chatableType == "DirectMessage",
@@ -2670,6 +2720,8 @@ internal fun ChatMessageDto.toModel(): ChatMessage = ChatMessage(
     user = user?.toModel(),
     inReplyTo = inReplyTo?.toModel(),
     uploads = uploads.map(UploadResponseDto::toModel),
+    reactions = reactions.map { io.github.baba983.nativedo.core.model.PostReaction(id = it.emoji, count = it.count, reacted = it.reacted) },
+    edited = edited,
 )
 
 private fun ChatInReplyToDto.toModel(): ChatReplyTarget = ChatReplyTarget(

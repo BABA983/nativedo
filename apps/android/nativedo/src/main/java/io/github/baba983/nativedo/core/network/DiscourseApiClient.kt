@@ -399,6 +399,35 @@ class DiscourseApiClient(
      * channel allows uploads, and the message may be blank when there are uploads. Requires the
      * session's CSRF token.
      */
+    /** Adds or removes the reader's [emoji] reaction on one chat message. */
+    suspend fun reactChatMessage(channelId: Long, messageId: Long, emoji: String, add: Boolean) =
+        runWithSessionBoundary(requiresAuthentication = true) {
+            val csrfToken = chatCsrfToken()
+            readableRefusal {
+                service.reactChatMessage(channelId, messageId, emoji, if (add) "add" else "remove", csrfToken)
+            }
+            Unit
+        }
+
+    /** Replaces the raw text of the reader's own chat message; the site re-cooks it. */
+    suspend fun editChatMessage(channelId: Long, messageId: Long, message: String) =
+        runWithSessionBoundary(requiresAuthentication = true) {
+            val csrfToken = chatCsrfToken()
+            readableRefusal { service.editChatMessage(channelId, messageId, message, csrfToken) }
+            Unit
+        }
+
+    /** Trashes one chat message; the site answers no body. */
+    suspend fun deleteChatMessage(channelId: Long, messageId: Long) =
+        runWithSessionBoundary(requiresAuthentication = true) {
+            val csrfToken = chatCsrfToken()
+            readableRefusal {
+                val answer = service.deleteChatMessage(channelId, messageId, csrfToken)
+                if (!answer.isSuccessful) throw retrofit2.HttpException(answer)
+            }
+            Unit
+        }
+
     suspend fun createChatMessage(
         channelId: Long,
         message: String,
