@@ -543,18 +543,34 @@ internal class UpstreamUiHarness {
                 if (view === decor) continue
                 if (view.visibility != View.VISIBLE) continue
                 val params = view.layoutParams as? android.view.WindowManager.LayoutParams
-                // A popup is WRAP_CONTENT: measure it to its own natural size, never stretched to the
-                // display, or the rail inside it drifts away from the list it belongs to.
+                // A window's size is what its params ask for: a fixed width (a dialog's own
+                // getDialogWidth), the display (MATCH_PARENT), or its content (WRAP_CONTENT, a
+                // popup - never stretched to the display, or its rail drifts off its list).
+                fun spec(size: Int?, display: Int) = when {
+                    size == null || size == android.view.ViewGroup.LayoutParams.WRAP_CONTENT ->
+                        View.MeasureSpec.makeMeasureSpec(display, View.MeasureSpec.AT_MOST)
+                    size == android.view.ViewGroup.LayoutParams.MATCH_PARENT ->
+                        View.MeasureSpec.makeMeasureSpec(display, View.MeasureSpec.EXACTLY)
+                    else -> View.MeasureSpec.makeMeasureSpec(minOf(size, display), View.MeasureSpec.EXACTLY)
+                }
                 repeat(2) {
-                    view.measure(
-                        View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.AT_MOST),
-                        View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.AT_MOST),
-                    )
+                    view.measure(spec(params?.width, w), spec(params?.height, h))
                     view.layout(0, 0, view.measuredWidth, view.measuredHeight)
                     idle(maxTasks)
                 }
-                val dx = params?.x ?: 0
-                val dy = params?.y ?: 0
+                // The window manager's own placement: the params' gravity applied in the display,
+                // with x/y as offsets from that edge (or from the centre). A window that names no
+                // gravity - every dialog - is centred, which is where a device shows it.
+                val gravity = params?.gravity?.takeIf { it != 0 } ?: android.view.Gravity.CENTER
+                val frame = android.graphics.Rect()
+                android.view.Gravity.apply(gravity, view.measuredWidth, view.measuredHeight,
+                    android.graphics.Rect(0, 0, w, h), params?.x ?: 0, params?.y ?: 0, frame,
+                    view.layoutDirection)
+                if (params != null && params.flags and android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND != 0) {
+                    canvas.drawColor(android.graphics.Color.argb((params.dimAmount * 255).toInt(), 0, 0, 0))
+                }
+                val dx = frame.left
+                val dy = frame.top
                 canvas.save()
                 canvas.translate(dx.toFloat(), dy.toFloat())
                 view.draw(canvas)
