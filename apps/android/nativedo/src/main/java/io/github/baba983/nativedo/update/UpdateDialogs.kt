@@ -1,9 +1,21 @@
 package io.github.baba983.nativedo.update
 
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.BulletSpan as HtmlBullet
+import android.text.style.RelativeSizeSpan
 import androidx.core.text.HtmlCompat
 import okhttp3.OkHttpClient
+import org.commonmark.parser.Parser
+import org.commonmark.renderer.html.HtmlRenderer
+import org.telegram.messenger.AndroidUtilities
+import org.telegram.messenger.AndroidUtilities.dp
 import org.telegram.ui.ActionBar.AlertDialog
 import org.telegram.ui.ActionBar.BaseFragment
+import org.telegram.ui.ActionBar.Theme
+import org.telegram.ui.Components.BulletSpan
+import org.telegram.ui.Components.Premium.boosts.BoostDialogs
+import org.telegram.ui.Components.TypefaceSpan
 
 /** The update offer and its download, in upstream's dialogs over whichever screen is in front. */
 object UpdateDialogs {
@@ -13,18 +25,37 @@ object UpdateDialogs {
         val activity = fragment.parentActivity ?: return
         val builder = AlertDialog.Builder(activity)
         builder.setTitle("发现新版本 ${info.versionName}")
-        builder.setMessage(
-            when {
-                info.notesHtml.isNotBlank() ->
-                    HtmlCompat.fromHtml(info.notesHtml, HtmlCompat.FROM_HTML_MODE_COMPACT).trim()
-                info.notes.isNotBlank() -> info.notes
-                else -> "新版本已发布。"
-            },
-        )
+        builder.setMessage(releaseNotes(info))
+        // Telegram stacks negative, neutral, positive. Keep skip furthest from update.
+        builder.forceVerticalButtons()
         builder.setPositiveButton("更新") { _, _ -> download(fragment, info, client) }
-        builder.setNeutralButton("跳过此版本") { _, _ -> AppUpdates.skip(activity, info.versionCode) }
-        builder.setNegativeButton("稍后", null)
-        fragment.showDialog(builder.create())
+        builder.setNeutralButton("稍后", null)
+        builder.setNegativeButton("跳过此版本") { _, _ -> AppUpdates.skip(activity, info.versionCode) }
+        val dialog = builder.create()
+        fragment.showDialog(dialog)
+        BoostDialogs.applyDialogStyle(dialog, true)
+    }
+
+    private fun releaseNotes(info: UpdateInfo): CharSequence {
+        val html = info.notesHtml.ifBlank {
+            if (info.notes.isBlank()) return "新版本已发布。"
+            HtmlRenderer.builder().build().render(Parser.builder().build().parse(info.notes))
+        }
+        val text = SpannableStringBuilder(HtmlCompat.fromHtml(html, HtmlCompat.FROM_HTML_MODE_COMPACT).trim())
+        // Keep GitHub's inline formatting and links, but use dialog typography for blocks.
+        fun replaceSpan(old: Any, replacement: Any) {
+            text.setSpan(replacement, text.getSpanStart(old), text.getSpanEnd(old), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            text.removeSpan(old)
+        }
+        for (size in text.getSpans(0, text.length, RelativeSizeSpan::class.java)) {
+            val start = text.getSpanStart(size)
+            replaceSpan(size, TypefaceSpan(AndroidUtilities.bold(), dp(16f)))
+            if (start > 0 && text[start - 1] == '\n') text.insert(start, "\n")
+        }
+        for (bullet in text.getSpans(0, text.length, HtmlBullet::class.java)) {
+            replaceSpan(bullet, BulletSpan(dp(8f), Theme.getColor(Theme.key_dialogButton), dp(2f)))
+        }
+        return text
     }
 
     private fun download(fragment: BaseFragment, info: UpdateInfo, client: OkHttpClient) {

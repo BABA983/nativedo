@@ -309,6 +309,8 @@ dependencies {
     // Telegram subtree builds against, declared here because this module uses it directly.
     implementation 'androidx.webkit:webkit:1.14.0'
     implementation 'org.jsoup:jsoup:1.18.1'
+    // Same parser as Telegram's Markwon, for older update feeds without GitHub HTML.
+    implementation 'com.atlassian.commonmark:commonmark:0.13.0'
     // The voice editor crops/joins a recorded `.m4a` by its container sample table. :TMessagesProj
     // declares isoparser as `implementation`, so it does not leak onto this module's classpath.
     implementation 'com.googlecode.mp4parser:isoparser:1.0.6'
