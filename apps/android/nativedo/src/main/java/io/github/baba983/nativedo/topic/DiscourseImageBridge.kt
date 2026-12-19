@@ -128,10 +128,15 @@ object DiscourseImageBridge {
         }
         // The cell's delegate passes external URLs straight to Browser; it does not resolve
         // relative hrefs. Resolve here, where the configured site's base URL is available.
+        val audioUrls = mutableSetOf<String>()
         for (anchor in body.select("a[href]")) {
             val href = anchor.attr("href")
             if (runCatching { URI(href).scheme == null }.getOrDefault(false)) {
                 resolve(href, baseUrl)?.let { anchor.attr("href", it) }
+            }
+            val target = anchor.attr("href")
+            if (anchor.hasAttr("data-post-audio") && (target.startsWith("https://") || target.startsWith("http://"))) {
+                audioUrls.add(target)
             }
         }
         // A video is read before the wrappers around it go: Discourse puts the frame's shape on the
@@ -266,7 +271,7 @@ object DiscourseImageBridge {
                 parent.remove()
             }
         }
-        return PreparedPostBody(body.html(), photos, images, attachments, videos, emojiImages.distinctBy { it.id })
+        return PreparedPostBody(body.html(), photos, images, attachments, videos, emojiImages.distinctBy { it.id }, audioUrls)
     }
 
     /**
@@ -281,7 +286,7 @@ object DiscourseImageBridge {
         val source = element.attr("src").ifEmpty {
             element.selectFirst("source[src]")?.attr("src").orEmpty()
         }
-        val url = resolve(source, baseUrl) ?: return null
+        val url = resolve(source, baseUrl)?.takeIf { it.startsWith("https://") || it.startsWith("http://") } ?: return null
         val frame = frameSize(element)
         val poster = resolve(element.attr("poster"), baseUrl)?.let { cover ->
             PostImage(
@@ -1439,6 +1444,7 @@ class PreparedPostBody(
     val videos: List<PostVideo> = emptyList(),
     /** Missing emoji pictures to fetch, then hand to the drawable already bound to their document. */
     val emojis: List<PostImage> = emptyList(),
+    val audioUrls: Set<String> = emptySet(),
 )
 
 /** One video a post carries: the file to fetch, its cover, and the identity upstream names it by. */

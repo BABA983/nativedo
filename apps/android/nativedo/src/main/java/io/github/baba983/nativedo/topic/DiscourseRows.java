@@ -4,6 +4,7 @@ import android.text.TextUtils;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.MessageObject;
+import org.telegram.messenger.RichMessageLayout;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.DialogCell;
@@ -153,7 +154,24 @@ public final class DiscourseRows {
         if (replyTo != null) {
             applyReply(message, replyTo);
         }
-        return messageObject(message, users);
+        MessageObject row = messageObject(message, users);
+        // RichTextBlockQuote exposes the exact source block, even inside a list or details.
+        // Restore the ordinary quote style when all the text fits without a toggle.
+        boolean relayout = false;
+        if (row.richLayout != null) {
+            for (RichMessageLayout.RichBlock block : row.richLayout.blocks) {
+                if (block instanceof RichMessageLayout.RichTextBlockQuote quote
+                        && quote.text.layout.getLineCount() <= 3) {
+                    quote.block.collapsed = false;
+                    relayout = true;
+                }
+            }
+        }
+        if (relayout) {
+            row.richLayout = null;
+            row.generateLayout(user);
+        }
+        return row;
     }
 
     /**

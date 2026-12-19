@@ -60,9 +60,15 @@ link is preserved. When it is absent, positive `data-topic` / `data-post` values
 make the attribution a link to that topic and floor (not a post ID). `<details>`
 uses upstream's expandable details block and remeasures the retained message when
 toggled. These are separate semantics: `data-full` identifies a whole-post quote,
-not a collapsed one. Automatic three-line quote folding and fetching an expanded
-original for a truncated Discourse quote are not implemented; the native reader
-currently shows the quoted content supplied in `cooked`.
+not a collapsed one. A single paragraph longer than three rendered lines uses
+Telegram's tappable quote fold. Compound quotes stay intact so nested lists and
+media keep their own interactions. Expansion reveals the text in `cooked`; the
+attribution opens the original floor when the site supplied only an excerpt.
+
+Topic audio opens a seekable Media3 control in a Telegram dialog. Closing it or
+leaving the topic stops playback. Long press still offers the original address.
+Channel voice messages keep their recorded-audio path. Direct video embeds use
+the video block; web embeds keep a link instead of running third-party HTML.
 
 Media bridges supply the local paths and stable identities upstream loaders expect,
 with Discourse-aware downloads. Photos, document blocks and PhotoViewer use those

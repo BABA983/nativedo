@@ -61,7 +61,8 @@ public final class DiscourseCookedHtml {
                     TL_iv.pageBlockBlockquote quote = new TL_iv.pageBlockBlockquote();
                     quote.text = inner.get(0).text;
                     quote.caption = author;
-                    quote.collapsed = element.hasAttr("data-collapsed") || element.hasAttr("collapsed");
+                    // Let the cell measure wrapping before choosing which quotes need a toggle.
+                    quote.collapsed = true;
                     out.add(quote);
                 } else {
                     TL_iv.pageBlockBlockquoteBlocks quote = new TL_iv.pageBlockBlockquoteBlocks();

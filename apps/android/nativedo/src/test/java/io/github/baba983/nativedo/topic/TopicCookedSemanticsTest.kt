@@ -202,7 +202,8 @@ internal class TopicCookedSemanticsTest {
     @Test
     fun unsupportedEmbedsBecomeReadableLinksAndUnsafeSourcesStayPlainText() {
         open("<p>Audio</p><p><audio src='https://media.example.dev/song.mp3'></audio></p>" +
-            "<p>Relative</p><p><iframe src='/uploads/clip.mp4'></iframe></p>" +
+            "<p>Relative</p><p><iframe src='/player/42' title='演示'></iframe></p>" +
+            "<iframe src='/uploads/clip.mp4?version=2'></iframe>" +
             "<p>Unsafe</p><p><iframe src='javascript:alert(1)'></iframe></p>" +
             "<p><embed src='data:text/html,unsafe'></p><p><object></object></p>")
 
@@ -211,16 +212,37 @@ internal class TopicCookedSemanticsTest {
         assertTrue("the absolute media URL must become a link: $urls",
             urls.contains("https://media.example.dev/song.mp3"))
         assertTrue("a relative source must open against the configured site: $urls",
-            urls.contains(site.url("uploads/clip.mp4")))
+            urls.contains(site.url("player/42")))
+        val clip = rich.blocks.filterIsInstance<TL_iv.pageBlockVideo>().single()
+        assertEquals(site.url("uploads/clip.mp4?version=2"), ArticlePhotoViewer.videoOf(clip)?.url)
         assertFalse("unsafe embed sources must never become clickable: $urls",
             urls.any { it.trim().lowercase().startsWith("javascript:") || it.startsWith("data:") })
 
         val joined = cell().messageObject.richLayout.joinedText.toString()
-        assertTrue("the absolute link must be visible", joined.contains("https://media.example.dev/song.mp3"))
-        assertTrue("the relative link must be visible", joined.contains("/uploads/clip.mp4"))
+        assertTrue("the audio must be identifiable", joined.contains("播放音频") && joined.contains("song.mp3"))
+        assertTrue("the web embed must keep its title", joined.contains("演示"))
         assertTrue("the refused source must still read as text", joined.contains("javascript:alert(1)"))
         assertTrue("a missing embed source must not silently disappear", joined.contains("没有可用链接"))
         harness.renderApp("cooked-embed-fallbacks")
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun aLongQuoteExpandsInPlaceAndShortQuotesStayReadable() {
+        open("<blockquote>one<br>two<br>three<br>four<br>five<br>six</blockquote><blockquote>short</blockquote>")
+        val row = cell()
+        val layout = row.messageObject.richLayout
+        val quote = layout.blocks.filterIsInstance<RichMessageLayout.RichTextBlockQuote>().single()
+        val before = row.height
+        val now = SystemClock.uptimeMillis()
+        for (action in intArrayOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(now, now, action, row.textX + row.width / 3f,
+                row.textY + quote.height / 2f, 0)
+            assertTrue(row.onTouchEvent(event))
+            event.recycle()
+        }
+        harness.await("expanded quote") { cell().height > before }
+        assertTrue(cell().messageObject.richLayout.joinedText.toString().contains("six"))
         harness.assertNoTelegramSideEffects()
     }
 

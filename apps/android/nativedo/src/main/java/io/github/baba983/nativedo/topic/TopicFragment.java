@@ -7258,6 +7258,13 @@ public class TopicFragment extends BaseFragment
         }
 
         @Override
+        protected boolean isPostAudio(MessageObject message, String target) {
+            int index = bubbles.indexOf(message);
+            PreparedPostBody body = index < 0 ? null : bubbleBodies.get(index);
+            return body != null && body.getAudioUrls().contains(target);
+        }
+
+        @Override
         protected void openLink(String target) {
             // A link to this site's own topic opens the topic, not a web page: the reader asked
             // for the topic, and the app can draw it natively whether or not the in-app browser is

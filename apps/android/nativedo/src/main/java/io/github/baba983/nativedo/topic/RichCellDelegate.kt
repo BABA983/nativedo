@@ -8,6 +8,17 @@ import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.CharacterStyle
 import android.text.style.URLSpan
+import android.view.LayoutInflater
+import android.widget.ImageButton
+import android.widget.TextView
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.ui.DefaultTimeBar
+import androidx.media3.ui.PlayerControlView
+import androidx.media3.ui.R as MediaR
+import io.github.baba983.nativedo.R as AppR
 import java.io.File
 import java.io.IOException
 import org.telegram.messenger.AndroidUtilities
@@ -18,6 +29,7 @@ import org.telegram.tgnet.TLRPC
 import org.telegram.tgnet.tl.TL_iv
 import org.telegram.ui.ActionBar.AlertDialog
 import org.telegram.ui.ActionBar.BaseFragment
+import org.telegram.ui.ActionBar.Theme
 import org.telegram.ui.Cells.ChatMessageCell
 import org.telegram.ui.Components.BulletinFactory
 import org.telegram.ui.Components.ItemOptions
@@ -28,8 +40,11 @@ import org.telegram.utils.code.highlight.CodeHighlighting
 abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCell.ChatMessageCellDelegate {
     private var pendingSave: File? = null
     private var player: PostPlayer? = null
+    private var audioDialog: AlertDialog? = null
 
     fun stopPlayback() {
+        audioDialog?.dismiss()
+        audioDialog = null
         player?.release()
         player = null
     }
@@ -68,6 +83,46 @@ abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCe
 
     protected abstract fun openLink(target: String)
 
+    protected open fun isPostAudio(message: MessageObject, target: String) = false
+
+    private fun playAudio(target: String) {
+        val activity = owner.parentActivity ?: return
+        stopPlayback()
+        val controls = LayoutInflater.from(activity).inflate(AppR.layout.post_audio, null) as PlayerControlView
+        val accent = Theme.getColor(Theme.key_dialogButton)
+        val gray = Theme.getColor(Theme.key_dialogTextGray)
+        controls.findViewById<ImageButton>(MediaR.id.exo_play_pause).setColorFilter(accent)
+        controls.findViewById<TextView>(MediaR.id.exo_position).setTextColor(gray)
+        controls.findViewById<TextView>(MediaR.id.exo_duration).setTextColor(gray)
+        controls.findViewById<DefaultTimeBar>(MediaR.id.exo_progress).apply {
+            setPlayedColor(accent)
+            setScrubberColor(accent)
+            setBufferedColor(Theme.multAlpha(accent, 0.35f))
+            setUnplayedColor(Theme.multAlpha(gray, 0.25f))
+        }
+        val dialog = AlertDialog.Builder(activity).setTitle("播放音频")
+            .setView(controls, 56).setNegativeButton("关闭", null).create()
+        if (owner.showDialog(dialog) {
+            val player = controls.player
+            controls.player = null
+            player?.release()
+            if (audioDialog === dialog) audioDialog = null
+        } == null) return
+        audioDialog = dialog
+        val audio = mediaPlayer(activity)
+        controls.player = audio
+        audio.addListener(object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) {
+                dialog.dismiss()
+                notice("音频播放失败，可长按链接打开原地址")
+            }
+        })
+        audio.setAudioAttributes(AudioAttributes.DEFAULT, true)
+        audio.setMediaItem(MediaItem.fromUri(target))
+        audio.prepare()
+        audio.play()
+    }
+
     override fun didPressUrl(cell: ChatMessageCell, url: CharacterStyle, longPress: Boolean) {
         if (owner.isFinished || owner.parentActivity == null) return
         if (url is URLSpanMono) {
@@ -76,7 +131,10 @@ abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCe
             return
         }
         val target = (url as? URLSpan)?.url?.takeIf { it.isNotBlank() } ?: return
-        if (!longPress) return openLink(target)
+        if (!longPress) {
+            if (isPostAudio(cell.messageObject, target)) return playAudio(target)
+            return openLink(target)
+        }
         cell.resetPressedLink(-1)
         ItemOptions.makeOptions(owner, cell)
             .add(R.drawable.msg_openin, "打开链接") { openLink(target) }

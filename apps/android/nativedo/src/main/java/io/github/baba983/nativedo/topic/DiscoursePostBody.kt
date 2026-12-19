@@ -1,5 +1,6 @@
 package io.github.baba983.nativedo.topic
 
+import io.github.baba983.nativedo.core.media.isAudioUpload
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
 import org.jsoup.nodes.Node
@@ -77,7 +78,7 @@ object DiscoursePostBody {
         // normalized to the shape upstream does understand, without changing the body's blocks.
         normalizeSpoilers(body)
         normalizeCodeLanguage(body)
-        replaceUnsupportedEmbeds(body)
+        normalizeEmbeds(body)
         val segments = ArrayList<Segment>()
         // The segment markup is serialized from a sink under its own non-pretty document: a
         // detached element keeps jsoup's default pretty-printer, which would put back the
@@ -281,14 +282,8 @@ object DiscoursePostBody {
         return match.groupValues[1].takeUnless { it.equals("auto", ignoreCase = true) }
     }
 
-    /**
-     * Replaces the embeds upstream drops (`audio`, and `iframe`/`embed`/`object`) with a readable
-     * labeled link. A reader may not be able to play a clip upstream has no block for, but the
-     * address it pointed at should still be visible and openable. An unopenable source - any
-     * scheme other than http(s), which a relative reference has none of - stays readable text and
-     * never becomes clickable, so a `javascript:` or `data:` URL cannot be followed.
-     */
-    private fun replaceUnsupportedEmbeds(body: Element) {
+    // Only direct media goes to the player. Never execute an embed's HTML inside the cell.
+    private fun normalizeEmbeds(body: Element) {
         for (element in body.select("audio, iframe, embed, object").toList()) {
             val source = embedSource(element).trim()
             if (source.isEmpty()) {
@@ -299,9 +294,21 @@ object DiscoursePostBody {
             val href = safeHref(source)
             if (href == null) {
                 element.replaceWith(TextNode(source))
-            } else {
-                val label = element.text().trim().ifEmpty { source }
-                element.replaceWith(Element(Tag.valueOf("a"), "").attr("href", href).text(label))
+                continue
+            }
+            val path = URI(href).path.orEmpty()
+            val label = element.attr("title").trim().ifEmpty { element.text().trim() }
+            val link = Element(Tag.valueOf("a"), "").attr("href", href)
+            val type = element.attr("type").lowercase()
+            when {
+                element.normalName() == "audio" || isAudioUpload(type, path) -> {
+                    val name = label.ifEmpty { path.substringAfterLast('/') }
+                    element.replaceWith(link.attr("data-post-audio", "").text("播放音频" + if (name.isBlank()) "" else " · $name"))
+                }
+                type.startsWith("video/") || path.substringAfterLast('.', "").lowercase() in setOf("mp4", "webm", "mov", "m4v") -> {
+                    element.tagName("video").empty().attr("src", href)
+                }
+                else -> element.replaceWith(link.text(label.ifEmpty { source }))
             }
         }
     }
