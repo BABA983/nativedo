@@ -884,7 +884,7 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
         items.add(UItem.asHeader("帮助"));
         items.add(SettingCell.Factory.of(ROW_DIAGNOSTICS,
                 IconBackgroundColors.BLUE_LIGHT.top, IconBackgroundColors.BLUE_LIGHT.bottom,
-                org.telegram.messenger.R.drawable.settings_faq, "诊断", "记录、导出与清除会话日志"));
+                org.telegram.messenger.R.drawable.settings_faq, "诊断", "闪退反馈与会话日志"));
         items.add(SettingCell.Factory.of(ROW_HELP_ABOUT,
                 IconBackgroundColors.ORANGE.top, IconBackgroundColors.ORANGE.bottom,
                 org.telegram.messenger.R.drawable.settings_ask, "关于 linux.do"));

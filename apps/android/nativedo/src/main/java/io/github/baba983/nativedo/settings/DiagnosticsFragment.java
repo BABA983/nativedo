@@ -28,7 +28,7 @@ import io.github.baba983.nativedo.core.session.SessionDiagnostics;
 
 /** Explicit consent and sharing of the client's bounded, allowlisted session evidence. */
 public class DiagnosticsFragment extends UniversalFragment {
-    private static final int RECORD = 1, EXPORT = 2, CLEAR = 3, SAVE = 4;
+    private static final int RECORD = 1, EXPORT = 2, CLEAR = 3, SAVE = 4, REPORT = 5, COPY_CRASH = 6;
     /** The system's document creator; what it answers is written by [onActivityResultFragment]. */
     private static final int SAVE_REQUEST = 4701;
     private boolean busy;
@@ -70,6 +70,16 @@ public class DiagnosticsFragment extends UniversalFragment {
         items.add(UItem.asButton(SAVE, busy ? "正在处理…" : "保存诊断日志到文件"));
         items.add(UItem.asShadow("导出的是包含应用版本与 Android 版本的 ZIP：分享交给系统分享面板，保存则由你在系统文件选择器里挑位置（例如下载目录），两条路都不会自动上传。登录失效后仍可导出。关闭记录不会删除已有日志。"));
         items.add(UItem.asButton(CLEAR, "清除诊断日志").red());
+        items.add(UItem.asShadow(null));
+
+        items.add(UItem.asHeader("闪退与反馈"));
+        items.add(UItem.asButton(REPORT, "反馈问题"));
+        boolean hasCrash = !io.github.baba983.nativedo.diagnostics.CrashReports.reports(getContext()).isEmpty();
+        if (hasCrash) {
+            items.add(UItem.asButton(COPY_CRASH, "复制最近一次闪退报告"));
+        }
+        items.add(UItem.asShadow("应用闪退时会在本机留下一份报告，最多保留 5 份，并随诊断日志一起导出。报告只含应用和系统版本、出错的代码位置，异常信息里的网址、用户名、邮箱、IP、Cookie 与令牌已脱敏。「反馈问题」会在浏览器里打开 GitHub 的问题模板"
+                + (hasCrash ? "，并附上最近一次闪退报告" : "") + "，提交前你可以检查和修改全部内容。"));
     }
 
     @Override
@@ -87,6 +97,20 @@ public class DiagnosticsFragment extends UniversalFragment {
                             SessionDiagnostics.setEnabled(getContext(), true);
                             listView.adapter.update(true);
                         }).setNegativeButton("取消", null).create());
+            }
+        } else if (item.id == REPORT) {
+            String report = io.github.baba983.nativedo.diagnostics.CrashReports.latest(getContext());
+            try {
+                getParentActivity().startActivity(new Intent(Intent.ACTION_VIEW,
+                        Uri.parse(io.github.baba983.nativedo.diagnostics.CrashReports.issueUrl(report))));
+            } catch (Exception e) {
+                notice("无法打开浏览器", "请在浏览器中访问 " + io.github.baba983.nativedo.diagnostics.CrashReports.ISSUE_URL);
+            }
+        } else if (item.id == COPY_CRASH) {
+            String report = io.github.baba983.nativedo.diagnostics.CrashReports.latest(getContext());
+            if (report != null) {
+                org.telegram.messenger.AndroidUtilities.addToClipboard(report);
+                notice("已复制", "最近一次闪退报告已复制，可以粘贴到问题描述里。");
             }
         } else if (item.id == EXPORT) {
             busy = true;
@@ -139,10 +163,11 @@ public class DiagnosticsFragment extends UniversalFragment {
         } else if (item.id == CLEAR) {
             showDialog(new AlertDialog.Builder(getParentActivity())
                     .setTitle("清除诊断日志")
-                    .setMessage("删除本机的会话诊断日志与导出 ZIP，不影响登录或草稿。已分享出去的文件无法撤回；如果记录仍开启，后续事件会继续记录。")
+                    .setMessage("删除本机的会话诊断日志、闪退报告与导出 ZIP，不影响登录或草稿。已分享出去的文件无法撤回；如果记录仍开启，后续事件会继续记录。")
                     .setPositiveButton("清除", (dialog, which) -> {
                         busy = true;
                         listView.adapter.update(true);
+                        io.github.baba983.nativedo.diagnostics.CrashReports.clear(getContext());
                         SessionDiagnostics.clear(getContext(), success -> {
                             busy = false;
                             if (destroyed || getParentActivity() == null) return;

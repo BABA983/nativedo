@@ -43,7 +43,9 @@ These are the principles a security report can rely on:
   native write will be accepted. Recovery uses the visible WebView rather than a
   hidden workaround.
 - Diagnostics use fixed event names and status codes. They never record URLs,
-  request or response bodies, identities or cookie values.
+  request or response bodies, identities or cookie values. Crash reports keep
+  exception messages only after redacting URLs, usernames, addresses and
+  cookie or token values, and leave the device only when the reader sends one.
 - Credentials saved for the login form's autofill stay on the device; the password
   is sealed with an Android Keystore key. See [PRIVACY.md](PRIVACY.md).
 

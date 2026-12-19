@@ -66,6 +66,8 @@ public class NativeDoApplication extends ApplicationLoader {
     @Override
     public void onCreate() {
         super.onCreate();
+        // First, so a crash anywhere after it - this method included - leaves a report.
+        io.github.baba983.nativedo.diagnostics.CrashReports.install(this);
         io.github.baba983.nativedo.core.session.SessionDiagnostics.initialize(this);
         loadRuntimeConfig();
         loadShellRuntime();

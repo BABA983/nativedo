@@ -142,6 +142,12 @@ internal object SessionDiagnostics {
                         "build_type=${BuildConfig.BUILD_TYPE}\nandroid_sdk=${Build.VERSION.SDK_INT}\n" +
                         "export_time_ms=${System.currentTimeMillis()}\nrecording=${isEnabled(app)}\n").toByteArray(Charsets.UTF_8))
                     output.closeEntry()
+                    // The crash reports are already redacted; they ride along under their own names.
+                    for (file in io.github.baba983.nativedo.diagnostics.CrashReports.reports(app)) {
+                        output.putNextEntry(ZipEntry("crashes/${file.name}"))
+                        file.inputStream().use { it.copyTo(output) }
+                        output.closeEntry()
+                    }
                     for (name in listOf("session.previous.log", "session.log")) {
                         val file = File(directory(app), name)
                         if (file.exists()) {

@@ -37,6 +37,14 @@ keeps existing files; clearing deletes both event files and that export. If reco
 remains enabled, subsequent events can create new logs. Already shared copies cannot
 be revoked by clearing local files.
 
+Crash reports are separate from session recording and always on, because a crash
+cannot be asked about afterwards. The app's
+[crash record](../apps/android/nativedo/src/main/java/io/github/baba983/nativedo/diagnostics/CrashReports.kt)
+writes the exception chain's classes and frames, with messages passed through its
+redaction rules, keeps at most five reports, and asks once on the next launch whether
+to open GitHub's bug template prefilled with the report. 诊断 offers 反馈问题 at any
+time, the export carries the reports under `crashes/`, and clearing deletes them.
+
 The [recorder](../apps/android/nativedo/src/main/java/io/github/baba983/nativedo/core/session/SessionDiagnostics.kt)
 uses fixed session events and response classifications. Native main-site requests and
 the connection test also record starts, HTTP status and failed attempts by stage

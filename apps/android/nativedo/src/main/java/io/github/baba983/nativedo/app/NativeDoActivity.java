@@ -1041,6 +1041,41 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
         NativeDo.container(this).getBrowserClearanceRefresher().onForeground();
         // Upstream's daily cache and log cleanup runs from LaunchActivity, which this app replaces.
         io.github.baba983.nativedo.settings.StorageJanitor.onForeground(this);
+        offerCrashReport();
+    }
+
+    /**
+     * After a crash, the next launch asks once whether to report it: the redacted report goes to
+     * GitHub's bug template in the browser, or to the clipboard, and nothing is sent by itself.
+     * The question is asked once per crash whatever the answer; 设置 → 诊断 keeps the report.
+     */
+    private void offerCrashReport() {
+        String report = io.github.baba983.nativedo.diagnostics.CrashReports.takePending(this);
+        if (report == null) {
+            return;
+        }
+        getWindow().getDecorView().post(() -> {
+            if (isFinishing() || destroyed) {
+                return;
+            }
+            new org.telegram.ui.ActionBar.AlertDialog.Builder(this)
+                    .setTitle("应用上次异常退出")
+                    .setMessage("可以把这次闪退反馈给我们。报告只含应用版本、系统版本和出错的代码位置，网址、用户名、邮箱、IP 与 Cookie 已经脱敏；提交前你可以在 GitHub 上看到全部内容。")
+                    .setPositiveButton("去反馈", (dialog, which) -> openCrashIssue(report))
+                    .setNeutralButton("复制报告", (dialog, which) -> AndroidUtilities.addToClipboard(report))
+                    .setNegativeButton("忽略", null)
+                    .create().show();
+        });
+    }
+
+    /** GitHub's new-issue page in the system browser, where the reader is signed in to GitHub. */
+    private void openCrashIssue(String report) {
+        try {
+            startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW,
+                    android.net.Uri.parse(io.github.baba983.nativedo.diagnostics.CrashReports.issueUrl(report))));
+        } catch (Exception e) {
+            AndroidUtilities.addToClipboard(report);
+        }
     }
 
     @Override

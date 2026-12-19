@@ -22,6 +22,15 @@ _Last updated: 2026-11-14._
   address family and connection failure categories, never IP addresses, exception
   messages, URLs, request or response bodies, identities or cookie values. Nothing is uploaded automatically;
   exporting a diagnostics archive is a manual action.
+- **Crash reports.** When the app crashes it writes a local report: app and Android
+  version, the exception classes and their stack frames (code locations only), and
+  the exception messages with URLs, forum usernames, mentions, email addresses, IP
+  addresses, cookie and token values and long opaque strings replaced by
+  placeholders. At most five reports are kept in non-backed-up storage. The next
+  launch asks once whether to report the crash; reporting opens GitHub's issue form
+  in your browser, prefilled with the report, or copies it, and you decide whether to
+  submit. Reports are also included in an exported diagnostics archive, and clearing
+  diagnostics deletes them.
 - **Device authorization.** If you use the forum's device-authorization flow, the
   app keeps a per-install client id and a key pair in app-private storage so the
   grant can be recognized later.
