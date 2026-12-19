@@ -507,6 +507,38 @@ internal class ChatMediaTest {
         assertEquals("已有草稿", fragment.composerTextForTest())
     }
 
+    @Test
+    fun pickedMessagesCopyInChannelOrderAndBackLeavesTheActionMode() {
+        val fragment = openChannel(messagesJson(
+            chatMessageJson(9001, "<p>第一条</p>"), chatMessageJson(9002, "<p>第二条</p>")))
+        harness.drawApp()
+        // Picked newest first: a copy in pick order would put the second message on top.
+        for (id in listOf(9002L, 9001L)) {
+            val cell = cellOf(fragment, id)
+            cell.delegate.didLongPress(cell, 20f, 20f)
+            clickMenuItem(latestItemOptionsMenu(harness.activity), "选择")
+            harness.idle()
+        }
+        assertTrue(fragment.actionBar.isActionModeShowed)
+        // Upstream advances the checkbox slide while drawing, one frame behind.
+        harness.idleClock(600); harness.drawApp(); harness.idleClock(100); harness.drawApp()
+        assertTrue("picked rows show the checkbox and slide over", cellOf(fragment, 9001).let { it.isCheckBoxVisible && it.translationX > 0f })
+        fragment.actionBar.actionBarMenuOnItemClick.onItemClick(3)
+        harness.idle()
+        val clipboard = harness.activity.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+            as android.content.ClipboardManager
+        assertEquals("alice:\n第一条\n\nalice:\n第二条", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+        assertFalse("copy leaves the action mode", fragment.actionBar.isActionModeShowed)
+
+        val cell = cellOf(fragment, 9001)
+        cell.delegate.didLongPress(cell, 20f, 20f)
+        clickMenuItem(latestItemOptionsMenu(harness.activity), "选择")
+        harness.idle()
+        assertFalse("Back is consumed by the selection", fragment.onBackPressed(true))
+        assertFalse(fragment.actionBar.isActionModeShowed)
+        assertSame(fragment, harness.visibleFragment())
+    }
+
     private fun View.findViewsWithTextForAccessibility(label: String): View =
         ArrayList<View>().also { findViewsWithText(it, label, View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION) }.single()
 

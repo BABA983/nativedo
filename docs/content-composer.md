@@ -161,8 +161,13 @@ poll form.
 Channel/session permissions gate the whole input host, not its mic/send children:
 upstream owns their visibility transitions, including while a channel is loading.
 Channel bubbles share the topic HTML normalization and Telegram text selection.
-Long press offers rich copy, selection and, in writable channels, the same reply
-panel as a swipe. The draft stores the Discourse message id. Tapping a reply
+Long press, double tap and TalkBack's message action open the same Telegram
+`ItemOptions` menu: rich copy, text selection, the site permalink (copy/share),
+message selection and, in writable channels, the same reply panel as a swipe.
+Selection uses ChatActivity's action mode and cell checkboxes; copy and share join
+the picked messages in channel order. Long-pressing an avatar offers profile and,
+where the composer is writable, an @mention at the caret. In topics a double tap
+toggles the topic's first allowed reaction on another author's post. The draft stores the Discourse message id. Tapping a reply
 highlights its loaded row or previews an older message separately, so a lookup
 cannot replace the live window or move its read cursor.
 

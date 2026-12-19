@@ -63,6 +63,24 @@ abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCe
 
     abstract fun openFile(cell: ChatMessageCell, block: TL_iv.PageBlock): Boolean
 
+    /** ChatActivity opens the message menu here; TalkBack's "message options" action arrives this way. */
+    override fun didPressOther(cell: ChatMessageCell, otherX: Float, otherY: Float) =
+        didLongPress(cell, otherX, otherY)
+
+    /** ChatActivity's avatar long press, without Telegram's account-backed previewer. */
+    override fun didLongPressUserAvatar(cell: ChatMessageCell, user: TLRPC.User?, touchX: Float, touchY: Float): Boolean {
+        val username = user?.username?.takeIf { it.isNotBlank() } ?: return false
+        if (owner.isFinished) return false
+        val menu = ItemOptions.makeOptions(owner, cell)
+        menu.add(R.drawable.msg_openprofile, "查看主页") { didPressUserAvatar(cell, user, touchX, touchY, false) }
+        if (canMention()) menu.add(R.drawable.msg_mention, "提及") { mention(username) }
+        menu.show()
+        return true
+    }
+
+    protected open fun canMention() = false
+    protected open fun mention(username: String) {}
+
     override fun openArticlePhoto(cell: ChatMessageCell, block: TL_iv.PageBlock): Boolean {
         val activity = owner.parentActivity ?: return false
         stopPlayback()

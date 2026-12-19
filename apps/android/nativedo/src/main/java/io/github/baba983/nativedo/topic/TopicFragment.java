@@ -1009,6 +1009,7 @@ public class TopicFragment extends BaseFragment
             showMessageMenu(view, bubbleFloors.get(position));
             return true;
         });
+        listView.setDoubleTapListener(this::quickReact);
         listView.setVerticalScrollBarEnabled(false);
         listView.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
@@ -5339,6 +5340,30 @@ public class TopicFragment extends BaseFragment
         });
     }
 
+    /**
+     * ChatActivity's double-tap reaction: the topic's first allowed reaction (the site's default
+     * like) on the floor that was tapped, toggled through the same write as the reaction menu.
+     */
+    private void quickReact(ChatMessageCell cell) {
+        int floor = floorOf(cell.getMessageObject());
+        if (floor < 0 || floor >= floors.size() || currentUsername().isEmpty() || floors.get(floor).getYours()) {
+            return;
+        }
+        java.util.List<String> allowed = topicDetail == null ? null : topicDetail.getValidReactions();
+        cell.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
+        toggleReaction(floors.get(floor).getId(), allowed == null || allowed.isEmpty() ? "heart" : allowed.get(0));
+    }
+
+    /** Puts "@name " at the composer's cursor, the way ChatActivity's mention action fills the field. */
+    public static void insertMention(org.telegram.ui.Components.ChatActivityEnterView composer, String username) {
+        if (composer == null || composer.getEditField() == null) return;
+        android.widget.EditText field = composer.getEditField();
+        int at = Math.max(0, field.getSelectionEnd());
+        field.getText().insert(at, "@" + username + " ");
+        composer.setFieldFocused();
+        AndroidUtilities.showKeyboard(field);
+    }
+
     /** The poll a poll bubble draws, from its floor's own payload; null for any other bubble. */
     private PostPoll pollOf(MessageObject message) {
         int floor = floorOf(message);
@@ -7088,6 +7113,16 @@ public class TopicFragment extends BaseFragment
         PostCellDelegate() { super(TopicFragment.this); }
 
         @Override
+        protected boolean canMention() {
+            return composer != null && composer.isShown() && editFloor < 0 && !currentUsername().isEmpty();
+        }
+
+        @Override
+        protected void mention(String username) {
+            insertMention(composer, username);
+        }
+
+        @Override
         public void forceUpdate(ChatMessageCell cell, boolean anchorScroll) {
             forceUpdate(cell, anchorScroll, false);
         }
@@ -7152,7 +7187,11 @@ public class TopicFragment extends BaseFragment
          */
         @Override
         public void didPressReplyMessage(ChatMessageCell cell, int id, float x, float y, boolean longpress) {
-            if (longpress || cell == null) {
+            if (cell == null) {
+                return;
+            }
+            if (longpress) {
+                didLongPress(cell, x, y);
                 return;
             }
             Integer target = replyTargetFloors.get(cell.getMessageObject());

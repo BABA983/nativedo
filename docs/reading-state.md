@@ -335,8 +335,9 @@ empty, failed or no longer a session clears it at once instead of leaving the la
 date standing.
 
 Non-goals: no in-list date separators and no change to `messageRowOffset`/index
-arithmetic - the capsule is an overlay, not a row. No tap-to-jump, because the
-channel has no date-jump endpoint, so the capsule is a label rather than a control.
+arithmetic - the capsule is an overlay, not a row. A tap jumps to the first loaded
+message of the day it names (ChatActivity's `jumpToDate`), paging back with the
+ordinary past cursor when the window starts inside that day, then highlights it.
 It does not touch read progress, the history viewport, pending arrivals or reply
 targeting.
 

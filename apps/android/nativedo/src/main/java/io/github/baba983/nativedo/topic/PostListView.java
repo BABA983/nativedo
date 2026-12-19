@@ -57,6 +57,38 @@ public class PostListView extends RecyclerListView {
     private TextSelectionHelper.ChatListTextSelectionHelper textSelectionHelper;
     private SwipeReplyListener swipeReplyListener;
     private java.util.function.Consumer<ChatMessageCell> searchHighlighter;
+    private java.util.function.Consumer<ChatMessageCell> doubleTapListener;
+    /** While set, a tap picks a message instead of reaching the cell (ChatActivity's action mode). */
+    private java.util.function.Consumer<ChatMessageCell> pickListener;
+    private final android.view.GestureDetector gestures = new android.view.GestureDetector(getContext(),
+            new android.view.GestureDetector.SimpleOnGestureListener() {
+                @Override
+                public boolean onSingleTapUp(MotionEvent e) {
+                    if (pickListener != null && findChildViewUnder(e.getX(), e.getY()) instanceof ChatMessageCell cell) {
+                        pickListener.accept(cell);
+                    }
+                    return false;
+                }
+
+                @Override
+                public boolean onDoubleTap(MotionEvent e) {
+                    if (pickListener == null && doubleTapListener != null && !hasTextSelection()
+                            && findChildViewUnder(e.getX(), e.getY()) instanceof ChatMessageCell cell) {
+                        doubleTapListener.accept(cell);
+                    }
+                    return false;
+                }
+            });
+
+    /** ChatActivity's double-tap quick reaction; the screen decides what that reaction is. */
+    public void setDoubleTapListener(java.util.function.Consumer<ChatMessageCell> listener) {
+        doubleTapListener = listener;
+    }
+
+    /** Null leaves message selection; otherwise taps toggle messages and never reach a cell. */
+    public void setPickListener(java.util.function.Consumer<ChatMessageCell> listener) {
+        pickListener = listener;
+    }
 
     public void setSearchHighlighter(java.util.function.Consumer<ChatMessageCell> highlighter) {
         searchHighlighter = highlighter;
@@ -221,6 +253,7 @@ public class PostListView extends RecyclerListView {
                 || e.getActionMasked() == MotionEvent.ACTION_CANCEL)) {
             onPullingDownGestureEnd(e.getActionMasked() == MotionEvent.ACTION_UP);
         }
+        if (e != null && (doubleTapListener != null || pickListener != null)) gestures.onTouchEvent(e);
         return super.dispatchTouchEvent(e);
     }
 
@@ -357,6 +390,7 @@ public class PostListView extends RecyclerListView {
             textSelectionHelper.checkSelectionCancel(e);
         }
         boolean result = super.onInterceptTouchEvent(e);
+        if (pickListener != null) return true;
         processTouchEvent(e);
         return result;
     }
@@ -367,6 +401,7 @@ public class PostListView extends RecyclerListView {
             textSelectionHelper.checkSelectionCancel(e);
         }
         boolean result = super.onTouchEvent(e);
+        if (pickListener != null) return true;
         processTouchEvent(e);
         return startedTrackingSlidingView || result;
     }
@@ -758,6 +793,13 @@ public class PostListView extends RecyclerListView {
         if (lastOfRun) {
             drawAvatar(canvas, (ChatMessageCell) child);
         }
+        // ChatActivity.drawChild: the selection checkbox sits in the list's gutter, not the cell.
+        if (child instanceof ChatMessageCell cell && cell.isCheckBoxVisible()) {
+            canvas.save();
+            canvas.translate(0, child.getTranslationY());
+            cell.drawCheckBox(canvas);
+            canvas.restore();
+        }
         return result;
     }
 
@@ -848,7 +890,12 @@ public class PostListView extends RecyclerListView {
         // raises the image's own alpha: without it the cell draws the author's initials forever,
         // because this list draws a settled avatar rather than running that animation.
         avatar.setCurrentAlpha(1f);
+        // ChatActivity.drawChild: the avatar follows the swipe and the selection checkbox slide.
+        float tx = cell.getSlidingOffsetX() + cell.getCheckBoxTranslation();
+        canvas.save();
+        canvas.translate(tx, 0);
         avatar.draw(canvas);
+        canvas.restore();
     }
 
     private int childTop(View child) {
