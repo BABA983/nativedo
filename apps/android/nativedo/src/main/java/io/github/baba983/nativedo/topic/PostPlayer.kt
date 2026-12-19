@@ -39,7 +39,7 @@ internal fun mediaPlayer(context: Context) = ExoPlayer.Builder(context)
 internal class PostPlayer(
     private val owner: BaseFragment,
     private val cell: ChatMessageCell,
-    private val block: TL_iv.PageBlock,
+    private val block: TL_iv.PageBlock?,
     private val stop: () -> Unit,
     private val failed: () -> Unit,
 ) : ViewTreeObserver.OnPreDrawListener, Player.Listener {
@@ -52,26 +52,35 @@ internal class PostPlayer(
     private val clip = Rect()
     private var fullscreen: Dialog? = null
     private val mute = ImageButton(activity)
+    private val controls = PlaybackControls(activity, true)
+    private val expandButton = ImageButton(activity)
     private val player = mediaPlayer(activity)
 
     fun start(url: String) {
         player.addListener(this)
         view.player = player
-        view.setFullscreenButtonClickListener { expand ->
-            if (expand) expand() else fullscreen?.dismiss()
+        view.useController = false
+        controls.player = player
+        expandButton.setImageResource(TgR.drawable.iv_fullscreen)
+        expandButton.setColorFilter(Color.WHITE)
+        expandButton.setBackgroundColor(Color.TRANSPARENT)
+        expandButton.setOnClickListener { fullscreen?.dismiss() ?: expand() }
+        controls.addView(expandButton, dp(44f), dp(44f))
+        view.addView(controls, FrameLayout.LayoutParams(-1, dp(48f), Gravity.BOTTOM))
+        view.setOnClickListener {
+            controls.visibility = if (controls.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            mute.visibility = controls.visibility
         }
         mute.setColorFilter(Color.WHITE)
         mute.setBackgroundResource(android.R.drawable.list_selector_background)
         mute.setOnClickListener { setMuted(player.volume > 0f) }
         view.addView(mute, FrameLayout.LayoutParams(dp(44f), dp(44f), Gravity.TOP or Gravity.END))
-        view.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { mute.visibility = it })
         setMuted(true)
-        attach()
+        if (block == null) expand() else attach()
         host.viewTreeObserver.addOnPreDrawListener(this)
         player.setMediaItem(MediaItem.fromUri(url))
         player.prepare()
         player.play()
-        view.showController()
     }
 
     private fun setMuted(muted: Boolean) {
@@ -82,24 +91,33 @@ internal class PostPlayer(
     }
 
     private fun attach() {
+        view.setPadding(0, 0, 0, 0)
         host.addView(view, host.indexOfChild(list) + 1, ViewGroup.LayoutParams(1, 1))
-        view.setFullscreenButtonState(false)
+        expandButton.contentDescription = "全屏"
         position()
     }
 
     private fun expand() {
         val dialog = Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
         fullscreen = dialog
+        expandButton.contentDescription = "退出全屏"
         host.removeView(view)
         view.clipBounds = null
         view.translationX = 0f
         view.translationY = 0f
         dialog.setContentView(view, ViewGroup.LayoutParams(-1, -1))
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(view) { surface, insets ->
+            val safe = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars() or
+                androidx.core.view.WindowInsetsCompat.Type.displayCutout())
+            surface.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+            insets
+        }
         dialog.setOnDismissListener {
             if (fullscreen !== dialog) return@setOnDismissListener
             fullscreen = null
+            androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(view, null)
             (view.parent as ViewGroup).removeView(view)
-            attach()
+            if (block == null) stop() else attach()
         }
         dialog.show()
         setMuted(false)
@@ -112,7 +130,7 @@ internal class PostPlayer(
 
     private fun position(): Boolean {
         if (cell.parent !== list || cell.messageObject !== message || !cell.isShown) return false
-        val receiver = message.richLayout?.findMediaImageReceiver(block, offset) ?: return false
+        val receiver = message.richLayout?.findMediaImageReceiver(block ?: return false, offset) ?: return false
         val x = cell.x + cell.textX + offset[0] + receiver.imageX
         val y = cell.y + cell.textY + offset[1] + receiver.imageY
         val w = receiver.imageWidth.toInt()
@@ -146,6 +164,7 @@ internal class PostPlayer(
         dialog?.dismiss()
         (view.parent as? ViewGroup)?.removeView(view)
         view.player = null
+        controls.player = null
         player.removeListener(this)
         player.release()
     }

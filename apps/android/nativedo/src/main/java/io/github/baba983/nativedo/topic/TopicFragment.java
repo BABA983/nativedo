@@ -6982,8 +6982,8 @@ public class TopicFragment extends BaseFragment
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
                 return new RecyclerListView.Holder(cell);
             }
-            ChatMessageCell cell = new ChatMessageCell(
-                    parent.getContext(), currentAccount, false, sharedResources, resourceProvider);
+            ChatMessageCell cell = new PostMediaCell(
+                    parent.getContext(), currentAccount, sharedResources, resourceProvider);
             cell.setDelegate(postCellDelegate);
             cell.isChat = true;
             // The stock cell draws the reply/comment footer only when the screen tells it the chat
@@ -7297,10 +7297,9 @@ public class TopicFragment extends BaseFragment
         }
 
         @Override
-        protected boolean isPostAudio(MessageObject message, String target) {
+        protected PreparedPostBody bodyFor(MessageObject message) {
             int index = bubbles.indexOf(message);
-            PreparedPostBody body = index < 0 ? null : bubbleBodies.get(index);
-            return body != null && body.getAudioUrls().contains(target);
+            return index < 0 ? null : bubbleBodies.get(index);
         }
 
         @Override

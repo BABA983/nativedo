@@ -220,10 +220,36 @@ internal class TopicCookedSemanticsTest {
 
         val joined = cell().messageObject.richLayout.joinedText.toString()
         assertTrue("the audio must be identifiable", joined.contains("播放音频") && joined.contains("song.mp3"))
+        assertTrue("the audio row exposes playback without opening a dialog",
+            (0 until cell().childCount).map { cell().getChildAt(it) }.any { child ->
+                val buttons = ArrayList<android.view.View>()
+                child.findViewsWithText(buttons, "播放", android.view.View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION)
+                buttons.any { it.isShown && it.width > 0 }
+            })
         assertTrue("the web embed must keep its title", joined.contains("演示"))
         assertTrue("the refused source must still read as text", joined.contains("javascript:alert(1)"))
         assertTrue("a missing embed source must not silently disappear", joined.contains("没有可用链接"))
         harness.renderApp("cooked-embed-fallbacks")
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun aLongCompoundQuoteExpandsInPlaceWithoutFlatteningTheList() {
+        open("<blockquote><p>开头</p><ul><li>甲</li><li>乙</li></ul><p>补充</p><p>末尾</p></blockquote><p>正文</p>")
+        val row = cell()
+        val layout = row.messageObject.richLayout
+        val details = layout.blocks.filterIsInstance<RichMessageLayout.RichDetailsBlock>().single()
+        assertFalse(layout.joinedText.contains("末尾"))
+        val now = SystemClock.uptimeMillis()
+        for (action in intArrayOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(now, now, action, row.textX + 60f, row.textY + details.height / 2f, 0)
+            assertTrue(row.onTouchEvent(event))
+            event.recycle()
+        }
+        harness.idleClock(600)
+        harness.drawApp()
+        val expanded = cell().messageObject.richLayout.joinedText.toString()
+        assertTrue(expanded.contains("乙") && expanded.indexOf("末尾") in 1 until expanded.indexOf("正文"))
         harness.assertNoTelegramSideEffects()
     }
 

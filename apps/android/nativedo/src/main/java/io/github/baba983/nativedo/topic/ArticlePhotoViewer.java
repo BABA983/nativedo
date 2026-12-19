@@ -47,6 +47,18 @@ public final class ArticlePhotoViewer {
         return DiscourseImageBridge.INSTANCE.videoOf(((TL_iv.pageBlockVideo) block).video_id);
     }
 
+    static void openTablePhoto(BaseFragment fragment, MessageObject message, TLRPC.Photo photo) {
+        TL_iv.pageBlockPhoto block = new TL_iv.pageBlockPhoto();
+        block.photo_id = photo.id;
+        if (photoOf(message.messageOwner.rich_message, photo.id) == null) {
+            message.messageOwner.rich_message.photos.add(photo);
+        }
+        List<TL_iv.PageBlock> media = java.util.Collections.singletonList(block);
+        PhotoViewer viewer = PhotoViewer.getInstance();
+        viewer.setParentActivity(fragment.getParentActivity(), fragment.getResourceProvider());
+        viewer.openPhoto(0, new BlocksAdapter(message, media), new SourceProvider(message, media, null));
+    }
+
     public static boolean open(BaseFragment fragment, MessageObject message, TL_iv.PageBlock block) {
         return open(fragment, message, block, null);
     }

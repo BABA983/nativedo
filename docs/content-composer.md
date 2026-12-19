@@ -68,14 +68,22 @@ make the attribution a link to that topic and floor (not a post ID). `<details>`
 uses upstream's expandable details block and remeasures the retained message when
 toggled. These are separate semantics: `data-full` identifies a whole-post quote,
 not a collapsed one. A single paragraph longer than three rendered lines uses
-Telegram's tappable quote fold. Compound quotes stay intact so nested lists and
-media keep their own interactions. Expansion reveals the text in `cooked`; the
+Telegram's tappable quote fold. A compound quote with more than three child blocks
+uses a details row around the intact quote, so lists and media keep their own
+interactions. Expansion reveals the text in `cooked`; the
 attribution opens the original floor when the site supplied only an excerpt.
 
-Topic audio opens a seekable Media3 control in a Telegram dialog. Closing it or
-leaving the topic stops playback. Long press still offers the original address.
+Standalone audio uses Telegram's `RichAudioBlock` for layout without supplying a
+Telegram document. `PostMediaCell` places `PlayPauseDrawable` and `SeekBarView`
+there and uses the same controls on video. Audio embedded in running text keeps
+its seekable dialog. Long press still offers the original address.
 Channel voice messages keep their recorded-audio path. Direct video embeds use
 the video block; web embeds keep a link instead of running third-party HTML.
+Table cells only hold rich text. Their source links stay in place and open photos
+in PhotoViewer and videos fullscreen on demand, outside the post's gallery.
+While a document is missing, its download button shows the HTTP transfer's
+progress and retries a failure through NativeDo. The upstream block opens the
+file only after the atomic write completes.
 
 Media bridges supply the local paths and stable identities upstream loaders expect,
 with Discourse-aware downloads. Photos, document blocks and PhotoViewer use those
@@ -91,7 +99,7 @@ Topics and channels share the image viewer, attachment cache and [inline player]
 A tap starts muted playback at the upstream block's current bounds. Fullscreen reuses
 the player and enables audio. Leaving the screen, recycling the row or scrolling the
 inline player out of view releases it. Telegram's included Media3 build supplies the
-player and controls; its OkHttp data source uses NativeDo's media client for range
+player; its OkHttp data source uses NativeDo's media client for range
 requests. The player retains a short back buffer in memory rather than writing private
 streams to a persistent cache. Streaming has no file-size cap.
 

@@ -487,6 +487,10 @@ internal class TopicBodyFidelityTest {
             )
         }
         renderTo("body-table-cell-source-link-scrolled")
+        cell().delegate.didPressUrl(cell(), links.single(), false)
+        val viewer = org.telegram.ui.PhotoViewer.getInstance()
+        harness.await("the linked table image opens in PhotoViewer") { viewer.isVisible }
+        viewer.closePhoto(false, false)
         harness.assertNoTelegramSideEffects()
     }
 

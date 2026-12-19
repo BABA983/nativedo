@@ -22,6 +22,19 @@ import java.util.ArrayList;
  */
 public final class DiscourseCookedHtml {
 
+    // Let RichAudioBlock measure the row. Without a Telegram document it draws no
+    // controls and starts no download; PostMediaCell binds the site's stream instead.
+    static final class StreamAudio extends TL_iv.pageBlockAudio {
+        final String url;
+
+        StreamAudio(String url) {
+            this.url = url;
+            caption = new TL_iv.PageCaption();
+            caption.text = new TL_iv.textEmpty();
+            caption.credit = new TL_iv.textEmpty();
+        }
+    }
+
     public static TL_iv.RichMessage richMessage(PreparedPostBody body) {
         TL_iv.RichMessage richMessage = new TL_iv.RichMessage();
         org.jsoup.nodes.Document document = Jsoup.parseBodyFragment(body.getHtml());
@@ -49,7 +62,12 @@ public final class DiscourseCookedHtml {
             String tag = element.normalName();
             // HTML5 closes a p around block lightboxes, leaving synthetic empty p siblings.
             if (tag.equals("p") && element.childNodes().isEmpty()) continue;
-            if (tag.equals("ul") || tag.equals("ol")) {
+            if (tag.equals("p") && element.childrenSize() == 1 && element.childNodeSize() == 1
+                    && element.child(0).hasAttr("data-post-audio")) {
+                appendImported(out, element.outerHtml());
+                String url = element.child(0).attr("href");
+                if (url.startsWith("https://") || url.startsWith("http://")) out.add(new StreamAudio(url));
+            } else if (tag.equals("ul") || tag.equals("ol")) {
                 out.add(parseList(element));
             } else if (tag.equals("blockquote") && !element.className().toLowerCase().contains("pull")) {
                 Element copy = element.clone();
@@ -68,7 +86,15 @@ public final class DiscourseCookedHtml {
                     TL_iv.pageBlockBlockquoteBlocks quote = new TL_iv.pageBlockBlockquoteBlocks();
                     quote.blocks = inner;
                     quote.caption = author;
-                    out.add(quote);
+                    if (inner.size() > 3) {
+                        TL_iv.pageBlockDetails details = new TL_iv.pageBlockDetails();
+                        details.title = inlineText(cite == null ? "查看引用" : "查看引用 · " + cite.html());
+                        details.blocks = new ArrayList<>();
+                        details.blocks.add(quote);
+                        out.add(details);
+                    } else {
+                        out.add(quote);
+                    }
                 }
             } else if (tag.equals("details")) {
                 Element copy = element.clone();

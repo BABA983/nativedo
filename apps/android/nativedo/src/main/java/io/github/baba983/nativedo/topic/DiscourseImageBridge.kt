@@ -8,6 +8,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.Call
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.jsoup.Jsoup
@@ -111,6 +112,8 @@ object DiscourseImageBridge {
         val body = document.body()
         val images = ArrayList<PostImage>()
         val mediaBlocks = ArrayList<Element>()
+        val tablePhotos = mutableMapOf<String, PostImage>()
+        val tableVideos = mutableSetOf<String>()
         // Table cells carry rich text, not PageBlocks. Keep media at its authored position as a
         // source link, rather than silently dropping it or moving it outside the table.
         for (element in body.select("td img, th img, td video, th video")) {
@@ -119,11 +122,17 @@ object DiscourseImageBridge {
                 else resolve(element.attr("src").ifBlank {
                     element.selectFirst("source[src]")?.attr("src").orEmpty()
                 }, baseUrl)
-            if (source != null && (source.startsWith("https://") || source.startsWith("http://"))) {
+            if (source != null && source.toHttpUrlOrNull() != null) {
+                if (element.normalName() == "video") tableVideos.add(source)
+                else tablePhotos[source] = PostImage(idOf(source), source,
+                    element.attr("width").toIntOrNull()?.coerceAtLeast(1) ?: 1,
+                    element.attr("height").toIntOrNull()?.coerceAtLeast(1) ?: 1, extensionOf(source))
                 val link = Element(Tag.valueOf("a"), "").attr("href", source).text(source)
                 val replacement = if (element.hasAttr("data-spoiler"))
                     Element(Tag.valueOf("spoiler"), "").appendChild(link) else link
                 element.replaceWith(replacement)
+            } else {
+                element.replaceWith(TextNode(element.attr("alt")))
             }
         }
         // The cell's delegate passes external URLs straight to Browser; it does not resolve
@@ -137,6 +146,7 @@ object DiscourseImageBridge {
             val target = anchor.attr("href")
             if (anchor.hasAttr("data-post-audio") && (target.startsWith("https://") || target.startsWith("http://"))) {
                 audioUrls.add(target)
+                if (anchor.parent() == body) anchor.wrap("<p></p>")
             }
         }
         // A video is read before the wrappers around it go: Discourse puts the frame's shape on the
@@ -271,7 +281,8 @@ object DiscourseImageBridge {
                 parent.remove()
             }
         }
-        return PreparedPostBody(body.html(), photos, images, attachments, videos, emojiImages.distinctBy { it.id }, audioUrls)
+        return PreparedPostBody(body.html(), photos, images, attachments, videos, emojiImages.distinctBy { it.id },
+            audioUrls, tablePhotos, tableVideos)
     }
 
     /**
@@ -599,6 +610,7 @@ object DiscourseImageBridge {
 
     private fun attachment(anchor: Element, baseUrl: String): PostAttachment? {
         val url = resolve(anchor.attr("href"), baseUrl) ?: return null
+        if (url.toHttpUrlOrNull() == null) return null
         val name = anchor.text().trim().ifEmpty { url.substringBefore('?').substringAfterLast('/') }
         if (name.isEmpty()) {
             return null
@@ -970,7 +982,7 @@ object DiscourseImageBridge {
      * synthetic Telegram file id through its file-path database — which is a Telegram database this
      * client never opens.</p>
      */
-    fun documentOf(attachment: PostAttachment, file: File?): TLRPC.TL_document = TLRPC.TL_document().apply {
+    fun documentOf(attachment: PostAttachment, file: File?): TLRPC.TL_document = PostDocument(attachment).apply {
         id = attachment.id
         dc_id = 0
         access_hash = 0
@@ -1046,20 +1058,34 @@ object DiscourseImageBridge {
         withContext(Dispatchers.IO) {
             val file = attachmentFile(attachment)
             if (file.exists() && file.length() > 0) {
+                attachment.progress.value = 1f
                 return@withContext file
             }
-            runCatching {
+            attachment.progress.value = 0f
+            try {
                 client.newCall(Request.Builder().url(attachment.url).build()).execute().use { response ->
-                    check(response.isSuccessful) { "GET ${attachment.url} answered ${response.code}" }
-                    val body = response.body ?: error("GET ${attachment.url} answered no body")
+                    if (!response.isSuccessful) throw java.io.IOException()
+                    val body = response.body ?: throw java.io.IOException()
+                    val total = body.contentLength()
                     val written = AtomicFileWrite.write(file) { output ->
-                        body.byteStream().use { input -> input.copyTo(output) }
+                        val input = body.byteStream()
+                        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                        var loaded = 0L
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            output.write(buffer, 0, count)
+                            loaded += count
+                            if (total > 0) attachment.progress.value = (loaded.toFloat() / total).coerceAtMost(.99f)
+                        }
+                        if (loaded == 0L || total >= 0 && loaded != total) throw java.io.IOException()
                     }
-                    check(written) { "cannot move ${file.name} into place" }
+                    if (!written) throw java.io.IOException()
                 }
+                attachment.progress.value = 1f
                 file
-            }.getOrElse { error ->
-                error.printStackTrace()
+            } catch (_: java.io.IOException) {
+                attachment.progress.value = null
                 null
             }
         }
@@ -1433,7 +1459,12 @@ data class PostAttachment(
     val url: String,
     val name: String,
     val extension: String,
-)
+) {
+    // null means retryable failure; 1 is published only after the atomic rename.
+    internal val progress = kotlinx.coroutines.flow.MutableStateFlow<Float?>(0f)
+}
+
+internal class PostDocument(val attachment: PostAttachment) : TLRPC.TL_document()
 
 /** A post body ready for upstream: HTML whose media tags carry ids, plus the media they name. */
 class PreparedPostBody(
@@ -1445,6 +1476,8 @@ class PreparedPostBody(
     /** Missing emoji pictures to fetch, then hand to the drawable already bound to their document. */
     val emojis: List<PostImage> = emptyList(),
     val audioUrls: Set<String> = emptySet(),
+    val tablePhotos: Map<String, PostImage> = emptyMap(),
+    val tableVideos: Set<String> = emptySet(),
 )
 
 /** One video a post carries: the file to fetch, its cover, and the identity upstream names it by. */

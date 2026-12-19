@@ -97,6 +97,7 @@ import io.github.baba983.nativedo.topic.DiscourseRows;
 import io.github.baba983.nativedo.topic.PostAttachment;
 import io.github.baba983.nativedo.topic.PostImage;
 import io.github.baba983.nativedo.topic.PostListView;
+import io.github.baba983.nativedo.topic.PostMediaCell;
 import io.github.baba983.nativedo.topic.PostVideo;
 import io.github.baba983.nativedo.topic.PreparedPostBody;
 import io.github.baba983.nativedo.topic.TopicFragment;
@@ -3110,8 +3111,8 @@ public class ChatChannelFragment extends BaseFragment {
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
                 return new RecyclerListView.Holder(cell);
             }
-            ChatMessageCell cell = new ChatMessageCell(
-                    context, currentAccount, false, sharedResources, resourceProvider);
+            ChatMessageCell cell = new PostMediaCell(
+                    context, currentAccount, sharedResources, resourceProvider);
             cell.setDelegate(cellDelegate);
             cell.isChat = true;
             cell.hasDiscussion = false;
@@ -3200,6 +3201,12 @@ public class ChatChannelFragment extends BaseFragment {
      */
     private class CellDelegate extends RichCellDelegate {
         CellDelegate() { super(ChatChannelFragment.this); }
+
+        @Override
+        protected PreparedPostBody bodyFor(MessageObject message) {
+            int index = bubbles.indexOf(message);
+            return index < 0 ? null : bodies.get(index);
+        }
 
         @Override
         public TextSelectionHelper.ChatListTextSelectionHelper getTextSelectionHelper() {

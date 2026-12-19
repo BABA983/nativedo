@@ -41,8 +41,15 @@ abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCe
     private var pendingSave: File? = null
     private var player: PostPlayer? = null
     private var audioDialog: AlertDialog? = null
+    private var audioRow: PlaybackControls? = null
 
     fun stopPlayback() {
+        audioRow?.let { controls ->
+            val active = controls.player
+            controls.player = null
+            active?.release()
+        }
+        audioRow = null
         audioDialog?.dismiss()
         audioDialog = null
         player?.release()
@@ -83,7 +90,29 @@ abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCe
 
     protected abstract fun openLink(target: String)
 
-    protected open fun isPostAudio(message: MessageObject, target: String) = false
+    protected abstract fun bodyFor(message: MessageObject): PreparedPostBody?
+
+    @JvmName("audioControls")
+    internal fun audioControlsFor(cell: ChatMessageCell, url: String) = PlaybackControls(cell.context, false).apply row@{
+        stop = { if (audioRow === this) stopPlayback() }
+        start = {
+            stopPlayback()
+            audioRow = this
+            player = mediaPlayer(context).apply {
+                addListener(object : Player.Listener {
+                    override fun onPlayerError(error: PlaybackException) {
+                        if (audioRow !== this@row) return
+                        stopPlayback()
+                        notice("音频播放失败，可长按链接打开原地址")
+                    }
+                })
+                setAudioAttributes(AudioAttributes.DEFAULT, true)
+                setMediaItem(MediaItem.fromUri(url))
+                prepare()
+                play()
+            }
+        }
+    }
 
     private fun playAudio(target: String) {
         val activity = owner.parentActivity ?: return
@@ -132,7 +161,32 @@ abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCe
         }
         val target = (url as? URLSpan)?.url?.takeIf { it.isNotBlank() } ?: return
         if (!longPress) {
-            if (isPostAudio(cell.messageObject, target)) return playAudio(target)
+            val message = cell.messageObject
+            val body = bodyFor(message)
+            if (body != null) {
+                if (target in body.audioUrls) {
+                    if (cell is PostMediaCell && cell.toggleAudio(target)) return
+                    return playAudio(target)
+                }
+                if (target in body.tableVideos) {
+                    stopPlayback()
+                    player = PostPlayer(owner, cell, null, ::stopPlayback) { notice("视频播放失败") }
+                    player?.start(target)
+                    return
+                }
+                body.tablePhotos[target]?.let { image ->
+                    stopPlayback()
+                    val container = io.github.baba983.nativedo.app.NativeDo.container(cell.context)
+                    DiscourseLoader.cacheImages(container, listOf(image)) {
+                        if (!owner.isFinished && !owner.isPaused && cell.messageObject === message && cell.isShown) {
+                            if (DiscourseImageBridge.localFiles(image).any { it.length() > 0 }) {
+                                ArticlePhotoViewer.openTablePhoto(owner, message, DiscourseImageBridge.photoOf(image))
+                            } else notice("图片加载失败，请重试")
+                        }
+                    }
+                    return
+                }
+            }
             return openLink(target)
         }
         cell.resetPressedLink(-1)
