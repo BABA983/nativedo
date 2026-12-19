@@ -44,7 +44,8 @@ import org.telegram.ui.Components.RecyclerListView
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * A post that carries a video the site hosts.
+ * Inline playback and the optional download-and-open fallback. The host cannot decode video;
+ * it can still verify which player is opened and when that player is detached.
  *
  * <p>The failure this pins: a topic that carries a clip spends the reader's data on it the moment
  * the topic is opened, whether or not anyone watches it. What a page fetch may bring is the cover -
@@ -89,7 +90,27 @@ internal class PostVideoTest {
     }
 
     @Test
-    fun theCoverTravelsWithThePageAndTheClipIsFetchedByThePlayPress() {
+    fun playStartsInTheBubbleAndLeavingStopsIt() {
+        val clip = "uploads/inline.mp4"
+        val cell = openTopic(videoPost(clip, poster = null))
+        harness.drawApp()
+        assertFalse(site.recordedRequests.any { it.contains(clip) })
+        val block = videoBlockOf(cell.messageObject!!)
+        assertTrue(cell.delegate.openArticlePhoto(cell, block))
+        harness.layoutApp()
+        val view = harness.activity.findViewById<androidx.media3.ui.PlayerView>(io.github.baba983.nativedo.R.id.post_player)
+        assertEquals(site.url(clip), view.player!!.currentMediaItem!!.localConfiguration!!.uri.toString())
+        assertEquals(0f, view.player!!.volume, 0f)
+        assertNull(startedActivity())
+        harness.present(io.github.baba983.nativedo.settings.SettingsFragment())
+        harness.idleClock(500)
+        assertNull(view.player)
+        assertNull(view.parent)
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun theCoverTravelsWithThePageAndTheClipIsFetchedByTheDownloadAction() {
         val clip = "uploads/clip.mp4"
         val poster = "uploads/clip-poster.png"
         site.serveImage(clip, ByteArray(2048) { 7 }, contentType = "video/mp4")
@@ -488,13 +509,9 @@ internal class PostVideoTest {
         return laidOutCells().first { it.messageObject != null }
     }
 
-    /**
-     * A press on the block's play button, handed over the way upstream's own media cell hands one
-     * over: the cell's delegate, which is what the cell calls from its touch handling.
-     */
+    /** The reader explicitly chose the file player after a streaming failure. */
     private fun pressPlay(cell: ChatMessageCell, block: TL_iv.PageBlock) {
-        val delegate = cell.delegate ?: throw AssertionError("the cell has no delegate")
-        delegate.openArticlePhoto(cell, block)
+        (cell.delegate as RichCellDelegate).openFile(cell, block)
         harness.idle()
     }
 

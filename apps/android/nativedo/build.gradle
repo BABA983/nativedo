@@ -288,6 +288,12 @@ configurations.configureEach {
 
 dependencies {
     implementation project(':TMessagesProj')
+    // Resolved by the same included Media3 build that supplies Telegram's ExoPlayer.
+    implementation('androidx.media3:media3-ui:1.11.1') {
+        // Telegram supplies its own RecyclerView with additional methods such as setGlowColor.
+        exclude group: 'androidx.recyclerview', module: 'recyclerview'
+    }
+    implementation 'androidx.media3:media3-datasource-okhttp:1.11.1'
     coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'
 
     // :TMessagesProj declares these as `implementation`, so its own classpath does not leak into

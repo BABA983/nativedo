@@ -3818,6 +3818,7 @@ public class TopicFragment extends BaseFragment
 
     @Override
     public void onPause() {
+        postCellDelegate.stopPlayback();
         super.onPause();
         stopTitleGradient();
         if (attachSheet != null) attachSheet.onPause();
@@ -3846,6 +3847,7 @@ public class TopicFragment extends BaseFragment
 
     @Override
     public void onFragmentDestroy() {
+        postCellDelegate.stopPlayback();
         if (inputInsets != null) {
             if (getParentActivity() instanceof NativeDoActivity) {
                 ((NativeDoActivity) getParentActivity()).getRootAnimatedInsetsListener()
@@ -7229,16 +7231,9 @@ public class TopicFragment extends BaseFragment
             return true;
         }
 
-        /**
-         * A tap on an image in a post body; the cell routes rich media through this one.
-         *
-         * <p>A clip is not fetched with the page, so the tap is what fetches it: the fetch runs
-         * here, the block draws its own loading state while it does, and upstream's viewer opens
-         * on the file once it is here. A clip this client will not fetch, or one the site will not
-         * hand over, goes to the device's own player, which streams it from the site's address.</p>
-         */
+        /** Photos and the reader's explicit download fallback after a stream fails. */
         @Override
-        public boolean openArticlePhoto(ChatMessageCell cell, org.telegram.tgnet.tl.TL_iv.PageBlock block) {
+        public boolean openFile(ChatMessageCell cell, org.telegram.tgnet.tl.TL_iv.PageBlock block) {
             MessageObject message = cell.getMessageObject();
             PostVideo video = ArticlePhotoViewer.videoOf(block);
             if (video == null || container == null) {

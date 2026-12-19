@@ -15,6 +15,8 @@ import org.telegram.messenger.MessageObject
 import org.telegram.messenger.R
 import org.telegram.messenger.Utilities
 import org.telegram.tgnet.TLRPC
+import org.telegram.tgnet.tl.TL_iv
+import org.telegram.ui.ActionBar.AlertDialog
 import org.telegram.ui.ActionBar.BaseFragment
 import org.telegram.ui.Cells.ChatMessageCell
 import org.telegram.ui.Components.BulletinFactory
@@ -25,6 +27,32 @@ import org.telegram.utils.code.highlight.CodeHighlighting
 /** One delegate per screen: the document picker can outlive the row that opened it. */
 abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCell.ChatMessageCellDelegate {
     private var pendingSave: File? = null
+    private var player: PostPlayer? = null
+
+    fun stopPlayback() {
+        player?.release()
+        player = null
+    }
+
+    abstract fun openFile(cell: ChatMessageCell, block: TL_iv.PageBlock): Boolean
+
+    override fun openArticlePhoto(cell: ChatMessageCell, block: TL_iv.PageBlock): Boolean {
+        val activity = owner.parentActivity ?: return false
+        stopPlayback()
+        val video = ArticlePhotoViewer.videoOf(block) ?: return openFile(cell, block)
+        val message = cell.messageObject
+        val session = PostPlayer(owner, cell, block, ::stopPlayback) {
+            owner.showDialog(AlertDialog.Builder(activity)
+                .setTitle("无法在线播放")
+                .setMessage("可以尝试下载后播放。文件超过 25 MiB 或下载失败时，将交给系统播放器打开。")
+                .setPositiveButton("下载播放") { _, _ ->
+                    if (cell.messageObject === message) openFile(cell, block)
+                }.setNegativeButton("取消", null).create())
+        }
+        player = session
+        session.start(video.url)
+        return true
+    }
 
     override fun didPressCodeCopy(cell: ChatMessageCell, block: MessageObject.TextLayoutBlock) {
         didPressRichCodeCopy(cell, block.textLayout?.text?.toString() ?: return, block.language)

@@ -1024,6 +1024,7 @@ public class ChatChannelFragment extends BaseFragment {
 
     @Override
     public void onPause() {
+        cellDelegate.stopPlayback();
         saveDraft();
         closeLiveHolder();
         if (typingController != null) typingController.pause();
@@ -1065,6 +1066,7 @@ public class ChatChannelFragment extends BaseFragment {
 
     @Override
     public void onFragmentDestroy() {
+        cellDelegate.stopPlayback();
         if (inputInsets != null) {
             if (getParentActivity() instanceof NativeDoActivity) {
                 ((NativeDoActivity) getParentActivity()).getRootAnimatedInsetsListener()
@@ -3157,16 +3159,9 @@ public class ChatChannelFragment extends BaseFragment {
             return !isFinished;
         }
 
-        /**
-         * A tap on a picture or a clip in a message; the cell routes rich media through this one.
-         *
-         * <p>A clip is not fetched with the message, so the tap is what fetches it: the block draws
-         * its own loading state while the fetch runs, and upstream's viewer opens on the file once
-         * it is here. A clip this client will not fetch, or one the site will not hand over, goes to
-         * the device's own player, which streams it from the site's address.</p>
-         */
+        /** Photos and the reader's explicit download fallback after a stream fails. */
         @Override
-        public boolean openArticlePhoto(ChatMessageCell cell, TL_iv.PageBlock block) {
+        public boolean openFile(ChatMessageCell cell, TL_iv.PageBlock block) {
             if (isFinished || container == null || block == null) {
                 return false;
             }

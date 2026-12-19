@@ -74,13 +74,18 @@ cache entry; duplicate consumers share the transfer and its outcome. Fetching vi
 bytes remains a separate action from rendering its cover. Never retain recycled
 view/block instances as a data cache.
 
-Channel messages use the same image viewer, attachment cache and video-cover path as
-topic posts. Media taps open the selected picture in its message's gallery or fetch a
-video on demand. A completed video fetch may open a viewer or external player only
-while its originating screen is still visible. Ordinary channel links use the native
-topic/profile destinations or the browser; received voice links retain local playback.
-External video playback receives a URL, not the app's cookies, so it cannot guarantee
-playback of authenticated uploads. Codec support and GPU playback require device checks.
+Topics and channels share the image viewer, attachment cache and [inline player](../apps/android/nativedo/src/main/java/io/github/baba983/nativedo/topic/PostPlayer.kt).
+A tap starts muted playback at the upstream block's current bounds. Fullscreen reuses
+the player and enables audio. Leaving the screen, recycling the row or scrolling the
+inline player out of view releases it. Telegram's included Media3 build supplies the
+player and controls; its OkHttp data source uses NativeDo's media client for range
+requests. The player retains a short back buffer in memory rather than writing private
+streams to a persistent cache. Streaming has no file-size cap.
+
+Only after a playback error may the reader choose the older download path. It stores
+up to 25 MiB for PhotoViewer and otherwise hands the URL to the system player while
+the originating screen is visible. That player receives no app cookies, so it cannot
+guarantee playback of authenticated uploads. Codec support requires device checks.
 
 PhotoViewer groups the media of one rich message into upstream's thumbnail strip;
 single-media messages have no strip, and neighbouring posts are not combined.

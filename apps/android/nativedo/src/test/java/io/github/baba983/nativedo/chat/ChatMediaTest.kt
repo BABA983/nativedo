@@ -22,6 +22,7 @@ import io.github.baba983.nativedo.harness.shadows.ShadowSQLiteDatabase
 import io.github.baba983.nativedo.harness.shadows.ShadowSQLitePreparedStatement
 import io.github.baba983.nativedo.harness.shadows.ShadowUtilities
 import io.github.baba983.nativedo.topic.DiscourseImageBridge
+import io.github.baba983.nativedo.topic.RichCellDelegate
 import io.github.baba983.nativedo.topic.TopicFragment
 import okhttp3.mockwebserver.MockResponse
 import org.json.JSONArray
@@ -212,7 +213,7 @@ internal class ChatMediaTest {
         harness.renderApp("chat-media-video-cover")
         assertFalse("the clip is not on disk before the press", DiscourseImageBridge.videoFileExists(block.video_id))
 
-        assertTrue("the play press is this screen's to handle", cell.delegate.openArticlePhoto(cell, block))
+        assertTrue("the download fallback is this screen's to handle", (cell.delegate as RichCellDelegate).openFile(cell, block))
         harness.await("the press to fetch the clip") {
             site.recordedRequests.any { it.contains(CLIP) }
         }
@@ -254,7 +255,7 @@ internal class ChatMediaTest {
 
         val cell = cellOf(fragment, 9001)
         val block = videoBlockOf(cell.messageObject!!)
-        assertTrue(cell.delegate.openArticlePhoto(cell, block))
+        assertTrue((cell.delegate as RichCellDelegate).openFile(cell, block))
         harness.await("the site to refuse the clip") {
             site.recordedRequests.any { it.contains(CLIP) }
         }
@@ -301,7 +302,7 @@ internal class ChatMediaTest {
 
         val cell = cellOf(fragment, 9001)
         val block = videoBlockOf(cell.messageObject!!)
-        assertTrue(cell.delegate.openArticlePhoto(cell, block))
+        assertTrue((cell.delegate as RichCellDelegate).openFile(cell, block))
         harness.await("the site to be asked for the clip") {
             site.recordedRequests.any { it.contains(CLIP) }
         }
