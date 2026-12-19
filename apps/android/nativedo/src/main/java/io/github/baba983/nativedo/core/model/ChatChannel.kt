@@ -111,7 +111,7 @@ data class ChatMessage(
     /**
      * The files attached to this message, from the message serializer's `has_many :uploads`. A
      * recorded voice message arrives here as one upload whose [ChatMessageUpload.extension] is an
-     * audio extension; the screen renders an actionable audio link and downloads it with the
+     * audio extension; the screen renders an audio row and downloads it with the
      * session-aware client for local playback.
      */
     val uploads: List<ChatMessageUpload> = emptyList(),

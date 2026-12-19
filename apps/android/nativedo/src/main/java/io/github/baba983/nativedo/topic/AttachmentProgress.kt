@@ -29,6 +29,8 @@ internal class AttachmentProgress(context: Context, private val block: RichMessa
             val file = document.attachment
             if (file.progress.compareAndSet(null, 0f)) {
                 DiscourseLoader.cacheAttachments(NativeDo.container(context), listOf(file)) {}
+            } else if (file.progress.value != 1f) {
+                file.active.get()?.cancel() ?: file.progress.compareAndSet(0f, null)
             }
         }
     }
@@ -37,8 +39,10 @@ internal class AttachmentProgress(context: Context, private val block: RichMessa
         super.onAttachedToWindow()
         observer = MainScope().launch {
             document.attachment.progress.collect { fraction ->
-                if (fraction == 1f) {
-                    document.size = DiscourseImageBridge.attachmentFile(document.attachment).length()
+                val size = if (fraction == 1f) DiscourseImageBridge.attachmentFile(document.attachment).length()
+                    else document.attachment.total
+                if (fraction == 1f || size > 0 && size != document.size) {
+                    document.size = size
                     // RichDocumentBlock caches the formatted size at construction.
                     val cell = block.root.cell
                     if (cell?.messageObject?.richLayout === block.root && block.root.blocks.contains(block)) {
@@ -46,13 +50,15 @@ internal class AttachmentProgress(context: Context, private val block: RichMessa
                         cell.requestLayout()
                         cell.invalidate()
                     }
+                }
+                if (fraction == 1f) {
                     isClickable = false
                     visibility = GONE
                 } else {
                     contentDescription = when (fraction) {
-                        null -> "下载失败，点按重试"
-                        0f -> "正在下载"
-                        else -> "已下载 ${(fraction * 100).toInt()}%"
+                        null -> "点按重新下载"
+                        0f -> "正在下载，点按取消"
+                        else -> "已下载 ${(fraction * 100).toInt()}%，点按取消"
                     }
                     ring.setIcon(if (fraction == null) MediaActionDrawable.ICON_DOWNLOAD else
                         MediaActionDrawable.ICON_CANCEL_PERCENT, false, false)

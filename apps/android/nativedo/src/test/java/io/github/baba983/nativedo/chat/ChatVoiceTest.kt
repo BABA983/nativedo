@@ -1,5 +1,6 @@
 package io.github.baba983.nativedo.chat
 
+import android.view.View
 import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.core.media.VoiceRecording
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
@@ -109,7 +110,7 @@ internal class ChatVoiceTest {
         fragment.sendPendingRecordingForTest()
         harness.await("the accepted voice write and its targeted readback") {
             fragment.pendingRecordingForTest() == null &&
-                fragment.hasReceivedAudioForTest(4711)
+                fragment.chatMessageForTest(0)?.let { it.id == 4711L && it.uploads.singleOrNull()?.extension == "m4a" } == true
         }
 
         val uploadBody = site.requestBodyFor("uploads.json")
@@ -231,7 +232,6 @@ internal class ChatVoiceTest {
     @Test
     fun aReceivedVoiceMessageIsPlayedThroughTheSessionAwareCache() {
         serveJoinedChannel()
-        val audioUrl = site.url("uploads/default/original/2X/9/voice-1.m4a")
         site.serveImage("uploads/default/original/2X/9/voice-1.m4a", ByteArray(2048) { 0x22 }, "audio/mp4")
         site.serveJson("chat/api/channels/71/messages.json", harness.fixture("chat-messages-audio.json"))
 
@@ -241,14 +241,15 @@ internal class ChatVoiceTest {
         harness.idleClock(200)
 
         assertNotNull("the audio message drew a bubble", fragment.bubbleForTest(0))
-        assertTrue("its upload is classified as audio", fragment.hasReceivedAudioForTest(4711))
-
-        assertTrue("a press on the audio link is this screen's to act on",
-            fragment.playReceivedAudioForTest(4711))
+        harness.drawApp()
+        val row = ArrayList<View>().also { fragment.fragmentView.findViewsWithText(it, "播放", View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION) }.single()
+        assertTrue(row.performClick())
+        fragment.onPause()
         harness.await("the clip to be fetched with the session") {
             site.requestPaths.contains("uploads/default/original/2X/9/voice-1.m4a")
         }
-        harness.await("the local file to play") { fragment.playingAudioUrlForTest() == audioUrl }
+        harness.idleClock(500)
+        assertEquals("a late download cannot start after pause", "播放", row.contentDescription)
         harness.assertNoTelegramSideEffects()
     }
 

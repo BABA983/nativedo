@@ -37,7 +37,7 @@ public final class PostMediaCell extends ChatMessageCell {
                     control = ((RichCellDelegate) getDelegate()).audioControls(this, stream.url);
                 } else if (block instanceof RichMessageLayout.RichDocumentBlock file
                         && layout.getDocument(file.block.document_id) instanceof PostDocument document
-                        && document.size == 0) {
+                        && document.needsDownload()) {
                     control = new AttachmentProgress(getContext(), file, document);
                 } else continue;
                 controls.put(block, control);

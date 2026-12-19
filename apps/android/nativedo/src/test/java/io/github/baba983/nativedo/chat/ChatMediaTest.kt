@@ -432,7 +432,7 @@ internal class ChatMediaTest {
         harness.await("the clip to be fetched with the session") {
             site.requestPaths.contains(audioPath)
         }
-        harness.await("the local file to play") { fragment.playingAudioUrlForTest() == audioUrl }
+        harness.await("the local file to play") { ArrayList<View>().also { cell.findViewsWithText(it, "暂停", View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION) }.isNotEmpty() }
         assertSame("the channel is still the screen", fragment, harness.visibleFragment())
         assertNull("the site's own audio link never opens a browser", browserSheet())
         assertNull(
@@ -465,7 +465,10 @@ internal class ChatMediaTest {
         }
         harness.await("the document block to know the file is here") {
             val message = fragment.bubbleForTest(0) ?: return@await false
-            message.messageOwner.rich_message?.documents?.any { it.size == bytes.size.toLong() } == true
+            // The size arrives with the response headers; only the finished file is on the path.
+            message.messageOwner.rich_message?.documents?.any {
+                it.size == bytes.size.toLong() && FileLoader.getInstance(0).getPathToAttach(it, false).exists()
+            } == true
         }
         val message = fragment.bubbleForTest(0)!!
         val document = message.messageOwner.rich_message!!.documents.single()

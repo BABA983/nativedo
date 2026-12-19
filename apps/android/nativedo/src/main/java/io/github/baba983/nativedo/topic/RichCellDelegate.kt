@@ -42,8 +42,13 @@ abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCe
     private var player: PostPlayer? = null
     private var audioDialog: AlertDialog? = null
     private var audioRow: PlaybackControls? = null
+    private var request = 0L
+
+    protected open fun beforePlayback() {}
+    protected open fun resolveAudio(url: String, ready: (File?) -> Unit, failed: (Throwable) -> Unit) = ready(null)
 
     fun stopPlayback() {
+        request++
         audioRow?.let { controls ->
             val active = controls.player
             controls.player = null
@@ -62,6 +67,7 @@ abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCe
         val activity = owner.parentActivity ?: return false
         stopPlayback()
         val video = ArticlePhotoViewer.videoOf(block) ?: return openFile(cell, block)
+        beforePlayback()
         val message = cell.messageObject
         val session = PostPlayer(owner, cell, block, ::stopPlayback) {
             owner.showDialog(AlertDialog.Builder(activity)
@@ -95,28 +101,52 @@ abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCe
     @JvmName("audioControls")
     internal fun audioControlsFor(cell: ChatMessageCell, url: String) = PlaybackControls(cell.context, false).apply row@{
         stop = { if (audioRow === this) stopPlayback() }
-        start = {
+        start = start@{
+            val cancel = audioRow === this
             stopPlayback()
+            if (cancel) return@start
+            beforePlayback()
             audioRow = this
-            player = mediaPlayer(context).apply {
-                addListener(object : Player.Listener {
-                    override fun onPlayerError(error: PlaybackException) {
-                        if (audioRow !== this@row) return
-                        stopPlayback()
-                        notice("音频播放失败，可长按链接打开原地址")
-                    }
-                })
-                setAudioAttributes(AudioAttributes.DEFAULT, true)
-                setMediaItem(MediaItem.fromUri(url))
-                prepare()
-                play()
-            }
+            val token = request
+            val message = cell.messageObject
+            loading = true
+            resolveAudio(url, { file ->
+                if (token == request && cell.messageObject === message && !owner.isPaused && !owner.isFinished) {
+                    playRow(this, file, url)
+                }
+            }, {
+                if (token == request) {
+                    stopPlayback()
+                    notice("音频下载失败，请重试")
+                }
+            })
+        }
+    }
+
+    private fun playRow(row: PlaybackControls, file: File?, url: String) {
+        row.player = mediaPlayer(row.context).apply {
+            addListener(object : Player.Listener {
+                override fun onPlaybackStateChanged(state: Int) {
+                    if (state == Player.STATE_READY && file != null && audioRow === row) row.waveform(file)
+                }
+
+                override fun onPlayerError(error: PlaybackException) {
+                    if (audioRow !== row) return
+                    stopPlayback()
+                    notice("音频播放失败，可长按链接打开原地址")
+                }
+            })
+            setAudioAttributes(AudioAttributes.DEFAULT, true)
+            setMediaItem(if (file == null) MediaItem.fromUri(url) else MediaItem.fromUri(android.net.Uri.fromFile(file)))
+            prepare()
+            play()
         }
     }
 
     private fun playAudio(target: String) {
         val activity = owner.parentActivity ?: return
         stopPlayback()
+        beforePlayback()
         val controls = LayoutInflater.from(activity).inflate(AppR.layout.post_audio, null) as PlayerControlView
         val accent = Theme.getColor(Theme.key_dialogButton)
         val gray = Theme.getColor(Theme.key_dialogTextGray)
@@ -170,6 +200,7 @@ abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCe
                 }
                 if (target in body.tableVideos) {
                     stopPlayback()
+                    beforePlayback()
                     player = PostPlayer(owner, cell, null, ::stopPlayback) { notice("视频播放失败") }
                     player?.start(target)
                     return

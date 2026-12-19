@@ -264,7 +264,7 @@ object ChatLoader {
             container.imageOkHttpClient.newCall(Request.Builder().url(url).build()).execute().use { response ->
                 check(response.isSuccessful) { "GET $url answered ${response.code}" }
                 val body = response.body ?: error("GET $url answered no body")
-                val partial = File(directory, target.name + ".part")
+                val partial = File.createTempFile("voice", ".part", directory)
                 partial.outputStream().use { output -> body.byteStream().use { input -> input.copyTo(output) } }
                 if (partial.length() <= 0L) {
                     partial.delete()

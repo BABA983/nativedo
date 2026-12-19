@@ -192,7 +192,7 @@ public class ChatChannelFragment extends BaseFragment {
     private DiscourseComposerDelegate composerDelegate;
     /** This client's hold-to-record microphone over the composer's mic affordance. */
     private ComposerVoiceInput voiceInput;
-    /** The local take preview and received-audio player; one at a time. */
+    /** The local take preview. */
     private io.github.baba983.nativedo.core.media.MediaPlayerVoiceRecordingPreview voicePreview;
     /** The voice band over the composer: live recording, the finished take, and its retry. */
     private ComposerVoicePanel voicePanel;
@@ -215,8 +215,6 @@ public class ChatChannelFragment extends BaseFragment {
     private final ChatAttachmentStaging stagedAttachments = new ChatAttachmentStaging();
     /** The staged-file band over the composer; null until the screen is built. */
     private ComposerAttachmentStrip attachmentStrip;
-    /** The received audio clip currently playing through [voicePreview], or null. */
-    private String playingAudioUrl;
     /**
      * The floating round page-down button, upstream's own (the one a chat floats over its composer):
      * it carries the count of messages that arrived below a reader who is reading history, and its
@@ -682,6 +680,7 @@ public class ChatChannelFragment extends BaseFragment {
 
             @Override
             public void onRecordingStarted() {
+                cellDelegate.stopPlayback();
                 showVoicePanel();
                 if (voicePanel != null) voicePanel.showRecording();
             }
@@ -799,6 +798,7 @@ public class ChatChannelFragment extends BaseFragment {
             if (voicePanel != null) voicePanel.setPlaying(false);
             return;
         }
+        cellDelegate.stopPlayback();
         voicePreview.play(pendingRecording.getFile());
         if (voicePanel != null) voicePanel.setPlaying(voicePreview.getPlaying() != null);
     }
@@ -913,63 +913,7 @@ public class ChatChannelFragment extends BaseFragment {
         if (voicePreview != null) {
             voicePreview.stop();
         }
-        playingAudioUrl = null;
         if (voicePanel != null) voicePanel.setPlaying(false);
-    }
-
-    // ---------------------------------------------------------------------------------------------
-    // Received audio
-    // ---------------------------------------------------------------------------------------------
-
-    /**
-     * Plays a received voice message: the upload is fetched with the session-aware client (some
-     * uploads are served to a signed-in reader only) and the local file is played by the device's
-     * own player. A second press on the same clip stops it. Never Telegram's account-backed media
-     * controller. Returns true when [url] was a message's own audio clip, so the caller can leave
-     * every other link to its own handling.
-     */
-    private boolean playReceivedAudio(String url) {
-        if (container == null || url == null) {
-            return false;
-        }
-        ChatMessage message = messageWithAudioUrl(url);
-        if (message == null) {
-            return false;
-        }
-        String resolved = ChatVoiceAudio.audioUrl(message, container.getBaseUrl());
-        if (resolved == null) {
-            return false;
-        }
-        if (voicePreview != null && resolved.equals(playingAudioUrl)) {
-            stopTakePreview();
-            return true;
-        }
-        ChatLoader.INSTANCE.receivedAudio(
-                container,
-                resolved,
-                file -> {
-                    if (isFinished || voicePreview == null) {
-                        return kotlin.Unit.INSTANCE;
-                    }
-                    stopTakePreview();
-                    voicePreview.play(file);
-                    playingAudioUrl = resolved;
-                    return kotlin.Unit.INSTANCE;
-                },
-                error -> {
-                    FileLog.e("chat audio playback failed", error);
-                    return kotlin.Unit.INSTANCE;
-                });
-        return true;
-    }
-
-    private ChatMessage messageWithAudioUrl(String url) {
-        for (ChatMessage message : chatMessages) {
-            if (ChatVoiceAudio.matches(message, container.getBaseUrl(), url)) {
-                return message;
-            }
-        }
-        return null;
     }
 
     /**
@@ -979,6 +923,7 @@ public class ChatChannelFragment extends BaseFragment {
      * lands in a new draft.
      */
     private void cancelVoice() {
+        cellDelegate.stopPlayback();
         if (voiceInput != null) {
             voiceInput.cancelCapture();
         }
@@ -1690,9 +1635,7 @@ public class ChatChannelFragment extends BaseFragment {
     /** The prepared rich body of one message's cooked HTML; what the bubble draws. */
     private PreparedPostBody prepareBody(ChatMessage message) {
         io.github.baba983.nativedo.core.model.Post post = ChatRows.post(message);
-        // A recorded clip's own <audio> embed becomes the labeled link the bubble can act on, so a
-        // received voice message is visible and playable rather than an unsupported block.
-        String cooked = ChatVoiceAudio.audioLinkHtml(
+        String cooked = ChatVoiceAudio.withUploads(
                 post.getCookedHtml(), message, container.getBaseUrl());
         StringBuilder html = new StringBuilder();
         for (DiscoursePostBody.Segment segment : DiscoursePostBody.segments(cooked)) {
@@ -2876,31 +2819,6 @@ public class ChatChannelFragment extends BaseFragment {
         return uploadingVoice;
     }
 
-    /**
-     * The action a press on a received voice message performs: resolve the message's own audio
-     * upload and play it through the session-aware cache. Returns false when the message carries no
-     * audio clip.
-     */
-    boolean playReceivedAudioForTest(long messageId) {
-        int index = indexOfMessage(messageId);
-        if (index < 0 || container == null) {
-            return false;
-        }
-        String resolved = ChatVoiceAudio.audioUrl(chatMessages.get(index), container.getBaseUrl());
-        return resolved != null && playReceivedAudio(resolved);
-    }
-
-    /** Whether a message carries an audio upload (a received voice message). */
-    boolean hasReceivedAudioForTest(long messageId) {
-        int index = indexOfMessage(messageId);
-        return index >= 0 && ChatVoiceAudio.audioUpload(chatMessages.get(index)) != null;
-    }
-
-    /** The received clip currently playing, or null. */
-    String playingAudioUrlForTest() {
-        return playingAudioUrl;
-    }
-
     /** The floating date capsule, so a test can read the day it names and its fade. */
     ChatActionCell floatingDateForTest() {
         return floatingDateView;
@@ -3202,6 +3120,14 @@ public class ChatChannelFragment extends BaseFragment {
     private class CellDelegate extends RichCellDelegate {
         CellDelegate() { super(ChatChannelFragment.this); }
 
+        @Override protected void beforePlayback() { stopTakePreview(); }
+
+        @Override protected void resolveAudio(String url,
+                kotlin.jvm.functions.Function1<? super java.io.File, kotlin.Unit> ready,
+                kotlin.jvm.functions.Function1<? super Throwable, kotlin.Unit> failed) {
+            ChatLoader.INSTANCE.receivedAudio(container, url, ready, failed);
+        }
+
         @Override
         protected PreparedPostBody bodyFor(MessageObject message) {
             int index = bubbles.indexOf(message);
@@ -3305,18 +3231,9 @@ public class ChatChannelFragment extends BaseFragment {
             return true;
         }
 
-        /**
-         * A press on a link in a message. A voice message's own audio link is this screen's to act
-         * on: the clip is fetched with the session and played locally, rather than left inert or
-         * handed to a browser. A link to this site's own topic or profile opens the app's own
-         * screen; every other link opens in the host's browser, which is the signed-in page.
-         */
         @Override
         protected void openLink(String target) {
             if (isFinished || container == null) return;
-            if (playReceivedAudio(target)) {
-                return;
-            }
             DiscourseTopicLink topicLink = DiscourseLinks.topicLink(target, container.getBaseUrl());
             if (topicLink != null && topicLink.getTopicId() > 0) {
                 Integer floor = topicLink.getFloor() > 0 ? topicLink.getFloor() : null;

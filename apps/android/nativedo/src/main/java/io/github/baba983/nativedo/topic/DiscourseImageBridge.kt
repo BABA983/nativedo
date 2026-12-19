@@ -1061,12 +1061,18 @@ object DiscourseImageBridge {
                 attachment.progress.value = 1f
                 return@withContext file
             }
-            attachment.progress.value = 0f
+            val call = client.newCall(Request.Builder().url(attachment.url).build())
+            if (!attachment.active.compareAndSet(null, call)) return@withContext null
+            if (attachment.progress.value == null) {
+                attachment.active.set(null)
+                return@withContext null
+            }
             try {
-                client.newCall(Request.Builder().url(attachment.url).build()).execute().use { response ->
+                call.execute().use { response ->
                     if (!response.isSuccessful) throw java.io.IOException()
                     val body = response.body ?: throw java.io.IOException()
                     val total = body.contentLength()
+                    attachment.total = total
                     val written = AtomicFileWrite.write(file) { output ->
                         val input = body.byteStream()
                         val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
@@ -1078,15 +1084,18 @@ object DiscourseImageBridge {
                             loaded += count
                             if (total > 0) attachment.progress.value = (loaded.toFloat() / total).coerceAtMost(.99f)
                         }
-                        if (loaded == 0L || total >= 0 && loaded != total) throw java.io.IOException()
+                        if (call.isCanceled() || loaded == 0L || total >= 0 && loaded != total) throw java.io.IOException()
                     }
                     if (!written) throw java.io.IOException()
                 }
                 attachment.progress.value = 1f
                 file
             } catch (_: java.io.IOException) {
+                attachment.active.compareAndSet(call, null)
                 attachment.progress.value = null
                 null
+            } finally {
+                attachment.active.compareAndSet(call, null)
             }
         }
 
@@ -1462,9 +1471,13 @@ data class PostAttachment(
 ) {
     // null means retryable failure; 1 is published only after the atomic rename.
     internal val progress = kotlinx.coroutines.flow.MutableStateFlow<Float?>(0f)
+    internal val active = java.util.concurrent.atomic.AtomicReference<okhttp3.Call>()
+    @Volatile internal var total = 0L
 }
 
-internal class PostDocument(val attachment: PostAttachment) : TLRPC.TL_document()
+internal class PostDocument(val attachment: PostAttachment) : TLRPC.TL_document() {
+    fun needsDownload() = size == 0L || attachment.total > 0 && attachment.progress.value != 1f
+}
 
 /** A post body ready for upstream: HTML whose media tags carry ids, plus the media they name. */
 class PreparedPostBody(

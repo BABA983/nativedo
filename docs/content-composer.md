@@ -77,12 +77,15 @@ Standalone audio uses Telegram's `RichAudioBlock` for layout without supplying a
 Telegram document. `PostMediaCell` places `PlayPauseDrawable` and `SeekBarView`
 there and uses the same controls on video. Audio embedded in running text keeps
 its seekable dialog. Long press still offers the original address.
-Channel voice messages keep their recorded-audio path. Direct video embeds use
+Channel voice rows use the same player with a session-downloaded file. Telegram’s
+FFmpeg loader supplies real peaks to `SeekBarWaveform`; until decoded, the
+regular seek bar remains usable. Starting another item, recording or leaving
+the screen invalidates pending playback. Direct video embeds use
 the video block; web embeds keep a link instead of running third-party HTML.
 Table cells only hold rich text. Their source links stay in place and open photos
 in PhotoViewer and videos fullscreen on demand, outside the post's gallery.
 While a document is missing, its download button shows the HTTP transfer's
-progress and retries a failure through NativeDo. The upstream block opens the
+progress and known size. Tap to cancel or retry through NativeDo. The upstream block opens the
 file only after the atomic write completes.
 
 Media bridges supply the local paths and stable identities upstream loaders expect,
@@ -97,7 +100,8 @@ view/block instances as a data cache.
 
 Topics and channels share the image viewer, attachment cache and [inline player](../apps/android/nativedo/src/main/java/io/github/baba983/nativedo/topic/PostPlayer.kt).
 A tap starts muted playback at the upstream block's current bounds. Fullscreen reuses
-the player and enables audio. Leaving the screen, recycling the row or scrolling the
+the player and enables audio. Playback speed cycles from 0.75× through 2×.
+Controls hide during playback unless touch exploration is on. Leaving the screen, recycling the row or scrolling the
 inline player out of view releases it. Telegram's included Media3 build supplies the
 player; its OkHttp data source uses NativeDo's media client for range
 requests. The player retains a short back buffer in memory rather than writing private
@@ -453,8 +457,8 @@ Chat retains its separate review/upload flow; it is not migrated to this editor.
 Chat uses `upload_type=chat-composer` then `upload_ids[]` on its message create,
 for a take and for a staged file alike.
 An explicit retry after a message-write failure reuses the accepted upload ID;
-accepted messages are read back, never silently resent. Received audio uses a
-labeled playable link with session-aware download, not Telegram voice bubbles.
+accepted messages are read back, never silently resent. Missing cooked media is
+filled from uploads by URL, preserving separate audio, image, video and file targets.
 Telegram video-note mode remains off.
 
 Production-screen host checks drive the shipped flow on the real fragments - the

@@ -2,92 +2,51 @@ package io.github.baba983.nativedo.chat
 
 import io.github.baba983.nativedo.core.media.isAudioUpload
 import io.github.baba983.nativedo.core.model.ChatMessage
-import io.github.baba983.nativedo.core.model.ChatMessageUpload
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.jsoup.Jsoup
-import org.jsoup.nodes.Element
-import org.jsoup.parser.Tag
 
-/**
- * A chat message's audio upload, resolved to what a screen needs to act on it: whether the message
- * carries a voice/audio clip, the absolute URL of that clip on the configured site, and whether a
- * pressed link is that clip.
- *
- * <p>The site classifies audio by the file's extension (its own `Upload` kind test), which is the
- * same rule this client records under, so a received `.m4a` is recognized from the message's own
- * upload metadata rather than by re-parsing the cooked body. The screen fetches the URL itself with
- * the session-aware client and plays the local file; nothing here reaches Telegram.</p>
- */
 object ChatVoiceAudio {
-
-    /** The message's first audio upload, or null when it carries none. */
     @JvmStatic
-    fun audioUpload(message: ChatMessage): ChatMessageUpload? =
-        message.uploads.firstOrNull(::isAudio)
-
-    /** The absolute URL of the message's audio upload, or null when it carries none. */
-    @JvmStatic
-    fun audioUrl(message: ChatMessage, baseUrl: String): String? =
-        audioUpload(message)?.let { absoluteUrl(baseUrl, it.url) }
-
-    /**
-     * The message's cooked body with a recorded clip's own `<audio>` embed replaced by the labeled
-     * link the screen can act on.
-     *
-     * <p>Upstream's rich importer has no block for a bare `<audio>`, so the site's own voice markup
-     * (`![name|audio](upload://...)` cooked to `<audio controls src="...">`) would draw as an
-     * unsupported block or vanish. The message's own upload metadata supplies the label (the file
-     * the site named) and the target (the upload's URL), so the reader sees a voice message and can
-     * play it - the screen fetches the clip with the session and plays the local file. A body with
-     * no audio, or a message with no audio upload, is returned untouched.</p>
-     */
-    @JvmStatic
-    fun audioLinkHtml(cookedHtml: String?, message: ChatMessage, baseUrl: String): String {
-        val html = cookedHtml ?: return ""
-        val upload = audioUpload(message) ?: return html
-        if (!html.contains("<audio")) return html
-        val document = Jsoup.parseBodyFragment(html)
-        document.outputSettings().prettyPrint(false)
-        val body = document.body()
-        val label = upload.filename.trim().ifBlank { "语音消息" }
-        val href = absoluteUrl(baseUrl, upload.url)
-        for (audio in body.select("audio").toList()) {
-            val source = audio.attr("src").ifBlank {
-                audio.selectFirst("source[src]")?.attr("src").orEmpty()
-            }.trim()
-            val target = href ?: absoluteUrl(baseUrl, source)
-            if (target == null) {
-                audio.remove()
-                continue
+    fun withUploads(html: String?, message: ChatMessage, baseUrl: String): String {
+        if (message.uploads.isEmpty()) return html.orEmpty()
+        val site = baseUrl.toHttpUrl()
+        val doc = Jsoup.parseBodyFragment(html.orEmpty(), baseUrl)
+        doc.outputSettings().prettyPrint(false)
+        val body = doc.body()
+        val seen = mutableSetOf<String>()
+        for (upload in message.uploads) {
+            val url = site.resolve(upload.url.takeIf { it.isNotBlank() } ?: continue)?.toString() ?: continue
+            if (!seen.add(url)) continue
+            val existing = body.select("[src], a[href]").firstOrNull {
+                val attr = if (it.tagName() == "a") "href" else "src"
+                it.absUrl(attr) == url || it.attr(attr) == upload.shortUrl?.takeIf(String::isNotBlank)
             }
-            audio.replaceWith(Element(Tag.valueOf("a"), "").attr("href", target).text(label))
+            val ext = upload.extension.ifBlank { upload.filename.substringAfterLast('.') }.lowercase()
+            val name = upload.filename.ifBlank { url.substringBefore('?').substringAfterLast('/') }
+            if (isAudioUpload(null, "audio.$ext")) {
+                val audio = when (existing?.tagName()) {
+                    null -> body.appendElement("p").appendElement("audio")
+                    "source" -> existing.parent() ?: continue
+                    "a" -> existing.tagName("audio").removeAttr("href").removeAttr("class")
+                    "audio" -> existing
+                    else -> continue
+                }
+                audio.empty().attr("src", url).attr("title", name)
+            } else if (existing == null) {
+                val element = when (ext) {
+                    "jpg", "jpeg", "webp", "gif", "png", "avif" -> body.appendElement("img").attr("alt", name)
+                    "mp4", "mov", "webm", "m4v" -> body.appendElement("video")
+                    else -> {
+                        body.appendElement("a").addClass("attachment").attr("href", url).text(name)
+                        continue
+                    }
+                }
+                element.attr("src", url)
+                if (upload.width > 0 && upload.height > 0) {
+                    element.attr("width", upload.width.toString()).attr("height", upload.height.toString())
+                }
+            }
         }
         return body.html()
     }
-
-    /**
-     * Whether a pressed link is [message]'s own audio clip: the same URL the body's audio link
-     * points at, compared after resolving both against the site, with the file name as a fallback
-     * for a site that answered the upload and the cook with different hosts (a CDN).
-     */
-    @JvmStatic
-    fun matches(message: ChatMessage, baseUrl: String, pressedUrl: String?): Boolean {
-        if (pressedUrl.isNullOrBlank()) return false
-        val upload = audioUpload(message) ?: return false
-        val target = absoluteUrl(baseUrl, upload.url)
-        if (target != null && pressedUrl == target) return true
-        val name = upload.filename.ifBlank { "audio." + upload.extension }
-        return pressedUrl.substringBefore('?').substringAfterLast('/') == name
-    }
-
-    /** The site's URL for an upload, resolved exactly as the composer's own markup resolves it. */
-    @JvmStatic
-    fun absoluteUrl(baseUrl: String, url: String): String? {
-        if (url.isBlank()) return null
-        if (url.startsWith("http://") || url.startsWith("https://")) return url
-        if (url.startsWith("//")) return "https:$url"
-        return baseUrl.trimEnd('/') + "/" + url.trimStart('/')
-    }
-
-    private fun isAudio(upload: ChatMessageUpload): Boolean =
-        isAudioUpload(null, upload.filename.ifBlank { "audio." + upload.extension })
 }

@@ -29,8 +29,9 @@ import org.telegram.ui.Cells.ChatMessageCell
 import org.telegram.messenger.R as TgR
 
 internal fun mediaPlayer(context: Context) = ExoPlayer.Builder(context)
-    .setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(NativeDo.container(context).imageOkHttpClient)
-        .setDefaultRequestProperties(mapOf("Accept" to "video/*,audio/*,*/*"))))
+    .setMediaSourceFactory(DefaultMediaSourceFactory(androidx.media3.datasource.DefaultDataSource.Factory(context,
+        OkHttpDataSource.Factory(NativeDo.container(context).imageOkHttpClient)
+            .setDefaultRequestProperties(mapOf("Accept" to "video/*,audio/*,*/*")))))
     // Keep recent samples for short backwards seeks, never a persistent copy of private media.
     .setLoadControl(DefaultLoadControl.Builder().setBackBuffer(30_000, true).build())
     .build()
@@ -55,6 +56,17 @@ internal class PostPlayer(
     private val controls = PlaybackControls(activity, true)
     private val expandButton = ImageButton(activity)
     private val player = mediaPlayer(activity)
+    private val speed = android.widget.TextView(activity)
+    private val hide = Runnable { if (player.isPlaying && !controls.isPressed) showControls(false) }
+
+    private fun showControls(show: Boolean) {
+        view.removeCallbacks(hide)
+        controls.visibility = if (show) View.VISIBLE else View.GONE
+        mute.visibility = controls.visibility
+        speed.visibility = controls.visibility
+        val accessibility = activity.getSystemService(android.view.accessibility.AccessibilityManager::class.java)
+        if (show && player.isPlaying && accessibility?.isTouchExplorationEnabled != true) view.postDelayed(hide, 3000)
+    }
 
     fun start(url: String) {
         player.addListener(this)
@@ -67,10 +79,24 @@ internal class PostPlayer(
         expandButton.setOnClickListener { fullscreen?.dismiss() ?: expand() }
         controls.addView(expandButton, dp(44f), dp(44f))
         view.addView(controls, FrameLayout.LayoutParams(-1, dp(48f), Gravity.BOTTOM))
-        view.setOnClickListener {
-            controls.visibility = if (controls.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-            mute.visibility = controls.visibility
+        view.setOnClickListener { showControls(controls.visibility != View.VISIBLE) }
+        speed.gravity = Gravity.CENTER
+        speed.setTextColor(Color.WHITE)
+        speed.setBackgroundColor(0x66000000)
+        speed.text = "1×"
+        speed.setOnClickListener {
+            val next = when (player.playbackParameters.speed) {
+                1f -> 1.25f
+                1.25f -> 1.5f
+                1.5f -> 2f
+                2f -> .75f
+                else -> 1f
+            }
+            player.setPlaybackSpeed(next)
+            speed.text = next.toString().removeSuffix(".0") + "×"
+            showControls(true)
         }
+        view.addView(speed, FrameLayout.LayoutParams(dp(52f), dp(40f), Gravity.TOP or Gravity.START))
         mute.setColorFilter(Color.WHITE)
         mute.setBackgroundResource(android.R.drawable.list_selector_background)
         mute.setOnClickListener { setMuted(player.volume > 0f) }
@@ -150,7 +176,10 @@ internal class PostPlayer(
         return true
     }
 
-    override fun onIsPlayingChanged(isPlaying: Boolean) { view.keepScreenOn = isPlaying }
+    override fun onIsPlayingChanged(isPlaying: Boolean) {
+        view.keepScreenOn = isPlaying
+        showControls(true)
+    }
 
     override fun onPlayerError(error: PlaybackException) {
         stop()
@@ -158,6 +187,7 @@ internal class PostPlayer(
     }
 
     fun release() {
+        view.removeCallbacks(hide)
         host.viewTreeObserver.removeOnPreDrawListener(this)
         val dialog = fullscreen
         fullscreen = null
