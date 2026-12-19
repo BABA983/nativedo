@@ -82,6 +82,10 @@ import io.github.baba983.nativedo.sessionui.SessionUiAction;
 import io.github.baba983.nativedo.sessionui.SessionUiState;
 import io.github.baba983.nativedo.topic.ArticlePhotoViewer;
 import io.github.baba983.nativedo.topic.RichCellDelegate;
+import io.github.baba983.nativedo.topic.DiscourseReplyPanel;
+import io.github.baba983.nativedo.topic.DiscoursePostBody;
+import org.telegram.ui.Cells.TextSelectionHelper;
+import org.telegram.ui.Components.ItemOptions;
 import io.github.baba983.nativedo.topic.DiscourseAvatars;
 import io.github.baba983.nativedo.topic.DiscourseComposerDelegate;
 import io.github.baba983.nativedo.topic.DiscourseComposerTools;
@@ -163,8 +167,8 @@ public class ChatChannelFragment extends BaseFragment {
 
     /** The message a swipe asked to answer, or null when the next message is a plain one. */
     private Long replyTargetId;
-    private String replyTargetLabel;
-    private android.widget.TextView replyStrip;
+    private DiscourseReplyPanel replyPanel;
+    private TextSelectionHelper.ChatListTextSelectionHelper selection;
 
     private boolean loading;
     private boolean loadingOlder;
@@ -310,6 +314,14 @@ public class ChatChannelFragment extends BaseFragment {
         overflow.addSubItem(MENU_ITEM_REFRESH, org.telegram.messenger.R.drawable.msg_retry, "刷新");
 
         contentView = new SizeNotifierFrameLayout(context) {
+            @Override
+            public boolean dispatchTouchEvent(android.view.MotionEvent event) {
+                if (selection.isInSelectionMode() && selection.getOverlayView(getContext()).checkOnTap(event)) {
+                    event.setAction(android.view.MotionEvent.ACTION_CANCEL);
+                }
+                return super.dispatchTouchEvent(event);
+            }
+
             // ChatActivityFragmentView (17652-17660): the bar floats over the posts, so the
             // wallpaper starts at the top of the screen instead of below a bar and status bar.
             @Override
@@ -340,6 +352,15 @@ public class ChatChannelFragment extends BaseFragment {
         contentView.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundGray));
 
         listView = new PostListView(context);
+        selection = new TextSelectionHelper.ChatListTextSelectionHelper();
+        selection.setParentView(listView);
+        listView.setTextSelectionHelper(selection);
+        selection.setCallback(new TextSelectionHelper.Callback() {
+            @Override public void onStateChanged(boolean selected) {
+                if (selected) listView.cancelSlidingView();
+            }
+            @Override public void onTextCopied() {}
+        });
         // PostListView's swipe lockout acts on the chat layout manager (upstream's own), so a
         // plain LinearLayoutManager would silently disable it here.
         androidx.recyclerview.widget.GridLayoutManagerFixed chatLayoutManager = listView.createChatLayoutManager(context);
@@ -355,12 +376,19 @@ public class ChatChannelFragment extends BaseFragment {
         listView.setClipToPadding(false);
         listView.setAvatarSource(senderId -> users.get(senderId));
         listView.setSwipeReplyListener(this::onSwipeReply);
+        // Plain text doesn't arm ChatMessageCell's long press. The list handles that area.
+        listView.setOnItemLongClickListener((view, position) -> {
+            if (!(view instanceof ChatMessageCell cell)) return false;
+            cellDelegate.didLongPress(cell, 0, 0);
+            return true;
+        });
         listView.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
             public void onScrollStateChanged(@NonNull RecyclerView recyclerView, int newState) {
                 // ChatActivity:6778-6782: the scroll has settled, so the floating date goes (and any
                 // settle-timer it armed is dropped).
                 if (newState == RecyclerView.SCROLL_STATE_IDLE) {
+                    selection.stopScrolling();
                     AndroidUtilities.cancelRunOnUIThread(floatingDateHide);
                     hideFloatingDate();
                 }
@@ -368,6 +396,7 @@ public class ChatChannelFragment extends BaseFragment {
 
             @Override
             public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
+                selection.onParentScrolled();
                 if (glassHost != null) {
                     glassHost.invalidateAttachedViews();
                 }
@@ -400,19 +429,6 @@ public class ChatChannelFragment extends BaseFragment {
         fadeView.setFadeHeightBottom(AndroidUtilities.dp(48));
         contentView.addView(fadeView, LayoutHelper.createFrame(
                 LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
-
-        // The reply target strip, upstream's own reply bar shape: one line under the action bar.
-        replyStrip = new android.widget.TextView(context);
-        replyStrip.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 14);
-        replyStrip.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourceProvider));
-        replyStrip.setBackgroundColor(Theme.getColor(Theme.key_chat_messagePanelBackground, resourceProvider));
-        replyStrip.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(6),
-                AndroidUtilities.dp(16), AndroidUtilities.dp(6));
-        replyStrip.setSingleLine(true);
-        replyStrip.setVisibility(View.GONE);
-        replyStrip.setOnClickListener(v -> clearReplyTarget());
-        contentView.addView(replyStrip, LayoutHelper.createFrame(
-                LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP));
 
         // The chat's own floating date capsule (ChatActivity:7043-7100): a ChatActionCell whose
         // text is the chat date of the message at the top of the viewport. It is a child of the
@@ -538,6 +554,11 @@ public class ChatChannelFragment extends BaseFragment {
         contentView.addView(actionBar);
         applyListPadding();
 
+        replyPanel = new DiscourseReplyPanel(composer, resourceProvider, () -> {
+            clearReplyTarget();
+            saveDraft();
+        });
+        contentView.addView(selection.getOverlayView(context));
         fragmentView = contentView;
         ViewCompat.setOnApplyWindowInsetsListener(contentView, this::onInsetsInternal);
         // The retry pill anchors above the composer island, the way ChatActivity's delegate does
@@ -1049,6 +1070,10 @@ public class ChatChannelFragment extends BaseFragment {
      */
     @Override
     public boolean onBackPressed(boolean invoked) {
+        if (selection != null && selection.isInSelectionMode()) {
+            if (invoked) selection.clear();
+            return false;
+        }
         if (composerTools != null && composerTools.onBackPressed(invoked)) {
             return false;
         }
@@ -1066,6 +1091,7 @@ public class ChatChannelFragment extends BaseFragment {
 
     @Override
     public void onFragmentDestroy() {
+        if (selection != null) selection.clear();
         cellDelegate.stopPlayback();
         if (inputInsets != null) {
             if (getParentActivity() instanceof NativeDoActivity) {
@@ -1170,6 +1196,7 @@ public class ChatChannelFragment extends BaseFragment {
     }
 
     private void resetForReload() {
+        if (selection != null) selection.clear();
         channel = null;
         sending = false;
         chatMessages.clear();
@@ -1486,6 +1513,7 @@ public class ChatChannelFragment extends BaseFragment {
         for (TLRPC.User user : users.values()) {
             getMessagesController().putUser(user, true);
         }
+        bindReplyTarget();
         // The pictures a message names are fetched after the rows exist, each reported as it lands.
         for (int index = 0; index < bodies.size(); index++) {
             fetchMessageMedia(index);
@@ -1665,7 +1693,11 @@ public class ChatChannelFragment extends BaseFragment {
         // received voice message is visible and playable rather than an unsupported block.
         String cooked = ChatVoiceAudio.audioLinkHtml(
                 post.getCookedHtml(), message, container.getBaseUrl());
-        return DiscourseImageBridge.INSTANCE.prepare(cooked, container.getBaseUrl());
+        StringBuilder html = new StringBuilder();
+        for (DiscoursePostBody.Segment segment : DiscoursePostBody.segments(cooked)) {
+            html.append(segment.html);
+        }
+        return DiscourseImageBridge.INSTANCE.prepare(html.toString(), container.getBaseUrl());
     }
 
     private MessageObject buildBubble(ChatMessage message, PreparedPostBody body) {
@@ -2376,34 +2408,67 @@ public class ChatChannelFragment extends BaseFragment {
     }
 
     private void onSwipeReply(ChatMessageCell cell) {
-        MessageObject object = cell.getMessageObject();
-        if (object == null) {
-            return;
-        }
+        replyTo(cell.getMessageObject());
+    }
+
+    private void replyTo(MessageObject object) {
         int index = bubbles.indexOf(object);
-        if (index < 0 || index >= chatMessages.size()) {
+        if (index < 0 || !isComposerShown() || sending || selection.isInSelectionMode()) return;
+        replyTargetId = chatMessages.get(index).getId();
+        bindReplyTarget();
+        saveDraft();
+        composer.setFieldFocused();
+        AndroidUtilities.showKeyboard(composer.getEditField());
+    }
+
+    private void bindReplyTarget() {
+        if (replyTargetId == null || replyPanel == null) return;
+        long id = replyTargetId;
+        int index = indexOfMessage(id);
+        ChatMessage target = index < 0 ? null : chatMessages.get(index);
+        String who = target == null || target.getUser() == null ? "消息" : target.getUser().getUsername();
+        replyPanel.show("回复 " + who, target == null ? "#" + id : excerptOf(target), () -> jumpToMessage(id));
+    }
+
+    private void jumpToMessage(long id) {
+        int index = indexOfMessage(id);
+        if (index >= 0) {
+            LinearLayoutManager manager = (LinearLayoutManager) listView.getLayoutManager();
+            manager.scrollToPositionWithOffset(messageRowOffset() + index, AndroidUtilities.dp(24));
+            listView.postOnAnimation(() -> {
+                int current = indexOfMessage(id);
+                if (current < 0 || isFinished) return;
+                View row = manager.findViewByPosition(messageRowOffset() + current);
+                if (row instanceof ChatMessageCell) ((ChatMessageCell) row).setHighlightedAnimated();
+            });
             return;
         }
-        ChatMessage target = chatMessages.get(index);
-        replyTargetId = target.getId();
-        String who = target.getUser() == null ? "" : target.getUser().getUsername();
-        replyTargetLabel = "回复 " + who + "：" + excerptOf(target);
-        if (replyStrip != null) {
-            replyStrip.setText(replyTargetLabel + "   点一下取消");
-            replyStrip.setVisibility(View.VISIBLE);
-        }
-        if (composer != null) {
-            composer.setFieldFocused();
-            AndroidUtilities.showKeyboard(composer.getEditField());
-        }
+        // An around-target read must not replace the live tail or mark newer messages read.
+        int epoch = loadEpoch;
+        ChatLoader.INSTANCE.messages(container, channelId, id, null, false, page -> {
+            if (epoch != loadEpoch || isFinished) return kotlin.Unit.INSTANCE;
+            String text = "原消息已不可用";
+            for (ChatMessage message : page.getMessages()) {
+                if (message.getId() == id) {
+                    text = org.jsoup.Jsoup.parseBodyFragment(message.getCooked()).body().wholeText();
+                    if (text.isEmpty()) text = message.getMessage();
+                    break;
+                }
+            }
+            showDialog(new AlertDialog.Builder(getParentActivity()).setTitle("原消息")
+                    .setMessage(text).setPositiveButton("关闭", null).create());
+            return kotlin.Unit.INSTANCE;
+        }, error -> {
+            if (epoch == loadEpoch && !isFinished) showDialog(new AlertDialog.Builder(getParentActivity())
+                    .setMessage("无法加载原消息").setPositiveButton("重试", (dialog, which) -> jumpToMessage(id))
+                    .setNegativeButton("取消", null).create());
+            return kotlin.Unit.INSTANCE;
+        });
     }
 
     private void clearReplyTarget() {
         replyTargetId = null;
-        replyTargetLabel = null;
-        if (replyStrip != null) {
-            replyStrip.setVisibility(View.GONE);
-        }
+        if (replyPanel != null) replyPanel.hide();
     }
 
     private String excerptOf(ChatMessage message) {
@@ -2458,6 +2523,7 @@ public class ChatChannelFragment extends BaseFragment {
         }
         if (draft.getInReplyToId() != null) {
             replyTargetId = draft.getInReplyToId();
+            bindReplyTarget();
         }
         updateComposerActions();
     }
@@ -2521,6 +2587,7 @@ public class ChatChannelFragment extends BaseFragment {
      */
     private void applyLiveEdit(int index, ChatMessage message) {
         chatMessages.set(index, message);
+        if (replyTargetId != null && replyTargetId == message.getId()) bindReplyTarget();
         PreparedPostBody body = prepareBody(message);
         MessageObject rebuilt = buildBubble(message, body);
         MessageObject target = bubbles.get(index);
@@ -2574,6 +2641,10 @@ public class ChatChannelFragment extends BaseFragment {
      * its object and place, and the neighbour's run boundary is recomputed.
      */
     private void removeLiveMessage(long deletedId) {
+        if (replyTargetId != null && replyTargetId == deletedId) {
+            clearReplyTarget();
+            saveDraft();
+        }
         int index = indexOfMessage(deletedId);
         if (index < 0) {
             return;
@@ -2692,9 +2763,6 @@ public class ChatChannelFragment extends BaseFragment {
         if (floatingDateView != null) {
             floatingDateView.setTranslationY(actionBarHeight());
         }
-        if (replyStrip != null) {
-            replyStrip.setTranslationY(actionBarHeight());
-        }
         placePending();
         positionAttachmentStrip();
     }
@@ -2748,10 +2816,6 @@ public class ChatChannelFragment extends BaseFragment {
             composer.getEditField().setTextColor(getThemedColor(Theme.key_chat_messagePanelText));
             composer.getEditField().setHintTextColor(getThemedColor(Theme.key_chat_messagePanelHint));
             composer.getEditField().setCursorColor(getThemedColor(Theme.key_chat_messagePanelCursor));
-        }
-        if (replyStrip != null) {
-            replyStrip.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
-            replyStrip.setBackgroundColor(getThemedColor(Theme.key_chat_messagePanelBackground));
         }
         if (attachmentStrip != null) {
             attachmentStrip.updateColors();
@@ -3136,6 +3200,51 @@ public class ChatChannelFragment extends BaseFragment {
      */
     private class CellDelegate extends RichCellDelegate {
         CellDelegate() { super(ChatChannelFragment.this); }
+
+        @Override
+        public TextSelectionHelper.ChatListTextSelectionHelper getTextSelectionHelper() {
+            return selection;
+        }
+
+        @Override
+        public void didLongPress(ChatMessageCell cell, float x, float y) {
+            MessageObject object = cell.getMessageObject();
+            if (isFinished || !bubbles.contains(object) || selection.isInSelectionMode()) return;
+            ItemOptions menu = ItemOptions.makeOptions(ChatChannelFragment.this, cell);
+            if (isComposerShown() && !sending) {
+                menu.add(org.telegram.messenger.R.drawable.menu_reply, "回复", () -> replyTo(object));
+            }
+            if (object.richLayout != null && !android.text.TextUtils.isEmpty(object.richLayout.joinedText)) {
+                CharSequence text = object.richLayout.joinedText;
+                menu.add(org.telegram.messenger.R.drawable.msg_copy, "复制", () ->
+                        AndroidUtilities.addToClipboard(text, object.richLayout.getSelectionHtml(0, text.length())));
+                menu.add(org.telegram.messenger.R.drawable.msg_select, "选择文本", () -> {
+                    if (cell.getMessageObject() != object || !bubbles.contains(object)) return;
+                    selection.isRich = true;
+                    selection.select(cell, 0, text.length());
+                    cell.invalidate();
+                });
+            }
+            if (menu.getItemsCount() > 0) menu.show();
+        }
+
+        @Override
+        public void didPressUserAvatar(ChatMessageCell cell, TLRPC.User user, float x, float y, boolean forwarded) {
+            if (!isFinished && user != null && !android.text.TextUtils.isEmpty(user.username)) {
+                presentFragment(ProfileFragment.forUser(user.username, user.first_name));
+            }
+        }
+
+        @Override
+        public void didPressReplyMessage(ChatMessageCell cell, int id, float x, float y, boolean longPress) {
+            int index = bubbles.indexOf(cell.getMessageObject());
+            if (index < 0 || isFinished) return;
+            if (longPress) didLongPress(cell, x, y);
+            else if (chatMessages.get(index).getInReplyTo() != null) {
+                jumpToMessage(chatMessages.get(index).getInReplyTo().getId());
+            }
+        }
+
         @Override
         public void forceUpdate(ChatMessageCell cell, boolean anchorScroll) {
             cell.forceResetMessageObject();

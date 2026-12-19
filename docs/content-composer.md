@@ -148,6 +148,11 @@ sharing the upstream input component does not grant Chat the forum's rich editor
 poll form.
 Channel/session permissions gate the whole input host, not its mic/send children:
 upstream owns their visibility transitions, including while a channel is loading.
+Channel bubbles share the topic HTML normalization and Telegram text selection.
+Long press offers rich copy, selection and, in writable channels, the same reply
+panel as a swipe. The draft stores the Discourse message id. Tapping a reply
+highlights its loaded row or previews an older message separately, so a lookup
+cannot replace the live window or move its read cursor.
 
 [DiscourseComposerTools](../apps/android/nativedo/src/main/java/io/github/baba983/nativedo/topic/DiscourseComposerTools.kt)
 owns mention/emoji lifecycle. Mentions merge local authors and server-ranked site

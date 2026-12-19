@@ -27,7 +27,7 @@ import org.telegram.ui.Components.LayoutHelper;
  * added to the composer through upstream's own {@code addTopView}. The only thing this class supplies
  * is what the strip says and where a tap on it goes.</p>
  */
-final class DiscourseReplyPanel {
+public final class DiscourseReplyPanel {
 
     /** The close button of a strip that is answering: upstream's own wording for it. */
     private static final CharSequence CANCEL_REPLY = "取消回复";
@@ -41,7 +41,7 @@ final class DiscourseReplyPanel {
     private Runnable jumpAction;
     private Runnable cancelAction;
 
-    DiscourseReplyPanel(ChatActivityEnterView composer, Theme.ResourcesProvider resourcesProvider,
+    public DiscourseReplyPanel(ChatActivityEnterView composer, Theme.ResourcesProvider resourcesProvider,
             Runnable cancelAction) {
         this.composer = composer;
         this.cancelAction = cancelAction;
@@ -77,7 +77,7 @@ final class DiscourseReplyPanel {
     }
 
     /** Shows the strip for a post the reader is answering; a tap on it runs [onJump]. */
-    void show(CharSequence name, CharSequence text, Runnable onJump) {
+    public void show(CharSequence name, CharSequence text, Runnable onJump) {
         show(name, text, onJump, CANCEL_REPLY);
     }
 
@@ -101,7 +101,7 @@ final class DiscourseReplyPanel {
     }
 
     /** Puts the strip away without telling the screen; the caller owns the reply target's store. */
-    void hide() {
+    public void hide() {
         jumpAction = null;
         composer.hideTopView(true);
     }

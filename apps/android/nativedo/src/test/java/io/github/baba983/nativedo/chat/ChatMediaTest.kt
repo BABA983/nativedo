@@ -21,6 +21,8 @@ import io.github.baba983.nativedo.harness.shadows.ShadowSQLiteCursor
 import io.github.baba983.nativedo.harness.shadows.ShadowSQLiteDatabase
 import io.github.baba983.nativedo.harness.shadows.ShadowSQLitePreparedStatement
 import io.github.baba983.nativedo.harness.shadows.ShadowUtilities
+import io.github.baba983.nativedo.harness.clickMenuItem
+import io.github.baba983.nativedo.harness.latestItemOptionsMenu
 import io.github.baba983.nativedo.topic.DiscourseImageBridge
 import io.github.baba983.nativedo.topic.RichCellDelegate
 import io.github.baba983.nativedo.topic.TopicFragment
@@ -481,7 +483,29 @@ internal class ChatMediaTest {
         harness.assertNoTelegramSideEffects()
     }
 
-    // ------------------------------------------------------------------ helpers
+    @Test
+    fun longPressSelectsRichTextAndRepliesWithoutReplacingTheDraft() {
+        val fragment = openChannel(messagesJson(chatMessageJson(9001, "<p>请看 <b>这里</b></p>")))
+        val cell = cellOf(fragment, 9001)
+        fragment.setComposerTextForTest("已有草稿")
+        cell.delegate.didLongPress(cell, 20f, 20f)
+        clickMenuItem(latestItemOptionsMenu(harness.activity), "选择文本")
+        harness.await("selection") { cell.delegate.textSelectionHelper.isInSelectionMode }
+        fragment.onBackPressed(true)
+        assertFalse(cell.delegate.textSelectionHelper.isInSelectionMode)
+        cell.delegate.didLongPress(cell, 20f, 20f)
+        clickMenuItem(latestItemOptionsMenu(harness.activity), "回复")
+        harness.idleClock(600)
+        harness.layoutApp()
+        harness.renderApp("channel-reply")
+        assertEquals("已有草稿", fragment.composerTextForTest())
+        val cancel = fragment.fragmentView.findViewsWithTextForAccessibility("取消回复")
+        assertTrue(cancel.performClick())
+        assertEquals("已有草稿", fragment.composerTextForTest())
+    }
+
+    private fun View.findViewsWithTextForAccessibility(label: String): View =
+        ArrayList<View>().also { findViewsWithText(it, label, View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION) }.single()
 
     private fun chatMessageJson(id: Long, cooked: String, uploads: JSONArray? = null): String {
         val user = JSONObject()
