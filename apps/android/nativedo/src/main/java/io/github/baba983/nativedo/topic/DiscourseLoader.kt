@@ -431,6 +431,26 @@ object DiscourseLoader {
         }
     }
 
+    /** Ticks or clears one checklist box and reports the post as the site now has it. */
+    fun toggleChecklistBox(
+        container: AppContainer,
+        postId: Long,
+        target: DiscourseChecklist.Target,
+        checked: Boolean,
+        onToggled: (Post) -> Unit,
+        onFailed: (Throwable) -> Unit,
+    ) {
+        scope.launch {
+            runCatching {
+                container.discourseApiClient.toggleChecklistBox(
+                    postId, target.index, target.source, target.count, checked,
+                )
+            }
+                .onSuccess(onToggled)
+                .onFailure(onFailed)
+        }
+    }
+
     /** Deletes the reader's own post; the site answers no body, so success carries nothing. */
     fun deletePost(
         container: AppContainer,

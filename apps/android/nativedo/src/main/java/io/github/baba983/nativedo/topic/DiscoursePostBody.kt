@@ -135,8 +135,18 @@ object DiscoursePostBody {
 
     // ---------------------------------------------------------------- cooked-input normalization
 
+    /**
+     * Each box also keeps what the site's `PUT /checklist/toggle` names it by, the way the web
+     * client counts: every box outside an attributed quote, in document order (inline and
+     * permanent boxes included), with that total and the box's own `data-chk-src` when the cook
+     * wrote one. A box in an attributed quote, or a permanent one, is drawn but never toggled.
+     */
     private fun normalizeChecklistMarkers(body: Element) {
-        for (box in body.select("span.chcklst-box")) {
+        val boxes = body.select("span.chcklst-box")
+        val counted = boxes.filter { it.closest(SOURCED_QUOTE) == null }
+        var index = 0
+        for (box in boxes) {
+            val countedIndex = if (box.closest(SOURCED_QUOTE) == null) index++ else -1
             val parent = box.parent()!!
             val item = when {
                 parent.normalName() == "li" -> parent
@@ -148,6 +158,11 @@ object DiscoursePostBody {
             if (item != null && isFirstContentChild(box)) {
                 item.attr("data-checkbox", "1")
                 if (checked) item.attr("data-checked", "1") else item.removeAttr("data-checked")
+                if (countedIndex >= 0 && !box.hasClass("permanent")) {
+                    item.attr(CHECKBOX_INDEX, countedIndex.toString())
+                    item.attr(CHECKBOX_COUNT, counted.size.toString())
+                    box.attr("data-chk-src").takeIf { it.isNotBlank() }?.let { item.attr(CHECKBOX_SOURCE, it) }
+                }
                 box.remove()
             } else {
                 // An inline box is content, not the list item's marker.
@@ -358,6 +373,12 @@ object DiscoursePostBody {
             else -> null
         }
     }
+
+    /** A quote that names its source: the web client never toggles a box quoted from elsewhere. */
+    private const val SOURCED_QUOTE = "aside.quote[data-username], aside.quote[data-post], aside.quote[data-topic]"
+    internal const val CHECKBOX_INDEX = "data-checkbox-index"
+    internal const val CHECKBOX_COUNT = "data-checkbox-count"
+    internal const val CHECKBOX_SOURCE = "data-checkbox-source"
 
     /** ASCII whitespace only: NBSP (`\u00A0`) and the fullwidth space (`\u3000`) are content. */
     private val ASCII_WHITESPACE = Regex("[ \\t\\n\\r\\f\\u000B]+")

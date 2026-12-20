@@ -564,6 +564,11 @@ public class TopicFragment extends BaseFragment
     private int bindGeneration;
     /** The floor each answering bubble replies to, so a tap on its preview jumps to that floor. */
     private final HashMap<MessageObject, Integer> replyTargetFloors = new HashMap<>();
+    /** Each drawn checklist item, by identity, and the box the site names it by. */
+    private final java.util.IdentityHashMap<org.telegram.tgnet.TLObject, DiscourseChecklist.Target> checklistTargets =
+            new java.util.IdentityHashMap<>();
+    /** Posts with a checklist write out: one box at a time per post, so the flipped box is never ambiguous. */
+    private final HashSet<Long> togglingChecklists = new HashSet<>();
     /** Floor numbers whose reply target is being read from the site, so each is asked for once. */
     private final java.util.HashSet<Integer> replyRequestsInFlight = new java.util.HashSet<>();
     private List<Long> streamPostIds = new ArrayList<>();
@@ -4333,6 +4338,7 @@ public class TopicFragment extends BaseFragment
         avatarTemplates.clear();
         postByNumber.clear();
         replyTargetFloors.clear();
+        checklistTargets.clear();
         replyRequestsInFlight.clear();
         // A new window owns its own writes: a delete or recover still on its way belongs to the
         // window that was here, and its flag must not block the one that replaces it.
@@ -4827,6 +4833,7 @@ public class TopicFragment extends BaseFragment
                         topicDetail == null ? Collections.emptyMap() : topicDetail.getEmojiCatalog());
                 message = DiscourseRows.postMessage(
                         post, topicId, users, body, container.getBaseUrl(), replyTo);
+                DiscourseChecklist.bind(message.messageOwner.rich_message, body.getHtml(), checklistTargets);
                 if (message.messageOwner.rich_message.blocks.isEmpty()
                         && message.messageOwner.rich_message.documents.isEmpty()) {
                     continue;
@@ -7111,6 +7118,59 @@ public class TopicFragment extends BaseFragment
     /** Upstream's own callbacks; a tap on a photo or a link leaves for upstream's viewers. */
     private class PostCellDelegate extends RichCellDelegate {
         PostCellDelegate() { super(TopicFragment.this); }
+
+        /**
+         * A checklist box in a post the site lets this reader edit, while no other box of that post
+         * is being written. Upstream's own gate on the tap is opened here, for this client only.
+         */
+        @Override
+        public boolean canToggleRichMessageCheckbox(ChatMessageCell cell) {
+            MessageObject message = cell == null ? null : cell.getMessageObject();
+            int floor = floorOf(message);
+            if (floor < 0 || container == null || !floors.get(floor).getCanEdit()
+                    || togglingChecklists.contains(floors.get(floor).getId())
+                    || !DiscourseChecklist.hasTargets(message.messageOwner.rich_message, checklistTargets)) {
+                return false;
+            }
+            DiscourseChecklist.allowToggles(currentAccount);
+            return true;
+        }
+
+        /**
+         * The box is already drawn in its new state. The site is written; its answer redraws the
+         * floor, and a refusal puts the box back and says why.
+         */
+        @Override
+        public void didToggleRichMessageCheckbox(ChatMessageCell cell, boolean checked, Runnable revertOnError) {
+            MessageObject message = cell == null ? null : cell.getMessageObject();
+            int floor = floorOf(message);
+            DiscourseChecklist.Target target = floor < 0 ? null
+                    : DiscourseChecklist.flipped(message.messageOwner.rich_message, checklistTargets);
+            if (target == null || container == null || denyWriteWhileOffline()) {
+                revertOnError.run();
+                return;
+            }
+            final Post post = floors.get(floor);
+            final long postId = post.getId();
+            final Integer number = post.getPostNumber();
+            final String account = draftAccount();
+            final int session = sessionGeneration();
+            togglingChecklists.add(postId);
+            DiscourseLoader.INSTANCE.toggleChecklistBox(container, postId, target, checked, updated -> {
+                togglingChecklists.remove(postId);
+                if (writeStillOwned(session, account)) {
+                    applyServerPost(number, updated);
+                }
+                return kotlin.Unit.INSTANCE;
+            }, error -> {
+                togglingChecklists.remove(postId);
+                if (writeStillOwned(session, account)) {
+                    revertOnError.run();
+                    showError("勾选失败", error);
+                }
+                return kotlin.Unit.INSTANCE;
+            });
+        }
 
         @Override
         protected boolean canMention() {

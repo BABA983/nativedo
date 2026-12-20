@@ -61,6 +61,7 @@ import okhttp3.MultipartBody
 import okhttp3.RequestBody
 import okhttp3.ResponseBody
 import org.jsoup.Jsoup
+import retrofit2.http.Body
 import retrofit2.http.DELETE
 import retrofit2.http.Field
 import retrofit2.http.FieldMap
@@ -425,6 +426,17 @@ interface DiscourseApiService {
         @Header("X-CSRF-Token") csrfToken: String,
     ): PollVoteResponseDto
 
+    /**
+     * `PUT /checklist/toggle` (the checklist plugin's `checkboxes#toggle`): a JSON body naming the
+     * box by its rendered index and the post's `raw` and `updated_at` the reader saw. A post that
+     * changed since answers `409`, a locked box `422`. Requires `X-CSRF-Token`.
+     */
+    @PUT("checklist/toggle")
+    suspend fun toggleChecklist(
+        @Body body: ChecklistToggleRequestDto,
+        @Header("X-CSRF-Token") csrfToken: String,
+    ): ResponseBody
+
     @FormUrlEncoded
     @HTTP(method = "DELETE", path = "polls/vote", hasBody = true)
     suspend fun removePollVote(
@@ -685,6 +697,25 @@ interface DiscourseApiService {
         @Header("X-CSRF-Token") csrfToken: String,
     ): JsonObject
 }
+
+/** The body of `PUT /checklist/toggle`: one box, and the post as the reader last saw it. */
+@Serializable
+data class ChecklistToggleRequestDto(
+    @SerialName("post_id") val postId: Long,
+    val toggles: List<ChecklistToggleDto>,
+    @SerialName("expected_raw") val expectedRaw: String,
+    @SerialName("expected_updated_at") val expectedUpdatedAt: String,
+    @SerialName("mutation_id") val mutationId: String,
+)
+
+/** One box: its rendered index, and its `data-chk-src` when the cook wrote one, else the box count. */
+@Serializable
+data class ChecklistToggleDto(
+    @SerialName("checkbox_index") val checkboxIndex: Int,
+    @SerialName("checkbox_source") val checkboxSource: String? = null,
+    @SerialName("checkbox_count") val checkboxCount: Int? = null,
+    val checked: Boolean,
+)
 
 @Serializable
 data class TopicListResponseDto(

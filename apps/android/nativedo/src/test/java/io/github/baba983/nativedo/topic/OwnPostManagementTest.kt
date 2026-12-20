@@ -2,6 +2,7 @@ package io.github.baba983.nativedo.topic
 
 import android.view.View
 import android.view.ViewGroup
+import androidx.recyclerview.widget.RecyclerView
 import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.core.di.AppContainer
 import io.github.baba983.nativedo.core.session.SessionExpiredReason
@@ -69,7 +70,10 @@ import java.util.concurrent.TimeUnit
  *       `can_recover`), and a delete whose confirming readback fails being reported as a refusal or
  *       replayed;</li>
  *   <li>an edited body's picture not being downloaded for the rebuilt row;</li>
- *   <li>a recover whose answer is not drawn; and</li>
+ *   <li>a recover whose answer is not drawn;</li>
+ *   <li>a checklist tick written under another box's index (quoted, inline and permanent boxes
+ *       miscounted), against a stale `raw`/`updated_at`, by a reader the site does not let edit,
+ *       or left ticked after the site refused it;</li>
  *   <li>an answer that lands after the signed-in reader changed - by a different account, or by a
  *       logout and a login of the same name - and is drawn for the wrong session.</li>
  * </ul>
@@ -813,6 +817,97 @@ internal class OwnPostManagementTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    /**
+     * Ticking a checklist box writes the site's `PUT /checklist/toggle` the way the web client
+     * does: the box by the index the site counts (boxes in an attributed quote are not counted;
+     * inline and permanent ones are), by its `data-chk-src` when the cook wrote one, against the
+     * `raw`/`updated_at` of the post's own fresh read - not the window's. The floor is redrawn
+     * from the post read back after the write; a refusal puts the box back and says so; a
+     * permanent box is never written.
+     */
+    @Test
+    fun tickingAChecklistBoxWritesTheSitesBoxAndARefusalPutsItBack() {
+        servedPost = postJson(cooked = checklistCooked(gammaChecked = false), raw = CHECKLIST_RAW)
+        var toggleAnswer: () -> MockResponse = { jsonResponse("""{"revised":true}""") }
+        site.serveFor("checklist/toggle") { _ -> toggleAnswer() }
+        harness.bootApp()
+        harness.await("the topic list to load") { rowCount() == 2 }
+        harness.present(TopicFragment.forTopic(TOPIC_ID, "Checklist"))
+        harness.await("the topic to load") { rowCount() == 1 && checkbox("Gamma") != null }
+        harness.renderApp("checklist-before-toggle")
+        // Someone else's edit moved the post on since the window was read: the write must be
+        // checked against the post as the site has it now.
+        servedPost = postJson(cooked = checklistCooked(gammaChecked = true), raw = CHECKLIST_RAW)
+            .put("updated_at", "2026-04-05T09:20:00.123Z")
+
+        val drawnGamma = checkbox("Gamma")!!.second
+        tap("Gamma")
+        // Upstream flips the drawn item on the tap itself; only a new item says the floor was
+        // rebuilt from the post the site answered.
+        harness.await("the floor to be redrawn from the site's post") {
+            harness.layoutApp()
+            val rebuilt = checkbox("Gamma")?.second
+            rebuilt != null && rebuilt !== drawnGamma && checkedOf("Gamma") == true
+        }
+        assertEquals("one read for the baseline, one after the write", 2,
+            site.recordedRequests.count { it == "GET /posts/$POST_ID.json" })
+        val first = JSONObject(site.requestBodiesFor("checklist/toggle").single())
+        println("own-post: checklist toggle = $first")
+        assertEquals(POST_ID, first.getLong("post_id"))
+        val gamma = first.getJSONArray("toggles").getJSONObject(0)
+        assertEquals("the inline and permanent boxes are counted, the quoted one is not", 4, gamma.getInt("checkbox_index"))
+        assertEquals(5, gamma.getInt("checkbox_count"))
+        assertFalse("a box without data-chk-src has no source", gamma.has("checkbox_source"))
+        assertTrue(gamma.getBoolean("checked"))
+        assertEquals(CHECKLIST_RAW, first.getString("expected_raw"))
+        assertEquals("2026-04-05T09:20:00.123Z", first.getString("expected_updated_at"))
+        assertTrue(first.getString("mutation_id").isNotBlank())
+        assertNotNull("the write carried the session's CSRF token", site.csrfHeaderFor("checklist/toggle"))
+        harness.renderApp("checklist-after-toggle")
+
+        toggleAnswer = {
+            MockResponse().setResponseCode(409).setHeader("Content-Type", "application/json")
+                .setBody("""{"errors":["清单已被修改"],"retryable":false}""")
+        }
+        tap("Alpha")
+        awaitDialog("勾选失败")
+        harness.await("the refused box to be put back") { harness.layoutApp(); checkedOf("Alpha") == true }
+        val alpha = JSONObject(site.requestBodiesFor("checklist/toggle")[1])
+            .getJSONArray("toggles").getJSONObject(0)
+        assertEquals(0, alpha.getInt("checkbox_index"))
+        assertEquals("a sourced box is named by its source", "2:4", alpha.getString("checkbox_source"))
+        assertFalse("and then no count is sent", alpha.has("checkbox_count"))
+        assertFalse(alpha.getBoolean("checked"))
+        (harness.visibleFragment()?.visibleDialog as? AlertDialog)?.dismiss()
+        harness.idle()
+
+        tap("Locked")
+        harness.idleClock(500)
+        harness.layoutApp()
+        assertEquals("a permanent box is put back", true, checkedOf("Locked"))
+        assertEquals("and never written", 2, site.requestBodiesFor("checklist/toggle").size)
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /** A post the site does not let the reader edit draws its boxes, but a tap neither flips nor writes. */
+    @Test
+    fun aChecklistTheReaderMayNotEditIsNotToggled() {
+        servedPost = postJson(cooked = checklistCooked(gammaChecked = false), raw = CHECKLIST_RAW, canEdit = false)
+        harness.bootApp()
+        harness.await("the topic list to load") { rowCount() == 2 }
+        harness.present(TopicFragment.forTopic(TOPIC_ID, "Checklist"))
+        harness.await("the topic to load") { rowCount() == 1 && checkbox("Gamma") != null }
+
+        tap("Gamma")
+        harness.idleClock(500)
+        harness.layoutApp()
+        assertEquals("the box is not flipped", false, checkedOf("Gamma"))
+        assertFalse("nothing is read or written", site.recordedRequests.any {
+            it == "PUT /checklist/toggle" || it == "GET /posts/$POST_ID.json"
+        })
+        harness.assertNoTelegramSideEffects()
+    }
+
     // ---- helpers ----
 
     private fun installRoutes() {
@@ -1027,6 +1122,55 @@ internal class OwnPostManagementTest {
 
     private fun replyKey(topicId: Long) = TopicReplyDraftKey(site.baseUrl, "baba", topicId)
 
+    /** The drawn checklist block whose item reads [label], with that item. */
+    private fun checkbox(label: String): Pair<org.telegram.messenger.RichMessageLayout.RichBlock, org.telegram.tgnet.TLObject>? {
+        val field = org.telegram.messenger.RichMessageLayout.RichBlock::class.java
+            .getDeclaredField("checkboxItem").apply { isAccessible = true }
+        // A rebuilt floor's old cell animates out while still a child of the list; only a bound
+        // row is the one the reader sees.
+        val bound = laidOutCells().filter { listView()?.getChildAdapterPosition(it) != RecyclerView.NO_POSITION }
+        for (cell in bound) {
+            for (block in cell.getMessageObject()?.richLayout?.blocks.orEmpty()) {
+                val item = field.get(block) as? org.telegram.tgnet.TLObject ?: continue
+                val text = when (item) {
+                    is org.telegram.tgnet.tl.TL_iv.TL_pageListItemText -> item.text
+                    is org.telegram.tgnet.tl.TL_iv.TL_pageListOrderedItemText -> item.text
+                    else -> null
+                }
+                if (org.telegram.messenger.RichMessageLayout.getString(text).toString().trim() == label) {
+                    return block to item
+                }
+            }
+        }
+        return null
+    }
+
+    private fun checkedOf(label: String): Boolean? = when (val item = checkbox(label)?.second) {
+        is org.telegram.tgnet.tl.TL_iv.PageListItem -> item.checked
+        is org.telegram.tgnet.tl.TL_iv.PageListOrderedItem -> item.checked
+        else -> null
+    }
+
+    /** Activates the box the way TalkBack does: upstream's own permission check and toggle run. */
+    private fun tap(label: String) {
+        val (block, _) = checkbox(label) ?: throw AssertionError("no drawn checkbox reads \"$label\"")
+        block.onAccessibilityElementClick(0, listView())
+        harness.idle()
+    }
+
+    /**
+     * Five counted boxes (Alpha with a source, Beta, one inline, the permanent Locked, Gamma) and
+     * one quoted from another post, which the site does not count.
+     */
+    private fun checklistCooked(gammaChecked: Boolean): String =
+        "<ul><li><span class=\"chcklst-box checked fa fa-square-check-o\" data-chk-src=\"2:4\"></span>Alpha</li>" +
+            "<li><span class=\"chcklst-box fa fa-square-o\"></span>Beta</li></ul>" +
+            "<p>Inline <span class=\"chcklst-box fa fa-square-o\"></span> box</p>" +
+            "<aside class=\"quote\" data-username=\"someone\" data-post=\"3\" data-topic=\"77\">" +
+            "<blockquote><ul><li><span class=\"chcklst-box fa fa-square-o\"></span>Quoted</li></ul></blockquote></aside>" +
+            "<ul><li><span class=\"chcklst-box permanent checked fa fa-square-check\"></span>Locked</li>" +
+            "<li><span class=\"chcklst-box ${if (gammaChecked) "checked fa fa-square-check-o" else "fa fa-square-o"}\"></span>Gamma</li></ul>"
+
     private fun awaitDialog(title: String): AlertDialog {
         repeat(120) {
             harness.idleClock(100)
@@ -1065,6 +1209,7 @@ internal class OwnPostManagementTest {
     private companion object {
         const val TOPIC_ID = 991_001L
         const val POST_ID = 1001L
+        const val CHECKLIST_RAW = "- [x] Alpha\n- [ ] Beta\n\nInline [ ] box\n\n- [X] Locked\n- [ ] Gamma"
         const val ORDINARY_MENU_ITEMS = 6
     }
 }

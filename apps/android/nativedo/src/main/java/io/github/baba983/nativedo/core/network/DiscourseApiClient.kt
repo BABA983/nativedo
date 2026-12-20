@@ -803,6 +803,43 @@ class DiscourseApiClient(
             }
         }
 
+    /**
+     * Ticks or clears one checklist box the way the web client does: the post's own read supplies
+     * the `raw` and `updated_at` the site checks the write against, and the post read again after
+     * the write is what the caller redraws (the site's answer carries only the new cooked body).
+     * [source] is the box's `data-chk-src`; without it the site checks [count] instead.
+     */
+    suspend fun toggleChecklistBox(
+        postId: Long,
+        index: Int,
+        source: String?,
+        count: Int,
+        checked: Boolean,
+    ): Post = runWithSessionBoundary(requiresAuthentication = true) {
+        val current = service.post(postId)
+        val csrfToken = csrfToken()
+        readableRefusal {
+            service.toggleChecklist(
+                body = ChecklistToggleRequestDto(
+                    postId = postId,
+                    toggles = listOf(
+                        ChecklistToggleDto(
+                            checkboxIndex = index,
+                            checkboxSource = source,
+                            checkboxCount = if (source == null) count else null,
+                            checked = checked,
+                        ),
+                    ),
+                    expectedRaw = current.raw.orEmpty(),
+                    expectedUpdatedAt = current.updatedAt,
+                    mutationId = java.util.UUID.randomUUID().toString(),
+                ),
+                csrfToken = csrfToken,
+            ).close()
+        }
+        service.post(postId).toModel(emojiCatalog = emojiGroupsForDecoration().toEmojiCatalog())
+    }
+
     /** Deletes one of the reader's own posts. Discourse answers 204 with no body. */
     suspend fun deletePost(postId: Long) =
         runWithSessionBoundary(requiresAuthentication = true) {

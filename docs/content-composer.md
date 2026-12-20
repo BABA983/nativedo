@@ -178,11 +178,23 @@ Edit (`PUT /chat/api/channels/{c}/messages/{m}`) is offered on the reader's own
 messages while the composer is writable; it borrows the composer and reply panel
 like ChatActivity's edit mode and restores the draft when it ends. Delete
 (`DELETE` on the same path) appears only when the channel's `meta.can_delete_self`
-or `can_delete_others` allows it. Every write is re-read from the site. Checklist
-toggling stays off: upstream gates its checkbox hook behind Telegram Premium, and the
-site's `/checklist/toggle` needs the post's raw and revision baseline. The draft stores the Discourse message id. Tapping a reply
-highlights its loaded row or previews an older message separately, so a lookup
-cannot replace the live window or move its read cursor.
+or `can_delete_others` allows it. Every write is re-read from the site. The draft
+stores the Discourse message id.
+
+Tapping a reply highlights its loaded row or previews an older message separately,
+so a lookup cannot replace the live window or move its read cursor.
+
+Topic checklist boxes use upstream's own rich-message checkbox and tap. A box is
+toggleable when the site's `can_edit` allows it and it is neither permanent nor inside
+an attributed quote. The cooked-body normalization records each box the way the
+checklist plugin's web client counts it (rendered index, total, `data-chk-src`), and
+the floor's drawn items are paired with those records in document order; a bubble
+whose items do not line up pairs none. A tick reads the post for its `raw` and
+`updated_at`, writes `PUT /checklist/toggle`, and redraws the floor from the post read
+back. A refusal, such as the `409` for a post that changed, puts the box back.
+Upstream gates the tap on Telegram's `rich_message_posting` app config;
+`DiscourseChecklist` sets it to `enabled` in memory only. NativeDo's composer pane
+already bypasses the other readers of that config.
 
 [DiscourseComposerTools](../apps/android/nativedo/src/main/java/io/github/baba983/nativedo/topic/DiscourseComposerTools.kt)
 owns mention/emoji lifecycle. Mentions merge local authors and server-ranked site
