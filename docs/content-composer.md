@@ -181,8 +181,14 @@ like ChatActivity's edit mode and restores the draft when it ends. Delete
 or `can_delete_others` allows it. Every write is re-read from the site. The draft
 stores the Discourse message id.
 
-Tapping a reply highlights its loaded row or previews an older message separately,
-so a lookup cannot replace the live window or move its read cursor.
+Tapping a reply follows ChatActivity's `scrollToMessageId`: a loaded original
+scrolls into view and flashes; one outside the window is read around
+(`target_message_id`, no direction), replacing the window and landing on it. The
+page-down button then returns to the reply first, and to the newest after that.
+While the window's end is not the live tail (`can_load_more_future`), scrolling
+down pages forward (`direction=future`), live arrivals are counted on that button
+rather than appended after a gap, and nothing is marked read. Each page sets only
+its own direction's flag, because the site leaves the other one unset.
 
 Topic checklist boxes use upstream's own rich-message checkbox and tap. A box is
 toggleable when the site's `can_edit` allows it and it is neither permanent nor inside

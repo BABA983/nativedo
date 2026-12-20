@@ -187,7 +187,22 @@ public class ChatChannelFragment extends BaseFragment {
     private boolean loading;
     private boolean loadingOlder;
     private boolean canLoadMorePast;
+    /**
+     * Newer messages exist past the window's end: a window read around an older message (a reply's
+     * original) is not the live tail. Scrolling down pages forward, arrivals are counted rather than
+     * appended after a gap, and nothing is credited as read until the tail is back.
+     */
     private boolean canLoadMoreFuture;
+    private boolean loadingNewer;
+    /** The message a window being read around a target lands on, once it arrives. */
+    private Long landOnMessageId;
+    /**
+     * The message a reply jump came from (ChatActivity's {@code returnToMessageId}): the page-down
+     * button returns there first, then goes to the newest.
+     */
+    private Long returnToMessageId;
+    /** Arrivals counted below a window that is not the tail; a redelivery is not counted twice. */
+    private final java.util.HashSet<Long> countedArrivals = new java.util.HashSet<>();
     private boolean sending;
     private boolean joining;
     private int loadEpoch;
@@ -428,8 +443,10 @@ public class ChatChannelFragment extends BaseFragment {
                     glassHost.invalidateAttachedViews();
                 }
                 loadOlderIfNeeded();
+                loadNewerIfNeeded();
                 // Reaching the newest is what makes the arrivals seen; the count and its button go.
-                if (pendingCount > 0 && isAtBottom()) {
+                if (isAtBottom() && !canLoadMoreFuture && (pendingCount > 0 || returnToMessageId != null)) {
+                    returnToMessageId = null;
                     clearPending();
                     markNewestRead();
                 }
@@ -1201,6 +1218,9 @@ public class ChatChannelFragment extends BaseFragment {
         canLoadMoreFuture = false;
         loading = false;
         loadingOlder = false;
+        loadingNewer = false;
+        landOnMessageId = null;
+        returnToMessageId = null;
         sending = false;
         joining = false;
         clearReplyTarget();
@@ -1328,8 +1348,11 @@ public class ChatChannelFragment extends BaseFragment {
             return;
         }
         final int epoch = loadEpoch;
+        final boolean newer = io.github.baba983.nativedo.core.network.DiscourseApiClientKt.CHAT_DIRECTION_FUTURE.equals(direction);
         if (replace) {
             loading = true;
+        } else if (newer) {
+            loadingNewer = true;
         } else {
             loadingOlder = true;
         }
@@ -1344,8 +1367,9 @@ public class ChatChannelFragment extends BaseFragment {
                     }
                     loading = false;
                     loadingOlder = false;
+                    loadingNewer = false;
                     stateUi = null;
-                    applyPage(loaded, askedReplace, landOnTarget);
+                    applyPage(loaded, askedReplace, newer, landOnTarget);
                     return kotlin.Unit.INSTANCE;
                 }, error -> {
                     if (epoch != loadEpoch) {
@@ -1353,6 +1377,7 @@ public class ChatChannelFragment extends BaseFragment {
                     }
                     loading = false;
                     loadingOlder = false;
+                    loadingNewer = false;
                     FileLog.e("chat messages failed", error);
                     // A read that did not arrive with nothing on screen is its own state; one that
                     // failed with messages already drawn leaves them standing and says in passing
@@ -1414,13 +1439,13 @@ public class ChatChannelFragment extends BaseFragment {
     /** Asks for the read that failed again, with the same target, direction and landing. */
     private void retryFailedRead(Long targetMessageId, String direction, boolean replace,
             boolean landOnTarget) {
-        if (loading || loadingOlder || sending) {
+        if (loading || loadingOlder || loadingNewer || sending) {
             return;
         }
         loadMessages(targetMessageId, direction, replace, landOnTarget);
     }
 
-    private void applyPage(ChatMessagePage page, boolean replace, boolean landOnTarget) {
+    private void applyPage(ChatMessagePage page, boolean replace, boolean newer, boolean landOnTarget) {
         LinearLayoutManager manager = (LinearLayoutManager) listView.getLayoutManager();
         int anchor = manager == null ? -1 : manager.findFirstVisibleItemPosition();
         View anchorView = manager == null ? null : manager.findViewByPosition(anchor);
@@ -1448,6 +1473,14 @@ public class ChatChannelFragment extends BaseFragment {
                     added++;
                 }
             }
+        } else if (newer) {
+            // A newer window below a window read around an older message: appended in order.
+            for (ChatMessage message : page.getMessages()) {
+                if (seenIds.add(message.getId())) {
+                    chatMessages.add(message);
+                    added++;
+                }
+            }
         } else {
             // An older window: prepend in order, one message at a time.
             List<ChatMessage> older = new ArrayList<>();
@@ -1459,8 +1492,10 @@ public class ChatChannelFragment extends BaseFragment {
             chatMessages.addAll(0, older);
             added = older.size();
         }
-        canLoadMorePast = page.getCanLoadMorePast();
-        canLoadMoreFuture = page.getCanLoadMoreFuture();
+        // A page only speaks for its own direction: the site leaves the other flag unset on a
+        // paginated read, so a past page must not end a window's detachment from the live tail.
+        if (replace || !newer) canLoadMorePast = page.getCanLoadMorePast();
+        if (replace || newer) canLoadMoreFuture = page.getCanLoadMoreFuture();
         rebuildBubbles();
         notifyRowsChanged();
         if (replace) {
@@ -1469,7 +1504,13 @@ public class ChatChannelFragment extends BaseFragment {
             // the newest (an entry, a send's readback, or an explicit jump go to the newest). This
             // is what stops a refresh from yanking a reader out of the history they are reading.
             boolean follow = landOnTarget || wasEmpty || wasAtBottom;
-            if (follow) {
+            Long land = landOnMessageId;
+            landOnMessageId = null;
+            if (land != null) {
+                // A window read around a reply's original lands on it, never on the tail: nothing
+                // newer is credited as read by the jump.
+                scrollToMessage(nearestLoaded(land));
+            } else if (follow) {
                 scrollToNewest();
                 listView.post(this::markNewestReadIfSeen);
             } else if (anchorMessageId != null && manager != null) {
@@ -1481,9 +1522,13 @@ public class ChatChannelFragment extends BaseFragment {
             }
             // A fresh full window supersedes whatever arrivals the button was counting.
             clearPending();
+        } else if (newer && added > 0 && anchor >= 0 && manager != null) {
+            // Rows were added below the reader; the rows they are reading stay where they are.
+            manager.scrollToPositionWithOffset(anchor, anchorTop);
         } else if (added > 0 && anchor >= 0 && manager != null) {
             manager.scrollToPositionWithOffset(anchor + added, anchorTop);
         }
+        showPending();
         // A prepended or replaced window moves the rows; re-read the capsule so it never names the
         // message that used to be on top.
         updateFloatingDateIfShown();
@@ -1802,6 +1847,21 @@ public class ChatChannelFragment extends BaseFragment {
         loadMessages(chatMessages.get(0).getId(), "past", false);
     }
 
+    /** The newer window a scroll to the bottom of a window read around an older message asks for. */
+    private void loadNewerIfNeeded() {
+        if (listView == null || listView.getAdapter() == null || chatMessages.isEmpty()
+                || loadingNewer || loading || !canLoadMoreFuture) {
+            return;
+        }
+        LinearLayoutManager manager = (LinearLayoutManager) listView.getLayoutManager();
+        if (manager == null
+                || manager.findLastVisibleItemPosition() < listView.getAdapter().getItemCount() - 1 - LOAD_OLDER_THRESHOLD) {
+            return;
+        }
+        loadMessages(chatMessages.get(chatMessages.size() - 1).getId(),
+                io.github.baba983.nativedo.core.network.DiscourseApiClientKt.CHAT_DIRECTION_FUTURE, false);
+    }
+
     private void scrollToNewest() {
         if (listView != null && listView.getAdapter() != null && chatMessages.size() > 0) {
             final int target = messageRowOffset() + chatMessages.size() - 1;
@@ -1845,6 +1905,10 @@ public class ChatChannelFragment extends BaseFragment {
     }
 
     private void markNewestRead() {
+        // A window that is not the live tail has no newest message to credit.
+        if (canLoadMoreFuture) {
+            return;
+        }
         if (container == null || chatMessages.isEmpty() || channel == null || !channel.isJoined()
                 || !(lastSessionState instanceof AppSessionState.Authenticated)) {
             return;
@@ -1873,21 +1937,36 @@ public class ChatChannelFragment extends BaseFragment {
         pendingButton.setCount(pendingCount, false);
         pendingButton.setContentDescription(pendingCount > 0
                 ? "下方还有 " + pendingCount + " 条新消息" : null);
-        pendingButton.setVisibility(pendingCount > 0 ? View.VISIBLE : View.GONE);
+        pendingButton.setVisibility(pendingCount > 0 || returnToMessageId != null || canLoadMoreFuture
+                ? View.VISIBLE : View.GONE);
     }
 
     /** When the reader reaches the newest, the arrivals are no longer unseen. */
     private void clearPending() {
         pendingCount = 0;
+        countedArrivals.clear();
         if (pendingButton != null) {
             pendingButton.setCount(0, false);
-            pendingButton.setVisibility(View.GONE);
         }
+        showPending();
     }
 
     /** The reader's tap on the arrivals: to the newest, which is then seen. */
     private void onPendingTap() {
         if (listView == null) {
+            return;
+        }
+        Long back = returnToMessageId;
+        returnToMessageId = null;
+        if (back != null) {
+            // ChatActivity's page-down: back to the message the reply jump came from, first.
+            jumpToMessage(back, null);
+            showPending();
+            return;
+        }
+        if (canLoadMoreFuture) {
+            // The tail is not loaded: read it, and land on the newest like an entry does.
+            loadMessages(null, null, true, true);
             return;
         }
         scrollToNewest();
@@ -2446,39 +2525,50 @@ public class ChatChannelFragment extends BaseFragment {
     }
 
     private void jumpToMessage(long id) {
-        int index = indexOfMessage(id);
-        if (index >= 0) {
-            LinearLayoutManager manager = (LinearLayoutManager) listView.getLayoutManager();
-            manager.scrollToPositionWithOffset(messageRowOffset() + index, AndroidUtilities.dp(24));
-            listView.postOnAnimation(() -> {
-                int current = indexOfMessage(id);
-                if (current < 0 || isFinished) return;
-                View row = manager.findViewByPosition(messageRowOffset() + current);
-                if (row instanceof ChatMessageCell) ((ChatMessageCell) row).setHighlightedAnimated();
-            });
+        jumpToMessage(id, null);
+    }
+
+    /**
+     * Goes to a message, as ChatActivity's {@code scrollToMessageId}: a loaded one scrolls into view
+     * and flashes; one outside the window is read around it, replacing the window, and landed on.
+     * [fromId], the message whose reply was tapped, is where the page-down button returns.
+     */
+    private void jumpToMessage(long id, Long fromId) {
+        if (fromId != null) {
+            returnToMessageId = fromId;
+            showPending();
+        }
+        if (indexOfMessage(id) >= 0) {
+            scrollToMessage(id);
             return;
         }
-        // An around-target read must not replace the live tail or mark newer messages read.
-        int epoch = loadEpoch;
-        ChatLoader.INSTANCE.messages(container, channelId, id, null, false, page -> {
-            if (epoch != loadEpoch || isFinished) return kotlin.Unit.INSTANCE;
-            String text = "原消息已不可用";
-            for (ChatMessage message : page.getMessages()) {
-                if (message.getId() == id) {
-                    text = org.jsoup.Jsoup.parseBodyFragment(message.getCooked()).body().wholeText();
-                    if (text.isEmpty()) text = message.getMessage();
-                    break;
-                }
-            }
-            showDialog(new AlertDialog.Builder(getParentActivity()).setTitle("原消息")
-                    .setMessage(text).setPositiveButton("关闭", null).create());
-            return kotlin.Unit.INSTANCE;
-        }, error -> {
-            if (epoch == loadEpoch && !isFinished) showDialog(new AlertDialog.Builder(getParentActivity())
-                    .setMessage("无法加载原消息").setPositiveButton("重试", (dialog, which) -> jumpToMessage(id))
-                    .setNegativeButton("取消", null).create());
-            return kotlin.Unit.INSTANCE;
+        if (loading || sending) {
+            return;
+        }
+        landOnMessageId = id;
+        loadMessages(id, null, true, false);
+    }
+
+    /** Scrolls a loaded message into view below the top edge and flashes it. */
+    private void scrollToMessage(long id) {
+        int index = indexOfMessage(id);
+        if (index < 0 || listView == null) return;
+        LinearLayoutManager manager = (LinearLayoutManager) listView.getLayoutManager();
+        manager.scrollToPositionWithOffset(messageRowOffset() + index, AndroidUtilities.dp(24));
+        listView.postOnAnimation(() -> {
+            int current = indexOfMessage(id);
+            if (current < 0 || isFinished) return;
+            View row = manager.findViewByPosition(messageRowOffset() + current);
+            if (row instanceof ChatMessageCell) ((ChatMessageCell) row).setHighlightedAnimated();
         });
+    }
+
+    /** [id] when it is loaded, else the first loaded message after it (a deleted original's place). */
+    private long nearestLoaded(long id) {
+        for (ChatMessage message : chatMessages) {
+            if (message.getId() >= id) return message.getId();
+        }
+        return chatMessages.isEmpty() ? id : chatMessages.get(chatMessages.size() - 1).getId();
     }
 
     private void clearReplyTarget() {
@@ -2809,6 +2899,13 @@ public class ChatChannelFragment extends BaseFragment {
         int index = indexOfMessage(message.getId());
         if (index >= 0) {
             applyLiveEdit(index, message);
+        } else if (canLoadMoreFuture) {
+            // Below a window that is not the tail: appending would leave a gap. It is counted, and
+            // paging forward (or the button) reads it in its place.
+            if (!seenIds.contains(message.getId()) && countedArrivals.add(message.getId())) {
+                pendingCount++;
+                showPending();
+            }
         } else if (seenIds.add(message.getId())) {
             appendLiveMessage(message);
         }
@@ -3504,7 +3601,7 @@ public class ChatChannelFragment extends BaseFragment {
             if (index < 0 || isFinished) return;
             if (longPress) didLongPress(cell, x, y);
             else if (chatMessages.get(index).getInReplyTo() != null) {
-                jumpToMessage(chatMessages.get(index).getInReplyTo().getId());
+                jumpToMessage(chatMessages.get(index).getInReplyTo().getId(), chatMessages.get(index).getId());
             }
         }
 

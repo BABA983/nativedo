@@ -232,7 +232,11 @@ Source (pinned to discourse main at the time of writing):
   `fixtures/discourse/chat-messages-sent.json` (a window anchored at a just-sent message). The
   client starts at the newest window, keeps the site's chronological order and follows
   `can_load_more_past` for older history with overlap deduped by message id. A target without
-  `direction` includes the target; `past` and `future` exclude it.
+  `direction` includes the target (up to 25 messages each side, each flag true when its side
+  filled); `past` and `future` exclude it. A paginated read sets **only its own direction's flag**
+  (`Chat::MessagesQuery.query_paginated_messages` leaves the other `nil`), so the client updates
+  only that one. A window read around a reply's original with `can_load_more_future` is not the
+  live tail: the client pages forward with `direction=future` from its last message.
 - `POST /chat/api/channels/{id}/memberships/me.json` - joins the channel; `channels_current_user_membership#create`
   takes no body, runs `guardian.ensure_can_join_chat_channel!`, and answers
   `{membership:{following,last_read_message_id}}`. Requires `X-CSRF-Token`. A site that will not let

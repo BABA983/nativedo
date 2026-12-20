@@ -657,6 +657,80 @@ internal class ChatChannelTest {
     }
 
     /**
+     * Tapping a reply whose original is outside the window opens the conversation around the
+     * original, as ChatActivity does, and the page-down button brings the reader back. The failures
+     * this pins: the original shown in a detached dialog instead of in its conversation; the jump
+     * crediting newer messages as read; a live arrival appended below the older window, leaving a
+     * gap; a window that cannot be scrolled forward; and no way back to the reply.
+     */
+    @Test
+    fun aReplysOriginalOutsideTheWindowOpensAroundItAndTheButtonReturns() {
+        serveJoinedChannel()
+        site.serveResponseByQuery("chat/api/channels/71/messages.json") { path ->
+            val body = when {
+                path.contains("direction=future") -> window(9021, 10, past = true, future = true)
+                path.contains("target_message_id=9010") -> window(9000, 21, past = true, future = true)
+                path.contains("target_message_id=9125") -> window(9101, 25, past = true, future = false)
+                else -> window(9101, 25, past = true, future = false)
+            }
+            MockResponse().setResponseCode(200).setHeader("Content-Type", "application/json").setBody(body)
+        }
+        site.serveBootstrap()
+        val gate = java.util.concurrent.CountDownLatch(1)
+        site.serveMessageBusPoll {
+            gate.await(5, java.util.concurrent.TimeUnit.SECONDS)
+            busBatch(busMessage("/chat/71", 5301L, chatSent(9200L, "原消息之后才到的新消息")))
+        }
+
+        val fragment = openChannel(71L, "站点反馈")
+        harness.await("the latest window") { fragment.messageCount() == 25 }
+        harness.idleClock(300)
+        harness.layoutApp()
+        val readsBefore = site.requestPaths.count { it == "chat/api/channels/71/read.json" }
+
+        val reply = cellOf(fragment, 9125L) ?: throw AssertionError("the reply is not on screen")
+        reply.delegate.didPressReplyMessage(reply, 0, 0f, 0f, false)
+        harness.await("the window around the original") {
+            harness.layoutApp()
+            cellOf(fragment, 9010L) != null && fragment.messageCount() >= 21
+        }
+        assertTrue("read around the original, with no direction", site.queriesFor("chat/api/channels/71/messages.json")
+            .any { it.contains("target_message_id=9010") && !it.contains("direction=") })
+        assertTrue("the way back is offered", fragment.isPendingShownForTest())
+        // Near the window's end the next newer page is read, from its last message.
+        harness.await("the newer window to be appended") {
+            harness.layoutApp()
+            fragment.messageCount() == 31 && site.queriesFor("chat/api/channels/71/messages.json")
+                .any { it.contains("target_message_id=9020") && it.contains("direction=future") }
+        }
+        harness.idleClock(300)
+        harness.layoutApp()
+        assertTrue("the original stays in view", cellOf(fragment, 9010L) != null)
+        harness.renderApp("chat-reply-original-in-context")
+
+        val shown = fragment.messageCount()
+        gate.countDown()
+        harness.await("the arrival to be counted") { fragment.pendingCountForTest() == 1 }
+        assertEquals("an arrival is not appended below an older window", shown, fragment.messageCount())
+        assertEquals(
+            "neither the jump nor the arrival credits anything as read",
+            readsBefore,
+            site.requestPaths.count { it == "chat/api/channels/71/read.json" },
+        )
+
+        pageDownButton(fragment).performClick()
+        // Back at the tail, the arrival the older window only counted is drawn in its place.
+        harness.await("the reader back at the reply") {
+            harness.layoutApp()
+            cellOf(fragment, 9125L) != null && (0 until fragment.messageCount())
+                .none { fragment.chatMessageForTest(it).id == 9010L }
+        }
+        assertTrue("read around the reply", site.queriesFor("chat/api/channels/71/messages.json")
+            .any { it.contains("target_message_id=9125") && !it.contains("direction=") })
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /**
      * A reader who scrolled up into the channel's history must not be yanked to the newest message
      * when one arrives live: the incoming message is appended below the viewport and announced,
      * never allowed to move the reader's place. The failure this pins is the current behaviour -
@@ -1185,6 +1259,31 @@ internal class ChatChannelTest {
         }
         return """{"messages":[$messages],"meta":{"can_load_more_past":false,"can_load_more_future":false}}"""
     }
+
+    /** A window of messages with the site's paging flags; 9125 replies to 9010. */
+    private fun window(startId: Long, count: Int, past: Boolean, future: Boolean): String =
+        messagesFixture(count, startId)
+            .replace("\"can_load_more_past\":false", "\"can_load_more_past\":$past")
+            .replace("\"can_load_more_future\":false", "\"can_load_more_future\":$future")
+            .replace(
+                "{\"id\":9125,",
+                "{\"id\":9125,\"in_reply_to\":{\"id\":9010,\"message\":\"消息 9010\",\"cooked\":\"<p>消息 9010</p>\"," +
+                    "\"user\":{\"id\":7,\"username\":\"baba\",\"name\":\"baba\",\"avatar_template\":\"/user_avatar/linux.do/baba/{size}/1.png\"}},",
+            )
+
+    /** The laid-out row drawing message [id], if the viewport holds it. */
+    private fun cellOf(fragment: ChatChannelFragment, id: Long): org.telegram.ui.Cells.ChatMessageCell? {
+        val list = fragment.listViewForTest()
+        val index = (0 until fragment.messageCount()).firstOrNull { fragment.chatMessageForTest(it).id == id } ?: return null
+        val bubble = fragment.bubbleForTest(index)
+        return (0 until list.childCount).map { list.getChildAt(it) }
+            .filterIsInstance<org.telegram.ui.Cells.ChatMessageCell>()
+            .firstOrNull { it.messageObject === bubble && it.top < list.height && it.bottom > 0 }
+    }
+
+    private fun pageDownButton(fragment: ChatChannelFragment): android.view.View =
+        ChatChannelFragment::class.java.getDeclaredField("pendingButton").apply { isAccessible = true }
+            .get(fragment) as android.view.View
 
     private fun busMessage(channel: String, messageId: Long, data: String): String =
         """{"global_id":$messageId,"message_id":$messageId,"channel":"$channel","data":$data}"""
