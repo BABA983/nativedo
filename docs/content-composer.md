@@ -173,9 +173,12 @@ poll form.
 Channel/session permissions gate the whole input host, not its mic/send children:
 upstream owns their visibility transitions, including while a channel is loading.
 Channel bubbles share the topic HTML normalization and Telegram text selection.
-Long press, double tap and TalkBack's message action open the same Telegram
-`ItemOptions` menu: rich copy, text selection, the site permalink (copy/share),
-message selection and, in writable channels, the same reply panel as a swipe.
+Long press and TalkBack's message action open the same message menu a topic post
+uses (ChatActivity's scrim popup): rich copy, text selection, the site permalink
+(copy/share), message selection and, in writable channels, the same reply panel as
+a swipe. When the reader has joined and is not silenced, upstream's reaction rail
+rides above the rows with the message's existing reactions followed by the site's
+common ones; a channel accepts any emoji, so this list is a shortcut, not a limit.
 Selection uses ChatActivity's action mode and cell checkboxes; copy and share join
 the picked messages in channel order. Long-pressing an avatar offers profile and,
 where the composer is writable, an @mention at the caret. In topics a double tap

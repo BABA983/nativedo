@@ -72,6 +72,13 @@ public class BookmarksFragment extends BaseFragment {
                 open(bookmarks.get(position));
             }
         });
+        listView.setOnItemLongClickListener((view, position) -> {
+            if (position < 0 || position >= bookmarks.size()) {
+                return false;
+            }
+            showBookmarkOptions(view, bookmarks.get(position));
+            return true;
+        });
         listView.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
             public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
@@ -83,6 +90,42 @@ public class BookmarksFragment extends BaseFragment {
         container = NativeDo.container(getParentActivity());
         loadPage();
         return fragmentView;
+    }
+
+    /** Upstream's ItemOptions over the pressed row: copy the post's address or drop the bookmark. */
+    private void showBookmarkOptions(View cell, Bookmark bookmark) {
+        if (getParentActivity() == null || container == null) {
+            return;
+        }
+        String url = container.getBaseUrl() + "t/" + bookmark.getTopicId()
+                + (bookmark.getPostNumber() > 0 ? "/" + bookmark.getPostNumber() : "");
+        org.telegram.ui.Components.ItemOptions.makeOptions(this, cell)
+                .setScrimViewBackground(listView.getClipBackground(cell))
+                .add(org.telegram.messenger.R.drawable.msg_link, "复制链接", () -> {
+                    AndroidUtilities.addToClipboard(url);
+                    org.telegram.ui.Components.BulletinFactory.of(this).createCopyLinkBulletin().show();
+                })
+                .add(org.telegram.messenger.R.drawable.msg_unfave, "取消书签", true, () -> removeBookmark(bookmark))
+                .setMinWidth(190)
+                .show();
+    }
+
+    /** The row leaves only once the site has dropped the bookmark; a refusal keeps it and says so. */
+    private void removeBookmark(Bookmark bookmark) {
+        io.github.baba983.nativedo.topic.DiscourseLoader.INSTANCE.setBookmark(container, bookmark.getPostId(), false, () -> {
+            int index = bookmarks.indexOf(bookmark);
+            if (index >= 0 && listView != null) {
+                bookmarks.remove(index);
+                listView.getAdapter().notifyItemRemoved(index);
+            }
+            return kotlin.Unit.INSTANCE;
+        }, error -> {
+            FileLog.e("remove bookmark failed", error);
+            if (getParentActivity() != null) {
+                org.telegram.ui.Components.BulletinFactory.of(this).createErrorBulletin("取消书签失败，请重试").show();
+            }
+            return kotlin.Unit.INSTANCE;
+        });
     }
 
     /** A bookmark opens the topic it is in, at the floor the post is on. */

@@ -121,20 +121,16 @@ internal class NewTopicTest {
             composer.getSendButton()?.visibility,
         )
 
-        categoryRow()?.performClick()
-        harness.idle()
-        val picker = ShadowDialog.getLatestDialog() as? AlertDialog
-        assertNotNull("the category row offers the site's own categories", picker)
-        println("new topic: the picker offers " + picker!!.itemsCount + " categories")
-        assertEquals("every top-level category of the site, and nothing else", 4, picker.itemsCount)
-        val offered = pickerRows(picker)
+        val offered = openCategorySheet()
+        println("new topic: the picker offers " + offered.map { it.second })
         assertEquals(
-            "the site's own categories, in the site's own order",
+            "every top-level category of the site, in the site's own order, and nothing else",
             listOf("● 运营反馈", "● 开发调优", "● 搞七捻三", "● 国内吹水"),
             offered.map { (_, label) -> label },
         )
-        offered.first { (_, label) -> label.contains(CATEGORY) }.first.performClick()
-        harness.idle()
+        harness.idleClock(600)
+        harness.renderComposite(".amp/in/artifacts/nativedo/new-topic-category-sheet.png")
+        pickRow(offered.first { (_, label) -> label.contains(CATEGORY) }.first)
 
         assertEquals(
             "with all three the topic can be sent",
@@ -201,12 +197,7 @@ internal class NewTopicTest {
         titleField()?.setText("太短")
         composer.setFieldText(BODY)
         harness.idle()
-        categoryRow()?.performClick()
-        harness.idle()
-        val picker = ShadowDialog.getLatestDialog() as? AlertDialog
-            ?: throw AssertionError("the category row offers no categories")
-        pickerRows(picker).first { (_, label) -> label.contains(CATEGORY) }.first.performClick()
-        harness.idle()
+        pickRow(openCategorySheet().first { (_, label) -> label.contains(CATEGORY) }.first)
 
         composer.sendMessage()
         harness.idleClock(400)
@@ -409,16 +400,29 @@ internal class NewTopicTest {
         return viewsUnder(content).filterIsInstance<org.telegram.ui.Cells.TextSettingsCell>().firstOrNull()
     }
 
-    /** The dialog's own rows, each with the text the dialog draws on it. */
-    private fun pickerRows(picker: AlertDialog): List<Pair<View, String>> {
-        val window = picker.window ?: throw AssertionError("the picker has no window")
-        return viewsUnder(window.decorView)
-            .filterIsInstance<AlertDialog.AlertDialogCell>()
-            .map { cell ->
-                val label = viewsUnder(cell).filterIsInstance<android.widget.TextView>()
-                    .firstOrNull()?.text?.toString().orEmpty()
-                cell as View to label
-            }
+    /** Opens the category sheet from the form's row and reads its rows, laid out at the screen's size. */
+    private fun openCategorySheet(): List<Pair<View, String>> {
+        categoryRow()?.performClick()
+        harness.idle()
+        val sheet = ShadowDialog.getLatestDialog() as? SearchPickerSheet
+            ?: throw AssertionError("the category row offers no categories")
+        val decor = sheet.window!!.decorView
+        decor.measure(
+            View.MeasureSpec.makeMeasureSpec(harness.activity.window.decorView.width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(harness.activity.window.decorView.height, View.MeasureSpec.EXACTLY),
+        )
+        decor.layout(0, 0, decor.measuredWidth, decor.measuredHeight)
+        harness.idle()
+        return viewsUnder(decor).filterIsInstance<org.telegram.ui.Cells.DialogRadioCell>().map { cell ->
+            cell as View to viewsUnder(cell).filterIsInstance<android.widget.TextView>()
+                .first().text.toString()
+        }
+    }
+
+    private fun pickRow(cell: View) {
+        val list = cell.parent as org.telegram.ui.Components.RecyclerListView
+        list.clickItem(cell, list.getChildAdapterPosition(cell))
+        harness.idle()
     }
 
     private fun viewsUnder(root: View): List<View> {

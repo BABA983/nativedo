@@ -478,6 +478,25 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
     }
 
     /**
+     * The browser login's outcome as the screen's own Bulletin. It waits a frame past the session
+     * gate, which may have just replaced the stack, so it lands on the screen the reader now sees.
+     */
+    private void showLoginBulletin(boolean success) {
+        AndroidUtilities.runOnUIThread(() -> {
+            BaseFragment last = actionBarLayout == null ? null : actionBarLayout.getLastFragment();
+            if (destroyed || !org.telegram.ui.Components.BulletinFactory.canShowBulletin(last)) {
+                return;
+            }
+            org.telegram.ui.Components.BulletinFactory factory = org.telegram.ui.Components.BulletinFactory.of(last);
+            if (success) {
+                factory.createSuccessBulletin("浏览器授权登录成功").show();
+            } else {
+                factory.createErrorBulletin("浏览器授权登录失败，请重试").show();
+            }
+        }, 300);
+    }
+
+    /**
      * A browser-authorization login returning through {@code discourse://auth_redirect}: the
      * controller opens the sealed payload, exchanges the one-time password for a cookie
      * session and commits it through the coordinator. A stale return (a cold-start replay of
@@ -499,10 +518,10 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
                     gateGeneration++;
                     onSessionResolved(state);
                 }
-                android.widget.Toast.makeText(this, "浏览器授权登录成功", android.widget.Toast.LENGTH_LONG).show();
+                showLoginBulletin(true);
             } else {
                 if (result instanceof BrowserAuthLoginController.Result.Failed) {
-                    android.widget.Toast.makeText(this, "浏览器授权登录失败，请重试", android.widget.Toast.LENGTH_LONG).show();
+                    showLoginBulletin(false);
                 }
                 if (coldStart) {
                     startSessionGate(container);

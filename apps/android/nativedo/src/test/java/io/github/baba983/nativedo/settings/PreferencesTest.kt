@@ -279,7 +279,7 @@ internal class PreferencesTest {
         harness.layoutApp()
         val dialog = ShadowDialog.getLatestDialog() as AlertDialog
         val cell = viewsUnder(dialog.window!!.decorView)
-            .filterIsInstance<AlertDialog.AlertDialogCell>()
+            .filter { it is AlertDialog.AlertDialogCell || it is org.telegram.ui.Cells.RadioColorCell }
             .firstOrNull { label in textsOf(it) } ?: throw AssertionError("the dialog offers no $label")
         cell.performClick()
         harness.idle()

@@ -282,6 +282,20 @@ public class ChatChannelFragment extends BaseFragment {
     private AppSessionState lastSessionState;
     private kotlinx.coroutines.Job sessionObserver;
     private ChatChannelStateHolder liveHolder;
+    /** The open message menu, so a departing screen can dismiss it. */
+    private io.github.baba983.nativedo.topic.DiscourseReactionUi.Controller messageMenu;
+    /**
+     * The quick reactions a channel message's menu offers. A chat reaction is open to any emoji;
+     * these are linux.do's own topic reactions that are standard emoji (its custom ones are
+     * topic-only).
+     */
+    private static final java.util.List<String> CHANNEL_QUICK_REACTIONS = java.util.Arrays.asList(
+            "heart", "+1", "laughing", "open_mouth", "clap", "confetti_ball", "hugs");
+
+    private static io.github.baba983.nativedo.topic.DiscourseReactionUi.Action action(
+            int icon, String label, Runnable run) {
+        return new io.github.baba983.nativedo.topic.DiscourseReactionUi.Action(icon, label, run);
+    }
     /** The next local id for a message still being sent; negative, as upstream's sending state needs. */
     private long nextPendingId = -1L;
     /**
@@ -1149,6 +1163,10 @@ public class ChatChannelFragment extends BaseFragment {
 
     @Override
     public void onFragmentDestroy() {
+        if (messageMenu != null) {
+            messageMenu.dismiss();
+            messageMenu = null;
+        }
         if (selection != null) selection.clear();
         cellDelegate.stopPlayback();
         if (inputInsets != null) {
@@ -3421,6 +3439,11 @@ public class ChatChannelFragment extends BaseFragment {
         return inputViews != null && inputViews.getVisibility() == View.VISIBLE;
     }
 
+    /** What the message menu must stay above: the composer island and the navigation bar. */
+    private int bottomInputHeight() {
+        return (isComposerShown() ? composerHeight : 0) + navigationBarHeight;
+    }
+
     SessionUiState stateForTest() {
         return stateUi;
     }
@@ -3715,40 +3738,58 @@ public class ChatChannelFragment extends BaseFragment {
         public void didLongPress(ChatMessageCell cell, float x, float y) {
             MessageObject object = cell.getMessageObject();
             if (isFinished || !bubbles.contains(object) || isPending(object) || selection.isInSelectionMode()) return;
-            ItemOptions menu = ItemOptions.makeOptions(ChatChannelFragment.this, cell);
+            java.util.List<io.github.baba983.nativedo.topic.DiscourseReactionUi.Action> actions = new ArrayList<>();
             if (isComposerShown() && !sending) {
-                menu.add(org.telegram.messenger.R.drawable.menu_reply, "回复", () -> replyTo(object));
+                actions.add(action(org.telegram.messenger.R.drawable.menu_reply, "回复", () -> replyTo(object)));
             }
             if (object.richLayout != null && !android.text.TextUtils.isEmpty(object.richLayout.joinedText)) {
                 CharSequence text = object.richLayout.joinedText;
-                menu.add(org.telegram.messenger.R.drawable.msg_copy, "复制", () ->
-                        AndroidUtilities.addToClipboard(text, object.richLayout.getSelectionHtml(0, text.length())));
-                menu.add(org.telegram.messenger.R.drawable.msg_select, "选择文本", () -> {
+                actions.add(action(org.telegram.messenger.R.drawable.msg_copy, "复制", () ->
+                        AndroidUtilities.addToClipboard(text, object.richLayout.getSelectionHtml(0, text.length()))));
+                actions.add(action(org.telegram.messenger.R.drawable.msg_select, "选择文本", () -> {
                     if (cell.getMessageObject() != object || !bubbles.contains(object)) return;
                     selection.isRich = true;
                     selection.select(cell, 0, text.length());
                     cell.invalidate();
-                });
+                }));
             }
             String link = messageLink(object);
             if (link != null) {
-                menu.add(org.telegram.messenger.R.drawable.msg_link, "复制链接", () -> {
+                actions.add(action(org.telegram.messenger.R.drawable.msg_link, "复制链接", () -> {
                     AndroidUtilities.addToClipboard(link);
                     BulletinFactory.of(ChatChannelFragment.this).createCopyLinkBulletin().show();
-                });
-                menu.add(org.telegram.messenger.R.drawable.msg_share, "分享", () -> shareText(link));
+                }));
+                actions.add(action(org.telegram.messenger.R.drawable.msg_share, "分享", () -> shareText(link)));
             }
             int index = bubbles.indexOf(object);
             ChatMessage message = chatMessages.get(index);
             boolean own = isOwn(message);
             if (own && channel != null && !channel.getUserSilenced() && isComposerShown() && !sending) {
-                menu.add(org.telegram.messenger.R.drawable.msg_edit, "编辑", () -> startEdit(object));
+                actions.add(action(org.telegram.messenger.R.drawable.msg_edit, "编辑", () -> startEdit(object)));
             }
-            menu.add(org.telegram.messenger.R.drawable.msg_select, "选择", () -> toggleMessageSelection(object));
+            actions.add(action(org.telegram.messenger.R.drawable.msg_select, "选择", () -> toggleMessageSelection(object)));
             if (channel != null && (own ? channel.getCanDeleteSelf() : channel.getCanDeleteOthers())) {
-                menu.add(org.telegram.messenger.R.drawable.msg_delete, "删除", true, () -> confirmDelete(object));
+                actions.add(new io.github.baba983.nativedo.topic.DiscourseReactionUi.Action(
+                        org.telegram.messenger.R.drawable.msg_delete, "删除", () -> confirmDelete(object), true));
             }
-            menu.show();
+            // ChatActivity's message menu: the quick reactions ride above the rows. A channel
+            // reaction is open to any emoji, so the rail offers the site's common ones, led by
+            // whatever this message already carries.
+            boolean canReact = channel != null && channel.isJoined() && !channel.getUserSilenced();
+            java.util.LinkedHashSet<String> rail = new java.util.LinkedHashSet<>();
+            for (io.github.baba983.nativedo.core.model.PostReaction r : message.getReactions()) {
+                rail.add(r.getId());
+            }
+            rail.addAll(CHANNEL_QUICK_REACTIONS);
+            if (messageMenu != null) messageMenu.dismiss();
+            messageMenu = io.github.baba983.nativedo.topic.DiscourseReactionUi.showMenu(
+                    ChatChannelFragment.this, container, cell, object,
+                    canReact ? new ArrayList<>(rail) : java.util.Collections.emptyList(),
+                    ChatRows.emojiCatalog(container),
+                    ChatRows.post(message), actions, bottomInputHeight(), x, y, id -> {
+                        toggleReaction(object, id);
+                        return kotlin.Unit.INSTANCE;
+                    });
         }
 
         @Override

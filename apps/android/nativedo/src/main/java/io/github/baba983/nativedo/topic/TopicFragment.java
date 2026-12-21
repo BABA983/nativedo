@@ -5550,7 +5550,7 @@ public class TopicFragment extends BaseFragment
         }
         if (reactionPost.getCanDelete()) {
             actions.add(new DiscourseReactionUi.Action(org.telegram.messenger.R.drawable.msg_delete, "删除",
-                    () -> confirmDelete(floor)));
+                    () -> confirmDelete(floor), true));
         }
         if (scrim instanceof ChatMessageCell && hasSelectableText((ChatMessageCell) scrim)) {
             actions.add(new DiscourseReactionUi.Action(org.telegram.messenger.R.drawable.msg_select, "选择文本",
@@ -5561,7 +5561,9 @@ public class TopicFragment extends BaseFragment
         }
         messageMenu = DiscourseReactionUi.showMenu(this, container, scrim,
                 scrim instanceof ChatMessageCell ? ((ChatMessageCell) scrim).getMessageObject() : null,
-                topicDetail, reactionPost, actions, bottomInputHeight(), pressX, pressY, id -> {
+                topicDetail == null ? java.util.Collections.emptyList() : topicDetail.getValidReactions(),
+                topicDetail == null ? java.util.Collections.emptyMap() : topicDetail.getEmojiCatalog(),
+                reactionPost, actions, bottomInputHeight(), pressX, pressY, id -> {
                     toggleReaction(reactionPost.getId(), id);
                     return kotlin.Unit.INSTANCE;
                 });

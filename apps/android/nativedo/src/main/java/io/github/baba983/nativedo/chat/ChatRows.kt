@@ -1,11 +1,13 @@
 package io.github.baba983.nativedo.chat
 
+import io.github.baba983.nativedo.core.di.AppContainer
 import io.github.baba983.nativedo.core.model.ChatChannel
 import io.github.baba983.nativedo.core.model.ChatLastMessage
 import io.github.baba983.nativedo.core.model.ChatMessage
 import io.github.baba983.nativedo.core.model.ChatReplyTarget
 import io.github.baba983.nativedo.core.model.ChatUser
 import io.github.baba983.nativedo.core.model.Post
+import io.github.baba983.nativedo.core.network.toEmojiCatalog
 import org.telegram.ui.Cells.DialogCell
 import java.text.ParsePosition
 import java.text.SimpleDateFormat
@@ -114,7 +116,13 @@ object ChatRows {
         createdAt = message.createdAt,
         cookedHtml = message.cooked,
         reactions = message.reactions,
+        currentUserReaction = message.reactions.firstOrNull { it.reacted }?.id,
     )
+
+    /** The site's emoji pictures by name, from the catalog the app already keeps. */
+    @JvmStatic
+    fun emojiCatalog(container: AppContainer): Map<String, String> =
+        container.emojiCatalogStore.groups.value.toEmojiCatalog()
 
     /** The message [message] answers, as the snapshot the reply preview draws. */
     @JvmStatic

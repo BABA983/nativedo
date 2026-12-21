@@ -172,16 +172,18 @@ public class StorageFragment extends BaseFragment {
         for (int i = 0; i < values.length; i++) {
             labels[i] = keep ? keepText(values[i]) : limitText(values[i]);
         }
-        AlertDialog.Builder builder = new AlertDialog.Builder(context);
-        builder.setTitle(title);
-        builder.setItems(labels, (dialog, which) -> {
-            int keepDays = keep ? values[which] : StorageJanitor.keepDays(context);
-            int limitMb = keep ? StorageJanitor.limitMb(context) : values[which];
-            StorageJanitor.update(context, keepDays, limitMb, this::loadSizes);
-            notifyRowsChanged();
-        });
-        builder.setNegativeButton("取消", null);
-        showDialog(builder.create());
+        int current = keep ? StorageJanitor.keepDays(context) : StorageJanitor.limitMb(context);
+        int selected = -1;
+        for (int i = 0; i < values.length; i++) {
+            if (values[i] == current) selected = i;
+        }
+        showDialog(org.telegram.ui.Components.AlertsCreator.createSingleChoiceDialog(
+                getParentActivity(), labels, title, selected, (dialog, which) -> {
+                    int keepDays = keep ? values[which] : StorageJanitor.keepDays(context);
+                    int limitMb = keep ? StorageJanitor.limitMb(context) : values[which];
+                    StorageJanitor.update(context, keepDays, limitMb, this::loadSizes);
+                    notifyRowsChanged();
+                }));
     }
 
     private String sizeText(long bytes) {
@@ -207,7 +209,9 @@ public class StorageFragment extends BaseFragment {
         builder.setMessage("将删除已缓存的图片、视频与附件，下次打开时会重新下载。登录状态与草稿不受影响。");
         builder.setPositiveButton("清理", (dialog, which) -> clear());
         builder.setNegativeButton("取消", null);
-        showDialog(builder.create());
+        AlertDialog alert = builder.create();
+        showDialog(alert);
+        alert.redPositive();
     }
 
     private void clear() {
@@ -216,11 +220,9 @@ public class StorageFragment extends BaseFragment {
             clearing = false;
             loadSizes();
             if (getParentActivity() != null) {
-                AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
-                builder.setTitle("缓存已清理");
-                builder.setMessage("已释放 " + AndroidUtilities.formatFileSize(freed));
-                builder.setPositiveButton("好", null);
-                showDialog(builder.create());
+                org.telegram.ui.Components.BulletinFactory.of(this).createSimpleBulletin(
+                        org.telegram.messenger.R.raw.contact_check,
+                        "缓存已清理", "已释放 " + AndroidUtilities.formatFileSize(freed)).show();
             }
             return kotlin.Unit.INSTANCE;
         });

@@ -227,6 +227,24 @@ public class NotificationsFragment extends BaseFragment
                 open(items.get(position));
             }
         });
+        listView.setOnItemLongClickListener((view, position) -> {
+            if (stateUi != null || position < 0 || position >= items.size()) {
+                return false;
+            }
+            NotificationItem item = items.get(position);
+            boolean opens = DiscourseNotifications.INSTANCE.hasDestination(item);
+            if (item.isRead() && !opens) {
+                return false;
+            }
+            org.telegram.ui.Components.ItemOptions.makeOptions(this, view)
+                    .setScrimViewBackground(listView.getClipBackground(view))
+                    .addIf(!item.isRead(), org.telegram.messenger.R.drawable.msg_markread, "标为已读",
+                            () -> markRead(item, false))
+                    .addIf(opens, org.telegram.messenger.R.drawable.msg_openin, "打开", () -> open(item))
+                    .setMinWidth(190)
+                    .show();
+            return true;
+        });
         listView.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
             public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {

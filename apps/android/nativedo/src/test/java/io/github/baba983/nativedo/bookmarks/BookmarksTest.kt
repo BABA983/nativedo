@@ -199,7 +199,24 @@ internal class BookmarksTest {
         harness.idleClock(600)
         harness.renderApp("bookmarks")
 
-        // A bookmark is a post in a topic: the row opens that topic at that floor.
+        // A long press is the list's own way back: the row leaves only once the site has
+        // dropped that post's bookmark - the second row's, not the first.
+        site.serveJson("posts/$SECOND_BOOKMARKED_POST_ID/bookmark", """{"success":"OK","topic_bookmarked":false}""")
+        val list = contentListOf(harness.activity) ?: throw AssertionError("no list")
+        val second = list.getChildAt(1) ?: throw AssertionError("the list drew one row")
+        assertTrue("a long press on a row opens its menu", list.longClickItem(second, positionOf(second)))
+        harness.idle()
+        val rowMenu = menuItems()
+        println("bookmarks: the row menu offers $rowMenu")
+        assertEquals("the row offers its link and the way back", listOf("复制链接", "取消书签"), rowMenu)
+        clickMenuItem(menuRows(), "取消书签")
+        harness.await("the site to be told the second bookmark goes") {
+            site.recordedRequests.any { it == "DELETE /posts/$SECOND_BOOKMARKED_POST_ID/bookmark" }
+        }
+        harness.await("and the row to leave") { rowCount() == 1 }
+
+        // A bookmark is a post in a topic: the row opens that topic at that floor. The row left is
+        // the first bookmark, so this also shows the long press removed the one it was on.
         val bookmarks = contentListOf(harness.activity) ?: throw AssertionError("no list")
         val first = bookmarks.getChildAt(0) ?: throw AssertionError("the list drew no rows")
         bookmarks.clickItem(first, positionOf(first))
@@ -278,5 +295,6 @@ internal class BookmarksTest {
         const val POST_ID = 1001L
         const val BOOKMARKED_TOPIC_ID = 101L
         const val BOOKMARKED_FLOOR = 2
+        const val SECOND_BOOKMARKED_POST_ID = 9003L
     }
 }

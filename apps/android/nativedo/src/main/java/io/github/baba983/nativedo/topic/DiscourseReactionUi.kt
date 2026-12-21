@@ -18,7 +18,6 @@ import io.github.baba983.nativedo.core.model.Post
 import io.github.baba983.nativedo.core.model.PostReaction
 import io.github.baba983.nativedo.core.model.PostReactionRendering
 import io.github.baba983.nativedo.core.model.PostReactionUser
-import io.github.baba983.nativedo.core.model.TopicDetail
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -61,10 +60,12 @@ import org.telegram.ui.Components.RecyclerListView
 object DiscourseReactionUi {
 
     /** One ordinary row of the post menu: its icon, its label and what a tap does. */
-    class Action(
+    class Action @JvmOverloads constructor(
         @JvmField val iconRes: Int,
         @JvmField val label: CharSequence,
         @JvmField val run: Runnable,
+        /** A destructive row, drawn in red as upstream draws its own delete. */
+        @JvmField val destructive: Boolean = false,
     )
 
     /** The open menu; the fragment keeps it only so a departing screen can dismiss it. */
@@ -95,6 +96,8 @@ object DiscourseReactionUi {
      * reader sees already carries every permitted reaction. The pictures the site serves arrive
      * afterwards and only swap the chips' icons; the list is never built late.</p>
      *
+     * @param reactions the reactions the rail offers, in order (a topic's `valid_reactions`).
+     * @param emojiCatalog the site's emoji pictures by name, for the rail's icons.
      * @param bottomInsetPx the band the screen's composer occupies at the bottom of the window; the
      *     menu is constrained to the fragment's own bounds above it, not the whole display.
      */
@@ -105,7 +108,8 @@ object DiscourseReactionUi {
         container: AppContainer,
         scrim: View,
         message: MessageObject?,
-        detail: TopicDetail?,
+        reactions: List<String>,
+        emojiCatalog: Map<String, String>,
         post: Post?,
         actions: List<Action>,
         bottomInsetPx: Int = 0,
@@ -141,9 +145,10 @@ object DiscourseReactionUi {
             } else {
                 row.setText(action.label)
             }
+            val rowColor = if (action.destructive) Theme.key_text_RedBold else Theme.key_actionBarDefaultSubmenuItem
             row.setColors(
-                Theme.getColor(Theme.key_actionBarDefaultSubmenuItem, rp),
-                Theme.getColor(Theme.key_actionBarDefaultSubmenuItemIcon, rp),
+                Theme.getColor(rowColor, rp),
+                Theme.getColor(if (action.destructive) Theme.key_text_RedBold else Theme.key_actionBarDefaultSubmenuItemIcon, rp),
             )
             row.setSelectorColor(
                 Theme.multAlpha(Theme.getColor(Theme.key_actionBarDefaultSubmenuItem, rp), 0.12f),
@@ -177,10 +182,10 @@ object DiscourseReactionUi {
             }
         }
 
-        val allowed = detail?.validReactions?.distinct().orEmpty()
+        val allowed = reactions.distinct()
         var rail: ReactionsContainerLayout? = null
         var chat: TLRPC.TL_channelFull? = null
-        if (message != null && detail != null && post != null && allowed.isNotEmpty()) {
+        if (message != null && post != null && allowed.isNotEmpty()) {
             // The catalogue the picker filters through must hold every permitted reaction before the
             // picker is built: upstream's setMessage keeps only the reactions present in it, so a
             // missing entry is a chip that never appears. The site's own icons are fetched later;
@@ -192,8 +197,8 @@ object DiscourseReactionUi {
                 )
             }
             chat = TLRPC.TL_channelFull().apply {
-                available_reactions = TLRPC.TL_chatReactionsSome().apply {
-                    reactions = ArrayList(allowed.map { id ->
+                available_reactions = TLRPC.TL_chatReactionsSome().also { some ->
+                    some.reactions = ArrayList(allowed.map { id ->
                         TLRPC.TL_reactionEmoji().apply { emoticon = DiscourseReactions.emoticonOf(id) }
                     })
                 }
@@ -360,7 +365,7 @@ object DiscourseReactionUi {
 
             // The pictures the site serves arrive after the menu is up: they only replace the chips'
             // icons. A rail that has left its window is never touched.
-            val icons = allowed.map { id -> PostReaction(id, 0, detail?.emojiCatalog?.get(id)) }
+            val icons = allowed.map { id -> PostReaction(id, 0, emojiCatalog[id]) }
             DiscourseLoader.cacheReactionEmoji(container, icons) {
                 if (!r.isAttachedToWindow) {
                     return@cacheReactionEmoji Unit

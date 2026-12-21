@@ -115,7 +115,7 @@ internal class TopicTagsTest {
         assertEquals("the sheet checks the tag in hand", listOf("#android"), checked)
         harness.idleClock(600)
         harness.renderComposite(".amp/in/artifacts/nativedo/topic-tag-sheet.png")
-        (ShadowDialog.getLatestDialog() as TagFilterSheet).dismiss()
+        (ShadowDialog.getLatestDialog() as SearchPickerSheet).dismiss()
         harness.idle()
         harness.renderApp("topic-tags")
 
@@ -238,7 +238,7 @@ internal class TopicTagsTest {
     /** Drops the tag in hand through the sheet section's own 清除. */
     private fun clearTagInSheet() {
         openSheetRows()
-        val sheet = ShadowDialog.getLatestDialog() as TagFilterSheet
+        val sheet = ShadowDialog.getLatestDialog() as SearchPickerSheet
         val clear = viewsUnder(sheet.window!!.decorView)
             .filterIsInstance<org.telegram.ui.Components.AnimatedTextView>()
             .firstOrNull { it.hasOnClickListeners() && it.text.toString() == "清除" }
@@ -249,10 +249,10 @@ internal class TopicTagsTest {
 
     /** Opens the sheet (the tags arrive over the network, so press until it opens) and reads its rows. */
     private fun openSheetRows(): List<Pair<DialogRadioCell, String>> {
-        var sheet: TagFilterSheet? = null
+        var sheet: SearchPickerSheet? = null
         for (attempt in 0 until 50) {
             clickMenuItem(TopicListFragment.TAG_ITEM)
-            sheet = ShadowDialog.getLatestDialog() as? TagFilterSheet
+            sheet = ShadowDialog.getLatestDialog() as? SearchPickerSheet
             if (sheet != null && sheet.isShowing) break
             java.util.concurrent.locks.LockSupport.parkNanos(2_000_000L)
         }

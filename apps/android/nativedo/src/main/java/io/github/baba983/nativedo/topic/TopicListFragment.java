@@ -869,6 +869,13 @@ public class TopicListFragment extends BaseFragment
                 presentTopic(page.feed.topics.get(position));
             }
         });
+        page.listView.setOnItemLongClickListener((view, position) -> {
+            if (page.feed == null || position < 0 || position >= page.feed.topics.size()) {
+                return false;
+            }
+            showTopicOptions(view, page.feed.topics.get(position));
+            return true;
+        });
         // DialogsActivity's own scroller (4066), which the snap rides the list with.
         page.scroller = new RecyclerListViewScroller(page.listView);
         // DialogsActivity's list listener (4470-4610): the floating button leaves while the reader
@@ -3140,6 +3147,87 @@ public class TopicListFragment extends BaseFragment
         checkUi_pillTop();
     }
 
+    /**
+     * DialogsActivity's long-press on a chat row, as upstream's ItemOptions over the pressed cell:
+     * the actions a topic row can take without opening it. A row does not know the reader's
+     * bookmark or level, so the menu offers to add the bookmark and toggles only the mute it shows.
+     */
+    private void showTopicOptions(View cell, TopicSummary topic) {
+        if (getParentActivity() == null || container == null) {
+            return;
+        }
+        String url = topicUrl(topic);
+        org.telegram.ui.Components.ItemOptions.makeOptions(this, cell)
+                .setScrimViewBackground(cell.getParent() instanceof RecyclerListView
+                        ? ((RecyclerListView) cell.getParent()).getClipBackground(cell) : null)
+                .add(org.telegram.messenger.R.drawable.msg_fave, "收藏话题", () -> bookmarkTopic(topic))
+                .add(topic.isMuted() ? org.telegram.messenger.R.drawable.msg_unmute : org.telegram.messenger.R.drawable.msg_mute,
+                        topic.isMuted() ? "取消静音" : "静音话题", () -> muteTopic(topic, !topic.isMuted()))
+                .add(org.telegram.messenger.R.drawable.msg_link, "复制链接", () -> {
+                    AndroidUtilities.addToClipboard(url);
+                    org.telegram.ui.Components.BulletinFactory.of(this).createCopyLinkBulletin().show();
+                })
+                .add(org.telegram.messenger.R.drawable.msg_share, "分享", () -> shareUrl(url))
+                .setMinWidth(190)
+                .show();
+    }
+
+    private String topicUrl(TopicSummary topic) {
+        String slug = topic.getSlug().trim();
+        return container.getBaseUrl() + "t/" + (slug.isEmpty() ? "" : slug + "/") + topic.getId();
+    }
+
+    private void bookmarkTopic(TopicSummary topic) {
+        if (denyWriteWhileOffline()) {
+            return;
+        }
+        DiscourseLoader.INSTANCE.setTopicBookmark(container, topic.getId(), true, () -> {
+            if (getParentActivity() != null) {
+                org.telegram.ui.Components.BulletinFactory.of(this).createSimpleBulletin(
+                        org.telegram.messenger.R.raw.saved_messages, "已收藏话题").show();
+            }
+            return kotlin.Unit.INSTANCE;
+        }, error -> {
+            showRowWriteFailure("收藏失败，请重试", error);
+            return kotlin.Unit.INSTANCE;
+        });
+    }
+
+    /** Mute is the site's level 0; lifting it goes back to regular (1), the web client's default. */
+    private void muteTopic(TopicSummary topic, boolean mute) {
+        if (denyWriteWhileOffline()) {
+            return;
+        }
+        DiscourseLoader.INSTANCE.setTopicNotificationLevel(container, topic.getId(), mute ? 0 : 1, () -> {
+            if (getParentActivity() != null) {
+                org.telegram.ui.Components.BulletinFactory.of(this).createSimpleBulletin(
+                        mute ? org.telegram.messenger.R.raw.ic_mute : org.telegram.messenger.R.raw.ic_unmute,
+                        mute ? "已静音这个话题" : "已取消静音").show();
+            }
+            return kotlin.Unit.INSTANCE;
+        }, error -> {
+            showRowWriteFailure("设置失败，请重试", error);
+            return kotlin.Unit.INSTANCE;
+        });
+    }
+
+    private void shareUrl(String url) {
+        if (getParentActivity() == null) {
+            return;
+        }
+        android.content.Intent send = new android.content.Intent(android.content.Intent.ACTION_SEND);
+        send.setType("text/plain");
+        send.putExtra(android.content.Intent.EXTRA_TEXT, url);
+        getParentActivity().startActivity(android.content.Intent.createChooser(send, "分享"));
+    }
+
+    private void showRowWriteFailure(String message, Throwable error) {
+        org.telegram.messenger.FileLog.e("topic row action failed", error);
+        if (getParentActivity() != null) {
+            org.telegram.ui.Components.BulletinFactory.of(this).createErrorBulletin(message).show();
+        }
+    }
+
     private void presentTopic(TopicSummary topic) {
         if (getParentActivity() instanceof io.github.baba983.nativedo.app.NativeDoActivity) {
             // The row already downloaded the author's picture: its user and template go to the
@@ -3211,7 +3299,7 @@ public class TopicListFragment extends BaseFragment
         if (getParentActivity() == null || tags.isEmpty()) {
             return;
         }
-        showDialog(new TagFilterSheet(this, tags, selectedTag, this::selectTag));
+        showDialog(SearchPickerSheet.forTags(this, tags, selectedTag, this::selectTag));
     }
 
     /** Picks a tag (or drops the one in hand) and reads the list again for it. */

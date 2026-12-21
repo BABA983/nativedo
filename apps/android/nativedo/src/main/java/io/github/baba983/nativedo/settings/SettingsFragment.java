@@ -1132,14 +1132,13 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
                 io.github.baba983.nativedo.core.network.DohSettings.FAMILY_V4,
                 io.github.baba983.nativedo.core.network.DohSettings.FAMILY_V6,
         };
-        CharSequence[] labels = {"自动", "IPv4 优先", "IPv6 优先"};
-        AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
-        builder.setTitle("IP 协议");
-        builder.setItems(labels, (dialog, which) -> {
-            DohSettings.INSTANCE.setFamily(getContext(), values[which]);
-            applyDohSettings();
-        });
-        showDialog(builder.create());
+        String[] labels = {"自动", "IPv4 优先", "IPv6 优先"};
+        int selected = java.util.Arrays.asList(values).indexOf(DohSettings.INSTANCE.family(getContext()));
+        showDialog(org.telegram.ui.Components.AlertsCreator.createSingleChoiceDialog(
+                getParentActivity(), labels, "IP 协议", selected, (dialog, which) -> {
+                    DohSettings.INSTANCE.setFamily(getContext(), values[which]);
+                    applyDohSettings();
+                }));
     }
 
     /** Multi-line custom node entry; the selector range-checks and caps it on read. */
@@ -1192,17 +1191,18 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
         }
         java.util.List<io.github.baba983.nativedo.core.network.DohProvider> providers =
                 io.github.baba983.nativedo.core.network.DohSettings.INSTANCE.getPROVIDERS();
-        CharSequence[] labels = new CharSequence[providers.size()];
+        String[] labels = new String[providers.size()];
+        String currentId = DohSettings.INSTANCE.provider(getContext()).getId();
+        int selected = -1;
         for (int index = 0; index < providers.size(); index++) {
             labels[index] = providers.get(index).getName();
+            if (providers.get(index).getId().equals(currentId)) selected = index;
         }
-        AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
-        builder.setTitle("DoH 服务商");
-        builder.setItems(labels, (dialog, which) -> {
-            DohSettings.INSTANCE.setProvider(getContext(), providers.get(which));
-            applyDohSettings();
-        });
-        showDialog(builder.create());
+        showDialog(org.telegram.ui.Components.AlertsCreator.createSingleChoiceDialog(
+                getParentActivity(), labels, "DoH 服务商", selected, (dialog, which) -> {
+                    DohSettings.INSTANCE.setProvider(getContext(), providers.get(which));
+                    applyDohSettings();
+                }));
     }
 
     /**
@@ -1226,7 +1226,9 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
             });
         });
         builder.setNegativeButton("取消", null);
-        showDialog(builder.create());
+        AlertDialog alert = builder.create();
+        showDialog(alert);
+        alert.redPositive();
     }
 
     @Override
@@ -1248,15 +1250,14 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
         if (getParentActivity() == null) {
             return;
         }
-        AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
-        builder.setTitle("默认首页");
-        builder.setItems(HomeFeedSettings.LABELS, (dialog, which) -> {
-            HomeFeedSettings.setFeed(getParentActivity(), HomeFeedSettings.VALUES[which]);
-            if (listView != null && listView.adapter != null) {
-                listView.adapter.update(true);
-            }
-        });
-        builder.setNegativeButton("取消", null);
-        showDialog(builder.create());
+        int selected = java.util.Arrays.asList(HomeFeedSettings.VALUES)
+                .indexOf(HomeFeedSettings.feed(getParentActivity()));
+        showDialog(org.telegram.ui.Components.AlertsCreator.createSingleChoiceDialog(
+                getParentActivity(), HomeFeedSettings.LABELS, "默认首页", selected, (dialog, which) -> {
+                    HomeFeedSettings.setFeed(getParentActivity(), HomeFeedSettings.VALUES[which]);
+                    if (listView != null && listView.adapter != null) {
+                        listView.adapter.update(true);
+                    }
+                }));
     }
 }

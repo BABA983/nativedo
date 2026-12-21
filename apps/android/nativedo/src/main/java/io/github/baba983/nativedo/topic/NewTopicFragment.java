@@ -585,27 +585,17 @@ public class NewTopicFragment extends BaseFragment {
                 });
     }
 
-    /** The site's own list of categories, the way upstream offers a choice of its own. */
+    /** The site's categories in the searchable sheet the home's tag filter uses, with their colors. */
     private void pickCategory() {
         if (getParentActivity() == null || categories.isEmpty()) {
             return;
         }
-        CharSequence[] items = new CharSequence[categories.size()];
-        for (int index = 0; index < categories.size(); index++) {
-            items[index] = CategoryLabels.of(categories.get(index));
-        }
-        AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
-        builder.setTitle("选择分类");
-        builder.setItems(items, (dialog, which) -> {
-            if (which >= 0 && which < categories.size()) {
-                category = categories.get(which);
-                showCategory();
-                updateComposerActions();
-                saveDraft();
-            }
-        });
-        builder.setNegativeButton("取消", null);
-        showDialog(builder.create());
+        showDialog(SearchPickerSheet.forCategories(this, categories, category, picked -> {
+            category = picked;
+            showCategory();
+            updateComposerActions();
+            saveDraft();
+        }));
     }
 
     /** What the row says: the site's name and color, or that there is nothing chosen yet. */

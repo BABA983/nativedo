@@ -329,6 +329,7 @@ public class DiscoursePollLayout extends ChatAttachAlert.AttachAlertLayout {
         builder.setMessage("你填写的投票还没创建，确定放弃吗？");
         builder.setPositiveButton("放弃", (dialog, which) -> parentAlert.dismiss());
         builder.setNegativeButton("取消", null);
+        builder.makeRed(AlertDialog.BUTTON_POSITIVE);
         builder.show();
         return false;
     }

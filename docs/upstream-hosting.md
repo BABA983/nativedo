@@ -152,6 +152,17 @@ receivers. Rebuilding the whole layout would discard expanded details and other
 reading state. Already requested local previews and originals are left alone when
 another asset arrives.
 
+Dialogs and menus follow upstream's conventions rather than Android defaults. A
+choice with a current value uses `AlertsCreator.createSingleChoiceDialog`, so the
+value in force is checked; a longer, searchable list (the home tag filter, a new
+topic's category) is `SearchPickerSheet`, built like `CountrySelectBottomSheet`. A
+confirmation whose action deletes or signs out paints its positive button
+`key_text_RedBold`. The outcome of a finished action is a Bulletin, not a Toast or a
+dialog to dismiss. A long press on a list row (topics, private messages,
+notifications, bookmarks) opens an `ItemOptions` over the row with the actions the
+row's own data supports; a row that does not know a state, such as a topic row's
+bookmark, offers only the direction it can write.
+
 A topic's first-read failure uses upstream `ChatActionCell` service styling and
 localized recovery text, not a full-screen progress label or raw exception message.
 Its tap retries the read or opens visible session recovery as appropriate. Paging

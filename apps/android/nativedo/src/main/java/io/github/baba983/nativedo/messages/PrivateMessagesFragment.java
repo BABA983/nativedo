@@ -153,6 +153,25 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
 
     private AppContainer container;
 
+    /** A conversation's mute is the topic level 0 on the site; lifting it goes back to regular. */
+    private void setMuted(TopicSummary topic, boolean mute) {
+        io.github.baba983.nativedo.topic.DiscourseLoader.INSTANCE.setTopicNotificationLevel(
+                container, topic.getId(), mute ? 0 : 1, () -> {
+                    if (getParentActivity() != null) {
+                        org.telegram.ui.Components.BulletinFactory.of(this).createSimpleBulletin(
+                                mute ? org.telegram.messenger.R.raw.ic_mute : org.telegram.messenger.R.raw.ic_unmute,
+                                mute ? "已静音这段私信" : "已取消静音").show();
+                    }
+                    return kotlin.Unit.INSTANCE;
+                }, error -> {
+                    org.telegram.messenger.FileLog.e("private message mute failed", error);
+                    if (getParentActivity() != null) {
+                        org.telegram.ui.Components.BulletinFactory.of(this).createErrorBulletin("设置失败，请重试").show();
+                    }
+                    return kotlin.Unit.INSTANCE;
+                });
+    }
+
     /** The session value the screen last acted on, so a change can be told from a repeat. */
     private AppSessionState lastSessionState;
     /**
@@ -735,6 +754,25 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
             } else if (position >= 0 && position < page.items.size()) {
                 open(page.items.get(position));
             }
+        });
+        list.setOnItemLongClickListener((view, position) -> {
+            if (page.stateUi != null || position < 0 || position >= page.items.size()
+                    || container == null || getParentActivity() == null) {
+                return false;
+            }
+            TopicSummary topic = page.items.get(position);
+            boolean mute = !topic.isMuted();
+            org.telegram.ui.Components.ItemOptions.makeOptions(this, view)
+                    .setScrimViewBackground(list.getClipBackground(view))
+                    .add(mute ? org.telegram.messenger.R.drawable.msg_mute : org.telegram.messenger.R.drawable.msg_unmute,
+                            mute ? "静音私信" : "取消静音", () -> setMuted(topic, mute))
+                    .add(org.telegram.messenger.R.drawable.msg_link, "复制链接", () -> {
+                        AndroidUtilities.addToClipboard(container.getBaseUrl() + "t/" + topic.getId());
+                        org.telegram.ui.Components.BulletinFactory.of(this).createCopyLinkBulletin().show();
+                    })
+                    .setMinWidth(190)
+                    .show();
+            return true;
         });
         list.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override

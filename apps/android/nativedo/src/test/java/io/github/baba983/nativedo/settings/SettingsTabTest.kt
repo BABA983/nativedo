@@ -148,11 +148,7 @@ internal class SettingsTabTest {
         clickNamedRow("记录会话诊断") // Stop; exporting does not implicitly re-enable it.
         clickNamedRow("清除诊断日志")
         confirmButton(ShadowDialog.getLatestDialog() as AlertDialog, "清除")
-        harness.await("clear completion") {
-            val dialog = ShadowDialog.getLatestDialog() as? AlertDialog
-            dialog != null && "日志已清除" in dialogTexts(dialog)
-        }
-        confirmButton(ShadowDialog.getLatestDialog() as AlertDialog, "好")
+        awaitBulletin("日志已清除")
         clickNamedRow("分享诊断日志")
         assertFalse("clear removes the recorded events", sharedDiagnosticFiles().values.any { it.contains("event=") })
         harness.assertNoTelegramSideEffects()
@@ -736,6 +732,18 @@ internal class SettingsTabTest {
             }
         }
         throw AssertionError("no $label row")
+    }
+
+    /** Watches the stock Bulletin one main-looper task at a time, before it hides itself. */
+    private fun awaitBulletin(expected: String) {
+        repeat(5_000) {
+            harness.idle(1)
+            val bulletin = org.telegram.ui.Components.Bulletin.getVisibleBulletin()
+            if (bulletin != null && viewsUnder(bulletin.getLayout()).filterIsInstance<TextView>()
+                    .any { expected in it.text.toString() }) return
+            java.util.concurrent.locks.LockSupport.parkNanos(500_000L)
+        }
+        throw AssertionError("no Bulletin says $expected")
     }
 
     private fun dialogTexts(dialog: AlertDialog): List<String> =

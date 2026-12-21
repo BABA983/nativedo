@@ -27,36 +27,103 @@ import org.telegram.ui.Components.UniversalAdapter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Consumer;
 
+import io.github.baba983.nativedo.core.model.CategorySummary;
 import io.github.baba983.nativedo.core.model.Tag;
 
 /**
- * The home feed's tag filter: the site's tags in a sheet with a search field pinned over them,
- * built the way upstream's {@code CountrySelectBottomSheet} builds its list (a floating search
- * field and section header over a {@link UniversalAdapter}), minus its Telegram data and its
- * multi-select. One tap picks a tag and closes the sheet; the section's 清除 drops the one in hand.
+ * A searchable single-choice sheet: the home feed's tag filter and the new-topic category picker.
+ * It is built the way upstream's {@code CountrySelectBottomSheet} builds its list (a floating
+ * search field and section header over a {@link UniversalAdapter}), minus its Telegram data and its
+ * multi-select. One tap picks an option and closes the sheet; a clearable sheet's section offers
+ * 清除 to drop the one in hand.
  */
-public class TagFilterSheet extends BottomSheetWithRecyclerListView {
+public class SearchPickerSheet extends BottomSheetWithRecyclerListView {
 
     public interface Listener {
-        /** The reader's choice: a tag, or null to drop the one in hand. */
-        void onTagPicked(@Nullable Tag tag);
+        /** The index of the reader's choice in the options, or -1 to drop the one in hand. */
+        void onPicked(int index);
     }
 
-    private final List<Tag> tags;
-    private final Tag selected;
+    /** One row: what it shows, what a query matches, and the value on its right (or null). */
+    public static final class Option {
+        final CharSequence label;
+        final String searchText;
+        @Nullable final String value;
+
+        public Option(CharSequence label, String searchText, @Nullable String value) {
+            this.label = label;
+            this.searchText = searchText.toLowerCase(Locale.ROOT);
+            this.value = value;
+        }
+    }
+
+    /** The home feed's tag filter: each tag with its topic count; null drops the tag in hand. */
+    public static SearchPickerSheet forTags(BaseFragment fragment, List<Tag> tags, @Nullable Tag selected,
+                                            Consumer<Tag> onPicked) {
+        List<Option> options = new ArrayList<>();
+        int checked = -1;
+        for (int index = 0; index < tags.size(); index++) {
+            Tag tag = tags.get(index);
+            options.add(new Option("#" + tag.getName(), tag.getName(),
+                    tag.getCount() > 0 ? String.valueOf(tag.getCount()) : null));
+            if (selected != null && selected.getName().equals(tag.getName())) {
+                checked = index;
+            }
+        }
+        return new SearchPickerSheet(fragment, "按标签筛选", "搜索标签", "标签", options, checked,
+                selected != null, index -> onPicked.accept(index < 0 ? null : tags.get(index)));
+    }
+
+    /** A new topic's category: each with the site's color dot, and a child names its parent. */
+    public static SearchPickerSheet forCategories(BaseFragment fragment, List<CategorySummary> categories,
+                                                  @Nullable CategorySummary selected,
+                                                  Consumer<CategorySummary> onPicked) {
+        List<Option> options = new ArrayList<>();
+        int checked = -1;
+        for (int index = 0; index < categories.size(); index++) {
+            CategorySummary category = categories.get(index);
+            String parent = null;
+            Integer parentId = category.getParentCategoryId();
+            for (CategorySummary other : categories) {
+                if (parentId != null && other.getId() == parentId) {
+                    parent = other.getName();
+                }
+            }
+            options.add(new Option(CategoryLabels.of(category),
+                    category.getName() + " " + category.getSlug() + (parent == null ? "" : " " + parent), parent));
+            if (selected != null && selected.getId() == category.getId()) {
+                checked = index;
+            }
+        }
+        return new SearchPickerSheet(fragment, "选择分类", "搜索分类", "分类", options, checked,
+                false, index -> {
+                    if (index >= 0) {
+                        onPicked.accept(categories.get(index));
+                    }
+                });
+    }
+
+    private final CharSequence title;
+    private final List<Option> options;
+    private final int selected;
     private final Listener listener;
     private String query = "";
     private UniversalAdapter adapter;
     private final FrameLayout searchContainer;
     private final Rect listClip = new Rect();
 
-    public TagFilterSheet(BaseFragment fragment, List<Tag> tags, @Nullable Tag selected, Listener listener) {
+    public SearchPickerSheet(BaseFragment fragment, CharSequence title, String hint, String sectionTitle,
+                             List<Option> options, int selected, boolean clearable, Listener listener) {
         super(fragment.getParentActivity(), fragment, true, true, false, false, false,
                 ActionBarType.SLIDING, fragment.getResourceProvider());
-        this.tags = new ArrayList<>(tags);
+        this.title = title;
+        this.options = new ArrayList<>(options);
         this.selected = selected;
         this.listener = listener;
+        // The base class read the title before this one was set.
+        updateTitle();
         occupyNavigationBar = true;
         drawNavigationBar = false;
         showShadow = false;
@@ -76,11 +143,11 @@ public class TagFilterSheet extends BottomSheetWithRecyclerListView {
             if (item == null || item.viewType != UniversalAdapter.VIEW_TYPE_RADIO) {
                 return;
             }
-            pick(this.tags.get(item.id));
+            pick(item.id);
         });
 
         FragmentSearchField searchField = new FragmentSearchField(getContext(), resourcesProvider);
-        searchField.editText.setHint("搜索标签");
+        searchField.editText.setHint(hint);
         searchField.editText.addTextChangedListener(new TextWatcherImpl() {
             @Override
             public void afterTextChanged(Editable s) {
@@ -90,10 +157,10 @@ public class TagFilterSheet extends BottomSheetWithRecyclerListView {
         });
         GraySectionCell section = new GraySectionCell(getContext(), 18, resourcesProvider);
         section.setTranslationY(dp(48));
-        if (selected != null) {
-            section.setText("标签", "清除", v -> pick(null));
+        if (clearable) {
+            section.setText(sectionTitle, "清除", v -> pick(-1));
         } else {
-            section.setText("标签");
+            section.setText(sectionTitle);
         }
 
         searchContainer = new FrameLayout(getContext());
@@ -111,14 +178,14 @@ public class TagFilterSheet extends BottomSheetWithRecyclerListView {
         adapter.update(false);
     }
 
-    private void pick(@Nullable Tag tag) {
-        listener.onTagPicked(tag);
+    private void pick(int index) {
+        listener.onPicked(index);
         dismiss();
     }
 
     @Override
     protected CharSequence getTitle() {
-        return "按标签筛选";
+        return title;
     }
 
     @Override
@@ -134,23 +201,23 @@ public class TagFilterSheet extends BottomSheetWithRecyclerListView {
         followList();
     }
 
-    /** The rows a query leaves, each a radio with the tag's topic count; the tag in hand is checked. */
+    /** The rows a query leaves, each a radio with its value; the option in hand is checked. */
     private void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
         // The constructor's fields are not set yet while the base class builds the adapter.
-        if (tags == null) {
+        if (options == null) {
             return;
         }
         int room = AndroidUtilities.displaySize.y - ActionBar.getCurrentActionBarHeight();
         final int header = dp(8 + 40 + 8 + 32);
         items.add(UItem.asSpace(0, header));
         room -= header;
-        for (int index = 0; index < tags.size(); index++) {
-            Tag tag = tags.get(index);
-            if (!query.isEmpty() && !tag.getName().toLowerCase(Locale.ROOT).contains(query)) {
+        for (int index = 0; index < options.size(); index++) {
+            Option option = options.get(index);
+            if (!query.isEmpty() && !option.searchText.contains(query)) {
                 continue;
             }
-            UItem row = UItem.asRadio(index, "#" + tag.getName(), tag.getCount() > 0 ? String.valueOf(tag.getCount()) : null);
-            row.checked = selected != null && selected.getName().equals(tag.getName());
+            UItem row = UItem.asRadio(index, option.label, option.value);
+            row.checked = index == selected;
             items.add(row);
             room -= dp(50);
         }

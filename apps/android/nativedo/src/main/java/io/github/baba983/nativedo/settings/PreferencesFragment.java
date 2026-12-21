@@ -558,20 +558,16 @@ public class PreferencesFragment extends BaseFragment {
         if (getParentActivity() == null) {
             return;
         }
-        AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
-        builder.setTitle(title);
-        builder.setItems(labels, new DialogInterface.OnClickListener() {
-            @Override
-            public void onClick(DialogInterface dialog, int which) {
-                dialog.dismiss();
-                int value = values[which];
-                if (value == current) {
-                    return;
-                }
-                onChosen.apply(value);
-            }
-        });
-        showDialog(builder.create());
+        int selected = -1;
+        for (int i = 0; i < values.length; i++) {
+            if (values[i] == current) selected = i;
+        }
+        // Upstream's own single-choice list: the reader sees which value is in force.
+        showDialog(org.telegram.ui.Components.AlertsCreator.createSingleChoiceDialog(
+                getParentActivity(), labels, title, selected, (dialog, which) -> {
+                    int value = values[which];
+                    if (value != current) onChosen.apply(value);
+                }));
     }
 
     /** The site's own message when it refused the write, a plain one otherwise. */

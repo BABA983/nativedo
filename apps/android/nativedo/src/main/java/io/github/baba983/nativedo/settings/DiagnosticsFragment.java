@@ -104,13 +104,13 @@ public class DiagnosticsFragment extends UniversalFragment {
                 getParentActivity().startActivity(new Intent(Intent.ACTION_VIEW,
                         Uri.parse(io.github.baba983.nativedo.diagnostics.CrashReports.issueUrl(report))));
             } catch (Exception e) {
-                notice("无法打开浏览器", "请在浏览器中访问 " + io.github.baba983.nativedo.diagnostics.CrashReports.ISSUE_URL);
+                notice(true, "无法打开浏览器", "请在浏览器中访问 " + io.github.baba983.nativedo.diagnostics.CrashReports.ISSUE_URL);
             }
         } else if (item.id == COPY_CRASH) {
             String report = io.github.baba983.nativedo.diagnostics.CrashReports.latest(getContext());
             if (report != null) {
                 org.telegram.messenger.AndroidUtilities.addToClipboard(report);
-                notice("已复制", "最近一次闪退报告已复制，可以粘贴到问题描述里。");
+                notice(false, "已复制", "最近一次闪退报告已复制，可以粘贴到问题描述里。");
             }
         } else if (item.id == EXPORT) {
             busy = true;
@@ -121,7 +121,7 @@ public class DiagnosticsFragment extends UniversalFragment {
                 if (destroyed || getParentActivity() == null) return;
                 listView.adapter.update(true);
                 if (file == null) {
-                    notice("导出失败", "无法创建诊断日志，请稍后重试。");
+                    notice(true, "导出失败", "无法创建诊断日志，请稍后重试。");
                     return;
                 }
                 try {
@@ -132,7 +132,7 @@ public class DiagnosticsFragment extends UniversalFragment {
                     send.setClipData(ClipData.newRawUri("会话诊断", uri));
                     getParentActivity().startActivity(Intent.createChooser(send, "分享诊断日志"));
                 } catch (Exception ignored) {
-                    notice("分享失败", "无法打开系统分享，请稍后重试。");
+                    notice(true, "分享失败", "无法打开系统分享，请稍后重试。");
                 }
             });
         } else if (item.id == SAVE) {
@@ -144,7 +144,7 @@ public class DiagnosticsFragment extends UniversalFragment {
                 if (destroyed || getParentActivity() == null) return;
                 listView.adapter.update(true);
                 if (file == null) {
-                    notice("导出失败", "无法创建诊断日志，请稍后重试。");
+                    notice(true, "导出失败", "无法创建诊断日志，请稍后重试。");
                     return;
                 }
                 pendingSave = file;
@@ -157,11 +157,11 @@ public class DiagnosticsFragment extends UniversalFragment {
                     startActivityForResult(create, SAVE_REQUEST);
                 } catch (Exception ignored) {
                     pendingSave = null;
-                    notice("保存失败", "无法打开系统文件选择器，请稍后重试。");
+                    notice(true, "保存失败", "无法打开系统文件选择器，请稍后重试。");
                 }
             });
         } else if (item.id == CLEAR) {
-            showDialog(new AlertDialog.Builder(getParentActivity())
+            AlertDialog alert = new AlertDialog.Builder(getParentActivity())
                     .setTitle("清除诊断日志")
                     .setMessage("删除本机的会话诊断日志、闪退报告与导出 ZIP，不影响登录或草稿。已分享出去的文件无法撤回；如果记录仍开启，后续事件会继续记录。")
                     .setPositiveButton("清除", (dialog, which) -> {
@@ -172,16 +172,20 @@ public class DiagnosticsFragment extends UniversalFragment {
                             busy = false;
                             if (destroyed || getParentActivity() == null) return;
                             listView.adapter.update(true);
-                            notice(success ? "日志已清除" : "清除失败",
+                            notice(!success, success ? "日志已清除" : "清除失败",
                                     success ? "本机诊断日志与导出文件已删除。" : "部分文件无法删除，请稍后重试。");
                         });
-                    }).setNegativeButton("取消", null).create());
+                    }).setNegativeButton("取消", null).create();
+            showDialog(alert);
+            alert.redPositive();
         }
     }
 
-    private void notice(String title, String message) {
-        showDialog(new AlertDialog.Builder(getParentActivity()).setTitle(title).setMessage(message)
-                .setPositiveButton("好", null).create());
+    /** A finished action's result as upstream's two-line Bulletin, not a dialog to dismiss. */
+    private void notice(boolean failed, String title, String message) {
+        org.telegram.ui.Components.BulletinFactory.of(this).createSimpleBulletin(
+                failed ? org.telegram.messenger.R.raw.chats_infotip : org.telegram.messenger.R.raw.contact_check,
+                title, message).show();
     }
 
     /**
@@ -206,9 +210,9 @@ public class DiagnosticsFragment extends UniversalFragment {
             while ((read = in.read(buffer)) > 0) {
                 out.write(buffer, 0, read);
             }
-            notice("已保存", "诊断日志已写入你选择的位置，可以回到浏览器上传它。");
+            notice(false, "已保存", "诊断日志已写入你选择的位置，可以回到浏览器上传它。");
         } catch (Exception ignored) {
-            notice("保存失败", "无法写入所选位置，请换一个位置重试。");
+            notice(true, "保存失败", "无法写入所选位置，请换一个位置重试。");
         }
     }
 
