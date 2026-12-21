@@ -4812,7 +4812,8 @@ public class TopicFragment extends BaseFragment
      */
     private void buildBubbles(
             Post post, long topicId, List<MessageObject> outBubbles, List<PreparedPostBody> outBodies) {
-        for (DiscoursePostBody.Segment segment : DiscoursePostBody.segments(post.getCookedHtml(), pollTitles(post))) {
+        for (DiscoursePostBody.Segment segment : DiscoursePostBody.segments(
+                post.getCookedHtml() + DiscourseBoosts.footerHtml(post), pollTitles(post))) {
             // Only the floor's first bubble carries the reply, whatever kind of bubble it is: a floor
             // whose body opens with a poll is as answerable as one that opens with a
             // paragraph. Upstream draws the quote once, at the top of the run, the way a chat shows it
@@ -5537,6 +5538,17 @@ public class TopicFragment extends BaseFragment
                 () -> toggleBookmark(floor)));
         actions.add(new DiscourseReactionUi.Action(org.telegram.messenger.R.drawable.menu_reply, "回复",
                 () -> replyTo(floor)));
+        // discourse-boosts: the site says whether the reader may add one (one per reader per post),
+        // and a boost of their own is the one they may take back.
+        io.github.baba983.nativedo.core.model.PostBoost ownBoost =
+                DiscourseBoosts.own(reactionPost, currentUsername());
+        if (reactionPost.getCanBoost()) {
+            actions.add(new DiscourseReactionUi.Action(org.telegram.messenger.R.drawable.filled_limit_boost, "Boost",
+                    () -> askBoost(reactionPost.getId())));
+        } else if (ownBoost != null) {
+            actions.add(new DiscourseReactionUi.Action(org.telegram.messenger.R.drawable.filled_limit_boost, "撤回 Boost",
+                    () -> deleteBoost(reactionPost.getId(), ownBoost)));
+        }
         // The reader's own post: what the site says they may do to it, never a username. A field
         // the site did not send (or sent false) leaves that action off rather than offering a write
         // the site would refuse.
@@ -5625,6 +5637,116 @@ public class TopicFragment extends BaseFragment
             return kotlin.Unit.INSTANCE;
         }, error -> {
             showError("书签失败", error);
+            return kotlin.Unit.INSTANCE;
+        });
+    }
+
+    /** The floor that holds the post with [postId] now; the list may have moved while a write was out. */
+    private int floorOfPost(long postId) {
+        for (int index = 0; index < floors.size(); index++) {
+            if (floors.get(index).getId() == postId) {
+                return index;
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * discourse-boosts' input: a short note or emoji, 16 visible characters at most. The site's
+     * limits are checked as the reader types, so the send button only stands for a boost the site
+     * would take; the site checks again and its refusal is shown as it words it.
+     */
+    private void askBoost(long postId) {
+        if (getParentActivity() == null || container == null || denyWriteWhileOffline()) {
+            return;
+        }
+        org.telegram.ui.Components.EditTextBoldCursor input =
+                new org.telegram.ui.Components.EditTextBoldCursor(getParentActivity());
+        input.setHint("一句话或几个表情");
+        input.setSingleLine(true);
+        input.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 18);
+        input.setTextColor(getThemedColor(Theme.key_dialogTextBlack));
+        input.setHintTextColor(getThemedColor(Theme.key_dialogTextHint));
+        input.setCursorColor(getThemedColor(Theme.key_dialogTextBlack));
+        input.setLineColors(getThemedColor(Theme.key_dialogInputField),
+                getThemedColor(Theme.key_dialogInputFieldActivated), getThemedColor(Theme.key_text_RedBold));
+        input.setBackground(null);
+        android.widget.TextView hint = new android.widget.TextView(getParentActivity());
+        hint.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 13);
+        hint.setTextColor(getThemedColor(Theme.key_dialogTextGray3));
+        hint.setText("最多 " + DiscourseBoosts.MAX_VISIBLE_LENGTH + " 个字、" + DiscourseBoosts.MAX_EMOJI + " 个表情");
+        android.widget.LinearLayout box = new android.widget.LinearLayout(getParentActivity());
+        box.setOrientation(android.widget.LinearLayout.VERTICAL);
+        box.addView(input, org.telegram.ui.Components.LayoutHelper.createLinear(org.telegram.ui.Components.LayoutHelper.MATCH_PARENT, 40, 24, 4, 24, 0));
+        box.addView(hint, org.telegram.ui.Components.LayoutHelper.createLinear(org.telegram.ui.Components.LayoutHelper.MATCH_PARENT, org.telegram.ui.Components.LayoutHelper.WRAP_CONTENT, 24, 6, 24, 8));
+        org.telegram.ui.ActionBar.AlertDialog dialog = new org.telegram.ui.ActionBar.AlertDialog.Builder(getParentActivity())
+                .setTitle("Boost")
+                .setView(box)
+                .setPositiveButton("发送", (d, which) -> sendBoost(postId, input.getText().toString().trim()))
+                .setNegativeButton("取消", null)
+                .create();
+        input.addTextChangedListener(new org.telegram.messenger.utils.TextWatcherImpl() {
+            @Override
+            public void afterTextChanged(android.text.Editable text) {
+                String problem = text.toString().trim().isEmpty() ? null : DiscourseBoosts.problem(text.toString());
+                input.setErrorText(problem);
+                hint.setTextColor(getThemedColor(problem == null ? Theme.key_dialogTextGray3 : Theme.key_text_RedBold));
+                if (problem != null) {
+                    hint.setText(problem);
+                } else {
+                    hint.setText("最多 " + DiscourseBoosts.MAX_VISIBLE_LENGTH + " 个字、" + DiscourseBoosts.MAX_EMOJI + " 个表情");
+                }
+                android.view.View send = dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+                if (send != null) {
+                    boolean ok = DiscourseBoosts.problem(text.toString()) == null;
+                    send.setEnabled(ok);
+                    send.setAlpha(ok ? 1f : 0.5f);
+                }
+            }
+        });
+        dialog.setOnShowListener(d -> {
+            android.view.View send = dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+            if (send != null) {
+                send.setEnabled(false);
+                send.setAlpha(0.5f);
+            }
+            input.requestFocus();
+            AndroidUtilities.showKeyboard(input);
+        });
+        showDialog(dialog);
+    }
+
+    /** The post shows the boost the site answered with, never the text as typed. */
+    private void sendBoost(long postId, String raw) {
+        if (container == null || DiscourseBoosts.problem(raw) != null) {
+            return;
+        }
+        DiscourseLoader.INSTANCE.createBoost(container, postId, raw, boost -> {
+            int floor = floorOfPost(postId);
+            if (floor >= 0) {
+                floors.set(floor, floors.get(floor).withBoost(boost));
+                rebuildFloor(floor);
+            }
+            return kotlin.Unit.INSTANCE;
+        }, error -> {
+            showError("Boost 失败", error);
+            return kotlin.Unit.INSTANCE;
+        });
+    }
+
+    private void deleteBoost(long postId, io.github.baba983.nativedo.core.model.PostBoost boost) {
+        if (container == null || denyWriteWhileOffline()) {
+            return;
+        }
+        DiscourseLoader.INSTANCE.deleteBoost(container, boost.getId(), () -> {
+            int floor = floorOfPost(postId);
+            if (floor >= 0) {
+                floors.set(floor, floors.get(floor).withoutBoost(boost.getId(), true));
+                rebuildFloor(floor);
+            }
+            return kotlin.Unit.INSTANCE;
+        }, error -> {
+            showError("撤回 Boost 失败", error);
             return kotlin.Unit.INSTANCE;
         });
     }

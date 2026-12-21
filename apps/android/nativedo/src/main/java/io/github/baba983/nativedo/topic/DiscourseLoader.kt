@@ -46,6 +46,35 @@ object DiscourseLoader {
             scope = scope,
         )
 
+    /** Adds the reader's boost to a post; the caller draws the site's answer, not what was typed. */
+    fun createBoost(
+        container: AppContainer,
+        postId: Long,
+        raw: String,
+        onDone: (io.github.baba983.nativedo.core.model.PostBoost) -> Unit,
+        onFailed: (Throwable) -> Unit,
+    ) {
+        scope.launch {
+            runCatching { container.discourseApiClient.createBoost(postId, raw) }
+                .onSuccess(onDone)
+                .onFailure(onFailed)
+        }
+    }
+
+    /** Takes one boost off its post, once the site has taken it off. */
+    fun deleteBoost(
+        container: AppContainer,
+        boostId: Long,
+        onDone: () -> Unit,
+        onFailed: (Throwable) -> Unit,
+    ) {
+        scope.launch {
+            runCatching { container.discourseApiClient.deleteBoost(boostId) }
+                .onSuccess { onDone() }
+                .onFailure(onFailed)
+        }
+    }
+
     /**
      * The reader's bookmark on one post, from where it is now to where it is not (and back). The
      * site is told first: the caller only draws the new state once the site has taken it.

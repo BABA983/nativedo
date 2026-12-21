@@ -97,6 +97,11 @@ object DiscourseNotifications {
         36 -> "在你关注的分类或标签里发了话题"
         37 -> "站点有新功能"
         39 -> if (item.count > 1) "${item.count} 条链接提到了你的帖子" else "链接了你的帖子"
+        43 -> when {
+            item.count > 1 -> "${item.count} 人 Boost 了你的帖子"
+            item.boostRaw.isNotEmpty() -> "Boost 了你的帖子：${item.boostRaw}"
+            else -> "Boost 了你的帖子"
+        }
         else -> "有新动态"
     }
 

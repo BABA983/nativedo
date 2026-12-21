@@ -21,6 +21,9 @@ data class Post(
     val reactionUsersCount: Int = 0,
     val reactions: List<PostReaction> = emptyList(),
     val isBookmarked: Boolean = false,
+    /** The site's boosts on this post (discourse-boosts), oldest first, and whether the reader may add one. */
+    val boosts: List<PostBoost> = emptyList(),
+    val canBoost: Boolean = false,
     val cookedHtml: String,
     val imageUrls: List<String> = emptyList(),
     /**
@@ -53,6 +56,19 @@ data class Post(
      * screen keeps, so the menu that offered to add a bookmark offers to take it back next time.
      */
     fun withBookmark(bookmarked: Boolean): Post = copy(isBookmarked = bookmarked)
+
+    /**
+     * The same post with the reader's new boost at the end. The site allows one per reader, so the
+     * post offers no second one.
+     */
+    fun withBoost(boost: PostBoost): Post = copy(boosts = boosts + boost, canBoost = false)
+
+    /**
+     * The same post without one boost. Taking back the reader's own boost lets them boost again;
+     * removing someone else's (as staff) leaves the reader's own permission as it was.
+     */
+    fun withoutBoost(boostId: Long, own: Boolean): Post =
+        copy(boosts = boosts.filterNot { it.id == boostId }, canBoost = canBoost || own)
 
     /**
      * The same post with the poll that shares [updated]'s name replaced. A vote response carries the
@@ -116,6 +132,19 @@ data class PostPollOption(
 data class PostPollVote(
     val digest: String,
     val rank: Int? = null,
+)
+
+/**
+ * One boost (discourse-boosts): a reader's short note or emoji on a post, at most 16 visible
+ * characters. `cookedHtml` is the site's cook of it, which may hold emoji images.
+ */
+data class PostBoost(
+    val id: Long,
+    val cookedHtml: String,
+    val username: String,
+    val name: String = "",
+    val avatarTemplate: String = "",
+    val canDelete: Boolean = false,
 )
 
 data class PostReaction(

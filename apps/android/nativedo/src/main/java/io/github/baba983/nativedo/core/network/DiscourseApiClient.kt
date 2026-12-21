@@ -1,6 +1,7 @@
 package io.github.baba983.nativedo.core.network
 
 import io.github.baba983.nativedo.core.model.Post
+import io.github.baba983.nativedo.core.model.PostBoost
 import io.github.baba983.nativedo.core.model.PostPoll
 import io.github.baba983.nativedo.core.model.PostReactionUsersGroup
 import io.github.baba983.nativedo.core.model.Bookmark
@@ -951,6 +952,19 @@ class DiscourseApiClient(
                 reactionId = reactionId,
                 csrfToken = csrfToken,
             ).close()
+        }
+
+    /** discourse-boosts' create: the site's own cook of the boost is what the post then shows. */
+    suspend fun createBoost(postId: Long, raw: String): PostBoost =
+        runWithSessionBoundary(requiresAuthentication = true) {
+            service.createBoost(postId = postId, raw = raw, csrfToken = csrfToken()).toModel()
+        }
+
+    /** Takes one boost off its post; the site answers 204 with no body. */
+    suspend fun deleteBoost(boostId: Long) =
+        runWithSessionBoundary(requiresAuthentication = true) {
+            val answer = service.deleteBoost(boostId = boostId, csrfToken = csrfToken())
+            if (!answer.isSuccessful) throw retrofit2.HttpException(answer)
         }
 
     suspend fun setPostBookmark(postId: Long, bookmarked: Boolean) =

@@ -5,6 +5,7 @@ import io.github.baba983.nativedo.core.model.Post
 import io.github.baba983.nativedo.core.model.PostPoll
 import io.github.baba983.nativedo.core.model.PostPollOption
 import io.github.baba983.nativedo.core.model.PostPollVote
+import io.github.baba983.nativedo.core.model.PostBoost
 import io.github.baba983.nativedo.core.model.PostReaction
 import io.github.baba983.nativedo.core.model.PostReactionUser
 import io.github.baba983.nativedo.core.model.PostReactionUsersGroup
@@ -371,6 +372,20 @@ interface DiscourseApiService {
         @Field("auto_delete_preference") autoDeletePreference: Int,
         @Header("X-CSRF-Token") csrfToken: String,
     ): ResponseBody
+
+    @FormUrlEncoded
+    @POST("discourse-boosts/posts/{id}/boosts")
+    suspend fun createBoost(
+        @Path("id") postId: Long,
+        @Field("raw") raw: String,
+        @Header("X-CSRF-Token") csrfToken: String,
+    ): BoostDto
+
+    @DELETE("discourse-boosts/boosts/{id}")
+    suspend fun deleteBoost(
+        @Path("id") boostId: Long,
+        @Header("X-CSRF-Token") csrfToken: String,
+    ): retrofit2.Response<Unit>
 
     @DELETE("posts/{id}/bookmark")
     suspend fun deletePostBookmark(
@@ -1182,6 +1197,10 @@ data class PostDto(
     val reactionUsersCount: Int = 0,
     @SerialName("bookmarked")
     val bookmarked: Boolean? = null,
+    /** discourse-boosts: absent on a site without the plugin, or a read that did not load them. */
+    val boosts: List<BoostDto> = emptyList(),
+    @SerialName("can_boost")
+    val canBoost: Boolean? = null,
     @SerialName("cooked")
     val cookedHtml: String,
     val polls: List<DiscoursePollDto> = emptyList(),
@@ -1249,6 +1268,33 @@ data class PostReactionDto(
     val count: Int = 0,
     @SerialName("icon")
     val icon: String? = null,
+)
+
+/** One boost, the plugin's `BoostSerializer`, both on a post and as the create's bare answer. */
+@Serializable
+data class BoostDto(
+    val id: Long,
+    val cooked: String = "",
+    @SerialName("can_delete")
+    val canDelete: Boolean? = null,
+    val user: BoostUserDto? = null,
+)
+
+@Serializable
+data class BoostUserDto(
+    val username: String = "",
+    val name: String? = null,
+    @SerialName("avatar_template")
+    val avatarTemplate: String = "",
+)
+
+internal fun BoostDto.toModel(): PostBoost = PostBoost(
+    id = id,
+    cookedHtml = cooked,
+    username = user?.username.orEmpty(),
+    name = user?.name.orEmpty(),
+    avatarTemplate = user?.avatarTemplate.orEmpty(),
+    canDelete = canDelete == true,
 )
 
 @Serializable
@@ -1967,6 +2013,8 @@ internal fun PostDto.toModel(
             )
         },
         isBookmarked = bookmarked == true,
+        boosts = boosts.map { boost -> boost.toModel() },
+        canBoost = canBoost == true,
         yours = yours == true,
         canEdit = canEdit == true,
         canDelete = canDelete == true,
@@ -2153,6 +2201,8 @@ data class NotificationDataDto(
     val consolidatedCount: Int? = null,
     @SerialName("badge_name")
     val badgeName: String? = null,
+    @SerialName("boost_raw")
+    val boostRaw: String? = null,
     val message: String? = null,
 )
 
@@ -2300,6 +2350,7 @@ internal fun NotificationDto.toModel(): NotificationItem {
         secondUsername = if (consolidated > 1) "" else data.username2.orEmpty(),
         count = data.count ?: 0,
         badgeName = data.badgeName.orEmpty(),
+        boostRaw = data.boostRaw.orEmpty(),
         consolidatedCount = consolidated,
     )
 }

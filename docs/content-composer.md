@@ -146,6 +146,13 @@ same site emoji catalog even when the replies endpoint omits individual icon URL
 A drawn upstream affordance is not proof its Telegram-account
 action is supported by this host; rank-based polls and richer voter UI need their
 own product wiring rather than pretending a tap supplies the missing semantics.
+Boosts (discourse-boosts) are drawn as the post's last block, upstream's article
+footer: a rocket, then each booster as a mention and their boost's own cook. The
+message menu offers Boost only while the post's `can_boost` is true and offers to
+take back the reader's own boost otherwise; the input checks the plugin's 16-character
+and 5-emoji limits before sending, and the post shows the site's answer, not the
+typed text. Boost text has no editor of its own: a change is a take-back and a new one.
+
 A poll's answers are not capped by the site the way Telegram caps its own (12): the
 cell sizes its answer controls from that cap and then indexes them per answer, so
 the site's own count has to reach the cell before it is built - a poll with more

@@ -38,5 +38,7 @@ data class NotificationItem(
     val secondUsername: String = "",
     val count: Int = 0,
     val badgeName: String = "",
+    /** A boost notification's own text (discourse-boosts' `data.boost_raw`). */
+    val boostRaw: String = "",
     val consolidatedCount: Int = 0,
 )
