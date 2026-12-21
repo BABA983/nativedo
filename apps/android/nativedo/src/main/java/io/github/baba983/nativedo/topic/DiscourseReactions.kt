@@ -12,7 +12,8 @@ object DiscourseReactions {
     private val glyphs = mapOf(
         "+1" to "\uD83D\uDC4D",
         "heart" to "\u2764",
-        "laughing" to "\uD83D\uDE04",
+        // Discourse's `laughing` is the squinting grin (U+1F606), not the open-eyed smile.
+        "laughing" to "\uD83D\uDE06",
         "open_mouth" to "\uD83D\uDE2E",
         "clap" to "\uD83D\uDC4F",
         // Two different reactions, two different glyphs: the table is read back to find the id a
@@ -21,7 +22,8 @@ object DiscourseReactions {
         "confetti_ball" to "\uD83C\uDF8A",
         "tada" to "\uD83C\uDF89",
         "hugs" to "\uD83E\uDD17",
-        "distorted_face" to "\uD83E\uDD74",
+        // Unicode 17's distorted face (U+1FAEA), which the site draws; not the woozy face.
+        "distorted_face" to "\uD83E\uDEEA",
         "eyes" to "\uD83D\uDC40",
         "rocket" to "\uD83D\uDE80",
         "thinking" to "\uD83E\uDD14",
@@ -29,6 +31,9 @@ object DiscourseReactions {
 
     fun emoticonOf(reactionId: String): String = glyphs[reactionId] ?: reactionId
 
-    fun idOf(emoticon: String): String =
-        glyphs.entries.firstOrNull { it.value == emoticon }?.key ?: emoticon
+    /** The reaction a chip stands for; a variation selector on the chip's glyph does not change it. */
+    fun idOf(emoticon: String): String {
+        val bare = emoticon.replace("\uFE0F", "")
+        return glyphs.entries.firstOrNull { it.value == bare }?.key ?: emoticon
+    }
 }

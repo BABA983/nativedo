@@ -141,14 +141,14 @@ object PostReactionRendering {
     fun fallbackLabel(id: String): String {
         return when (id) {
             "+1" -> "👍"
-            "heart" -> "♡"
-            "laughing" -> "😄"
+            "heart" -> "\u2764\uFE0F"
+            "laughing" -> "\uD83D\uDE06"
             "open_mouth" -> "😮"
             "clap" -> "👏"
             "confetti_ball", "confetti ball" -> "🎊"
             "tada" -> "🎉"
             "hugs" -> "🤗"
-            "distorted_face" -> "🥴"
+            "distorted_face" -> "\uD83E\uDEEA"
             "tieba_087" -> "87"
             "bili_057" -> "57"
             else -> id.replace('_', ' ')
