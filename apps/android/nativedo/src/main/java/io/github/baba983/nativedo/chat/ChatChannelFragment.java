@@ -282,6 +282,19 @@ public class ChatChannelFragment extends BaseFragment {
     private AppSessionState lastSessionState;
     private kotlinx.coroutines.Job sessionObserver;
     private ChatChannelStateHolder liveHolder;
+    /** The next local id for a message still being sent; negative, as upstream's sending state needs. */
+    private long nextPendingId = -1L;
+    /**
+     * The first message the reader had not read when the channel opened, which ChatActivity marks
+     * with its "unread messages" bar and opens on; 0 when there is none. Decided once per entry
+     * from the membership's {@code last_read_message_id}, before this visit credits anything.
+     */
+    private long firstUnreadId;
+    private boolean unreadDecided;
+    /** Whether this visit has credited the newest as read; landing on the bar does not. */
+    private boolean newestCredited;
+    /** Upstream's own bar, drawn by the list's decoration above [firstUnreadId]'s row. */
+    private org.telegram.ui.Cells.ChatUnreadCell unreadDivider;
     private io.github.baba983.nativedo.feature.chat.data.ChatDraftKey draftOwner;
     private final NotificationCenter.NotificationCenterDelegate themeObserver =
             (id, account, args) -> AndroidUtilities.runOnUIThread(this::updateColors);
@@ -407,6 +420,40 @@ public class ChatChannelFragment extends BaseFragment {
         });
         listView.setLayoutManager(chatLayoutManager);
         listView.setAdapter(new MessageAdapter());
+        unreadDivider = new org.telegram.ui.Cells.ChatUnreadCell(context, getResourceProvider());
+        unreadDivider.setText("未读消息");
+        // The bar is not a row: rows stay one per message, and the bar takes the space above one.
+        listView.addItemDecoration(new RecyclerView.ItemDecoration() {
+            @Override
+            public void getItemOffsets(@NonNull android.graphics.Rect outRect, @NonNull View view,
+                    @NonNull RecyclerView parent, @NonNull RecyclerView.State state) {
+                int row = unreadRow();
+                if (row >= 0 && parent.getChildAdapterPosition(view) == row) {
+                    outRect.top = AndroidUtilities.dp(40);
+                }
+            }
+
+            @Override
+            public void onDraw(@NonNull android.graphics.Canvas canvas, @NonNull RecyclerView parent,
+                    @NonNull RecyclerView.State state) {
+                int row = unreadRow();
+                if (row < 0) return;
+                for (int i = 0; i < parent.getChildCount(); i++) {
+                    View child = parent.getChildAt(i);
+                    if (parent.getChildAdapterPosition(child) != row) continue;
+                    if (unreadDivider.getWidth() != parent.getWidth()) {
+                        unreadDivider.measure(
+                                View.MeasureSpec.makeMeasureSpec(parent.getWidth(), View.MeasureSpec.EXACTLY),
+                                View.MeasureSpec.makeMeasureSpec(AndroidUtilities.dp(40), View.MeasureSpec.EXACTLY));
+                        unreadDivider.layout(0, 0, parent.getWidth(), unreadDivider.getMeasuredHeight());
+                    }
+                    canvas.save();
+                    canvas.translate(0, child.getTop() + child.getTranslationY() - unreadDivider.getHeight());
+                    unreadDivider.draw(canvas);
+                    canvas.restore();
+                }
+            }
+        });
         listView.setVerticalScrollBarEnabled(false);
         listView.setClipToPadding(false);
         listView.setAvatarSource(senderId -> users.get(senderId));
@@ -445,7 +492,8 @@ public class ChatChannelFragment extends BaseFragment {
                 loadOlderIfNeeded();
                 loadNewerIfNeeded();
                 // Reaching the newest is what makes the arrivals seen; the count and its button go.
-                if (isAtBottom() && !canLoadMoreFuture && (pendingCount > 0 || returnToMessageId != null)) {
+                if (isAtBottom() && !canLoadMoreFuture
+                        && (pendingCount > 0 || returnToMessageId != null || firstUnreadId != 0 && !newestCredited)) {
                     returnToMessageId = null;
                     clearPending();
                     markNewestRead();
@@ -1214,6 +1262,9 @@ public class ChatChannelFragment extends BaseFragment {
         bodies.clear();
         users.clear();
         seenIds.clear();
+        firstUnreadId = 0;
+        unreadDecided = false;
+        newestCredited = false;
         canLoadMorePast = false;
         canLoadMoreFuture = false;
         loading = false;
@@ -1506,10 +1557,16 @@ public class ChatChannelFragment extends BaseFragment {
             boolean follow = landOnTarget || wasEmpty || wasAtBottom;
             Long land = landOnMessageId;
             landOnMessageId = null;
+            if (wasEmpty && !unreadDecided && land == null && !landOnTarget) decideUnreadDivider();
+            int unreadRow = wasEmpty ? unreadRow() : -1;
             if (land != null) {
                 // A window read around a reply's original lands on it, never on the tail: nothing
                 // newer is credited as read by the jump.
                 scrollToMessage(nearestLoaded(land));
+            } else if (unreadRow >= 0 && manager != null) {
+                // ChatActivity opens on its unread bar; a short unread run still ends at the newest.
+                manager.scrollToPositionWithOffset(unreadRow, 0);
+                listView.post(this::markNewestReadIfSeen);
             } else if (follow) {
                 scrollToNewest();
                 listView.post(this::markNewestReadIfSeen);
@@ -1758,6 +1815,10 @@ public class ChatChannelFragment extends BaseFragment {
             bubble.messageOwner.flags |= TLRPC.MESSAGE_FLAG_EDITED;
             bubble.messageOwner.edit_date = bubble.messageOwner.date;
         }
+        if (message.getId() < 0 && bubble.messageOwner != null) {
+            // Not yet accepted: upstream draws the clock for a negative id in the sending state.
+            bubble.messageOwner.send_state = MessageObject.MESSAGE_SEND_STATE_SENDING;
+        }
         return bubble;
     }
 
@@ -1914,8 +1975,15 @@ public class ChatChannelFragment extends BaseFragment {
                 || !(lastSessionState instanceof AppSessionState.Authenticated)) {
             return;
         }
-        ChatMessage newest = chatMessages.get(chatMessages.size() - 1);
-        ChatLoader.INSTANCE.markRead(container, channelId, newest.getId());
+        // A message still being sent has only a local id; the newest the site knows is credited.
+        for (int index = chatMessages.size() - 1; index >= 0; index--) {
+            long id = chatMessages.get(index).getId();
+            if (id > 0) {
+                newestCredited = true;
+                ChatLoader.INSTANCE.markRead(container, channelId, id);
+                return;
+            }
+        }
     }
 
     /**
@@ -2402,6 +2470,10 @@ public class ChatChannelFragment extends BaseFragment {
             });
             return;
         }
+        if (!hasAttachments && !canLoadMoreFuture && stateUi == null) {
+            sendOptimistic(message, replyTargetId);
+            return;
+        }
         sending = true;
         final int epoch = loadEpoch;
         final Long inReplyTo = replyTargetId;
@@ -2477,6 +2549,109 @@ public class ChatChannelFragment extends BaseFragment {
         }, uploadIds);
     }
 
+    /**
+     * A plain message on the live tail is drawn at once, as ChatActivity draws a message it is
+     * still sending: an outgoing bubble with the clock, below everything else, while the composer
+     * stays open for the next one. The bubble holds a local negative id until the site accepts the
+     * write (upstream's own sending state needs exactly that); it then takes the accepted id and the
+     * clock becomes the sent check. The live channel then swaps in the site's cooked body like any
+     * edit - or, when the push got there first, the placeholder simply goes. Without a live channel
+     * the accepted id is read back as before. A refused write takes the bubble away and puts the
+     * text back, never resent by the client itself.
+     */
+    private void sendOptimistic(final String text, final Long inReplyTo) {
+        final int epoch = loadEpoch;
+        final long pendingId = nextPendingId--;
+        final ChatMessage local = new ChatMessage(pendingId, text, localCooked(text), "", channelId,
+                new io.github.baba983.nativedo.core.model.ChatUser(0L, ownUsername(), "", ""),
+                replyPreview(inReplyTo), java.util.Collections.emptyList(),
+                java.util.Collections.emptyList(), false);
+        if (composer != null) composer.setFieldText("");
+        clearReplyTarget();
+        saveDraft();
+        appendLiveMessage(local);
+        ChatLoader.INSTANCE.send(container, channelId, text, inReplyTo, acceptedId -> {
+            if (epoch == loadEpoch) onOptimisticAccepted(pendingId, acceptedId);
+            return kotlin.Unit.INSTANCE;
+        }, error -> {
+            if (epoch != loadEpoch) return kotlin.Unit.INSTANCE;
+            FileLog.e("chat send failed", error);
+            removeLiveMessage(pendingId);
+            // The reader may already be typing the next message; only an empty field takes it back.
+            if (composer != null && android.text.TextUtils.isEmpty(composer.getFieldText())) {
+                composer.setFieldText(text);
+            }
+            showError("发送失败", error);
+            return kotlin.Unit.INSTANCE;
+        }, java.util.Collections.emptyList());
+    }
+
+    private void onOptimisticAccepted(long pendingId, long acceptedId) {
+        int index = indexOfMessage(pendingId);
+        if (index >= 0 && seenIds.contains(acceptedId)) {
+            removeLiveMessage(pendingId);
+        } else if (index >= 0) {
+            ChatMessage local = chatMessages.get(index);
+            chatMessages.set(index, new ChatMessage(acceptedId, local.getMessage(), local.getCooked(),
+                    local.getCreatedAt(), local.getChannelId(), local.getUser(), local.getInReplyTo(),
+                    local.getUploads(), local.getReactions(), local.getEdited()));
+            seenIds.add(acceptedId);
+            // The row keeps its object, as an edit does; only its id and send state change.
+            MessageObject bubble = bubbles.get(index);
+            bubble.messageOwner.id = (int) acceptedId;
+            bubble.messageOwner.send_state = MessageObject.MESSAGE_SEND_STATE_SENT;
+            invalidateRow(messageRowOffset() + index);
+            if (isAtBottom()) markNewestRead();
+        }
+        if (liveHolder == null) loadMessages(acceptedId, null, true, true);
+    }
+
+    /**
+     * Where the unread bar goes: above the first message after the reader's last read one that is
+     * not their own. The first loaded message only marks that boundary when nothing older is left,
+     * since an older unread message would otherwise be hidden above the bar.
+     */
+    private void decideUnreadDivider() {
+        unreadDecided = true;
+        firstUnreadId = 0;
+        io.github.baba983.nativedo.core.model.ChatMembership membership =
+                channel == null ? null : channel.getCurrentUserMembership();
+        Long lastRead = membership == null ? null : membership.getLastReadMessageId();
+        if (lastRead == null) return;
+        for (int index = 0; index < chatMessages.size(); index++) {
+            ChatMessage message = chatMessages.get(index);
+            if (message.getId() <= lastRead || isOwn(message)) continue;
+            if (index > 0 || !canLoadMorePast) firstUnreadId = message.getId();
+            return;
+        }
+    }
+
+    /** The adapter row the unread bar sits above, or -1 when there is none on the list. */
+    private int unreadRow() {
+        if (firstUnreadId == 0 || stateUi != null) return -1;
+        int index = indexOfMessage(firstUnreadId);
+        return index < 0 ? -1 : messageRowOffset() + index;
+    }
+
+    /** What the bubble draws before the site has cooked the text: the text itself, as written. */
+    private static String localCooked(String text) {
+        return "<p>" + android.text.TextUtils.htmlEncode(text).replace("\n", "<br>") + "</p>";
+    }
+
+    /** The answered message as the reply header shows it, when it is still on screen. */
+    private io.github.baba983.nativedo.core.model.ChatReplyTarget replyPreview(Long id) {
+        int index = id == null ? -1 : indexOfMessage(id);
+        if (index < 0) return null;
+        ChatMessage target = chatMessages.get(index);
+        return new io.github.baba983.nativedo.core.model.ChatReplyTarget(
+                target.getId(), target.getCooked(), target.getMessage(), target.getUser());
+    }
+
+    /** Whether [object] is a message still being sent, which nothing may act on yet. */
+    private static boolean isPending(MessageObject object) {
+        return object != null && object.messageOwner != null && object.messageOwner.id < 0;
+    }
+
     private void updateComposerVisibility() {
         boolean canPost = lastSessionState instanceof AppSessionState.Authenticated
                 && channel != null && channel.getCanPost() && !sending;
@@ -2508,7 +2683,7 @@ public class ChatChannelFragment extends BaseFragment {
 
     private void replyTo(MessageObject object) {
         int index = bubbles.indexOf(object);
-        if (index < 0 || !isComposerShown() || sending || selection.isInSelectionMode()) return;
+        if (index < 0 || isPending(object) || !isComposerShown() || sending || selection.isInSelectionMode()) return;
         replyTargetId = chatMessages.get(index).getId();
         bindReplyTarget();
         saveDraft();
@@ -2649,7 +2824,7 @@ public class ChatChannelFragment extends BaseFragment {
     /** Toggles [emoji] the way a reaction chip does: off when the reader is already among them. */
     private void toggleReaction(MessageObject object, String emoji) {
         int index = bubbles.indexOf(object);
-        if (index < 0 || channel == null || !channel.isJoined() || channel.getUserSilenced()) return;
+        if (index < 0 || isPending(object) || channel == null || !channel.isJoined() || channel.getUserSilenced()) return;
         ChatMessage message = chatMessages.get(index);
         boolean reacted = false;
         for (io.github.baba983.nativedo.core.model.PostReaction r : message.getReactions()) {
@@ -2714,7 +2889,7 @@ public class ChatChannelFragment extends BaseFragment {
     /** Enters, updates or leaves the action mode as ChatActivity's addToSelectedMessages does. */
     private void toggleMessageSelection(MessageObject object) {
         int index = bubbles.indexOf(object);
-        if (index < 0 || isFinished) return;
+        if (index < 0 || isPending(object) || isFinished) return;
         boolean wasEmpty = selectedIds.isEmpty();
         long id = chatMessages.get(index).getId();
         if (!selectedIds.remove(id)) selectedIds.add(id);
@@ -2960,7 +3135,11 @@ public class ChatChannelFragment extends BaseFragment {
         }
         fetchAvatars();
         refreshLocalCandidates();
-        if (wasAtBottom) {
+        if (message.getId() < 0) {
+            // The reader's own message being sent: they follow it wherever they were reading.
+            scrollToNewest();
+            clearPending();
+        } else if (wasAtBottom) {
             scrollToNewest();
             listView.post(this::markNewestRead);
             clearPending();
@@ -3535,7 +3714,7 @@ public class ChatChannelFragment extends BaseFragment {
         @Override
         public void didLongPress(ChatMessageCell cell, float x, float y) {
             MessageObject object = cell.getMessageObject();
-            if (isFinished || !bubbles.contains(object) || selection.isInSelectionMode()) return;
+            if (isFinished || !bubbles.contains(object) || isPending(object) || selection.isInSelectionMode()) return;
             ItemOptions menu = ItemOptions.makeOptions(ChatChannelFragment.this, cell);
             if (isComposerShown() && !sending) {
                 menu.add(org.telegram.messenger.R.drawable.menu_reply, "回复", () -> replyTo(object));

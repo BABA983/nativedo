@@ -36,7 +36,10 @@ cannot draw a poll as a rich-text block. [DiscourseRows](../apps/android/natived
 then adapts posts into the presentation objects upstream `ChatMessageCell` draws.
 In a chat channel the reader's own messages are outgoing bubbles (right side,
 outgoing colours, one "sent" check, since channels have no read receipts); topic
-floors are never outgoing.
+floors are never outgoing. A channel opened with unread messages from others lands
+on upstream's `ChatUnreadCell` bar above the first one, decided once per entry from
+the membership's `last_read_message_id`; landing there credits nothing as read
+until the reader reaches the newest.
 
 Topic and channel screens share a [cell delegate](../apps/android/nativedo/src/main/java/io/github/baba983/nativedo/topic/RichCellDelegate.kt).
 It copies the tapped code block or inline span, and offers open and copy on a long-pressed

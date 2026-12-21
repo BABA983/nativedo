@@ -285,8 +285,8 @@ internal class ChatChannelTest {
     }
 
     /**
-     * A send's acknowledgement carries an id, not the cooked message: the screen reads the accepted
-     * id back through the messages route rather than drawing the write itself.
+     * A send's acknowledgement carries an id, not the cooked message: without a live channel to
+     * deliver the cooked copy, the screen reads the accepted id back through the messages route.
      */
     @Test
     fun sendingAMessageReadsTheAcceptedIdBack() {
@@ -307,7 +307,10 @@ internal class ChatChannelTest {
 
         fragment.setComposerTextForTest("这条是我刚发的")
         fragment.sendForTest("这条是我刚发的")
-        harness.await("the accepted message read back") { fragment.messageCount() == 4 }
+        harness.await("the accepted message read back") {
+            fragment.messageCount() == 4 && fragment.chatMessageForTest(3)?.id == 9004L &&
+                site.queriesFor("chat/api/channels/71/messages.json").any { it.contains("target_message_id=9004") }
+        }
         assertEquals(
             "the write went to the chat controller route, once",
             1,
@@ -436,7 +439,8 @@ internal class ChatChannelTest {
             1,
             site.requestPaths.count { it == "chat/71.json" },
         )
-        assertEquals("the client does not invent the message it could not read", 3, fragment.messageCount())
+        assertEquals("the sent message stays as written, once", 4, fragment.messageCount())
+        assertEquals("under the id the site accepted", 9004L, fragment.chatMessageForTest(3)?.id)
 
         val button = retryButtonOf(hint) as? org.telegram.ui.Components.Bulletin.UndoButton
             ?: throw AssertionError("the failed readback carries no retry")
@@ -482,6 +486,8 @@ internal class ChatChannelTest {
         fragment.setComposerTextForTest("这条会被拒")
         fragment.sendForTest("这条会被拒")
         harness.await("the refusal") { site.requestPaths.contains("chat/71.json") }
+        // The message was drawn while it was sent; the refusal takes it back.
+        harness.await("the refused bubble withdrawn") { fragment.messageCount() == 3 }
         harness.idleClock(200)
 
         assertEquals("a refused write changes no message", 3, fragment.messageCount())
@@ -813,6 +819,112 @@ internal class ChatChannelTest {
         val grouped = manager.findViewByPosition(24) as org.telegram.ui.Cells.ChatMessageCell
         assertSame("grouping does not replace the preceding visible cell", previous, grouped)
         assertTrue("successive messages by one author join the preceding bubble", grouped.isPinnedBottom)
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /**
+     * A plain send is drawn at once, as ChatActivity draws a message it is still sending, and the
+     * live channel's copy of it replaces that bubble rather than adding a second one. Failure modes:
+     * nothing on screen until the site answers; a composer hidden while the write is in flight; the
+     * bubble left with the clock after the site accepted it; the pushed copy drawn as a duplicate;
+     * and a readback asked for when the push already carries the cooked message.
+     */
+    @Test
+    fun aSentMessageShowsAtOnceAndThePushedCopyReplacesIt() {
+        serveJoinedChannel()
+        site.serveJson("chat/api/channels/71/messages.json", harness.fixture("chat-messages.json"))
+        site.serveBootstrap()
+        val write = java.util.concurrent.CountDownLatch(1)
+        site.serveJsonFor("chat/71.json") {
+            write.await(5, java.util.concurrent.TimeUnit.SECONDS)
+            harness.fixture("chat-message-sent.json")
+        }
+        val push = java.util.concurrent.CountDownLatch(1)
+        site.serveMessageBusPoll {
+            push.await(5, java.util.concurrent.TimeUnit.SECONDS)
+            busBatch(busMessage("/chat/71", 5401L, chatSent(9004L, "站点渲染后的内容", "baba", 7L)))
+        }
+
+        val fragment = openChannel(71L, "站点反馈")
+        harness.await("the messages") { fragment.messageCount() == 3 }
+        harness.await("the live channel") { site.requestPaths.any { it.startsWith("message-bus/") } }
+        harness.idleClock(300)
+        harness.layoutApp()
+
+        fragment.setComposerTextForTest("马上就能看到")
+        fragment.sendForTest("马上就能看到")
+        harness.idleClock(100)
+        harness.layoutApp()
+        assertEquals("the message is drawn before the site answers", 4, fragment.messageCount())
+        val bubble = fragment.bubbleForTest(3)!!
+        assertTrue("as the reader's own outgoing bubble", bubble.isOutOwner)
+        assertTrue("with upstream's sending clock", bubble.isSending)
+        assertTrue("the composer stays open for the next message", fragment.isComposerShown())
+        assertEquals("and is cleared", "", fragment.composerTextForTest())
+        harness.renderApp("chat-send-optimistic")
+
+        write.countDown()
+        harness.await("the accepted id") { fragment.chatMessageForTest(3)?.id == 9004L }
+        harness.layoutApp()
+        assertSame("the bubble keeps its row", bubble, fragment.bubbleForTest(3))
+        assertFalse("and its clock gives way to the sent check", bubble.isSending)
+        assertTrue(bubble.isSent)
+
+        push.countDown()
+        harness.await("the pushed copy applied") {
+            fragment.chatMessageForTest(3)?.cooked?.contains("站点渲染后的内容") == true
+        }
+        harness.idleClock(300)
+        assertEquals("the pushed copy is not a second message", 4, fragment.messageCount())
+        assertEquals("the write was made once", 1, site.requestPaths.count { it == "chat/71.json" })
+        assertFalse("the push made a readback unnecessary", site.queriesFor("chat/api/channels/71/messages.json")
+            .any { it.contains("target_message_id=9004") })
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /**
+     * A channel with more unread messages than a screen opens on Telegram's unread bar, above the
+     * first one, as ChatActivity does. Failure modes: opening at the newest and skipping what the
+     * reader came for; the bar above the reader's own message; landing on the bar crediting the
+     * unseen newest as read; and reaching the newest afterwards never crediting it.
+     */
+    @Test
+    fun aChannelWithUnreadMessagesOpensOnTheUnreadBar() {
+        // messagesFixture alternates baba (the reader) and alice: 9011 is the reader's own, so the
+        // first message the reader has not seen is alice's 9012.
+        serveJoinedChannel(lastRead = 9010L)
+        site.serveJson("chat/api/channels/71/messages.json", messagesFixture(40))
+
+        val fragment = openChannel(71L, "站点反馈")
+        harness.await("the window") { fragment.messageCount() == 40 }
+        harness.idleClock(300)
+        harness.layoutApp()
+        val list = fragment.listViewForTest()
+        val manager = list.layoutManager as androidx.recyclerview.widget.LinearLayoutManager
+        val first = manager.findFirstVisibleItemPosition()
+        assertEquals("the screen opens on the first unread message", 11, first)
+        val firstUnread = manager.findViewByPosition(11)!!
+        assertTrue(
+            "the bar takes the space above it: top=${firstUnread.top} padding=${list.paddingTop}",
+            firstUnread.top - list.paddingTop >= org.telegram.messenger.AndroidUtilities.dp(40f),
+        )
+        assertTrue("the newest is below the reader", list.canScrollVertically(1))
+        harness.renderApp("chat-unread-bar")
+        harness.idleClock(500)
+        assertEquals(
+            "landing on the bar credits nothing as read",
+            0,
+            site.requestPaths.count { it == "chat/api/channels/71/read.json" },
+        )
+
+        list.scrollToPosition(manager.itemCount - 1)
+        harness.idleClock(300)
+        harness.layoutApp()
+        list.scrollBy(0, 10_000)
+        harness.await("the newest credited once the reader reaches it") {
+            harness.layoutApp()
+            site.requestPaths.count { it == "chat/api/channels/71/read.json" } == 1
+        }
         harness.assertNoTelegramSideEffects()
     }
 
@@ -1301,8 +1413,16 @@ internal class ChatChannelTest {
     private fun chatEdit(id: Long, text: String): String =
         """{"type":"edit","chat_message":{"id":$id,"message":"$text","cooked":"<p>$text</p>","created_at":"2026-10-02T09:02:00.000Z","chat_channel_id":71,"user":{"id":8,"username":"alice","name":"alice","avatar_template":"/user_avatar/linux.do/alice/{size}/1.png"}}}"""
 
-    private fun serveJoinedChannel() {
-        site.serveJson("chat/api/channels/71.json", harness.fixture("chat-channel.json"))
+    /**
+     * The joined 站点反馈 channel. By default the reader has read everything any window here holds,
+     * so the channel opens at the newest; [lastRead] places the reader's last read message.
+     */
+    private fun serveJoinedChannel(lastRead: Long = 99_999L) {
+        site.serveJson(
+            "chat/api/channels/71.json",
+            harness.fixture("chat-channel.json")
+                .replace("\"last_read_message_id\": 9002", "\"last_read_message_id\": $lastRead"),
+        )
         site.serveJson("chat/api/channels/71/read.json", harness.fixture("chat-read.json"))
     }
 

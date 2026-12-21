@@ -245,9 +245,11 @@ Source (pinned to discourse main at the time of writing):
   `chat/api/...`** (`post "/:chat_channel_id" => "api/channel_messages#create"`); the form fields are
   `message` (required unless uploads), optional `upload_ids[]`, `in_reply_to_id` and `staged_id`, and it requires
   `X-CSRF-Token`. The answer is an acknowledgement only - `{success:"OK", message_id:<id>}` - **not
-  the cooked message**, so a client reads the accepted id back with the messages route rather than
-  drawing the write itself; a readback that fails keeps the accepted id rather than replaying the
-  write. Fixture at `fixtures/discourse/chat-message-sent.json`.
+  the cooked message**. The client draws a plain text message at once as a sending bubble under a
+  local id, swaps in the accepted id on success, and takes the cooked body from the channel's live
+  `/chat/{id}` push; without a live channel (or for uploads) it reads the accepted id back with the
+  messages route. A readback that fails keeps the accepted id rather than replaying the write, and a
+  refused write withdraws the bubble and restores the text. Fixture at `fixtures/discourse/chat-message-sent.json`.
 - Chat uploads - a recording or a picked file - first use the same `POST /uploads.json` multipart
   route as forum uploads, but with `upload_type=chat-composer`, `synchronous=true` and no
   `channel_id`. The `file` part carries the reader's own display name, not the cache copy's name.
