@@ -5609,7 +5609,13 @@ public class TopicFragment extends BaseFragment
                 || cell.getMessageObject().richLayout == null) {
             return;
         }
-        CharSequence text = cell.getMessageObject().richLayout.joinedText;
+        MessageObject message = cell.getMessageObject();
+        if (DiscourseRows.unfoldQuotes(message, users)) {
+            rebindRowInPlace(bubbles.indexOf(message));
+            listView.post(() -> startTextSelection(cell));
+            return;
+        }
+        CharSequence text = message.richLayout.joinedText;
         if (text == null || text.length() == 0) {
             return;
         }

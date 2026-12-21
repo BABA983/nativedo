@@ -190,6 +190,31 @@ public final class DiscourseRows {
     }
 
     /**
+     * Opens every folded quote of [row] and lays it out again; true when one was folded. Upstream's
+     * text selection highlights each text block's whole layout and does not clip to a folded
+     * quote's three lines (TextSelectionHelper.drawRich), so a selection over a folded quote paints
+     * its hidden lines over the blocks below. A selection therefore starts on the open quotes.
+     */
+    public static boolean unfoldQuotes(MessageObject row, HashMap<Long, TLRPC.User> users) {
+        if (row == null || row.richLayout == null) {
+            return false;
+        }
+        boolean unfolded = false;
+        for (RichMessageLayout.RichBlock block : row.richLayout.blocks) {
+            if (block instanceof RichMessageLayout.RichTextBlockQuote quote && quote.block.collapsed) {
+                quote.block.collapsed = false;
+                unfolded = true;
+            }
+        }
+        if (unfolded) {
+            TLRPC.User user = users.get(row.messageOwner.from_id == null ? 0L : row.messageOwner.from_id.user_id);
+            row.richLayout = null;
+            row.generateLayout(user);
+        }
+        return unfolded;
+    }
+
+    /**
      * The site's own user title (`user_title`) as the tag a chat draws beside the sender's name.
      * Upstream reads {@code from_rank} for exactly that slot: a short label after the name, never a
      * rank this client asks Telegram for. An empty title leaves the message without one.
@@ -371,7 +396,12 @@ public final class DiscourseRows {
             TLRPC.TL_reactionCount count = new TLRPC.TL_reactionCount();
             count.reaction = emoji;
             count.count = Math.max(1, reaction.getCount());
+            // The chip draws itself selected from `chosen`; `chosen_order` only ranks the chosen ones.
+            count.chosen = reaction.getReacted();
             count.chosen_order = reaction.getReacted() ? 1 : 0;
+            if (count.chosen) {
+                count.flags |= 1;
+            }
             reactions.results.add(count);
         }
         return reactions;

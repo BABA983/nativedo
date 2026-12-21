@@ -104,7 +104,7 @@ internal class BoostsTest {
         harness.present(TopicFragment.forTopic(TOPIC_ID, "Boost"))
         harness.await("the topic to load") { bodyText().isNotEmpty() }
         println("boosts: the post reads " + bodyText())
-        assertTrue("another reader's boost ends the post", bodyText().contains("🚀 @alice 写得好"))
+        assertTrue("another reader's boost ends the post", bodyText().contains("🚀 1 个 Boost") && bodyText().contains("@alice 写得好"))
         harness.layoutApp()
         harness.renderApp("topic-boosts")
 
@@ -133,7 +133,8 @@ internal class BoostsTest {
         assertEquals("the text goes as the site's raw field", "raw=" + java.net.URLEncoder.encode("收藏了", "UTF-8"), body)
         assertEquals("with the write token", "csrf-token-demo", site.csrfHeaderFor("discourse-boosts/posts/$POST_ID/boosts"))
         harness.await("the site's answer to be drawn") { bodyText().contains("@baba 收藏了") }
-        assertTrue("after the boost already there", bodyText().contains("@alice 写得好 · @baba 收藏了"))
+        assertTrue("after the boost already there, under the new count",
+            bodyText().contains("🚀 2 个 Boost") && bodyText().indexOf("@alice") < bodyText().indexOf("@baba"))
 
         val menu = menuItems()
         println("boosts: the menu now offers $menu")

@@ -10,9 +10,8 @@ import org.jsoup.nodes.Entities
  * them under.
  *
  * <p>The web client draws them as small bubbles under the post. Here they are the last block of
- * the post's own bubble, upstream's article footer (smaller text under the body), led by the
- * plugin's rocket and naming each booster as a mention, so a tap opens their profile the way a
- * mention in the body does.</p>
+ * the post's own bubble, so they sit with the post they belong to; each names its booster as a
+ * mention, so a tap opens their profile the way a mention in the body does.</p>
  */
 object DiscourseBoosts {
 
@@ -20,15 +19,23 @@ object DiscourseBoosts {
     const val MAX_VISIBLE_LENGTH = 16
     const val MAX_EMOJI = 5
 
-    /** The footer that ends the post's body, or nothing when no one boosted it. */
+    /** Up to this many boosts show open; more fold behind their count. */
+    const val OPEN_LIMIT = 3
+
+    /**
+     * The block that ends the post's body, or nothing when no one boosted it: upstream's
+     * collapsible details block (the one long quotes fold into) titled with the count, each boost
+     * its own footer line inside. A few stay open; a crowd folds so it never buries the post.
+     */
     @JvmStatic
     fun footerHtml(post: Post): String {
         if (post.boosts.isEmpty()) return ""
-        val items = post.boosts.joinToString(" · ") { boost ->
+        val lines = post.boosts.joinToString("") { boost ->
             val name = Entities.escape(boost.username)
-            """<a class="mention" href="/u/$name">@$name</a> ${inlineCooked(boost)}"""
+            """<footer><a class="mention" href="/u/$name">@$name</a> ${inlineCooked(boost)}</footer>"""
         }
-        return "<footer>🚀 $items</footer>"
+        val open = if (post.boosts.size <= OPEN_LIMIT) " open" else ""
+        return "<details$open><summary>🚀 ${post.boosts.size} 个 Boost</summary>$lines</details>"
     }
 
     /** The reader's own boost on [post], which is the one they may take back, or null. */

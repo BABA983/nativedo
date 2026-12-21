@@ -334,7 +334,7 @@ object DiscourseReactionUi {
         // The dim, drawn by the screen with the pressed post redrawn above it, rather than the
         // popup window's own dim - which would darken the very message the reader pressed.
         if (fragmentView is ViewGroup) {
-            val layer = MenuDimLayer(activity, scrim) { dismissOpenMenu(popup) }
+            val layer = MenuDimLayer(activity, scrim, bottomInsetPx) { dismissOpenMenu(popup) }
             fragmentView.addView(
                 layer,
                 LayoutHelper.createFrame(
@@ -416,11 +416,17 @@ object DiscourseReactionUi {
  * pressed post at its live window position so it keeps its brightness, and is removed - restoring
  * the page - when the menu closes or the screen goes away.</p>
  */
-internal class MenuDimLayer(context: Context, private val pressed: View, onDismiss: () -> Unit) : View(context) {
+internal class MenuDimLayer(
+    context: Context,
+    private val pressed: View,
+    private val bottomInsetPx: Int,
+    onDismiss: () -> Unit,
+) : View(context) {
 
     private val paint = Paint()
     private val pressedLoc = IntArray(2)
     private val selfLoc = IntArray(2)
+    private val listLoc = IntArray(2)
     private val list = pressed.ancestorRecycler()
     private val scrollDismiss = object : RecyclerView.OnScrollListener() {
         override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
@@ -449,6 +455,15 @@ internal class MenuDimLayer(context: Context, private val pressed: View, onDismi
             pressed.getLocationInWindow(pressedLoc)
             getLocationInWindow(selfLoc)
             canvas.save()
+            // Upstream lights the pressed message only inside the list's own area - under the bar,
+            // above the composer (ChatActivity.java:19019-19120) - so a post taller than the screen
+            // never covers the header capsules or runs under the status bar.
+            var clipTop = 0f
+            if (list != null) {
+                list.getLocationInWindow(listLoc)
+                clipTop = (listLoc[1] - selfLoc[1] + list.paddingTop - AndroidUtilities.dp(4f)).toFloat()
+            }
+            canvas.clipRect(0f, clipTop.coerceAtLeast(0f), width.toFloat(), (height - bottomInsetPx).toFloat())
             canvas.translate(
                 (pressedLoc[0] - selfLoc[0]).toFloat(),
                 (pressedLoc[1] - selfLoc[1]).toFloat(),

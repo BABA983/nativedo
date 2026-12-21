@@ -3748,9 +3748,22 @@ public class ChatChannelFragment extends BaseFragment {
                         AndroidUtilities.addToClipboard(text, object.richLayout.getSelectionHtml(0, text.length()))));
                 actions.add(action(org.telegram.messenger.R.drawable.msg_select, "选择文本", () -> {
                     if (cell.getMessageObject() != object || !bubbles.contains(object)) return;
-                    selection.isRich = true;
-                    selection.select(cell, 0, text.length());
-                    cell.invalidate();
+                    // A folded quote's hidden lines would be highlighted over the rows below it.
+                    if (io.github.baba983.nativedo.topic.DiscourseRows.unfoldQuotes(object, users)) {
+                        boolean pinnedBottom = cell.isPinnedBottom();
+                        boolean pinnedTop = cell.isPinnedTop();
+                        cell.forceResetMessageObject();
+                        cell.setMessageObject(object, null, pinnedBottom, pinnedTop, false);
+                        object.richLayout.attach(cell);
+                        cell.requestLayout();
+                    }
+                    CharSequence all = object.richLayout.joinedText;
+                    cell.post(() -> {
+                        if (cell.getMessageObject() != object) return;
+                        selection.isRich = true;
+                        selection.select(cell, 0, all.length());
+                        cell.invalidate();
+                    });
                 }));
             }
             String link = messageLink(object);
