@@ -686,6 +686,10 @@ internal class ChatChannelTest {
         harness.await("the latest window") { fragment.messageCount() == 25 }
         harness.idleClock(300)
         harness.layoutApp()
+        // Opening at the tail credits the newest as read, asynchronously; count from after it lands.
+        harness.await("the opening read") {
+            site.requestPaths.count { it == "chat/api/channels/71/read.json" } >= 1
+        }
         val readsBefore = site.requestPaths.count { it == "chat/api/channels/71/read.json" }
 
         val reply = cellOf(fragment, 9125L) ?: throw AssertionError("the reply is not on screen")

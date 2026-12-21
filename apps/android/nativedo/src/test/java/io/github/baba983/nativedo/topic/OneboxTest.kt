@@ -48,9 +48,9 @@ import java.io.File
  *
  * <p>The failure this pins: the site's onebox used to be lifted out of the body and drawn as a
  * second message - a link card of its own - so a post read as two bubbles and the link left the
- * paragraph it was written in. The preview's parts (the linked page's title, the description the
- * site found, the thumbnail) must survive in the same bubble, in the reader's order and still
- * clickable, while an ordinary inline link stays ordinary. Only a poll, which upstream cannot draw
+ * paragraph it was written in. The preview must survive in the same bubble, where the link was
+ * written, as one card in Telegram's link preview order (site, title, description, then a large
+ * picture) and still clickable, while an ordinary inline link stays ordinary. Only a poll, which upstream cannot draw
  * as rich text, is a cut of its own.</p>
  */
 @RunWith(RobolectricTestRunner::class)
@@ -92,8 +92,8 @@ internal class OneboxTest {
 
     /**
      * One link with a full onebox: the post is one rich bubble, the text before and after the link
-     * stays in it, and the preview - the site's name, the thumbnail, the page's title and its
-     * description - sits between them in that order, with the bare link line the card stood for gone.
+     * stays in it, and the preview card - the site's name, the page's title, its description and the
+     * large thumbnail - sits between them in that order, with the bare link line the card stood for gone.
      */
     @Test
     fun aOneboxStaysInThePostAsOneBubbleWithItsPreviewAroundTheText() {
@@ -125,10 +125,7 @@ internal class OneboxTest {
             "the bubble holds the text and the preview's parts, in the reader's order",
             listOf(
                 "Service notes.",
-                "docs.example",
-                "<photo>",
-                "Getting started",
-                "How the service is set up.",
+                "<card: docs.example | Getting started | How the service is set up. | <photo>>",
                 "End of the post.",
             ),
             blockShape(message),
@@ -174,8 +171,11 @@ internal class OneboxTest {
         val message = onlyCell().messageObject
         assertEquals(
             "both previews and their surrounding text retain their authored order",
-            listOf("Two links: other docs", "docs.example", "<photo>", "First page", "First description.",
-                "and", "docs.example", "<photo>", "Second page", "Second description.", "Done."),
+            listOf("Two links: other docs",
+                "<card: docs.example | First page | First description. | <photo>>",
+                "and",
+                "<card: docs.example | Second page | Second description. | <photo>>",
+                "Done."),
             blockShape(message),
         )
         assertEquals("both thumbnails are carried", 2, message.messageOwner.rich_message.photos.size)
@@ -256,18 +256,22 @@ internal class OneboxTest {
         return cells.first()
     }
 
-    /** Each block of the rich body as text, with a photo block named so its place is visible. */
+    /** Each block of the rich body as text, with photo blocks and preview cards named so their place is visible. */
     private fun blockShape(message: MessageObject): List<String> =
-        message.messageOwner.rich_message.blocks.map { block ->
-            when (block) {
-                is TL_iv.pageBlockPhoto -> "<photo>"
-                else -> RichMessageLayout.getString(block.text)
-            }
-        }
+        message.messageOwner.rich_message.blocks.map(::blockShape)
+
+    private fun blockShape(block: TL_iv.PageBlock): String = when (block) {
+        is TL_iv.pageBlockPhoto -> "<photo>"
+        is TL_iv.pageBlockBlockquoteBlocks -> "<card: " + block.blocks.joinToString(" | ", transform = ::blockShape) + ">"
+        else -> RichMessageLayout.getString(block.text)
+    }
 
     /** The clickable URLs the bubble's text carries, the way upstream's own spans read them. */
     private fun linkUrls(message: MessageObject): List<String> =
-        message.messageOwner.rich_message.blocks.flatMap { linkUrls(it.text) }
+        message.messageOwner.rich_message.blocks.flatMap(::linkUrls)
+
+    private fun linkUrls(block: TL_iv.PageBlock): List<String> =
+        if (block is TL_iv.pageBlockBlockquoteBlocks) block.blocks.flatMap(::linkUrls) else linkUrls(block.text)
 
     private fun linkUrls(text: TL_iv.RichText?): List<String> {
         if (text == null) return emptyList()

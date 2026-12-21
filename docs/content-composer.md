@@ -24,12 +24,19 @@ normalizes HTML for upstream `RichHtml` / `TL_iv`. Presentational wrappers must
 not hide their children from the parser; semantic containers must not be flattened
 indiscriminately. [DiscoursePostBody](../apps/android/nativedo/src/main/java/io/github/baba983/nativedo/topic/DiscoursePostBody.kt)
 splits polls and handles Discourse-specific markup. Link previews (oneboxes) stay
-inside the post's rich bubble, between its surrounding paragraphs: site name,
-thumbnail, bold linked title and description. Only the matching bare-link placeholder
+inside the post's rich bubble, between its surrounding paragraphs, as one quote
+container in Telegram's link-preview order: bold linked site name and title, the
+description, then a large landscape thumbnail. Upstream has no web-page block in a
+rich body; its quote container gives the same accent bar and tint. A small or
+portrait thumbnail is a logo or face and is dropped rather than stretched across
+the bubble. Only the matching bare-link placeholder
 is removed; ordinary links and other previews remain in authored order. A preview
 is not a second Discourse post. Polls still need separate bubbles because upstream
 cannot draw a poll as a rich-text block. [DiscourseRows](../apps/android/nativedo/src/main/java/io/github/baba983/nativedo/topic/DiscourseRows.java)
 then adapts posts into the presentation objects upstream `ChatMessageCell` draws.
+In a chat channel the reader's own messages are outgoing bubbles (right side,
+outgoing colours, one "sent" check, since channels have no read receipts); topic
+floors are never outgoing.
 
 Topic and channel screens share a [cell delegate](../apps/android/nativedo/src/main/java/io/github/baba983/nativedo/topic/RichCellDelegate.kt).
 It copies the tapped code block or inline span, and offers open and copy on a long-pressed

@@ -69,6 +69,12 @@ public final class DiscourseCookedHtml {
                 if (url.startsWith("https://") || url.startsWith("http://")) out.add(new StreamAudio(url));
             } else if (tag.equals("ul") || tag.equals("ol")) {
                 out.add(parseList(element));
+            } else if (tag.equals("blockquote") && element.hasClass(DiscourseOnebox.PREVIEW_CLASS)) {
+                // A link preview is a card, not a quote: never folded, never attributed.
+                TL_iv.pageBlockBlockquoteBlocks card = new TL_iv.pageBlockBlockquoteBlocks();
+                card.blocks = parseChildren(element);
+                card.caption = new TL_iv.textEmpty();
+                out.add(card);
             } else if (tag.equals("blockquote") && !element.className().toLowerCase().contains("pull")) {
                 Element copy = element.clone();
                 Element cite = copy.children().stream().filter(c -> c.normalName().equals("cite")).findFirst().orElse(null);

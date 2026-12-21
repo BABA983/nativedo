@@ -67,6 +67,11 @@ object DiscoursePostBody {
                 title.appendChild(sourceLink)
             }
             if (title != null && title.text().isNotBlank()) {
+                // The site writes "alice:" to lead into the quote; upstream draws the cite under
+                // it as an attribution, where the colon points at nothing.
+                title.allElements.flatMap { it.textNodes() }.lastOrNull { it.text().isNotBlank() }?.let { last ->
+                    last.text(last.text().trimEnd().trimEnd(':', '：'))
+                }
                 val cite = Element(Tag.valueOf("cite"), "")
                 cite.appendChildren(title.childNodes().toList())
                 quote.appendChild(cite)

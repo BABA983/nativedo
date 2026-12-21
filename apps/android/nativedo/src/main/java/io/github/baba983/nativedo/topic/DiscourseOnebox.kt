@@ -6,13 +6,23 @@ import org.jsoup.parser.Tag
 /**
  * A Discourse onebox: the link preview the site renders for a link in a post.
  *
- * Upstream's rich body has no preview block - the blocks its importer knows are text, media, tables,
- * quotes and so on - so a onebox is not lifted out into a message of its own. Its parts are read
- * back into the post's run of text ([preview]), where the link was written, and the bare link line
- * the card stands for goes out of the text the way the site's own renderer takes it: one rich
- * bubble, in the reader's order.
+ * Upstream's rich body has no web-page preview block, so a onebox is not lifted out into a message
+ * of its own. It stays where the link was written, as one [PREVIEW_CLASS] blockquote that
+ * [DiscourseCookedHtml] reads as a quote container: upstream draws that with the accent bar and
+ * tint Telegram's own link preview has, and the bare link line the card stands for goes out of the
+ * text the way the site's own renderer takes it.
  */
 object DiscourseOnebox {
+
+    /** The blockquote class that marks a link preview for [DiscourseCookedHtml]. */
+    const val PREVIEW_CLASS = "nd-link-preview"
+
+    /**
+     * Below this width, or taller than wide, a thumbnail is a site's logo or a user's face: Telegram
+     * draws such a picture as a small corner tile, which a rich body cannot, and stretched across the
+     * bubble it would dwarf the preview it decorates.
+     */
+    private const val LARGE_THUMBNAIL_MIN_WIDTH = 400
 
     /** Whether a body element is one of the site's oneboxes. */
     @JvmStatic
@@ -20,15 +30,13 @@ object DiscourseOnebox {
         (element.tagName() == "aside" || element.tagName() == "div") && element.hasClass("onebox")
 
     /**
-     * The parts of [onebox] as body markup, in the order the site wrote them: the site's own name as
-     * a link, the thumbnail, then the linked page's title as a link and the description it found.
-     * Empty for a box with nothing to draw, so the caller can leave the box (and its bare link)
-     * where they are.
+     * [onebox] as body markup: one preview blockquote holding, in Telegram's link preview order, the
+     * site's own name and the linked page's title as links, the description the site found, and a
+     * large thumbnail last. Empty for a box with nothing to draw, so the caller can leave the box
+     * (and its bare link) where they are.
      *
-     * <p>The parts are the site's preview read back into the post's own text, not a message of their
-     * own: upstream's rich body has no preview block, and a preview a reader can only see as a second
-     * message is worse than its own parts read in place. The decoration - the favicon, the metadata
-     * row, the clearing div - is dropped, because it says nothing the parts do not.</p>
+     * <p>The decoration - the favicon, the metadata row, the clearing div, a small thumbnail - is
+     * dropped, because it says nothing the parts do not.</p>
      */
     @JvmStatic
     fun preview(onebox: Element): List<Element> {
@@ -37,22 +45,25 @@ object DiscourseOnebox {
         val body = onebox.selectFirst("article.onebox-body") ?: onebox
         val title = body.selectFirst("h3 a[href], h3")?.text()?.trim().orEmpty()
         val description = body.selectFirst("p")?.text()?.trim().orEmpty()
-        val thumbnail = onebox.selectFirst("img.thumbnail") ?: largestImage(onebox)
+        val thumbnail = (onebox.selectFirst("img.thumbnail") ?: largestImage(onebox))?.takeIf(::isLarge)
         val url = onebox.attr("data-onebox-src").trim()
             .ifEmpty { (body.selectFirst("a[href]") ?: header?.selectFirst("a[href]"))?.attr("href").orEmpty() }
         if (siteName.isEmpty() && title.isEmpty() && description.isEmpty() && thumbnail == null) {
             return emptyList()
         }
-        val parts = ArrayList<Element>()
-        if (siteName.isNotEmpty()) parts += linkedParagraph(url, siteName)
-        if (thumbnail != null) parts += thumbnail.clone()
-        if (title.isNotEmpty()) {
-            val heading = linkedParagraph(url, title)
-            heading.child(0).wrap("<strong></strong>")
-            parts += heading
-        }
-        if (description.isNotEmpty()) parts += Element(Tag.valueOf("p"), "").text(description)
-        return parts
+        val card = Element(Tag.valueOf("blockquote"), "").addClass(PREVIEW_CLASS)
+        if (siteName.isNotEmpty()) card.appendChild(strongLink(url, siteName))
+        if (title.isNotEmpty()) card.appendChild(strongLink(url, title))
+        if (description.isNotEmpty()) card.appendChild(Element(Tag.valueOf("p"), "").text(description))
+        if (thumbnail != null) card.appendChild(thumbnail.clone())
+        return listOf(card)
+    }
+
+    /** A landscape picture wide enough to stand as the preview's banner. */
+    private fun isLarge(image: Element): Boolean {
+        val width = image.attr("width").toIntOrNull() ?: return false
+        val height = image.attr("height").toIntOrNull() ?: return false
+        return width >= LARGE_THUMBNAIL_MIN_WIDTH && width > height
     }
 
     /**
@@ -73,13 +84,13 @@ object DiscourseOnebox {
         return best
     }
 
-    /** A paragraph holding one link: the shape upstream's importer reads as a clickable URL. */
-    private fun linkedParagraph(url: String, label: String): Element {
+    /** A paragraph holding one bold link: the shape upstream's importer reads as a clickable URL. */
+    private fun strongLink(url: String, label: String): Element {
         val paragraph = Element(Tag.valueOf("p"), "")
         val anchor = Element(Tag.valueOf("a"), "")
         if (url.isNotEmpty()) anchor.attr("href", url)
         anchor.text(label)
-        paragraph.appendChild(anchor)
+        paragraph.appendChild(Element(Tag.valueOf("strong"), "").appendChild(anchor))
         return paragraph
     }
 }

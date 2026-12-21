@@ -134,6 +134,17 @@ public final class DiscourseRows {
     public static MessageObject postMessage(
             Post post, long topicId, HashMap<Long, TLRPC.User> users, PreparedPostBody body,
             String baseUrl, TLRPC.Message replyTo) {
+        return postMessage(post, topicId, users, body, baseUrl, replyTo, false);
+    }
+
+    /**
+     * As above; [out] marks the reader's own chat message, which upstream draws as an outgoing
+     * bubble: on the right, in the outgoing colours, without the author's face or name. A forum
+     * floor is never outgoing - a topic reads as a thread of floors, not a conversation.
+     */
+    public static MessageObject postMessage(
+            Post post, long topicId, HashMap<Long, TLRPC.User> users, PreparedPostBody body,
+            String baseUrl, TLRPC.Message replyTo, boolean out) {
         TLRPC.User user = author(post, baseUrl);
         users.put(user.id, user);
 
@@ -143,6 +154,10 @@ public final class DiscourseRows {
                 topicId,
                 user.id,
                 new TLRPC.TL_messageMediaEmpty());
+        message.out = out;
+        // An outgoing bubble draws one check while unread and two once read. A channel has no read
+        // receipts, so the reader's message stays at one: sent, never claimed as seen.
+        message.unread = out;
         applyAuthorTitle(message, post);
         message.rich_message = DiscourseCookedHtml.richMessage(body);
         for (PostAttachment attachment : body.getAttachments()) {

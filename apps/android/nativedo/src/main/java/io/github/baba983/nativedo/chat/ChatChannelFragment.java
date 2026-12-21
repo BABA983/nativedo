@@ -1750,7 +1750,8 @@ public class ChatChannelFragment extends BaseFragment {
             replyTo = DiscourseRows.replySnapshot(
                     target, channelId, users, container.getBaseUrl(), message.getInReplyTo().getExcerpt());
         }
-        MessageObject bubble = DiscourseRows.postMessage(post, channelId, users, body, container.getBaseUrl(), replyTo);
+        MessageObject bubble = DiscourseRows.postMessage(
+                post, channelId, users, body, container.getBaseUrl(), replyTo, isOwn(message));
         DiscourseRows.attachReactions(bubble, post);
         if (message.getEdited() && bubble.messageOwner != null) {
             // The cell draws Telegram's "edited" beside the time from these two fields.

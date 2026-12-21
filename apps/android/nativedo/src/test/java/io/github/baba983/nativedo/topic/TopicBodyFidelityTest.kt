@@ -294,7 +294,8 @@ internal class TopicBodyFidelityTest {
         println("body-quote-source: blocks = " + rich.blocks.map { it.javaClass.simpleName })
         assertEquals("the quote, the details and the tail must all survive", 3, rich.blocks.size)
         val quote = rich.blocks[0] as TL_iv.pageBlockBlockquote
-        assertEquals("the quote keeps its author", "writer:", RichMessageLayout.getString(quote.caption))
+        assertEquals("the quote keeps its author, without the site's lead-in colon",
+            "writer", RichMessageLayout.getString(quote.caption))
         assertEquals("the quote keeps its own body", "the entire quoted post",
             RichMessageLayout.getString(quote.text))
         assertFalse("a whole-post quote must not start collapsed", quote.collapsed)
