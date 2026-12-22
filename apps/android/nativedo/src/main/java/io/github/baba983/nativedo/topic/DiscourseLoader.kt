@@ -182,6 +182,22 @@ object DiscourseLoader {
         }
     }
 
+    /** The tags a topic being written may still take, for its tag sheet. */
+    fun topicTags(
+        container: AppContainer,
+        query: String,
+        categoryId: Int?,
+        selected: List<Long>,
+        onLoaded: (io.github.baba983.nativedo.core.model.TagChoices) -> Unit,
+        onFailed: (Throwable) -> Unit,
+    ) {
+        scope.launch {
+            runCatching { container.discourseApiClient.fetchTopicTags(query, categoryId, selected) }
+                .onSuccess(onLoaded)
+                .onFailure(onFailed)
+        }
+    }
+
     /**
      * One page of the topic list's feed for what the reader has chosen: nothing, a category, a
      * tag, or both - one call, because which route that is is the site's business and not the
@@ -339,11 +355,12 @@ object DiscourseLoader {
         title: String,
         categoryId: Int,
         raw: String,
+        tagIds: List<Long>,
         onCreated: (Post?) -> Unit,
         onFailed: (Throwable) -> Unit,
     ) {
         scope.launch {
-            runCatching { container.discourseApiClient.createTopic(title, categoryId, raw) }
+            runCatching { container.discourseApiClient.createTopic(title, categoryId, raw, tagIds) }
                 .onSuccess(onCreated)
                 .onFailure(onFailed)
         }

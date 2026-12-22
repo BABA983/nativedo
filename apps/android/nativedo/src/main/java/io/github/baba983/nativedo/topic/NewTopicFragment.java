@@ -12,6 +12,7 @@ import io.github.baba983.nativedo.app.NativeDo;
 import io.github.baba983.nativedo.app.NativeDoActivity;
 import io.github.baba983.nativedo.core.di.AppContainer;
 import io.github.baba983.nativedo.core.model.CategorySummary;
+import io.github.baba983.nativedo.core.model.Tag;
 import io.github.baba983.nativedo.core.model.CreatedTopic;
 import io.github.baba983.nativedo.core.session.SessionSnapshot;
 import io.github.baba983.nativedo.feature.topic.data.NewTopicDraft;
@@ -81,6 +82,9 @@ public class NewTopicFragment extends BaseFragment {
     private final List<CategorySummary> categories = new ArrayList<>();
     /** The category the topic goes to. Nothing is posted without one, so it starts empty. */
     private CategorySummary category;
+    /** The topic's tags; some categories refuse a topic without one. */
+    private List<Tag> tags = new ArrayList<>();
+    private TextSettingsCell tagsRow;
     private AppContainer container;
     private boolean sending;
     /**
@@ -200,6 +204,13 @@ public class NewTopicFragment extends BaseFragment {
             categoryRow.setOnClickListener(v -> pickCategory());
             form.addView(categoryRow, LayoutHelper.createLinear(
                     LayoutHelper.MATCH_PARENT, CATEGORY_ROW_HEIGHT_DP));
+            tagsRow = new TextSettingsCell(context, resourceProvider);
+            tagsRow.setBackground(Theme.createSelectorDrawable(
+                    Theme.getColor(Theme.key_listSelector), 3));
+            tagsRow.setOnClickListener(v -> pickTags());
+            form.addView(tagsRow, LayoutHelper.createLinear(
+                    LayoutHelper.MATCH_PARENT, CATEGORY_ROW_HEIGHT_DP));
+            showTags();
         }
         contentView.addView(form, LayoutHelper.createFrame(
                 LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP));
@@ -599,10 +610,33 @@ public class NewTopicFragment extends BaseFragment {
         }
         showDialog(SearchPickerSheet.forCategories(this, categories, category, picked -> {
             category = picked;
+            pendingCategoryId = null;
             showCategory();
             updateComposerActions();
             saveDraft();
         }));
+    }
+
+    /** The tags the site lets this topic have, several at once; the draft follows every choice. */
+    private void pickTags() {
+        if (getParentActivity() == null || container == null) {
+            return;
+        }
+        // A restored category stands for itself until the site's list arrives.
+        Integer categoryId = category == null ? pendingCategoryId : (Integer) category.getId();
+        showDialog(new TopicTagsSheet(this, container, categoryId, tags, chosen -> {
+            tags = chosen;
+            showTags();
+            saveDraft();
+        }));
+    }
+
+    private void showTags() {
+        StringBuilder names = new StringBuilder();
+        for (Tag tag : tags) {
+            names.append(names.length() == 0 ? "#" : " #").append(tag.getName());
+        }
+        tagsRow.setTextAndValue("标签", tags.isEmpty() ? "选择标签" : names, true);
     }
 
     /** What the row says: the site's name and color, or that there is nothing chosen yet. */
@@ -679,6 +713,8 @@ public class NewTopicFragment extends BaseFragment {
             }
             NewTopicDraft draft = container.getTopicReplyDraftStore().loadNewTopic(draftKey());
             pendingCategoryId = draft.getCategoryId();
+            tags = new ArrayList<>(draft.getTags());
+            showTags();
             if (titleField != null && !draft.getTitle().isEmpty()) {
                 titleField.setText(draft.getTitle());
             }
@@ -721,9 +757,10 @@ public class NewTopicFragment extends BaseFragment {
                     pmDraftKey(), new PrivateMessageDraft(title, recipients, raw));
             return;
         }
-        Integer categoryId = category == null ? null : category.getId();
+        // A restored category counts before the site's list has arrived to name it.
+        Integer categoryId = category == null ? pendingCategoryId : (Integer) category.getId();
         container.getTopicReplyDraftStore().saveNewTopic(
-                draftKey(), new NewTopicDraft(title, categoryId, raw));
+                draftKey(), new NewTopicDraft(title, categoryId, raw, tags));
     }
 
     /** Only a write the site accepted earns this; a failure keeps the form for the next press. */
@@ -736,7 +773,7 @@ public class NewTopicFragment extends BaseFragment {
                     pmDraftKey(), new PrivateMessageDraft("", "", ""));
             return;
         }
-        container.getTopicReplyDraftStore().saveNewTopic(draftKey(), new NewTopicDraft("", null, ""));
+        container.getTopicReplyDraftStore().saveNewTopic(draftKey(), new NewTopicDraft());
     }
 
     @Override
@@ -917,7 +954,11 @@ public class NewTopicFragment extends BaseFragment {
         sendingRaw = raw;
         saveDraft();
         updateComposerActions();
-        DiscourseLoader.INSTANCE.newTopic(container, title, category.getId(), raw, created -> {
+        List<Long> tagIds = new ArrayList<>();
+        for (Tag tag : tags) {
+            tagIds.add(tag.getId());
+        }
+        DiscourseLoader.INSTANCE.newTopic(container, title, category.getId(), raw, tagIds, created -> {
             sending = false;
             sendingRaw = null;
             onTopicCreated(host, created == null);

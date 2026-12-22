@@ -13,3 +13,13 @@ data class Tag(
     val slug: String,
     val count: Int = 0,
 )
+
+/**
+ * What the site offers a topic being written: the [tags] its category takes besides the ones chosen,
+ * and the group it still wants [requiredCount] tags from, when the category has such a rule.
+ */
+data class TagChoices(
+    val tags: List<Tag>,
+    val requiredGroup: String? = null,
+    val requiredCount: Int = 0,
+)

@@ -245,6 +245,101 @@ internal class NewTopicTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    /**
+     * Some categories refuse a topic without a tag, and only the site knows which tags one may take.
+     * The failures: tags that never reach the site, or reach it by name; a sheet that offers what
+     * the site will refuse, forgets the category or the tags already chosen, or loses them to a
+     * search; a draft that comes back without them.
+     */
+    @Test
+    fun theTagsTheSiteAllowsHereAreChosenKeptAndSentById() {
+        site.serveJsonFor("tags/filter/search.json") { path ->
+            val asked = URLDecoder.decode(path, "UTF-8")
+            when {
+                "q=zzz" in asked -> """{"results": []}"""
+                "selected_tag_ids[]=13" in asked ->
+                    """{"results": [{"id": 21, "name": "纯水", "slug": "21-tag", "count": 5120}]}"""
+                else -> harness.fixture("tag-search.json")
+            }
+        }
+        harness.bootApp()
+        harness.await("the topic list to load") { rowCount() == 2 }
+        harness.await("the site's categories to arrive") { site.requestPaths.contains("categories.json") }
+        startTopic()
+        harness.await("the composer of a new topic") { composer() != null }
+        titleField()?.setText(TITLE)
+        composer()!!.setFieldText(BODY)
+        pickRow(openCategorySheet().first { (_, label) -> label.contains(CATEGORY) }.first)
+
+        val sheet = openTagSheet()
+        harness.await("the tags the site offers") { tagRows(sheet).size == 2 }
+        assertEquals("a tag the site would refuse is not offered",
+            listOf("#docker" to false, "#纯水" to false), tagRows(sheet))
+        assertTrue("the tags are asked for this category",
+            site.queriesFor("tags/filter/search.json").all { "categoryId=4" in it })
+        assertEquals("the category's rule is said", "至少选 1 个「开发类型」标签", tagHint(sheet))
+        harness.idleClock(600)
+        harness.renderComposite(".amp/in/artifacts/nativedo/new-topic-tags-required.png")
+
+        pickRow(tagCells(sheet).first())
+        harness.await("the rule to be met") { tagHint(sheet) == "标签" }
+        assertEquals("the chosen one leads and stays checked",
+            listOf("#docker" to true, "#纯水" to false), tagRows(sheet))
+        harness.idleClock(600)
+        harness.renderComposite(".amp/in/artifacts/nativedo/new-topic-tags-chosen.png")
+        viewsUnder(sheet.window!!.decorView).filterIsInstance<org.telegram.ui.Components.EditTextBoldCursor>()
+            .first().setText("zzz")
+        harness.idleClock(400)
+        harness.await("the search") { site.queriesFor("tags/filter/search.json").any { "q=zzz" in it } }
+        harness.await("its empty answer") { tagRows(sheet).size == 1 }
+        assertEquals("a search that finds nothing keeps the choice", listOf("#docker" to true), tagRows(sheet))
+        sheet.dismiss()
+        harness.idleClock(400)
+        harness.layoutApp()
+        harness.renderApp("new-topic-with-tags")
+
+        harness.topFragment()!!.finishFragment(false)
+        harness.idleClock(600)
+        startTopic()
+        harness.await("the composer again") { composer() != null }
+        fun chosen() = viewsUnder(harness.activity.findViewById(android.R.id.content))
+            .filterIsInstance<org.telegram.ui.Components.AnimatedTextView>().map { it.text.toString() }
+        assertTrue("the draft keeps its tags: ${chosen()}", "#docker" in chosen())
+        harness.await("the category to be named again") { chosen().any { CATEGORY in it } }
+        composer()!!.sendMessage()
+        harness.idleClock(400)
+        harness.await("the topic to reach the site") { site.recordedRequests.contains("POST /posts.json") }
+        val fields = site.requestBodyFor("posts.json")!!.split('&').map { URLDecoder.decode(it, "UTF-8") }
+        assertEquals("tags travel by id", listOf("tags[][id]=13"), fields.filter { it.startsWith("tags") })
+        harness.assertNoTelegramSideEffects()
+    }
+
+    private fun openTagSheet(): TopicTagsSheet {
+        viewsUnder(harness.activity.findViewById(android.R.id.content))
+            .filterIsInstance<org.telegram.ui.Cells.TextSettingsCell>()[1].performClick()
+        harness.idle()
+        return ShadowDialog.getLatestDialog() as TopicTagsSheet
+    }
+
+    private fun tagCells(sheet: TopicTagsSheet): List<org.telegram.ui.Cells.CheckBoxCell> {
+        val decor = sheet.window!!.decorView
+        val root = harness.activity.window.decorView
+        decor.measure(View.MeasureSpec.makeMeasureSpec(root.width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(root.height, View.MeasureSpec.EXACTLY))
+        decor.layout(0, 0, decor.measuredWidth, decor.measuredHeight)
+        harness.idle()
+        return viewsUnder(decor).filterIsInstance<org.telegram.ui.Cells.CheckBoxCell>()
+            .filter { (it.parent as? org.telegram.ui.Components.RecyclerListView)?.getChildAdapterPosition(it) ?: -1 >= 0 }
+            .sortedBy { (it.parent as org.telegram.ui.Components.RecyclerListView).getChildAdapterPosition(it) }
+    }
+
+    private fun tagRows(sheet: TopicTagsSheet): List<Pair<String, Boolean>> =
+        tagCells(sheet).map { cell -> cell.animatedTextView.text.toString() to cell.isChecked }
+
+    private fun tagHint(sheet: TopicTagsSheet): String =
+        viewsUnder(sheet.window!!.decorView).filterIsInstance<org.telegram.ui.Cells.GraySectionCell>()
+            .first().text.toString()
+
     private fun sendATopicThenHold(gate: java.util.concurrent.CountDownLatch, status: Int, body: String) {
         site.serveResponse("posts.json") {
             gate.await(20, java.util.concurrent.TimeUnit.SECONDS)

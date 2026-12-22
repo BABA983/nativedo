@@ -1,6 +1,7 @@
 package io.github.baba983.nativedo.feature.topic.data
 
 import android.content.SharedPreferences
+import io.github.baba983.nativedo.core.model.Tag
 
 data class TopicReplyDraft(
     val raw: String = "",
@@ -36,14 +37,15 @@ data class TopicReplyDraftKey(
 }
 
 /**
- * A topic that is being started but has not been posted: the title, the chosen category and the
- * body. There is no topic id yet - the site assigns it - so the key is the account alone, the way
+ * A topic that is being started but has not been posted: the title, the chosen category and tags and
+ * the body. There is no topic id yet - the site assigns it - so the key is the account alone, the way
  * the site's own composer keeps one new-topic draft per reader.
  */
 data class NewTopicDraft(
     val title: String = "",
     val categoryId: Int? = null,
     val raw: String = "",
+    val tags: List<Tag> = emptyList(),
 )
 
 data class NewTopicDraftKey(
@@ -149,20 +151,27 @@ class SharedPreferencesTopicReplyDraftPersistence(
         val raw = preferences.getString("$prefix.raw", "").orEmpty()
         val categoryKey = "$prefix.category"
         val categoryId = preferences.takeIf { it.contains(categoryKey) }?.getInt(categoryKey, 0)?.takeIf { it > 0 }
-        return NewTopicDraft(title = title, categoryId = categoryId, raw = raw)
+        // One tag a line, "id name": the site allows no whitespace in a tag's name.
+        val tags = preferences.getString("$prefix.tags", "").orEmpty().lines().mapNotNull { line ->
+            line.substringBefore(' ').toLongOrNull()
+                ?.let { id -> Tag(id = id, name = line.substringAfter(' '), slug = "$id-tag") }
+        }
+        return NewTopicDraft(title = title, categoryId = categoryId, raw = raw, tags = tags)
     }
 
     override fun saveNewTopic(key: NewTopicDraftKey, draft: NewTopicDraft) {
         val prefix = key.preferencePrefix()
         val editor = preferences.edit()
-        if (draft.title.isBlank() && draft.raw.isBlank() && draft.categoryId == null) {
-            editor.remove("$prefix.title").remove("$prefix.raw").remove("$prefix.category").apply()
+        if (draft.title.isBlank() && draft.raw.isBlank() && draft.categoryId == null && draft.tags.isEmpty()) {
+            editor.remove("$prefix.title").remove("$prefix.raw").remove("$prefix.category")
+                .remove("$prefix.tags").apply()
             return
         }
         editor.putString("$prefix.title", draft.title)
         editor.putString("$prefix.raw", draft.raw)
         draft.categoryId?.let { editor.putInt("$prefix.category", it) }
             ?: editor.remove("$prefix.category")
+        editor.putString("$prefix.tags", draft.tags.joinToString("\n") { "${it.id} ${it.name}" })
         editor.apply()
     }
 
