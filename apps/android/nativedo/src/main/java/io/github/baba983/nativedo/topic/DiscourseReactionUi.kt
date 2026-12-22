@@ -205,7 +205,7 @@ object DiscourseReactionUi {
             }
 
             rail = object : ReactionsContainerLayout(
-                ReactionsContainerLayout.TYPE_DEFAULT, fragment, activity, 0, rp,
+                ReactionsContainerLayout.TYPE_DEFAULT, fragment, activity, 0, RailColors(rp),
             ) {
                 override fun showCustomEmojiReaction() = false
             }
@@ -472,6 +472,23 @@ internal class MenuDimLayer(
             canvas.restore()
         }
     }
+}
+
+/**
+ * The rail's colours. Upstream marks the reader's own reaction with a disc in the list selector's
+ * grey, a few percent of black that a still picture does not stand out on; here it is the colour the
+ * same reaction's chosen chip has under the post.
+ */
+private class RailColors(private val base: Theme.ResourcesProvider?) : Theme.ResourcesProvider {
+    override fun getColor(key: Int): Int = if (key == Theme.key_listSelector) {
+        Theme.multAlpha(Theme.getColor(Theme.key_chat_inReactionButtonBackground, base), 0.4f)
+    } else {
+        Theme.getColor(key, base)
+    }
+
+    override fun getDrawable(drawableKey: String) = base?.getDrawable(drawableKey)
+    override fun getPaint(paintKey: String): Paint? = base?.getPaint(paintKey) ?: Theme.getThemePaint(paintKey)
+    override fun isDark() = base?.isDark ?: Theme.isCurrentThemeDark()
 }
 
 private fun View.ancestorRecycler(): RecyclerView? {

@@ -41,6 +41,9 @@ object DiscourseReactionEmoji {
      */
     private const val DC_ID = 1
 
+    /** How much of the rail's square the picture fills. */
+    private const val RAIL_FILL = 0.84f
+
     /** The side of a drawn fallback tile, in pixels: a 24 dp chip at 4x. */
     private const val TILE_PX = 96
 
@@ -234,14 +237,15 @@ object DiscourseReactionEmoji {
             return
         }
         val document = document(file)
+        val rail = document(railFile(file))
         val reaction = TLRPC.TL_availableReaction()
         reaction.reaction = emoticon
         reaction.title = title
         reaction.static_icon = document
         reaction.center_icon = document
         reaction.activate_animation = document
-        reaction.appear_animation = document
-        reaction.select_animation = document
+        reaction.appear_animation = rail
+        reaction.select_animation = rail
         reaction.around_animation = document
         val controller = MediaDataController.getInstance(0)
         controller.reactionsMap[emoticon] = reaction
@@ -249,6 +253,25 @@ object DiscourseReactionEmoji {
         // Do not call processLoadedReactions: that writes Telegram's database.
         controller.enabledReactionsList.removeAll { it.reaction == emoticon }
         controller.enabledReactionsList.add(reaction)
+    }
+
+    /**
+     * The picture as the long-press rail draws it. Telegram's reaction animations keep a margin
+     * inside their square; the site's pictures run edge to edge, so in the same 34dp box they look
+     * oversized and crowd each other. The margin is added to a copy; the chip keeps the picture.
+     */
+    private fun railFile(file: File): File {
+        val target = File(file.parentFile, DC_ID.toString() + "_" + idOf("rail:" + file.name + file.length()) + ".png")
+        if (target.exists() && target.length() > 0) return target
+        val picture = BitmapFactory.decodeFile(file.absolutePath) ?: return file
+        val side = (maxOf(picture.width, picture.height) / RAIL_FILL).toInt()
+        val framed = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+        Canvas(framed).drawBitmap(picture, (side - picture.width) / 2f, (side - picture.height) / 2f, null)
+        val bytes = ByteArrayOutputStream()
+        framed.compress(Bitmap.CompressFormat.PNG, 100, bytes)
+        picture.recycle()
+        framed.recycle()
+        return if (AtomicFileWrite.bytes(target, bytes.toByteArray())) target else file
     }
 
     /** The document upstream keys the picture by: `id` and `dc_id` are exactly the file's name. */
