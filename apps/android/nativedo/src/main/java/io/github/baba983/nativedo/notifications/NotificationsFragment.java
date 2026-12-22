@@ -20,6 +20,7 @@ import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.DialogCell;
 import org.telegram.ui.Cells.TextInfoPrivacyCell;
+import org.telegram.ui.Components.FeedRefreshLayout;
 import org.telegram.ui.Components.FlickerLoadingView;
 import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.LayoutHelper;
@@ -27,7 +28,11 @@ import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.DialogsActivity;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import io.github.baba983.nativedo.app.NativeDo;
 import io.github.baba983.nativedo.app.NativeDoMainTabsActivity;
@@ -78,6 +83,12 @@ public class NotificationsFragment extends BaseFragment
     private static final int LOAD_MORE_THRESHOLD = 3;
 
     private RecyclerListView listView;
+    /** Upstream's own pull-to-refresh around the list, as the topic list has it. */
+    private FeedRefreshLayout refreshLayout;
+    /** Whether the reader pulled for the read in hand, so its drop has to be put away. */
+    private boolean pulling;
+    /** A refresh was asked while a read was out, which may have been answered before what it is for. */
+    private boolean refreshAgain;
     /**
      * DialogsActivity's own shimmer (4059-4064): the row the chat list draws, while it has no
      * row. A notification is a {@link DialogCell}, so that is the matching skeleton; it stands
@@ -125,10 +136,12 @@ public class NotificationsFragment extends BaseFragment
      */
     private int loadEpoch;
     /**
-     * Whether a mark-read write is out. One write at a time keeps a double tap from telling the
-     * site twice, and an all-read from overlapping a single row's write.
+     * The rows whose mark-read write is out, so opening one twice tells the site once while another
+     * row's write still goes.
      */
-    private boolean markReadInFlight;
+    private final Set<Long> readsInFlight = new HashSet<>();
+    /** Whether the all-read write is out; it covers every row, so no row's own write joins it. */
+    private boolean allReadInFlight;
     /** The session-state observer; cancelled with the views and started again with the next ones. */
     private kotlinx.coroutines.Job sessionObserver;
 
@@ -202,6 +215,10 @@ public class NotificationsFragment extends BaseFragment
         listView = new RecyclerListView(context);
         listView.setLayoutManager(new LinearLayoutManager(context));
         listView.setAdapter(new NotificationAdapter());
+        refreshLayout = new FeedRefreshLayout(context, listView, resourceProvider, () -> {
+            pulling = true;
+            refresh();
+        });
         // The rows are DialogCells, so the chat list's own shimmer is the matching one
         // (DialogsActivity:4059-4064, 4695): it is the list's empty view, and only until the
         // first answer lands.
@@ -239,7 +256,7 @@ public class NotificationsFragment extends BaseFragment
             org.telegram.ui.Components.ItemOptions.makeOptions(this, view)
                     .setScrimViewBackground(listView.getClipBackground(view))
                     .addIf(!item.isRead(), org.telegram.messenger.R.drawable.msg_markread, "标为已读",
-                            () -> markRead(item, false))
+                            () -> markRead(item, true))
                     .addIf(opens, org.telegram.messenger.R.drawable.msg_openin, "打开", () -> open(item))
                     .setMinWidth(190)
                     .show();
@@ -253,7 +270,7 @@ public class NotificationsFragment extends BaseFragment
         });
 
         FrameLayout frame = new FrameLayout(context);
-        frame.addView(listView, LayoutHelper.createFrame(
+        frame.addView(refreshLayout, LayoutHelper.createFrame(
                 LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.TOP));
         // DialogsActivity's own layout (4062): the shimmer is centred over the list, its rows
         // pushed below the bar by checkUi_contentTop.
@@ -305,6 +322,11 @@ public class NotificationsFragment extends BaseFragment
     public void clearViews() {
         stopSessionObservation();
         loadEpoch++;
+        // The answers still out belong to the old views and are dropped, so nothing is waiting.
+        loading = false;
+        refreshAgain = false;
+        readsInFlight.clear();
+        allReadInFlight = false;
         super.clearViews();
     }
 
@@ -369,6 +391,10 @@ public class NotificationsFragment extends BaseFragment
         nextBeforeCreatedAt = null;
         nextBeforeId = 0;
         hasMore = true;
+        readsInFlight.clear();
+        allReadInFlight = false;
+        refreshAgain = false;
+        stopRefreshing();
     }
 
     /** The tap on a state row: recover the session, or read again. */
@@ -444,6 +470,7 @@ public class NotificationsFragment extends BaseFragment
             // first row: the rows begin below the capsule and the rest scroll behind it.
             listView.setPadding(0, AndroidUtilities.dp(4) + messageCenterTopInset, 0,
                     AndroidUtilities.dp(4) + navigationBarHeight + additionNavigationBarHeight);
+            refreshLayout.setIndicatorTop(listView.getPaddingTop());
         }
         updateProgressTop();
     }
@@ -484,10 +511,10 @@ public class NotificationsFragment extends BaseFragment
             updateProgressTop();
             return;
         }
-        FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) listView.getLayoutParams();
+        FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) refreshLayout.getLayoutParams();
         if (params != null && params.topMargin != top) {
             params.topMargin = top;
-            listView.setLayoutParams(params);
+            refreshLayout.setLayoutParams(params);
         }
         // The shimmer's own rows start below the bar too, the way DialogsActivity keeps its
         // progress view under its top panel (2093-2095).
@@ -514,22 +541,18 @@ public class NotificationsFragment extends BaseFragment
     }
 
     /**
-     * A tap on a notification does up to two things the site separates. Any notification is marked
-     * read - including the topic-less ones a badge or consolidated likes produce, which have
-     * nothing to open. One the site gave a post to also opens that post, but only once the read
-     * has been taken: navigating first would show the topic even after a refused read, and the row
-     * would go on saying it was unread. A notification already read opens at once; a topic-less one
-     * never opens.
+     * A tap opens the post at once and marks the notification read behind it: the reader does not
+     * wait on a write. A topic-less one - a badge, consolidated likes - has nothing to open and is
+     * only marked read. A row the site has already read is not written again.
      */
     private void open(NotificationItem item) {
         boolean opens = DiscourseNotifications.INSTANCE.hasDestination(item);
-        if (item.isRead()) {
-            if (opens) {
-                openFloor(item);
-            }
-            return;
+        if (opens) {
+            openFloor(item);
         }
-        markRead(item, opens);
+        if (!item.isRead()) {
+            markRead(item, !opens);
+        }
     }
 
     /** Opens the post a notification is about, on the reader's own stack. */
@@ -541,50 +564,46 @@ public class NotificationsFragment extends BaseFragment
     }
 
     /**
-     * Marks one notification read on the site, then - only when the site took the write - moves the
-     * row and, if the tap was also meant to open a post, opens it. A write already out blocks a
-     * second one, so a double tap is one write. The callbacks carry the account and view generation
-     * the write started under; a late answer for a session that has since changed drops instead of
-     * marking the next account's rows or re-reading its badge. A refusal keeps the row as it was
-     * and says so, with the retry the failure offers.
+     * Marks one notification read on the site, and moves the row only when the site took the write.
+     * The callbacks carry the account and view generation the write started under; a late answer for
+     * a session that has since changed drops instead of marking the next account's rows or
+     * re-reading its badge. A refusal keeps the row as it was, and [sayFailure] says so with the
+     * retry it offers; behind a post that opened, the row still being unread is enough.
      */
-    private void markRead(NotificationItem item, boolean navigateOnSuccess) {
-        if (container == null || markReadInFlight) {
+    private void markRead(NotificationItem item, boolean sayFailure) {
+        final long id = item.getId();
+        if (container == null || allReadInFlight || !readsInFlight.add(id)) {
             return;
         }
-        markReadInFlight = true;
-        final long id = item.getId();
-        final NotificationItem target = item;
         final WriteGuard guard = writeGuard();
         NotificationsLoader.INSTANCE.markRead(container, id, () -> {
-            markReadInFlight = false;
             if (guard.isStale()) {
                 return kotlin.Unit.INSTANCE;
             }
+            readsInFlight.remove(id);
             markItemRead(id);
             refreshBadge();
-            if (navigateOnSuccess) {
-                openFloor(target);
-            }
             return kotlin.Unit.INSTANCE;
         }, error -> {
-            markReadInFlight = false;
             if (guard.isStale()) {
                 return kotlin.Unit.INSTANCE;
             }
+            readsInFlight.remove(id);
             FileLog.e("mark notification read failed", error);
-            showMarkReadFailure(id);
+            if (sayFailure) {
+                showMarkReadFailure(id);
+            }
             return kotlin.Unit.INSTANCE;
         });
     }
 
     /** The action bar's all-read item: the same write with no id, so the whole inbox goes read. */
     private void markAllRead() {
-        if (container == null || markReadInFlight
+        if (container == null || allReadInFlight
                 || !(lastSessionState instanceof AppSessionState.Authenticated)) {
             return;
         }
-        markReadInFlight = true;
+        allReadInFlight = true;
         final WriteGuard guard = writeGuard();
         // Only the rows on screen when the write started may be called read by its answer: a
         // notification that arrives while the write is out was not part of it.
@@ -593,10 +612,10 @@ public class NotificationsFragment extends BaseFragment
             idsAtStart.add(item.getId());
         }
         NotificationsLoader.INSTANCE.markRead(container, null, () -> {
-            markReadInFlight = false;
             if (guard.isStale()) {
                 return kotlin.Unit.INSTANCE;
             }
+            allReadInFlight = false;
             for (int index = 0; index < items.size(); index++) {
                 if (idsAtStart.contains(items.get(index).getId())) {
                     items.set(index, DiscourseNotifications.INSTANCE.markedRead(items.get(index)));
@@ -606,10 +625,10 @@ public class NotificationsFragment extends BaseFragment
             refreshBadge();
             return kotlin.Unit.INSTANCE;
         }, error -> {
-            markReadInFlight = false;
             if (guard.isStale()) {
                 return kotlin.Unit.INSTANCE;
             }
+            allReadInFlight = false;
             FileLog.e("mark all notifications read failed", error);
             showMarkReadFailure(null);
             return kotlin.Unit.INSTANCE;
@@ -719,12 +738,119 @@ public class NotificationsFragment extends BaseFragment
                         } else {
                             NotificationItem item = itemById(id);
                             if (item != null) {
-                                open(item);
+                                markRead(item, true);
                             }
                         }
                     }).show();
         } catch (Exception bulletinError) {
             FileLog.e(bulletinError);
+        }
+    }
+
+    /** The reader came back, or something arrived: the newest page is read under the rows there are. */
+    @Override
+    public void refreshMessageCenterPage() {
+        refresh();
+    }
+
+    /** Only a reader who pulled for it is told that a refresh failed; the rows stand either way. */
+    private void refresh() {
+        if (container == null || !(lastSessionState instanceof AppSessionState.Authenticated)) {
+            stopRefreshing();
+            return;
+        }
+        if (loading) {
+            refreshAgain = true;
+            return;
+        }
+        if (items.isEmpty()) {
+            // An empty inbox, or a first read that failed: the first page is the whole list.
+            hasMore = true;
+            nextBeforeCreatedAt = null;
+            nextBeforeId = 0;
+            loadPage();
+            return;
+        }
+        loading = true;
+        final int epoch = loadEpoch;
+        NotificationsLoader.INSTANCE.page(container,
+                ((AppSessionState.Authenticated) lastSessionState).getUsername(), null, null, page -> {
+            if (epoch != loadEpoch) {
+                return kotlin.Unit.INSTANCE;
+            }
+            showNewest(page);
+            readEnded();
+            return kotlin.Unit.INSTANCE;
+        }, error -> {
+            if (epoch != loadEpoch) {
+                return kotlin.Unit.INSTANCE;
+            }
+            FileLog.e("notifications refresh failed", error);
+            if (pulling && !refreshAgain && getParentActivity() != null) {
+                org.telegram.ui.Components.BulletinFactory.of(this)
+                        .createErrorBulletin("刷新失败，请稍后再试").show();
+            }
+            readEnded();
+            return kotlin.Unit.INSTANCE;
+        });
+    }
+
+    /**
+     * Puts the newest page over the rows it overlaps and keeps the older ones, which the reader may
+     * have scrolled to. With no overlap there is a gap between the two, so the page starts the list
+     * again and older ones are read from it.
+     */
+    private void showNewest(NotificationPage page) {
+        Map<Long, Boolean> known = new HashMap<>();
+        for (NotificationItem item : items) {
+            known.put(item.getId(), item.isRead());
+        }
+        List<NotificationItem> next = new ArrayList<>();
+        Set<Long> newest = new HashSet<>();
+        for (NotificationItem item : page.getItems()) {
+            newest.add(item.getId());
+            // Nothing turns unread again: this read may have been answered before a mark-read was.
+            next.add(Boolean.TRUE.equals(known.get(item.getId()))
+                    ? DiscourseNotifications.INSTANCE.markedRead(item) : item);
+        }
+        int older = items.size();
+        while (older > 0 && !newest.contains(items.get(older - 1).getId())) {
+            older--;
+        }
+        if (older == 0 || older == items.size()) {
+            NotificationCursor cursor = page.getNextCursor();
+            hasMore = cursor != null && !page.getItems().isEmpty();
+            nextBeforeCreatedAt = hasMore ? cursor.getBeforeCreatedAt() : null;
+            nextBeforeId = hasMore ? cursor.getBeforeId() : 0;
+        } else {
+            next.addAll(items.subList(older, items.size()));
+        }
+        MessageCenterChild.replaceRows(listView, items, next, NotificationItem::getId, () -> {
+            actors.clear();
+            for (NotificationItem item : items) {
+                actors.add(actor(item));
+            }
+            empty = items.isEmpty();
+            notifyRowsChanged();
+        });
+        fetchAvatars();
+    }
+
+    /** The read in hand is over; one that was asked for meanwhile goes now. */
+    private void readEnded() {
+        loading = false;
+        if (refreshAgain) {
+            refreshAgain = false;
+            refresh();
+        } else {
+            stopRefreshing();
+        }
+    }
+
+    private void stopRefreshing() {
+        if (pulling) {
+            pulling = false;
+            refreshLayout.setRefreshing(false);
         }
     }
 
@@ -747,7 +873,6 @@ public class NotificationsFragment extends BaseFragment
             if (epoch != loadEpoch) {
                 return kotlin.Unit.INSTANCE;
             }
-            loading = false;
             stateUi = null;
             int added = page.getItems().size();
             for (NotificationItem item : page.getItems()) {
@@ -769,12 +894,12 @@ public class NotificationsFragment extends BaseFragment
             empty = items.isEmpty();
             notifyRowsChanged();
             fetchAvatars();
+            readEnded();
             return kotlin.Unit.INSTANCE;
         }, error -> {
             if (epoch != loadEpoch) {
                 return kotlin.Unit.INSTANCE;
             }
-            loading = false;
             FileLog.e("notifications failed", error);
             // A read that did not arrive is its own explicit state, not a blank list - but only
             // while there is nothing to read: a page that failed with rows already on screen leaves
@@ -783,6 +908,7 @@ public class NotificationsFragment extends BaseFragment
                 stateUi = SessionUi.stateForLoadFailure(error);
             }
             notifyRowsChanged();
+            readEnded();
             return kotlin.Unit.INSTANCE;
         });
     }

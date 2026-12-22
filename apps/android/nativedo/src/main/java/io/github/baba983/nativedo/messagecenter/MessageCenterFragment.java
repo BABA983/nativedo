@@ -26,8 +26,14 @@ import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
 import org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundProviderImpl;
 import org.telegram.ui.ViewPagerActivity;
 
+import java.util.HashSet;
+import java.util.Set;
+
 import io.github.baba983.nativedo.app.GlassPanelHost;
+import io.github.baba983.nativedo.app.NativeDo;
 import io.github.baba983.nativedo.app.NativeDoMainTabsActivity;
+import io.github.baba983.nativedo.core.messagebus.MessageBusHandle;
+import io.github.baba983.nativedo.core.messagebus.NotificationUnreadCounts;
 import io.github.baba983.nativedo.chat.PublicChannelsFragment;
 import io.github.baba983.nativedo.messages.PrivateMessagesFragment;
 import io.github.baba983.nativedo.notifications.NotificationsFragment;
@@ -47,6 +53,11 @@ public class MessageCenterFragment extends ViewPagerActivity implements NativeDo
     private ActionBarMenuItem optionsItem;
     private GlassPanelHost glassHost;
     private FrameLayout stripBand;
+    /** The pages read since the reader last came here or something last arrived; the rest are due. */
+    private final Set<BaseFragment> freshPages = new HashSet<>();
+    private boolean inFront;
+    private MessageBusHandle countsObserver;
+    private NotificationUnreadCounts lastCounts;
     private final NotificationCenter.NotificationCenterDelegate themeObserver =
             (id, account, args) -> AndroidUtilities.runOnUIThread(this::updateColors);
 
@@ -88,6 +99,8 @@ public class MessageCenterFragment extends ViewPagerActivity implements NativeDo
         // height over here, before the page's view exists, so its list is built with the room
         // already in place rather than laid out once behind the capsule.
         applyTopInset(page, dp(STRIP_HEIGHT_DP) + audioBarHeight());
+        // A new page reads itself as it is built.
+        freshPages.add(page);
         return page;
     }
 
@@ -194,7 +207,52 @@ public class MessageCenterFragment extends ViewPagerActivity implements NativeDo
         actionBar.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> layoutHeader());
         layoutHeader();
         updateColors();
+        if (countsObserver != null) countsObserver.close();
+        lastCounts = null;
+        countsObserver = NativeDo.container(context).getMessageBusSession()
+                .observeNotificationCounts(this::onCounts);
         return fragmentView;
+    }
+
+    /** A count that rose is something the lists do not have yet; one that fell is the reader's reading. */
+    private void onCounts(NotificationUnreadCounts counts) {
+        NotificationUnreadCounts before = lastCounts;
+        lastCounts = counts;
+        if (before != null && (counts.getAllUnread() > before.getAllUnread()
+                || counts.getHighPriority() > before.getHighPriority())) {
+            freshPages.clear();
+            refreshCurrentPage();
+        }
+    }
+
+    /** The main tab was chosen, or a screen over it closed. */
+    @Override
+    public void onBecomeFullyVisible() {
+        super.onBecomeFullyVisible();
+        inFront = true;
+        refreshCurrentPage();
+    }
+
+    @Override
+    public void onBecomeFullyHidden() {
+        super.onBecomeFullyHidden();
+        inFront = false;
+        freshPages.clear();
+    }
+
+    /** The host's own word for the app coming back from the background, which hides nothing. */
+    @Override
+    public void onParentBecameVisible() {
+        freshPages.clear();
+        refreshCurrentPage();
+    }
+
+    /** One read per page and visit: moving between the pages does not read them again. */
+    private void refreshCurrentPage() {
+        BaseFragment page = inFront ? getCurrentVisibleFragment() : null;
+        if (page instanceof MessageCenterChild && page.getFragmentView() != null && freshPages.add(page)) {
+            ((MessageCenterChild) page).refreshMessageCenterPage();
+        }
     }
 
     /**
@@ -252,6 +310,7 @@ public class MessageCenterFragment extends ViewPagerActivity implements NativeDo
     @Override
     protected void onViewPagerScrollEnd() {
         if (tabsView != null) tabsView.selectTabWithId(viewPager.getCurrentPosition(), 1f);
+        refreshCurrentPage();
     }
 
     // Within messages, drags change categories; the outer main tabs remain reachable by tap.
@@ -300,6 +359,10 @@ public class MessageCenterFragment extends ViewPagerActivity implements NativeDo
 
     @Override
     public void onFragmentDestroy() {
+        if (countsObserver != null) {
+            countsObserver.close();
+            countsObserver = null;
+        }
         NotificationCenter.getGlobalInstance().removeObserver(themeObserver, NotificationCenter.didSetNewTheme);
         NotificationCenter.getGlobalInstance().removeObserver(themeObserver, NotificationCenter.needSetDayNightTheme);
         super.onFragmentDestroy();

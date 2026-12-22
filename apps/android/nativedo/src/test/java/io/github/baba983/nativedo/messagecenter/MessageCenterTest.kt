@@ -430,6 +430,146 @@ internal class MessageCenterTest {
     }
 
     /**
+     * What arrived while the reader was in a topic is there when they come back, and nothing moves
+     * under them. The failures: a list that only ever shows what it held when it was first opened; a
+     * refresh that empties the list, loses the reader's place or, when it fails, their rows.
+     */
+    @Test
+    fun comingBackShowsWhatArrivedAndKeepsTheReadersPlace() {
+        var from = 0
+        var fails = false
+        site.serveResponse("notifications.json") {
+            if (fails) MockResponse().setResponseCode(502)
+            else MockResponse().setHeader("Content-Type", "application/json").setBody(manyNotifications(30, from))
+        }
+        openTheMessagesTab()
+        val center = messageCenter()
+        harness.await("notification rows") { listRowCount() == 30 }
+
+        // At the top of the list the new row is simply the first one.
+        from = -1
+        leaveForATopicAndComeBack()
+        harness.await("the row that arrived meanwhile") { listRowCount() == 31 }
+        harness.layoutApp()
+        assertEquals("the newest is on top", 0, firstVisible(center))
+
+        // Further down, the row under the reader's eyes stays where it is.
+        (listIn(center.fragmentView)!!.layoutManager as androidx.recyclerview.widget.LinearLayoutManager)
+            .scrollToPositionWithOffset(12, -dp(20))
+        harness.layoutApp()
+        val top = listIn(center.fragmentView)!!.findViewHolderForAdapterPosition(12)!!.itemView.top
+        from = -3
+        leaveForATopicAndComeBack()
+        harness.await("two more") { listRowCount() == 33 }
+        harness.layoutApp()
+        assertEquals("the same row is at the same height", top,
+            listIn(center.fragmentView)!!.findViewHolderForAdapterPosition(14)!!.itemView.top)
+
+        fails = true
+        val reads = site.requestPaths.count { it == "notifications.json" }
+        leaveForATopicAndComeBack()
+        harness.await("the failed read") { site.requestPaths.count { it == "notifications.json" } > reads }
+        harness.idleClock(400)
+        assertEquals("a read that failed takes nothing away", 33, listRowCount())
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /** The badge says something came; the open list has to show it without the reader leaving. */
+    @Test
+    fun aRisingCountRefreshesTheListTheReaderIsOn() {
+        var from = 0
+        var unread = 1
+        site.serveJsonFor("notifications.json") { manyNotifications(5, from) }
+        site.serveJsonFor("") { bootstrapHtml(unread) }
+        openTheMessagesTab()
+        harness.await("notification rows") { listRowCount() == 5 }
+        val session = NativeDo.container(harness.context).messageBusSession
+        harness.await("the badge seeded by the page") { session.notificationCounts.value.allUnread == 1 }
+        harness.idleClock(400)
+
+        from = -1
+        unread = 2
+        session.refreshNotificationCounts()
+        harness.await("the new row") { listRowCount() == 6 }
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /** A private message read to its end loses its badge, and one that arrived is on the list. */
+    @Test
+    fun aPrivateMessageReadToItsEndLosesItsBadgeAndNewOnesArrive() {
+        serveNotifications()
+        var from = 0
+        site.serveJsonFor("topics/private-messages/baba.json") { path ->
+            if (path.contains("page=1")) EMPTY_PAGE else manyPrivateMessages(4, from, unread = 3)
+        }
+        openTheMessagesTab()
+        tapStripTab(messageCenter(), MessageCenterFragment.PAGE_MESSAGES)
+        harness.await("private message rows") { listRowCount() == 4 }
+        harness.layoutApp()
+        fun cell(position: Int) = listIn(messageCenter().fragmentView)!!
+            .findViewHolderForAdapterPosition(position)!!.itemView as org.telegram.ui.Cells.DialogCell
+        assertTrue("unread to begin with", cell(0).getHasUnread())
+
+        io.github.baba983.nativedo.feature.topic.data.TopicReadMarks.markReadInFull(6000L)
+        harness.layoutApp()
+        assertEquals("the one that was read, and only it", listOf(false, true),
+            listOf(cell(0).getHasUnread(), cell(1).getHasUnread()))
+
+        from = -1
+        leaveForATopicAndComeBack()
+        harness.await("the message that arrived meanwhile") { listRowCount() == 5 }
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /** A pull past the top reads the page in front again. */
+    @Test
+    fun pullingDownReadsTheListAgain() {
+        var from = 0
+        site.serveJsonFor("notifications.json") { manyNotifications(5, from) }
+        openTheMessagesTab()
+        harness.await("notification rows") { listRowCount() == 5 }
+        harness.idleClock(400)
+        harness.layoutApp()
+        from = -2
+        val refresh = views(messageCenter().fragmentView)
+            .filterIsInstance<org.telegram.ui.Components.FeedRefreshLayout>().single { it.isShown }
+        val x = refresh.width / 2f
+        fun touch(action: Int, y: Float) = MotionEvent.obtain(0, 0, action, x, y, 0).let {
+            refresh.dispatchTouchEvent(it); it.recycle()
+        }
+        touch(MotionEvent.ACTION_DOWN, dp(200).toFloat())
+        for (step in 1..10) touch(MotionEvent.ACTION_MOVE, dp(200 + step * 24).toFloat())
+        harness.idle()
+        harness.renderApp("message-center-pull")
+        touch(MotionEvent.ACTION_UP, dp(440).toFloat())
+        harness.await("the rows that arrived") { listRowCount() == 7 }
+        harness.assertNoTelegramSideEffects()
+    }
+
+    private fun openTheMessagesTab() {
+        val shell = harness.bootApp()
+        harness.await("the topic list to load") { harness.visibleFragmentName() == "TopicListFragment" }
+        tapMainTab(findTabs(shell.findViewById(android.R.id.content))!!, 1)
+        harness.await("the message center") { harness.visibleFragmentName() == "MessageCenterFragment" }
+    }
+
+    private fun leaveForATopicAndComeBack() {
+        harness.present(io.github.baba983.nativedo.topic.TopicFragment.forTopic(TOPIC_ID, "A topic"))
+        harness.idleClock(600)
+        assertEquals("TopicFragment", harness.visibleFragmentName())
+        harness.topFragment()!!.finishFragment(false)
+        harness.idleClock(600)
+        assertEquals("MessageCenterFragment", harness.visibleFragmentName())
+    }
+
+    private fun firstVisible(center: MessageCenterFragment): Int =
+        (listIn(center.fragmentView)!!.layoutManager as androidx.recyclerview.widget.LinearLayoutManager)
+            .findFirstVisibleItemPosition()
+
+    private fun bootstrapHtml(allUnread: Int): String =
+        """<html><body><div id="data-preloaded" data-preloaded='{"topicTrackingStateMeta":"{\"/latest\":4106,\"/new\":4107}","currentUser":"{\"id\":7,\"username\":\"baba\",\"notification_channel_position\":4108,\"unread_notifications\":$allUnread,\"unread_high_priority_notifications\":0,\"all_unread_notifications_count\":$allUnread}"}'></div></body></html>"""
+
+    /**
      * A push from a sub-page and back keeps the sub-page: opening a channel from 聊天 puts the channel
      * screen on top, and back returns to the center still on 聊天 with its list. The failure: a route
      * that resets the center to its first page, so the reader loses the page they were on.
@@ -652,12 +792,12 @@ internal class MessageCenterTest {
     private fun dp(value: Int): Int = AndroidUtilities.dp(value.toFloat())
 
     /** A notifications page of [count] rows: enough for rows to pass the fixed capsule. */
-    private fun manyNotifications(count: Int): String {
-        val rows = (0 until count).joinToString(",") { index ->
+    private fun manyNotifications(count: Int, from: Int = 0): String {
+        val rows = (from until count).joinToString(",") { index ->
             """{"id": ${4100 + index}, "user_id": 7, "notification_type": 2,
                "read": false, "high_priority": false,
-               "created_at": "2026-10-0${1 + index % 9}T09:20:00.000Z",
-               "post_number": ${index + 1}, "topic_id": ${4000 + index},
+               "created_at": "2026-10-0${1 + Math.floorMod(index, 9)}T09:20:00.000Z",
+               "post_number": 1, "topic_id": ${4000 + index},
                "slug": "notification-$index", "fancy_title": "第 $index 条通知",
                "data": {"topic_title": "第 $index 条通知", "display_username": "searcher",
                         "display_name": "Searcher", "original_username": "searcher",
@@ -671,13 +811,13 @@ internal class MessageCenterTest {
     }
 
     /** A topic_list page of [count] private messages, like the inbox fixture's rows. */
-    private fun manyPrivateMessages(count: Int): String {
-        val topics = (0 until count).joinToString(",") { index ->
+    private fun manyPrivateMessages(count: Int, from: Int = 0, unread: Int = 0): String {
+        val topics = (from until count).joinToString(",") { index ->
             """{"id": ${6000 + index}, "title": "第 $index 条私信", "slug": "pm-$index",
                "posts_count": 2, "reply_count": 1, "views": 1, "like_count": 0,
                "last_posted_at": "2026-10-01T00:00:00.000Z", "last_poster_username": "alice",
                "category_id": null, "tags": [], "excerpt": "第 $index 条私信的内容",
-               "notification_level": 2, "unread_posts": 0, "unseen": false,
+               "notification_level": 2, "unread_posts": $unread, "unseen": false,
                "posters": [{"description": "Original Poster", "user_id": 8}]}"""
         }
         return """{"users": [{"id": 7, "username": "baba"}, {"id": 8, "username": "alice"}],
