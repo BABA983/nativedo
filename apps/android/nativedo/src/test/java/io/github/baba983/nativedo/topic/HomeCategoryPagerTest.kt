@@ -409,12 +409,11 @@ internal class HomeCategoryPagerTest {
         val samples = mutableListOf<Float>()
         var midFieldAlpha = -1f
         frame.dispatchTouchEvent(event(MotionEvent.ACTION_DOWN, fromX, 0))
-        harness.idle()
         val steps = 8
         for (step in 1..steps) {
             val x = fromX + (toX - fromX) * step / steps
             frame.dispatchTouchEvent(event(MotionEvent.ACTION_MOVE, x, step * 16L))
-            harness.idle()
+            idleOnceDragging()
             samples += offset()
             if (step == steps / 2) {
                 midFieldAlpha = field.alpha
@@ -676,6 +675,14 @@ internal class HomeCategoryPagerTest {
     /** The header's collapse offset, the value the field and the strip are drawn from. */
     private fun offset(): Float = fragmentField("scrollYOffset") as Float
 
+    /**
+     * Draining the looper also runs what is due later, a resting finger's long press included. A
+     * swipe has not rested, so nothing is drained until the pair follows it.
+     */
+    private fun idleOnceDragging() {
+        if (frontTranslation() != 0f) harness.idle()
+    }
+
     /** A finger's horizontal drag, dispatched the way the window's would be. */
     private fun drag(view: View, fromX: Float, toX: Float) {
         val startY = harness.height * 0.45f
@@ -683,12 +690,11 @@ internal class HomeCategoryPagerTest {
         fun event(action: Int, x: Float, time: Long): MotionEvent =
             MotionEvent.obtain(down, down + time, action, x, startY, 0)
         view.dispatchTouchEvent(event(MotionEvent.ACTION_DOWN, fromX, 0))
-        harness.idle()
         val steps = 8
         for (step in 1..steps) {
             val x = fromX + (toX - fromX) * step / steps
             view.dispatchTouchEvent(event(MotionEvent.ACTION_MOVE, x, step * 16L))
-            harness.idle()
+            idleOnceDragging()
         }
         view.dispatchTouchEvent(event(MotionEvent.ACTION_UP, toX, steps * 16L + 16L))
         harness.idle()
@@ -819,11 +825,10 @@ internal class HomeCategoryPagerTest {
         fun event(action: Int, x: Float, time: Long): MotionEvent =
             MotionEvent.obtain(0L, time, action, x, startY, 0)
         view.dispatchTouchEvent(event(MotionEvent.ACTION_DOWN, fromX, 0L))
-        harness.idle()
         for (step in 1..steps) {
             val x = fromX + (toX - fromX) * step / steps
             view.dispatchTouchEvent(event(MotionEvent.ACTION_MOVE, x, step * stepMs))
-            harness.idle()
+            idleOnceDragging()
         }
         if (release) {
             view.dispatchTouchEvent(event(MotionEvent.ACTION_UP, toX, steps * stepMs + stepMs))
