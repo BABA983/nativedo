@@ -82,6 +82,7 @@
     <string name="session_state_expired">登录已失效\n点一下重新登录</string>
     <string name="session_state_challenge">站点要求完成验证\n点一下打开验证页</string>
     <string name="session_state_retry">网络错误\n点一下重试</string>
+    <string name="session_state_web_login">设备码登录看不了这里\n点一下用网页登录</string>
     <string name="session_state_forbidden">站点拒绝了这次请求\n点一下重试</string>
     <string name="chat_channels_unavailable">站点没有提供聊天频道\n可能未启用聊天插件，点一下重试</string>
     <string name="chat_channels_malformed">站点的聊天频道数据无法识别\n点一下重试</string>

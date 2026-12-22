@@ -65,8 +65,12 @@ this flow cannot mint `_t` through `/session/otp/:token`.
 writes are CSRF-exempt, but scope still limits permission. In key mode NativeDo probes
 `GET /session/current.json` with the key to build its session state and sends the key only
 on the routes its scopes can ever answer (session info, topic-tracking-state,
-notifications, message bus); other reads go out unauthenticated, so public browsing keeps
-working while private reads and writes fail as they would for a guest. Do not infer
+notifications, message bus) and only to the configured origin; other reads go out
+unauthenticated, so public browsing keeps working while private reads and writes fail as they
+would for a guest. A `not_logged_in` answer to a request sent without the key is therefore not
+evidence about the key: the session and the key stay, and the screen offers a web login. The
+same answer to a request that carried the key still ends the session. A web login supersedes
+the key only once it has an account; a leftover `cf_clearance` does not complete it. Do not infer
 general API access from a successful identity probe - the granted scopes decide, per route.
 
 During restore, an explicit logout, a non-challenge 401, or a successful response with

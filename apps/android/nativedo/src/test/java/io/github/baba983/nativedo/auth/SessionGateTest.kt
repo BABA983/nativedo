@@ -226,6 +226,120 @@ internal class SessionGateTest {
         assertTrue(!container.deviceKeyStore.hasKey())
     }
 
+    /**
+     * A device key opens only a few routes; everywhere else the site answers it as a guest. The
+     * failures: that answer taken for a logout, which throws the key away; a page that does not say
+     * what would open it; a web login that a leftover clearance ends before there is an account.
+     */
+    @Test
+    fun aKeyOutlivesAPageItCannotOpenAndAWebLoginTakesOver() {
+        val container = containerWithDeviceKey()
+        site.serveJson("session/current.json",
+            """{"current_user":{"username":"baba","name":"Baba","avatar_template":""}}""")
+        var signedIn = false
+        site.serveResponse("topics/private-messages/baba.json") {
+            if (signedIn) MockResponse().setHeader("Content-Type", "application/json")
+                .setBody(harness.fixture("private-messages.json"))
+            else MockResponse().setResponseCode(403).setHeader("Content-Type", "application/json")
+                .setBody("""{"errors":["您需要登录才能执行此操作。"],"error_type":"not_logged_in"}""")
+        }
+        harness.bootApp()
+        harness.await("the topic list to load") { rowCount() == 2 }
+        harness.present(io.github.baba983.nativedo.messages.PrivateMessagesFragment())
+        harness.await("the page to say what opens it") { "网页登录" in rowText() }
+        harness.idleClock(600)
+        harness.renderApp("device-key-private-messages")
+        assertTrue("the key is not the site's to refuse here", container.deviceKeyStore.isKeyModeEnabled())
+        assertTrue("and the reader is still signed in",
+            container.sessionCoordinator.sessionState.value is AppSessionState.Authenticated)
+
+        val list = contentListOf(harness.activity)!!
+        list.clickItem(list.getChildAt(0), list.getChildAdapterPosition(list.getChildAt(0)))
+        harness.await("the login page") { currentFragmentName() == "LoginWebViewFragment" }
+        val web = loginWebView()
+        val cookies = android.webkit.CookieManager.getInstance()
+        cookies.setCookie(baseUrl, "cf_clearance=earlier; Path=/")
+        finishPage(web, baseUrl)
+        harness.idleClock(200)
+        assertEquals("a clearance is not an account", "LoginWebViewFragment", currentFragmentName())
+
+        signedIn = true
+        cookies.setCookie(baseUrl, "_t=new-login; Path=/")
+        // Signing in loads the site again, and that load is what asks the page who it is.
+        finishPage(web, baseUrl)
+        org.robolectric.Shadows.shadowOf(web).lastEvaluatedJavascriptCallback!!.onReceiveValue(
+            org.json.JSONObject.quote("""{"username":"baba","name":"Baba"}"""))
+        harness.await("the page the reader came from") { currentFragmentName() == "PrivateMessagesFragment" }
+        assertTrue("the web session replaces the key", !container.deviceKeyStore.isKeyModeEnabled())
+        harness.await("the messages it could not open before") { "网页登录" !in rowText() && rowCount() > 0 }
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /** A login page that cannot load is the whole app, so the way to mend it has to be on it. */
+    @Test
+    fun theLoginPageLeadsToTheNetworkSettingsAndLoadsAgainAfterThem() {
+        containerWithNoSession()
+        harness.bootApp()
+        harness.await("login") { currentFragmentName() == "LoginWebViewFragment" }
+        val web = loginWebView()
+        val shadow = org.robolectric.Shadows.shadowOf(web)
+        harness.await("login navigation") { shadow.lastLoadedUrl != null }
+        val login = shadow.lastLoadedUrl
+        shadow.webViewClient.onPageStarted(web, login, null)
+        shadow.webViewClient.onReceivedHttpError(web, mainFrame(login),
+            android.webkit.WebResourceResponse("text/html", "utf-8", 502, "Bad Gateway", emptyMap(), null))
+        harness.idleClock(400)
+        harness.layoutApp()
+        harness.renderApp("login-failed")
+        web.loadUrl("about:blank")
+
+        val item = viewsUnder(harness.activity.window.decorView)
+            .single { it.contentDescription == "网络设置" && it.isShown }
+        item.performClick()
+        harness.await("the network settings") { currentFragmentName() == "SettingsFragment" }
+        harness.idleClock(600)
+        harness.layoutApp()
+        harness.renderApp("login-network-settings")
+        val shown = viewsUnder(contentListOf(harness.activity)!!)
+            .filterIsInstance<android.widget.TextView>().map { it.text.toString() }
+        assertTrue("the network rows: $shown", shown.any { "DoH 解析" in it })
+        assertTrue("and nothing that needs a reader: $shown", shown.none { "主题" in it || "退出登录" in it })
+
+        harness.topFragment()!!.finishFragment(false)
+        harness.await("the login page to load again") { shadow.lastLoadedUrl == login }
+        harness.assertNoTelegramSideEffects()
+    }
+
+    private fun loginWebView(): android.webkit.WebView =
+        LoginWebViewFragment::class.java.getDeclaredField("webView")
+            .apply { isAccessible = true }.get(currentFragment()) as android.webkit.WebView
+
+    private fun finishPage(web: android.webkit.WebView, url: String) {
+        web.loadUrl(url)
+        val client = org.robolectric.Shadows.shadowOf(web).webViewClient
+        client.onPageStarted(web, url, null)
+        client.onPageFinished(web, url)
+        harness.idle()
+    }
+
+    private fun mainFrame(url: String) = object : android.webkit.WebResourceRequest {
+        override fun getUrl() = android.net.Uri.parse(url)
+        override fun isForMainFrame() = true
+        override fun isRedirect() = false
+        override fun hasGesture() = false
+        override fun getMethod() = "GET"
+        override fun getRequestHeaders() = emptyMap<String, String>()
+    }
+
+    private fun rowText(): String = contentListOf(harness.activity)?.let { list ->
+        viewsUnder(list).filterIsInstance<android.widget.TextView>().joinToString { it.text }
+    }.orEmpty()
+
+    private fun viewsUnder(root: android.view.View): List<android.view.View> = listOf(root) +
+        ((root as? android.view.ViewGroup)?.let { group ->
+            (0 until group.childCount).flatMap { viewsUnder(group.getChildAt(it)) }
+        } ?: emptyList())
+
     // ------------------------------------------------------------------ fixtures
 
     private fun containerWithDeviceKey(): AppContainer {

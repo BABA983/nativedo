@@ -11,6 +11,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import io.github.baba983.nativedo.BuildConfig
 import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.app.NativeDoActivity
 import io.github.baba983.nativedo.core.di.AppContainer
@@ -136,14 +137,16 @@ class DeviceLoginFragment : BaseFragment() {
                 text = "说明：这是 Discourse 官方的设备授权流程——用系统浏览器打开授权页（里面可能已经是你登录着的站点），" +
                     "确认后 App 拿到一把 " +
                     "User API Key（请求头凭证，保存在本机 AndroidKeyStore 加密存储）。" +
-                    "点“使用此登录进入应用”后即以这把密钥登录；之后用网页登录会切回 cookie 会话。"
+                    "点“使用此登录进入应用”后即以这把密钥登录。它只能看公开帖子和通知；回帖、点赞、私信和书签需要网页登录。"
                 setLineSpacing(dp(3).toFloat(), 1f)
             },
             matchWidthWithTop(dp(18)),
         )
 
+        val debugOnly = if (BuildConfig.DEBUG) View.VISIBLE else View.GONE
         column.addView(
             TextView(context).apply {
+                visibility = debugOnly
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText))
                 text = "调试：逐项探测 linux.do 接受的 scope（会创建多个未批准的授权码，10 分钟后自行失效）。"
@@ -153,6 +156,7 @@ class DeviceLoginFragment : BaseFragment() {
         )
 
         auditButton = themedButton(context, "探测可用 scope（调试）").apply {
+            visibility = debugOnly
             setOnClickListener { controller.probeScopes() }
         }
         column.addView(auditButton, matchWidthWithTop(dp(6)))

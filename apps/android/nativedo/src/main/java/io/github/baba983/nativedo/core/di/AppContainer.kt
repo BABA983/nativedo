@@ -202,7 +202,7 @@ class AppContainer @JvmOverloads constructor(
                     keyModeActive = { deviceKeyStore.isKeyModeEnabled() },
                 ),
             )
-            .addInterceptor(KeyAuthInterceptor(deviceKeyStore))
+            .addInterceptor(KeyAuthInterceptor(deviceKeyStore, baseUrl))
             .addInterceptor(
                 RequestHeadersInterceptor(
                     baseUrl = baseUrl,
@@ -220,7 +220,7 @@ class AppContainer @JvmOverloads constructor(
                     keyModeActive = { deviceKeyStore.isKeyModeEnabled() },
                 ),
             )
-            .addInterceptor(KeyAuthInterceptor(deviceKeyStore))
+            .addInterceptor(KeyAuthInterceptor(deviceKeyStore, baseUrl))
             .addInterceptor(ImageRequestHeadersInterceptor(
                 baseUrl = baseUrl,
                 userAgent = this.userAgent,

@@ -39,7 +39,7 @@ internal class KeyAuthInterceptorTest {
     }
 
     private fun client(): OkHttpClient = OkHttpClient.Builder()
-        .addInterceptor(KeyAuthInterceptor(store))
+        .addInterceptor(KeyAuthInterceptor(store, server.url("/").toString()))
         .build()
 
     @Test
@@ -82,6 +82,24 @@ internal class KeyAuthInterceptorTest {
         val notifications = server.takeRequest()
         assertEquals("KEY-123", notifications.getHeader("User-Api-Key"))
         assertEquals("client-1", notifications.getHeader("User-Api-Client-Id"))
+    }
+
+    /** A post names a picture on any host it likes, under a path the key would travel on here. */
+    @Test
+    fun theKeyNeverLeavesTheSite() {
+        store.setKeyModeEnabled(true)
+        val elsewhere = MockWebServer()
+        elsewhere.start()
+        try {
+            elsewhere.enqueue(MockResponse().setBody("{}"))
+            client().newCall(Request.Builder().url(elsewhere.url("/notifications/a.png")).build())
+                .execute().close()
+            val sent = elsewhere.takeRequest()
+            assertNull(sent.getHeader("User-Api-Key"))
+            assertNull(sent.getHeader("User-Api-Client-Id"))
+        } finally {
+            elsewhere.shutdown()
+        }
     }
 
     @Test
