@@ -13,6 +13,7 @@ import io.github.baba983.nativedo.core.model.ChatMessagePage
 import io.github.baba983.nativedo.core.model.ChatMyChannels
 import io.github.baba983.nativedo.core.model.CreatedTopic
 import io.github.baba983.nativedo.core.model.Tag
+import io.github.baba983.nativedo.core.model.TagChoices
 import io.github.baba983.nativedo.core.model.SearchResult
 import io.github.baba983.nativedo.core.model.MentionSearchResult
 import io.github.baba983.nativedo.core.model.NotificationItem
@@ -630,6 +631,12 @@ class DiscourseApiClient(
     /** The site's tags, for the topic list's tag filter. */
     suspend fun fetchTags(): List<Tag> = runWithSessionBoundary { service.tags().toModel() }
 
+    /** The tags matching [query] that a topic in [categoryId] may still take beside [selected]. */
+    suspend fun fetchTopicTags(query: String, categoryId: Int?, selected: List<Long>): TagChoices =
+        runWithSessionBoundary(requiresAuthentication = true) {
+            service.topicTags(query = query, categoryId = categoryId, selectedTagIds = selected).toModel()
+        }
+
     /**
      * One topic, or one window of it. [usernameFilter] is the site's own `username_filters`: its
      * answer then carries post 1 plus the posts that person wrote, and the stream is that filtered
@@ -787,7 +794,7 @@ class DiscourseApiClient(
         }
 
     /** A new topic: the site answers with its first floor; null when it is held for review. */
-    suspend fun createTopic(title: String, categoryId: Int, raw: String): Post? =
+    suspend fun createTopic(title: String, categoryId: Int, raw: String, tagIds: List<Long>): Post? =
         runWithSessionBoundary(requiresAuthentication = true) {
             val csrfToken = csrfToken()
             readableRefusal {
@@ -795,6 +802,7 @@ class DiscourseApiClient(
                     title = title,
                     categoryId = categoryId,
                     raw = raw,
+                    tagIds = tagIds,
                     csrfToken = csrfToken,
                 ).createdPost()?.toModel()
             }

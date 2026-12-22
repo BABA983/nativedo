@@ -298,6 +298,15 @@ is involved. Category and result reads are fenced by session and panel
 generation, so a late answer cannot paint a closed panel or another reader's grid,
 and a tile's decoded bitmap is cached per result and released with the panel.
 
+### New topic tags
+
+The site alone decides which tags a topic may carry: that depends on its category, the
+reader and the tags already chosen. The new-topic form therefore asks it again on every
+query and choice, as the web composer does, and does not filter the public tag list
+itself. A tag the site marks disabled is not offered. A category's demand for tags is
+said in the sheet but does not block sending: the site's refusal carries its own reason,
+and so does its limit on how many. The draft keeps the chosen tags.
+
 ### Drafts
 
 Drafts outlive screens but not their identity: topic/thread/channel and site/account

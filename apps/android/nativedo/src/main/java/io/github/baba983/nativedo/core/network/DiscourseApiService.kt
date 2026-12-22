@@ -23,6 +23,7 @@ import io.github.baba983.nativedo.core.model.ChatReplyTarget
 import io.github.baba983.nativedo.core.model.ChatUser
 import io.github.baba983.nativedo.core.model.CreatedTopic
 import io.github.baba983.nativedo.core.model.Tag
+import io.github.baba983.nativedo.core.model.TagChoices
 import io.github.baba983.nativedo.core.model.CategorySummary
 import io.github.baba983.nativedo.core.model.DiscourseEmoji
 import io.github.baba983.nativedo.core.model.DiscourseEmojiCategory
@@ -177,6 +178,18 @@ interface DiscourseApiService {
     @GET("tags.json")
     suspend fun tags(): TagsResponseDto
 
+    /**
+     * `GET /tags/filter/search.json` as the web composer's tag field asks it: the site answers only
+     * the tags this reader may put on a topic of the category beside the ones already chosen.
+     */
+    @GET("tags/filter/search.json")
+    suspend fun topicTags(
+        @Query("q") query: String,
+        @Query("categoryId") categoryId: Int?,
+        @Query("selected_tag_ids[]") selectedTagIds: List<Long>,
+        @Query("filterForInput") forInput: Boolean = true,
+    ): TagSearchResponseDto
+
     /** One tag's own latest feed. */
     @GET("tag/{slug}/l/latest.json")
     suspend fun tagTopics(
@@ -313,7 +326,7 @@ interface DiscourseApiService {
     /**
      * `POST /posts.json` as the web composer sends a *new topic*: the same route a reply takes, with
      * the topic's own fields instead of `topic_id` - the site creates the topic and its first floor
-     * from `title`, `category` and `raw`. Requires `X-CSRF-Token`.
+     * from `title`, `category` and `raw`, with its tags by id. Requires `X-CSRF-Token`.
      */
     @FormUrlEncoded
     @POST("posts.json")
@@ -321,6 +334,7 @@ interface DiscourseApiService {
         @Field("title") title: String,
         @Field("category") categoryId: Int,
         @Field("raw") raw: String,
+        @Field("tags[][id]") tagIds: List<Long>,
         @Header("X-CSRF-Token") csrfToken: String,
     ): JsonObject
 
@@ -961,6 +975,21 @@ data class TagGroupDto(
     val tags: List<TagDto> = emptyList(),
 )
 
+/** The tag field's answer; a tag that matches but may not be used here comes back `disabled`. */
+@Serializable
+data class TagSearchResponseDto(
+    val results: List<TagDto> = emptyList(),
+    @SerialName("required_tag_group")
+    val requiredTagGroup: RequiredTagGroupDto? = null,
+)
+
+@Serializable
+data class RequiredTagGroupDto(
+    val name: String = "",
+    @SerialName("min_count")
+    val minCount: Int = 0,
+)
+
 /** One tag: what a reader reads it as, what a URL calls it, and how many topics carry it. */
 @Serializable
 data class TagDto(
@@ -970,6 +999,7 @@ data class TagDto(
     val slug: String = "",
     val description: String? = null,
     val count: Int = 0,
+    val disabled: Boolean = false,
 )
 
 /** What the site answers a write it refused: one or more messages, and the site's own type for it. */
@@ -1826,6 +1856,12 @@ internal fun SiteResponseDto.toModel(): List<CategorySummary> = (
 }
 
 internal fun TagsResponseDto.toModel(): List<Tag> = tags.map { tag -> tag.toModel() }
+
+internal fun TagSearchResponseDto.toModel(): TagChoices = TagChoices(
+    tags = results.filterNot { it.disabled }.map { tag -> tag.toModel() },
+    requiredGroup = requiredTagGroup?.name?.takeIf { it.isNotBlank() },
+    requiredCount = requiredTagGroup?.minCount ?: 0,
+)
 
 private fun TagDto.toModel(): Tag = Tag(
     id = id,

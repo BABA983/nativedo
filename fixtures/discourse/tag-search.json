@@ -1,0 +1,8 @@
+{
+  "results": [
+    { "id": 13, "name": "docker", "slug": "docker", "description": null, "count": 233, "pm_only": false },
+    { "id": 21, "name": "纯水", "slug": "21-tag", "description": null, "count": 5120, "pm_only": false },
+    { "id": 34, "name": "精华神帖", "slug": "34-tag", "description": null, "count": 88, "pm_only": false, "disabled": true, "title": "只有管理人员可以使用" }
+  ],
+  "required_tag_group": { "name": "开发类型", "min_count": 1 }
+}

@@ -33,7 +33,8 @@ import io.github.baba983.nativedo.core.model.CategorySummary;
 import io.github.baba983.nativedo.core.model.Tag;
 
 /**
- * A searchable single-choice sheet: the home feed's tag filter and the new-topic category picker.
+ * A searchable sheet: the home feed's tag filter and the new-topic category picker choose one, and
+ * {@link TopicTagsSheet} builds a new topic's several tags on the same list.
  * It is built the way upstream's {@code CountrySelectBottomSheet} builds its list (a floating
  * search field and section header over a {@link UniversalAdapter}), minus its Telegram data and its
  * multi-select. One tap picks an option and closes the sheet; a clearable sheet's section offers
@@ -107,6 +108,7 @@ public class SearchPickerSheet extends BottomSheetWithRecyclerListView {
 
     private final CharSequence title;
     private final List<Option> options;
+    private final GraySectionCell section;
     private final int selected;
     private final Listener listener;
     private String query = "";
@@ -140,7 +142,8 @@ public class SearchPickerSheet extends BottomSheetWithRecyclerListView {
         recyclerListView.setOnItemClickListener((view, position) -> {
             // Position 0 is the sheet's own header row; the adapter's items start after it.
             UItem item = position > 0 ? adapter.getItem(position - 1) : null;
-            if (item == null || item.viewType != UniversalAdapter.VIEW_TYPE_RADIO) {
+            if (item == null || item.viewType != UniversalAdapter.VIEW_TYPE_RADIO
+                    && item.viewType != UniversalAdapter.VIEW_TYPE_ROUND_CHECKBOX) {
                 return;
             }
             pick(item.id);
@@ -151,11 +154,10 @@ public class SearchPickerSheet extends BottomSheetWithRecyclerListView {
         searchField.editText.addTextChangedListener(new TextWatcherImpl() {
             @Override
             public void afterTextChanged(Editable s) {
-                query = s.toString().trim().toLowerCase(Locale.ROOT);
-                adapter.update(true);
+                onQuery(s.toString().trim());
             }
         });
-        GraySectionCell section = new GraySectionCell(getContext(), 18, resourcesProvider);
+        section = new GraySectionCell(getContext(), 18, resourcesProvider);
         section.setTranslationY(dp(48));
         if (clearable) {
             section.setText(sectionTitle, "清除", v -> pick(-1));
@@ -178,9 +180,33 @@ public class SearchPickerSheet extends BottomSheetWithRecyclerListView {
         adapter.update(false);
     }
 
-    private void pick(int index) {
+    /** The id [createRow] gave the row, which is its index here; -1 is the section's 清除. */
+    protected void pick(int index) {
         listener.onPicked(index);
         dismiss();
+    }
+
+    /** The search field's text changed: the rows are searched here. */
+    protected void onQuery(String text) {
+        query = text.toLowerCase(Locale.ROOT);
+        adapter.update(true);
+    }
+
+    protected UItem createRow(int index, Option option) {
+        UItem row = UItem.asRadio(index, option.label, option.value);
+        row.checked = index == selected;
+        return row;
+    }
+
+    /** Puts other rows in the sheet, for one whose site does the searching. */
+    protected void setOptions(List<Option> next) {
+        options.clear();
+        options.addAll(next);
+        adapter.update(true);
+    }
+
+    protected GraySectionCell section() {
+        return section;
     }
 
     @Override
@@ -216,9 +242,7 @@ public class SearchPickerSheet extends BottomSheetWithRecyclerListView {
             if (!query.isEmpty() && !option.searchText.contains(query)) {
                 continue;
             }
-            UItem row = UItem.asRadio(index, option.label, option.value);
-            row.checked = index == selected;
-            items.add(row);
+            items.add(createRow(index, option));
             room -= dp(50);
         }
         // Enough space below a short result that the search field does not drop with the list.

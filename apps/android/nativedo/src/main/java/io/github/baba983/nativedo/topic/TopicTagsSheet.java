@@ -1,0 +1,140 @@
+package io.github.baba983.nativedo.topic;
+
+import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.FileLog;
+import org.telegram.ui.ActionBar.BaseFragment;
+import org.telegram.ui.Components.UItem;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.function.Consumer;
+
+import io.github.baba983.nativedo.core.di.AppContainer;
+import io.github.baba983.nativedo.core.model.Tag;
+import io.github.baba983.nativedo.core.model.TagChoices;
+
+/**
+ * The tags of a topic being written. Which ones a topic may carry depends on its category, on the
+ * reader and on the tags it already has, and only the site knows those rules, so every query and
+ * every choice asks it again - as the web composer's own tag field does. The chosen tags stay on
+ * top, where a tap takes one off; the sheet stays open until the reader is done.
+ */
+public final class TopicTagsSheet extends SearchPickerSheet {
+
+    private static final int SEARCH_DELAY_MS = 250;
+
+    private final AppContainer container;
+    private final Integer categoryId;
+    private final Consumer<List<Tag>> onChanged;
+    private final List<Tag> chosen;
+    /** The rows: the chosen tags, then what the site offers beside them. */
+    private final List<Tag> rows = new ArrayList<>();
+    private List<Tag> offered = Collections.emptyList();
+    private String search = "";
+    private int request;
+    private final Runnable load = this::load;
+
+    public TopicTagsSheet(BaseFragment fragment, AppContainer container, Integer categoryId,
+            List<Tag> chosen, Consumer<List<Tag>> onChanged) {
+        super(fragment, "选择标签", "搜索标签", "标签", Collections.emptyList(), -1, false, null);
+        this.container = container;
+        this.categoryId = categoryId;
+        this.chosen = new ArrayList<>(chosen);
+        this.onChanged = onChanged;
+        showRows();
+        load();
+    }
+
+    @Override
+    protected void onQuery(String text) {
+        search = text;
+        showRows();
+        AndroidUtilities.cancelRunOnUIThread(load);
+        AndroidUtilities.runOnUIThread(load, SEARCH_DELAY_MS);
+    }
+
+    @Override
+    protected void pick(int id) {
+        if (!chosen.removeIf(tag -> tag.getId() == id)) {
+            for (Tag tag : rows) {
+                if (tag.getId() == id) {
+                    chosen.add(tag);
+                }
+            }
+        }
+        onChanged.accept(new ArrayList<>(chosen));
+        showRows();
+        load();
+    }
+
+    /** A row goes by its tag's id, so it is the same row wherever the next answer puts it. */
+    @Override
+    protected UItem createRow(int index, Option option) {
+        return UItem.asRoundCheckbox(Math.toIntExact(rows.get(index).getId()), option.label)
+                .setChecked(isChosen(rows.get(index)));
+    }
+
+    private boolean isChosen(Tag tag) {
+        for (Tag other : chosen) {
+            if (other.getId() == tag.getId()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void load() {
+        AndroidUtilities.cancelRunOnUIThread(load);
+        final int asked = ++request;
+        List<Long> ids = new ArrayList<>();
+        for (Tag tag : chosen) {
+            ids.add(tag.getId());
+        }
+        section().setText("正在读取标签…", "完成", v -> dismiss());
+        DiscourseLoader.INSTANCE.topicTags(container, search, categoryId, ids, choices -> {
+            if (asked == request) {
+                offered = choices.getTags();
+                section().setText(hint(choices), "完成", v -> dismiss());
+                showRows();
+            }
+            return kotlin.Unit.INSTANCE;
+        }, error -> {
+            if (asked == request) {
+                FileLog.e("topic tags failed", error);
+                section().setText("标签读取失败", "重试", v -> load());
+            }
+            return kotlin.Unit.INSTANCE;
+        });
+    }
+
+    /** The category's own demand while it is not met; otherwise what the rows are. */
+    private String hint(TagChoices choices) {
+        if (choices.getRequiredGroup() != null) {
+            return "至少选 " + choices.getRequiredCount() + " 个「" + choices.getRequiredGroup() + "」标签";
+        }
+        return choices.getTags().isEmpty() && chosen.isEmpty() ? "没有可用的标签" : "标签";
+    }
+
+    private void showRows() {
+        rows.clear();
+        rows.addAll(chosen);
+        for (Tag tag : offered) {
+            if (!isChosen(tag)) {
+                rows.add(tag);
+            }
+        }
+        List<Option> options = new ArrayList<>();
+        for (Tag tag : rows) {
+            options.add(new Option("#" + tag.getName(), tag.getName(), null));
+        }
+        setOptions(options);
+    }
+
+    @Override
+    public void dismiss() {
+        request++;
+        AndroidUtilities.cancelRunOnUIThread(load);
+        super.dismiss();
+    }
+}
