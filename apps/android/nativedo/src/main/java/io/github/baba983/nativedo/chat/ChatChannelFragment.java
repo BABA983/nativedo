@@ -80,6 +80,7 @@ import io.github.baba983.nativedo.profile.ProfileFragment;
 import io.github.baba983.nativedo.sessionui.SessionUi;
 import io.github.baba983.nativedo.sessionui.SessionUiAction;
 import io.github.baba983.nativedo.sessionui.SessionUiState;
+import io.github.baba983.nativedo.topic.DiscourseAttachSheet;
 import io.github.baba983.nativedo.topic.ArticlePhotoViewer;
 import io.github.baba983.nativedo.topic.RichCellDelegate;
 import io.github.baba983.nativedo.topic.DiscourseReplyPanel;
@@ -241,6 +242,7 @@ public class ChatChannelFragment extends BaseFragment {
      * kept across a failed write so its retry never uploads the same file twice.
      */
     private final ChatAttachmentStaging stagedAttachments = new ChatAttachmentStaging();
+    private DiscourseAttachSheet attachSheet;
     /** The staged-file band over the composer; null until the screen is built. */
     private ComposerAttachmentStrip attachmentStrip;
     /**
@@ -1099,6 +1101,7 @@ public class ChatChannelFragment extends BaseFragment {
     @Override
     public void onResume() {
         super.onResume();
+        if (attachSheet != null) attachSheet.onResume();
         if (composer != null) composer.onResume();
         if (composerTools != null) composerTools.onResume();
         updateColors();
@@ -1109,6 +1112,7 @@ public class ChatChannelFragment extends BaseFragment {
 
     @Override
     public void onPause() {
+        if (attachSheet != null) attachSheet.onPause();
         cellDelegate.stopPlayback();
         saveDraft();
         closeLiveHolder();
@@ -1152,10 +1156,17 @@ public class ChatChannelFragment extends BaseFragment {
         return super.onBackPressed(invoked);
     }
 
+    /** As in a topic: the sheet waits behind a permission prompt or the editor's camera. */
+    @Override
+    public boolean dismissDialogOnPause(android.app.Dialog dialog) {
+        return dialog != attachSheet && super.dismissDialogOnPause(dialog);
+    }
+
     /** The microphone permission answer; the recording host waits for it before a second request. */
     @Override
     public void onRequestPermissionsResultFragment(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResultFragment(requestCode, permissions, grantResults);
+        if (attachSheet != null) attachSheet.onRequestPermissionsResultFragment(requestCode, permissions, grantResults);
         if (requestCode == ComposerVoiceInput.RECORD_PERMISSION_REQUEST_CODE && voiceInput != null) {
             voiceInput.onPermissionResult();
         }
@@ -1163,6 +1174,7 @@ public class ChatChannelFragment extends BaseFragment {
 
     @Override
     public void onFragmentDestroy() {
+        closeAttachmentSheet();
         if (messageMenu != null) {
             messageMenu.dismiss();
             messageMenu = null;
@@ -1244,6 +1256,7 @@ public class ChatChannelFragment extends BaseFragment {
             // account switch cancels all of it rather than letting a stale take land in the new
             // reader's draft. A staged file and its upload ids are the same kind of private state.
             cancelVoice();
+            closeAttachmentSheet();
             discardStagedAttachments();
             sending = false;
             draftOwner = null;
@@ -2239,22 +2252,62 @@ public class ChatChannelFragment extends BaseFragment {
     // ---------------------------------------------------------------------------------------------
 
     /**
-     * The paperclip's entry: the system's own content picker, because a chat channel takes files, not
-     * a forum article or a poll. What it answers is staged and uploaded by [attachMediaUri]; no
-     * message exists until the reader presses Send.
+     * The paperclip's entry: the forum's attachment sheet without its article and poll tabs, so a
+     * picked photo can be cropped, painted and filtered in upstream's editor first. What it answers
+     * is staged and uploaded by [attachMediaUri]; no message exists until the reader presses Send.
+     */
+    private void openAttachmentSheet() {
+        if (!canPickAttachment()) {
+            return;
+        }
+        attachSheet = new DiscourseAttachSheet(getParentActivity(), this, resourceProvider,
+                new DiscourseAttachSheet.Listener() {
+                    @Override
+                    public void onAttachAction(DiscourseAttachSheet.Action action) {
+                        openAttachmentPicker();
+                    }
+
+                    @Override
+                    public void onAttachUris(List<Uri> uris) {
+                        for (Uri uri : uris) {
+                            attachMediaUri(uri, null);
+                        }
+                    }
+                }, null, null);
+        attachSheet.setMaxSelectedPhotos(MAX_STAGED_ATTACHMENTS - stagedAttachments.count(), true);
+        attachSheet.init();
+        showDialog(attachSheet);
+    }
+
+    private void closeAttachmentSheet() {
+        if (attachSheet != null) {
+            attachSheet.dismissInternal();
+            attachSheet = null;
+        }
+    }
+
+    private boolean canPickAttachment() {
+        if (getParentActivity() == null || container == null || sending || uploadingVoice
+                || pendingRecording != null) {
+            return false;
+        }
+        if (stagedAttachments.count() >= MAX_STAGED_ATTACHMENTS) {
+            showError("无法添加附件", new java.io.IOException(
+                    "一条消息最多带 " + MAX_STAGED_ATTACHMENTS + " 个附件"));
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * The files tab's system entry: Android's own content picker.
      *
      * <p>The picker's grant belongs to this Activity's lifetime, so nothing is kept beyond it:
      * [attachMediaUri] copies the bytes into the app's own cache once, and the copy - never a
      * provider stream that may go away - is what the upload reads.</p>
      */
     private void openAttachmentPicker() {
-        if (getParentActivity() == null || container == null || sending || uploadingVoice
-                || pendingRecording != null) {
-            return;
-        }
-        if (stagedAttachments.count() >= MAX_STAGED_ATTACHMENTS) {
-            showError("无法添加附件", new java.io.IOException(
-                    "一条消息最多带 " + MAX_STAGED_ATTACHMENTS + " 个附件"));
+        if (!canPickAttachment()) {
             return;
         }
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -3956,13 +4009,12 @@ public class ChatChannelFragment extends BaseFragment {
         }
 
         /**
-         * The composer's paperclip. A chat channel's attachments are their own message content, so
-         * the entry is the system's file picker - not the forum sheet, whose article, poll and rich
-         * editor actions post things a chat channel cannot take.
+         * The composer's paperclip: the attachment sheet with only the gallery and files tabs, because
+         * a chat channel cannot take the forum's article or poll.
          */
         @Override
         public void didPressAttachButton() {
-            openAttachmentPicker();
+            openAttachmentSheet();
         }
 
         /**

@@ -112,11 +112,12 @@ public class DiscourseAttachSheet extends ChatAttachAlert
      *                     clipboard, and this client uses it as the non-chat host fragment. It must
      *                     not be a {@code ChatActivity} - that path is Telegram's.
      * @param listener     where a chosen tab and its picked files go
-     * @param pollSink     where the site's poll raw goes
+     * @param pollSink     where the site's poll raw goes; null for a host that posts no articles or
+     *                     polls (a chat channel), whose sheet has only the gallery and files tabs
      * @param initialRaw   the composer's markdown, seeding the article pane; may be null
      */
     public DiscourseAttachSheet(@NonNull Context context, @NonNull BaseFragment host,
-            Theme.ResourcesProvider resourcesProvider, @NonNull Listener listener, @NonNull PollSink pollSink,
+            Theme.ResourcesProvider resourcesProvider, @NonNull Listener listener, @Nullable PollSink pollSink,
             @Nullable String initialRaw) {
         super(context, host, false, false, false, resourcesProvider);
         this.listener = listener;
@@ -253,6 +254,11 @@ public class DiscourseAttachSheet extends ChatAttachAlert
             });
         }
         return pollLayout;
+    }
+
+    @Override
+    public boolean attachSheetHasPostTabs() {
+        return pollSink != null;
     }
 
     @Override

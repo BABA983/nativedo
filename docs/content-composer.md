@@ -319,9 +319,11 @@ screen can no longer take the file.
 
 ### Channel attachments
 
-A chat channel takes files, not an article or a poll, so its paperclip is the
-system document picker (`ACTION_OPEN_DOCUMENT`) rather than the forum attachment
-sheet. The picker's answer and keyboard/paste media go through one staging step in
+A chat channel takes files, not an article or a poll, so its paperclip opens the
+forum's attachment sheet with only the gallery and files tabs. A picked still can be
+cropped, painted or filtered in upstream's editor there, and the edited file is what is
+staged; the files tab's system entry opens Android's document picker. The sheet's answer,
+the picker's and keyboard/paste media go through one staging step in
 [ChatLoader](../apps/android/nativedo/src/main/java/io/github/baba983/nativedo/chat/ChatLoader.kt):
 the URI is copied once into the app's private cache, the temporary read grant is
 released, and the copy is the only file the upload reads. At most four files are
@@ -341,8 +343,7 @@ before the readback, so a failed readback cannot leave them staged for a second
 send. The band above the field
 ([ComposerAttachmentStrip](../apps/android/nativedo/src/main/java/io/github/baba983/nativedo/chat/ComposerAttachmentStrip.kt))
 is a host preview - one chip per file with its name, its size or upload
-progress/failure and its remove action - not upstream's attach alert, and it has
-no gallery, article or poll pane.
+progress/failure and its remove action.
 
 A staged file is screen state, never a persisted draft: removing a chip deletes
 its copy, an account change or screen destroy discards the whole staging, and an

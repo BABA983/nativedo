@@ -18,11 +18,10 @@ import org.telegram.ui.ActionBar.Theme
  * The chat composer's staged-file band: one chip per file the reader picked, above the field and
  * above the keyboard, saying what each file is and what the site has done with it.
  *
- * <p>It is a preview, not an attachment sheet: picking a file is the system picker's own job
- * ([ChatChannelFragment] opens it), and a forum article/poll sheet would offer a chat channel things
- * it cannot post. A chip carries the file's own thumbnail or document mark, the name the picker
- * reported, and its upload state; its remove button is the only action here. Nothing is sent from
- * this band - the composer's own Send button is the one write.</p>
+ * <p>It is a preview: picking is the attachment sheet's job ([ChatChannelFragment] opens it). A chip
+ * carries the file's own thumbnail or document mark, the name the picker reported, and its upload
+ * state; its remove button is the only action here. Nothing is sent from this band - the composer's
+ * own Send button is the one write.</p>
  */
 class ComposerAttachmentStrip(
     context: Context,

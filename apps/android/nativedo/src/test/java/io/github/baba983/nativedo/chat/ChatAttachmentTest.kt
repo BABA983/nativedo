@@ -109,11 +109,11 @@ internal class ChatAttachmentTest {
         harness.await("the messages") { fragment.messageCount() == 3 }
         val uri = contentUri("note.png", "attachment-bytes".toByteArray())
 
-        composer(fragment).getAttachButton().performClick()
+        openSheet(fragment).startDocumentSelectActivity()
         harness.idleClock(200)
         val picker = shadowOf(harness.activity).nextStartedActivityForResult
-            ?: throw AssertionError("the paperclip opened no picker")
-        assertEquals("the paperclip asks the system picker", Intent.ACTION_OPEN_DOCUMENT, picker.intent.action)
+            ?: throw AssertionError("the files tab's system entry opened no picker")
+        assertEquals("the files tab asks the system picker", Intent.ACTION_OPEN_DOCUMENT, picker.intent.action)
         shadowOf(harness.activity).receiveResult(picker.intent, Activity.RESULT_OK, Intent().setData(uri))
 
         harness.await("the picked copy to be staged and accepted") {
@@ -138,6 +138,55 @@ internal class ChatAttachmentTest {
         harness.idleClock(300)
         harness.renderApp("chat-attachment-staged")
         harness.assertNoTelegramSideEffects()
+    }
+
+    /**
+     * The paperclip's sheet and its photo editor. The failure modes: the forum's article and poll
+     * tabs offered to a channel that cannot take them; the original uploaded instead of the still
+     * the reader edited; and more photos picked than one message carries.
+     */
+    @Test
+    fun thePaperclipOffersMediaAndFilesAndStagesTheEditedPhoto() {
+        serveJoinedChannel()
+        site.serveJson("chat/api/channels/71/messages.json", harness.fixture("chat-messages.json"))
+        site.serveJson("uploads.json", uploadResponse(5211, "edited.png"))
+        val fragment = openChannel()
+        harness.await("the messages") { fragment.messageCount() == 3 }
+        fragment.attachMediaUri(contentUri("first.png", imageBytes()), null)
+        harness.await("one file staged") { fragment.stagedAttachmentCountForTest() == 1 }
+
+        val sheet = openSheet(fragment)
+        val alert = org.telegram.ui.Components.ChatAttachAlert::class.java
+        fun field(name: String) = alert.getDeclaredField(name).apply { isAccessible = true }.get(sheet)
+        assertEquals("the gallery and files tabs only", 2,
+            (field("buttonsRecyclerView") as org.telegram.ui.Components.RecyclerListView).adapter!!.itemCount)
+        assertEquals("three more fit in the message", 3, field("maxSelectedPhotos"))
+        assertTrue("the still editor's paint and filter are offered", sheet.attachSheetHostedStillEdit())
+
+        val edited = java.io.File(harness.context.cacheDir, "edited.png").apply { writeText("edited-bytes") }
+        val entry = org.telegram.messenger.MediaController.PhotoEntry(
+            0, 7, 0L, java.io.File(harness.context.cacheDir, "missing-original.png").path, 0, false, 0, 0, 0L)
+        entry.imagePath = edited.path
+        org.telegram.ui.Components.ChatAttachAlertPhotoLayout.selectedPhotos[7] = entry
+        org.telegram.ui.Components.ChatAttachAlertPhotoLayout.selectedPhotosOrder.add(7)
+        sheet.didPressedButton(7, true, true, 0, 0, 0, false, false, 0)
+
+        harness.await("the edited photo staged and accepted") {
+            fragment.stagedAttachmentCountForTest() == 2 &&
+                fragment.stagedAttachmentStateForTest(1) == ChatAttachmentState.Uploaded
+        }
+        assertEquals("edited-bytes", fragment.stagedAttachmentFileForTest(1).readText())
+        assertFalse("a pick is not a send", site.requestPaths.contains("chat/71.json"))
+        assertTrue("the sheet closed", sheet.isDismissed)
+        harness.assertNoTelegramSideEffects()
+    }
+
+    private fun openSheet(fragment: ChatChannelFragment): io.github.baba983.nativedo.topic.DiscourseAttachSheet {
+        composer(fragment).getAttachButton().performClick()
+        harness.idleClock(600)
+        return org.robolectric.shadows.ShadowDialog.getLatestDialog()
+            as? io.github.baba983.nativedo.topic.DiscourseAttachSheet
+            ?: throw AssertionError("the paperclip opened no sheet")
     }
 
     /**
@@ -366,10 +415,10 @@ internal class ChatAttachmentTest {
         val fragment = openChannel()
         harness.await("the messages") { fragment.messageCount() == 3 }
 
-        composer(fragment).getAttachButton().performClick()
+        openSheet(fragment).startDocumentSelectActivity()
         harness.idleClock(200)
         val picker = shadowOf(harness.activity).nextStartedActivityForResult
-            ?: throw AssertionError("the paperclip opened no picker")
+            ?: throw AssertionError("the files tab's system entry opened no picker")
         shadowOf(harness.activity).receiveResult(picker.intent, Activity.RESULT_CANCELED, null)
         harness.idleClock(300)
 

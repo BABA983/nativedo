@@ -1201,6 +1201,11 @@ public final class NativeDoHooks {
         default boolean attachSheetHostedStillEdit() {
             return false;
         }
+
+        /** Whether the sheet has the article and poll tabs; a chat channel takes only media and files. */
+        default boolean attachSheetHasPostTabs() {
+            return true;
+        }
     }
 
     /**
@@ -1348,15 +1353,20 @@ public final class NativeDoHooks {
     }
 
     public static int attachSheetRichTab(org.telegram.ui.Components.ChatAttachAlert alert, int index) {
-        return attachSheetHost(alert) != null ? index : -1;
+        return attachSheetHasPostTabs(alert) ? index : -1;
     }
 
     public static int attachSheetPollTab(org.telegram.ui.Components.ChatAttachAlert alert, int richIndex) {
-        return attachSheetHost(alert) != null ? richIndex + 1 : -1;
+        return attachSheetHasPostTabs(alert) ? richIndex + 1 : -1;
     }
 
     public static int attachSheetTabCount(org.telegram.ui.Components.ChatAttachAlert alert, int count) {
-        return attachSheetHost(alert) != null ? count + 2 : count;
+        return attachSheetHasPostTabs(alert) ? count + 2 : count;
+    }
+
+    private static boolean attachSheetHasPostTabs(org.telegram.ui.Components.ChatAttachAlert alert) {
+        AttachSheetHost host = attachSheetHost(alert);
+        return host != null && host.attachSheetHasPostTabs();
     }
 
     public static boolean attachSheetRichTabPremium(org.telegram.ui.Components.ChatAttachAlert alert, boolean upstream) {
