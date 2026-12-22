@@ -103,15 +103,14 @@ internal class BoostsTest {
         harness.await("the topic list to load") { contentRowCount(harness) == 2 }
         harness.present(TopicFragment.forTopic(TOPIC_ID, "Boost"))
         harness.await("the topic to load") { bodyText().isNotEmpty() }
-        println("boosts: the post reads " + bodyText())
-        assertTrue("another reader's boost ends the post", bodyText().contains("🚀 1 个 Boost") && bodyText().contains("@alice 写得好"))
+        assertEquals("another reader's boost ends the post, with the button to add one",
+            listOf("alice 的 Boost：写得好", "添加 Boost"), pills())
+        assertFalse("a boost is not the post's text: copying or selecting it never takes one", bodyText().contains("写得好"))
         harness.layoutApp()
         harness.renderApp("topic-boosts")
 
         assertTrue("the site lets the reader boost, so the menu offers it", "Boost" in menuItems())
-        openTheMenu()
-        clickMenuItem(latestItemOptionsMenu(harness.activity), "Boost")
-        harness.idle()
+        tapPill(1)
         val dialog = ShadowDialog.getLatestDialog() as AlertDialog
         val input = views(dialog.window!!.decorView).filterIsInstance<EditText>().first()
         val send = dialog.getButton(DialogInterface.BUTTON_POSITIVE)
@@ -132,23 +131,77 @@ internal class BoostsTest {
         val body = site.requestBodyFor("discourse-boosts/posts/$POST_ID/boosts")!!
         assertEquals("the text goes as the site's raw field", "raw=" + java.net.URLEncoder.encode("收藏了", "UTF-8"), body)
         assertEquals("with the write token", "csrf-token-demo", site.csrfHeaderFor("discourse-boosts/posts/$POST_ID/boosts"))
-        harness.await("the site's answer to be drawn") { bodyText().contains("@baba 收藏了") }
-        assertTrue("after the boost already there, under the new count",
-            bodyText().contains("🚀 2 个 Boost") && bodyText().indexOf("@alice") < bodyText().indexOf("@baba"))
+        harness.await("the site's answer to be drawn") { pills().size == 2 && pills()[1] == "baba 的 Boost：收藏了" }
+        assertEquals("after the boost already there; one per reader, so nothing more to add",
+            listOf("alice 的 Boost：写得好", "baba 的 Boost：收藏了"), pills())
+        harness.renderApp("topic-boosts-own")
 
         val menu = menuItems()
         println("boosts: the menu now offers $menu")
         assertFalse("one boost per reader: no second one", "Boost" in menu)
         assertTrue("and theirs is the one to take back", "撤回 Boost" in menu)
-        openTheMenu()
+        tapPill(0)
+        assertEquals("another reader's boost only names them", listOf("@alice"),
+            menuItemLabels(latestItemOptionsMenu(harness.activity)))
+        tapPill(1)
         clickMenuItem(latestItemOptionsMenu(harness.activity), "撤回 Boost")
         harness.await("the site to drop it") {
             site.recordedRequests.any { it == "DELETE /discourse-boosts/boosts/32" }
         }
-        harness.await("the post to lose it") { !bodyText().contains("@baba") }
-        assertTrue("the other reader's boost stays", bodyText().contains("@alice 写得好"))
+        harness.await("the post to lose it") { pills().none { it.startsWith("baba") } }
+        assertEquals("the other reader's boost stays", "alice 的 Boost：写得好", pills().first())
         assertTrue("and the reader may boost again", "Boost" in menuItems())
         harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun aCrowdOfBoostsFoldsUntilTheReaderOpensIt() {
+        site.serveTopic(TOPIC_ID) { post ->
+            val boosts = org.json.JSONArray()
+            for (id in 1..30) boosts.put(org.json.JSONObject(
+                """{"id":$id,"cooked":"<p>第${id}条</p>","can_delete":false,
+                   "user":{"id":$id,"username":"reader$id","name":"","avatar_template":"/a/{size}.png"}}"""))
+            post.put("boosts", boosts)
+        }
+        harness.bootApp()
+        harness.await("the topic list to load") { contentRowCount(harness) == 2 }
+        harness.present(TopicFragment.forTopic(TOPIC_ID, "Boost"))
+        harness.await("the topic to load") { bodyText().isNotEmpty() }
+        assertEquals("twelve show, the rest are counted", 13, pills().size)
+        assertEquals("展开其余 18 个 Boost", pills().last())
+        harness.renderApp("topic-boosts-folded")
+        val folded = cells().first().height
+        tapPill(12)
+        harness.await("every boost to show") { pills().size == 30 }
+        assertTrue("and the bubble grew to hold them", cells().first().height > folded)
+        harness.renderApp("topic-boosts-open")
+    }
+
+    private fun boostsBlock() = cells().first().messageObject!!.richLayout.blocks.last()
+
+    private fun pills(): List<String> {
+        harness.layoutApp()
+        val block = boostsBlock()
+        return (0 until block.accessibilityElementCount).map { block.getAccessibilityElementText(it).toString() }
+    }
+
+    /** A finger on the pill, through the cell's own touch handling. */
+    private fun tapPill(index: Int) {
+        harness.layoutApp()
+        harness.drawApp()
+        val cell = cells().first()
+        val bounds = android.graphics.Rect()
+        boostsBlock().getAccessibilityElementBounds(index, bounds)
+        // Clear of the avatar, whose own tap opens the profile.
+        val x = cell.textX + bounds.right - bounds.height() / 2f
+        val y = cell.textY + bounds.exactCenterY()
+        val now = android.os.SystemClock.uptimeMillis()
+        for (action in listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP)) {
+            val event = android.view.MotionEvent.obtain(now, now + 20, action, x, y, 0)
+            cell.dispatchTouchEvent(event)
+            event.recycle()
+        }
+        harness.idle()
     }
 
     private fun cells(): List<ChatMessageCell> {

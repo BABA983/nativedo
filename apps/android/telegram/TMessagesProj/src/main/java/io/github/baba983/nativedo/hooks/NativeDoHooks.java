@@ -1545,6 +1545,23 @@ public final class NativeDoHooks {
         controller.config.load(preferences);
     }
 
+    /**
+     * A page block that ends a rich message with blocks this client draws itself. The block
+     * instance is the host, so a layout rebuilt for a new width or text size gets them again, and
+     * any other rich message keeps exactly upstream's blocks.
+     */
+    public interface RichBlocksHost {
+        void appendRichBlocks(org.telegram.messenger.RichMessageLayout layout);
+    }
+
+    /** Called once upstream's own blocks are built and before the layout attaches and places them. */
+    public static void appendRichBlocks(org.telegram.messenger.RichMessageLayout layout) {
+        java.util.ArrayList<org.telegram.tgnet.tl.TL_iv.PageBlock> blocks = layout.richMessage.blocks;
+        if (!blocks.isEmpty() && blocks.get(blocks.size() - 1) instanceof RichBlocksHost) {
+            ((RichBlocksHost) blocks.get(blocks.size() - 1)).appendRichBlocks(layout);
+        }
+    }
+
     /** A video document that streams from an address of its own, not from a Telegram datacenter. */
     public interface StreamedDocument {
         android.net.Uri streamUri();

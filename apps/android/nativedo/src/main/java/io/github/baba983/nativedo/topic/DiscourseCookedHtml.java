@@ -62,6 +62,10 @@ public final class DiscourseCookedHtml {
             String tag = element.normalName();
             // HTML5 closes a p around block lightboxes, leaving synthetic empty p siblings.
             if (tag.equals("p") && element.childNodes().isEmpty()) continue;
+            if (tag.equals("hr") && element.hasClass(DiscourseBoosts.MARKER_CLASS)) {
+                out.add(new PostBoosts());
+                continue;
+            }
             if (tag.equals("p") && element.childrenSize() == 1 && element.childNodeSize() == 1
                     && element.child(0).hasAttr("data-post-audio")) {
                 appendImported(out, element.outerHtml());

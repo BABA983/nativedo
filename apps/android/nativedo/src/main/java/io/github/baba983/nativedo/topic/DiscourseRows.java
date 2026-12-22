@@ -160,6 +160,11 @@ public final class DiscourseRows {
         message.unread = out;
         applyAuthorTitle(message, post);
         message.rich_message = DiscourseCookedHtml.richMessage(body);
+        PostBoosts boosts = PostBoosts.of(message.rich_message);
+        if (boosts != null) {
+            boosts.boosts = post.getBoosts();
+            boosts.canBoost = post.getCanBoost();
+        }
         for (PostAttachment attachment : body.getAttachments()) {
             message.rich_message.documents.add(DiscourseImageBridge.INSTANCE.documentFor(attachment));
         }

@@ -2,16 +2,12 @@ package io.github.baba983.nativedo.topic
 
 import io.github.baba983.nativedo.core.model.Post
 import io.github.baba983.nativedo.core.model.PostBoost
-import org.jsoup.Jsoup
-import org.jsoup.nodes.Entities
 
 /**
  * discourse-boosts on a post: the short notes readers leave on it, and the rules the site writes
  * them under.
  *
- * <p>The web client draws them as small bubbles under the post. Here they are the last block of
- * the post's own bubble, so they sit with the post they belong to; each names its booster as a
- * mention, so a tap opens their profile the way a mention in the body does.</p>
+ * <p>[PostBoosts] draws them, as the web client does, as small bubbles under the post.</p>
  */
 object DiscourseBoosts {
 
@@ -19,24 +15,12 @@ object DiscourseBoosts {
     const val MAX_VISIBLE_LENGTH = 16
     const val MAX_EMOJI = 5
 
-    /** Up to this many boosts show open; more fold behind their count. */
-    const val OPEN_LIMIT = 3
+    /** The class of the rule that holds the boosts' place at the end of a body; see [PostBoosts]. */
+    const val MARKER_CLASS = "nativedo-boosts"
 
-    /**
-     * The block that ends the post's body, or nothing when no one boosted it: upstream's
-     * collapsible details block (the one long quotes fold into) titled with the count, each boost
-     * its own footer line inside. A few stay open; a crowd folds so it never buries the post.
-     */
+    /** Ends a boosted post's body with the boosts' place, so even a post that is only a poll has one. */
     @JvmStatic
-    fun footerHtml(post: Post): String {
-        if (post.boosts.isEmpty()) return ""
-        val lines = post.boosts.joinToString("") { boost ->
-            val name = Entities.escape(boost.username)
-            """<footer><a class="mention" href="/u/$name">@$name</a> ${inlineCooked(boost)}</footer>"""
-        }
-        val open = if (post.boosts.size <= OPEN_LIMIT) " open" else ""
-        return "<details$open><summary>🚀 ${post.boosts.size} 个 Boost</summary>$lines</details>"
-    }
+    fun marker(post: Post): String = if (post.boosts.isEmpty()) "" else "<hr class=\"$MARKER_CLASS\">"
 
     /** The reader's own boost on [post], which is the one they may take back, or null. */
     @JvmStatic
@@ -75,12 +59,5 @@ object DiscourseBoosts {
             emoji > MAX_EMOJI -> "Boost 最多 $MAX_EMOJI 个表情"
             else -> null
         }
-    }
-
-    /** The boost's cook without the paragraph the site wraps it in, so it runs inline. */
-    private fun inlineCooked(boost: PostBoost): String {
-        val body = Jsoup.parseBodyFragment(boost.cookedHtml).body()
-        body.select("p").unwrap()
-        return body.html().trim()
     }
 }

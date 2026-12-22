@@ -674,6 +674,11 @@ object DiscourseLoader {
             java.util.concurrent.ConcurrentHashMap<String, Boolean>(),
         )
 
+    /** One small site picture (an emoji), from the cache or the site; nothing is called on a failure. */
+    fun cachePicture(container: AppContainer, url: String, onReady: (java.io.File) -> Unit) {
+        scope.launch { DiscourseReactionEmoji.cache(container.imageOkHttpClient, url)?.let(onReady) }
+    }
+
     /** Fetches one participant's avatar next to the location upstream will look it up in. */
     fun cacheAvatar(
         container: AppContainer,

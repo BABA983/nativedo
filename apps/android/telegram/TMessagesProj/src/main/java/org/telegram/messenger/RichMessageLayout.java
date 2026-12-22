@@ -449,6 +449,7 @@ public class RichMessageLayout {
             }
         }
         applyListPaddingFromBlocks();
+        io.github.baba983.nativedo.hooks.NativeDoHooks.appendRichBlocks(this); // NativeDo: a post's boosts end its bubble, outside its text
         this.prev = null;
 
         if (typingAnimator != null) {

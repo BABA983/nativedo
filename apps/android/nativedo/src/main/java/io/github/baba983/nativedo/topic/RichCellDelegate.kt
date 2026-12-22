@@ -1,5 +1,6 @@
 package io.github.baba983.nativedo.topic
 
+import io.github.baba983.nativedo.core.model.PostBoost
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -95,6 +96,29 @@ abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCe
                     if (cell.messageObject === message) openFile(cell, block)
                 }.setNegativeButton("取消", null).create())
         }
+    }
+
+    open fun didPressAddBoost(cell: ChatMessageCell) {}
+    open fun didPressMoreBoosts(cell: ChatMessageCell) {}
+
+    /** What takes [boost] back when it is the reader's own; null for anyone else's. */
+    protected open fun takeBackBoost(cell: ChatMessageCell, boost: PostBoost): Runnable? = null
+
+    fun didPressBoostAuthor(cell: ChatMessageCell, boost: PostBoost) {
+        if (boost.username.isBlank()) return
+        val container = io.github.baba983.nativedo.app.NativeDo.container(cell.context)
+        didPressUserAvatar(cell, DiscourseAvatars.user(boost.username, boost.name, boost.avatarTemplate,
+            container.baseUrl), 0f, 0f, false)
+    }
+
+    /** A pill names no one, as on the site; its menu does, lit over the pill alone. */
+    fun didPressBoost(cell: ChatMessageCell, boost: PostBoost, bounds: RectF) {
+        if (owner.isFinished || owner.parentActivity == null) return
+        cell.setScrimBlockBounds(bounds)
+        val menu = ItemOptions.makeOptions(owner, cell)
+        menu.add(R.drawable.msg_openprofile, "@${boost.username}") { didPressBoostAuthor(cell, boost) }
+        takeBackBoost(cell, boost)?.let { menu.add(R.drawable.msg_delete, "撤回 Boost", true, it) }
+        menu.setOnDismiss { if (cell.scrimBlockBounds === bounds) cell.setScrimBlockBounds(null) }.show()
     }
 
     override fun didPressCodeCopy(cell: ChatMessageCell, block: MessageObject.TextLayoutBlock) {

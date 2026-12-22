@@ -4813,7 +4813,7 @@ public class TopicFragment extends BaseFragment
     private void buildBubbles(
             Post post, long topicId, List<MessageObject> outBubbles, List<PreparedPostBody> outBodies) {
         for (DiscoursePostBody.Segment segment : DiscoursePostBody.segments(
-                post.getCookedHtml() + DiscourseBoosts.footerHtml(post), pollTitles(post))) {
+                post.getCookedHtml() + DiscourseBoosts.marker(post), pollTitles(post))) {
             // Only the floor's first bubble carries the reply, whatever kind of bubble it is: a floor
             // whose body opens with a poll is as answerable as one that opens with a
             // paragraph. Upstream draws the quote once, at the top of the run, the way a chat shows it
@@ -4835,6 +4835,12 @@ public class TopicFragment extends BaseFragment
                 message = DiscourseRows.postMessage(
                         post, topicId, users, body, container.getBaseUrl(), replyTo);
                 DiscourseChecklist.bind(message.messageOwner.rich_message, body.getHtml(), checklistTargets);
+                PostBoosts boosts = PostBoosts.of(message.messageOwner.rich_message);
+                io.github.baba983.nativedo.core.model.PostBoost own =
+                        boosts == null ? null : DiscourseBoosts.own(post, currentUsername());
+                if (own != null) {
+                    boosts.ownId = own.getId();
+                }
                 if (message.messageOwner.rich_message.blocks.isEmpty()
                         && message.messageOwner.rich_message.documents.isEmpty()) {
                     continue;
@@ -7497,6 +7503,39 @@ public class TopicFragment extends BaseFragment
         @Override
         public boolean canPerformActions() {
             return true;
+        }
+
+        @Override
+        public void didPressAddBoost(ChatMessageCell cell) {
+            int floor = floorOf(cell.getMessageObject());
+            if (floor >= 0) {
+                askBoost(floors.get(floor).getId());
+            }
+        }
+
+        @Override
+        public void didPressMoreBoosts(ChatMessageCell cell) {
+            MessageObject message = cell.getMessageObject();
+            PostBoosts boosts = PostBoosts.of(message.messageOwner.rich_message);
+            int index = bubbles.indexOf(message);
+            if (boosts == null || index < 0) {
+                return;
+            }
+            boosts.expanded = true;
+            message.richLayout = null;
+            message.generateLayout(users.get(message.getFromChatId()));
+            rebindRowInPlace(index);
+        }
+
+        @Override
+        protected Runnable takeBackBoost(ChatMessageCell cell, io.github.baba983.nativedo.core.model.PostBoost boost) {
+            int floor = floorOf(cell.getMessageObject());
+            if (floor < 0) {
+                return null;
+            }
+            Post post = floors.get(floor);
+            io.github.baba983.nativedo.core.model.PostBoost own = DiscourseBoosts.own(post, currentUsername());
+            return own == null || own.getId() != boost.getId() ? null : () -> deleteBoost(post.getId(), boost);
         }
 
         /** Photos and the reader's explicit download fallback after a stream fails. */
