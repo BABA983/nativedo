@@ -541,6 +541,16 @@ public class TopicFragment extends BaseFragment
     private Integer editPostNumber;
     /** The reply the field held when the edit began; it is what a cancel or a finish restores. */
     private TopicReplyDraft editReplyBackup;
+    /**
+     * The replies the site has not answered yet, oldest first. The enter view empties the field
+     * before it hands the text over, so until the answer this is the only place that text is; the
+     * stored draft is always these plus what the field holds ([storeReplyDraft]).
+     */
+    private final List<TopicReplyDraft> sendingReplies = new ArrayList<>();
+    /** The reply text the field last held, which outlives both an edit and the field itself. */
+    private String typedReply = "";
+    /** What this screen last stored, so an answer after it left never overwrites a newer draft. */
+    private TopicReplyDraft storedReply;
     /** True while an edit write is in flight, so a second press is refused: one press, one write. */
     private boolean sendingEdit;
     /** True while a delete or a recover is in flight, so a second press is refused. */
@@ -5350,14 +5360,18 @@ public class TopicFragment extends BaseFragment
         if (denyWriteWhileOffline()) {
             return;
         }
-        DiscourseLoader.INSTANCE.toggleReaction(container, postId, reactionId, () -> {
-            if (threadMode) {
-                // The floor is a row of this discussion page: refresh the page's own root and
-                // replies, rather than replace it with the topic's unrelated rows.
-                reloadThread();
-            } else {
-                // The site is the only place that knows the new count, so the topic is read again.
-                loadTopic(topicId);
+        DiscourseLoader.INSTANCE.toggleReaction(container, postId, reactionId, answered -> {
+            // The answer is the post with the site's own new counts, so only its floor changes: the
+            // reader's place, a selection and an open spoiler all stay. A floor that has left the
+            // window since has nothing to draw.
+            int floor = floorOfPost(postId);
+            if (floor >= 0) {
+                Post post = floors.get(floor).withReactionsOf(answered);
+                floors.set(floor, post);
+                if (post.getPostNumber() != null) {
+                    postByNumber.put(post.getPostNumber(), post);
+                }
+                refreshReactionsInPlace(floor);
             }
             return kotlin.Unit.INSTANCE;
         }, error -> {
@@ -5481,6 +5495,19 @@ public class TopicFragment extends BaseFragment
                 DiscourseRows.applyReply(message.messageOwner, reply);
                 message.replyMessageObject = DiscourseRows.messageObject(reply, users);
                 replyTargetFloors.put(message, floors.get(floor).getReplyToPostNumber());
+                rebindRowInPlace(index);
+                return;
+            }
+        }
+    }
+
+    /** The chips sit on the floor's last bubble; only that row is bound again. */
+    private void refreshReactionsInPlace(int floor) {
+        for (int index = bubbleFloors.size() - 1; index >= 0; index--) {
+            if (bubbleFloors.get(index) == floor && !isDividerRow(index)) {
+                MessageObject message = bubbles.get(index);
+                DiscourseRows.attachReactions(message, floors.get(floor));
+                message.reactionsChanged = true;
                 rebindRowInPlace(index);
                 return;
             }
@@ -5883,7 +5910,10 @@ public class TopicFragment extends BaseFragment
         if (container == null || composer == null) {
             return;
         }
-        TopicReplyDraft draft = container.getTopicReplyDraftStore().load(draftKey());
+        // A rebuilt view takes back only what was in the field: a reply on its way is not in it.
+        TopicReplyDraft draft = sendingReplies.isEmpty()
+                ? container.getTopicReplyDraftStore().load(draftKey())
+                : new TopicReplyDraft(typedReply, replyToPostNumber);
         // Only what the reader actually stored. A discussion page does not pre-set its root floor as
         // the target, so no reply strip is opened by default (upstream's own discussion composer
         // shows none either); the root floor is chosen at send time instead.
@@ -5912,21 +5942,32 @@ public class TopicFragment extends BaseFragment
             // aside and must not be overwritten with the edit's markdown.
             return;
         }
-        CharSequence text = composer.getFieldText();
-        String raw = text == null ? "" : text.toString();
-        container.getTopicReplyDraftStore().save(draftKey(), new TopicReplyDraft(raw, replyToPostNumber));
+        typedReply = fieldText();
+        storeReplyDraft();
     }
 
-    /** Only a write the site accepted earns this; a failure keeps the draft for the next press. */
-    private void clearDraft() {
-        if (container == null) {
-            return;
+    /**
+     * Stores everything the reader has written that the site has not taken: the replies still on
+     * their way, then the field. Leaving the topic or losing the process mid-send therefore keeps
+     * the text, and an accepted reply is dropped by storing again without it.
+     */
+    private void storeReplyDraft() {
+        String raw = typedReply;
+        Integer target = editReplyBackup == null
+                ? replyToPostNumber : editReplyBackup.getReplyToPostNumber();
+        for (int index = sendingReplies.size() - 1; index >= 0; index--) {
+            TopicReplyDraft sent = sendingReplies.get(index);
+            raw = joinReplies(sent.getRaw(), raw);
+            if (target == null) {
+                target = sent.getReplyToPostNumber();
+            }
         }
-        container.getTopicReplyDraftStore().save(draftKey(), new TopicReplyDraft("", null));
-        this.replyToPostNumber = null;
-        if (replyPanel != null) {
-            replyPanel.hide();
-        }
+        storedReply = new TopicReplyDraft(raw, target);
+        container.getTopicReplyDraftStore().save(draftKey(), storedReply);
+    }
+
+    private static String joinReplies(String first, String second) {
+        return second.trim().isEmpty() ? first : first + "\n\n" + second;
     }
 
     /**
@@ -6090,41 +6131,89 @@ public class TopicFragment extends BaseFragment
             fallbackFieldPanel();
             return;
         }
-        DiscourseLoader.INSTANCE.reply(container, topicId, raw, replyToPostNumber, () -> {
-            if (composer != null) {
-                composer.setFieldText("");
-            }
-            // The site took it, so there is nothing left to remember. Only this path clears the
-            // draft; a failure below keeps it.
-            clearDraft();
-            if (threadMode) {
-                // The accepted reply belongs to this thread: read its replies again rather than
-                // replace the page with the topic.
-                reloadThread();
-            } else {
-                loadTopic(topicId);
+        // From here the text and its target are the write's, not the field's: the reader may type the
+        // next reply, or leave, while the site decides.
+        final TopicReplyDraft sent = new TopicReplyDraft(raw, this.replyToPostNumber);
+        final android.app.Activity host = getParentActivity();
+        sendingReplies.add(sent);
+        this.replyToPostNumber = null;
+        saveDraft();
+        DiscourseLoader.INSTANCE.reply(container, topicId, raw, replyToPostNumber, created -> {
+            // The site took it, so it is no longer the reader's to keep.
+            settleReply(sent, false);
+            if (created == null) {
+                noteReplyOutcome(host, org.telegram.messenger.R.raw.contact_check, "已提交，等待审核");
+            } else if (composer != null) {
+                showAcceptedReply(created);
             }
             return kotlin.Unit.INSTANCE;
         }, error -> {
-            // The composer clears its own field before it hands the text over, so a write that did
-            // not land would lose what the reader wrote. Put it back: the reader can press send
-            // again, and nothing here resends a write whose outcome is unknown.
-            if (composer != null && !raw.trim().isEmpty()) {
-                CharSequence current = composer.getFieldText();
-                if (current == null || current.length() == 0) {
-                    composer.setFieldText(raw);
-                }
+            // The write did not land: the text goes back where the reader can send it again, and
+            // nothing here resends a write whose outcome is unknown.
+            settleReply(sent, true);
+            if (composer != null) {
+                showReplyError(error);
+            } else {
+                org.telegram.messenger.FileLog.e("reply failed after its screen left", error);
+                noteReplyOutcome(host, org.telegram.messenger.R.raw.error, "回复没有发出，已存为草稿");
             }
-            // The write did not land, so the draft - text and target - is written down again for
-            // the next open.
-            saveDraft();
-            // The enter view took the strip down on its way out and the target is still set: put it
-            // back with the text, or the reader is answering a floor with nothing saying so while
-            // the next send still targets it.
-            fallbackFieldPanel();
-            showReplyError(error);
             return kotlin.Unit.INSTANCE;
         });
+    }
+
+    /**
+     * One reply is no longer on its way. A [refused] one returns ahead of whatever the reader typed
+     * since, with its target unless they chose another. Once the screen has left, its stored draft
+     * already holds the text; it is only rewritten if no later screen has stored something else.
+     */
+    private void settleReply(TopicReplyDraft sent, boolean refused) {
+        boolean gone = composer == null;
+        if (gone && !container.getTopicReplyDraftStore().load(draftKey()).equals(storedReply)) {
+            sendingReplies.remove(sent);
+            return;
+        }
+        sendingReplies.remove(sent);
+        if (refused) {
+            typedReply = joinReplies(sent.getRaw(), typedReply);
+            if (editReplyBackup != null) {
+                // The field is an edit; the reply waits behind it.
+                Integer target = editReplyBackup.getReplyToPostNumber();
+                editReplyBackup = new TopicReplyDraft(typedReply,
+                        target == null ? sent.getReplyToPostNumber() : target);
+            } else {
+                if (replyToPostNumber == null) {
+                    replyToPostNumber = sent.getReplyToPostNumber();
+                }
+                setFieldTextSilently(typedReply);
+                updateComposerActions();
+                // The enter view took the strip down on its way out; the target is set again.
+                fallbackFieldPanel();
+            }
+        }
+        storeReplyDraft();
+    }
+
+    /**
+     * Shows the reader their own new reply: a discussion page reads its replies again, a topic opens
+     * the window around the new floor. A search, or a filter the reply is not part of, keeps the
+     * list; the reply is then only said to have been posted.
+     */
+    private void showAcceptedReply(Post created) {
+        if (threadMode) {
+            reloadThread();
+        } else if (created.getPostNumber() == null || topicSearch != null
+                || reading.isOnlyOp() && !sameAccount(String.valueOf(opUsername()))) {
+            showPassingNote("回复已发布");
+        } else {
+            loadWindow(created.getPostNumber(), created.getPostNumber());
+        }
+    }
+
+    /** Says how a reply ended on the screen in front, which may no longer be this topic. */
+    private static void noteReplyOutcome(android.app.Activity host, int iconRawId, String text) {
+        if (host instanceof io.github.baba983.nativedo.app.NativeDoActivity) {
+            ((io.github.baba983.nativedo.app.NativeDoActivity) host).showNote(iconRawId, text);
+        }
     }
 
     private void showReplyError(Throwable error) {

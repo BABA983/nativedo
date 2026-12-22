@@ -1061,8 +1061,8 @@ internal class TopicRepliesThreadTest {
     }
 
     /**
-     * Reacting to a floor from inside the discussion page must refresh the page, not replace its
-     * root-and-replies rows with the topic's own window: the reaction belongs to a floor of this
+     * Reacting to a floor from inside the discussion page must update that floor, not replace the
+     * page's root-and-replies rows with the topic's own window: the reaction belongs to a floor of this
      * page, and the topic's rows are unrelated to it.
      */
     @Test
@@ -1075,7 +1075,10 @@ internal class TopicRepliesThreadTest {
             head += JSONObject(postJson(7000L + floor, floor, "u$floor", "User $floor", "<p>floor $floor</p>"))
         }
         site.serveJson("t/$TOPIC_ID.json", topicJson(head, head.map { it.getLong("id") }))
-        site.serveJson("discourse-reactions/posts/$PARENT_ID/custom-reactions/heart/toggle.json", "{}")
+        site.serveJson(
+            "discourse-reactions/posts/$PARENT_ID/custom-reactions/heart/toggle.json",
+            parentPost(replyCount = 4, cooked = "<p>the opening floor</p>", reactions = 4).toString(),
+        )
         openTopicAtParent()
 
         val thread = openThreadFromFooter(PARENT_FLOOR)
@@ -1091,9 +1094,12 @@ internal class TopicRepliesThreadTest {
         harness.await("the reaction toggle to reach the site") {
             site.recordedRequests.any { it.startsWith("PUT /discourse-reactions/posts/") }
         }
-        // The toggle's follow-up read (the topic's own head under the bug, the page's own floor
-        // under the fix) has a local round trip; let it land before reading the page.
         settle(800)
+        assertEquals(
+            "the floor shows the count the toggle answered with",
+            4,
+            bubblesOf(thread).first().messageOwner.reactions.results.first().count,
+        )
 
         assertTrue("the tap stayed a discussion page", thread.isThreadMode())
         assertFalse(

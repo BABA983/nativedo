@@ -211,6 +211,133 @@ internal class ReplyTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    /**
+     * The reader presses send and goes straight back. The write is still theirs: the site's answer
+     * must find no dead screen to rebuild, and what it says decides whether the text is still owed.
+     */
+    @Test
+    fun aReplyAcceptedAfterTheReaderLeftIsFinishedQuietly() {
+        val gate = java.util.concurrent.CountDownLatch(1)
+        sendThenHold(gate, 200, createdPostJson())
+        leaveTopic()
+        gate.countDown()
+        settleAnswer()
+
+        openTopic()
+        assertTrue("an accepted reply leaves no draft behind", composer()?.fieldText.isNullOrEmpty())
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun aReplyRefusedAfterTheReaderLeftIsSaidAndKeptForTheNextOpen() {
+        val gate = java.util.concurrent.CountDownLatch(1)
+        sendThenHold(gate, 422, """{"errors":["server said no"]}""")
+        leaveTopic()
+        gate.countDown()
+        renderNote(awaitNote("回复没有发出"), "reply-failed-after-leaving")
+        openTopic()
+        assertEquals("the text is back in the topic", MARKER, composer()?.fieldText?.toString())
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun textTypedWhileAReplyIsOutSurvivesEitherAnswer() {
+        for (status in listOf(200, 422)) {
+            val gate = java.util.concurrent.CountDownLatch(1)
+            sendThenHold(gate, status, if (status == 200) createdPostJson() else """{"errors":["server said no"]}""")
+            composer()!!.setFieldText("the next thought")
+            harness.idle()
+            gate.countDown()
+            settleAnswer()
+            assertEquals(
+                "answer $status",
+                if (status == 200) "the next thought" else "$MARKER\n\nthe next thought",
+                composer()?.fieldText?.toString(),
+            )
+        }
+    }
+
+    /** Discourse holds some posts for review and says so with a 200 that carries no post. */
+    @Test
+    fun aReplyHeldForReviewIsAcceptedNotAFailure() {
+        val gate = java.util.concurrent.CountDownLatch(0)
+        sendThenHold(gate, 200, harness.fixture("post-enqueued.json"))
+        settleAnswer()
+
+        assertTrue("nothing is left to send twice", composer()?.fieldText.isNullOrEmpty())
+        val said = mutableListOf<String>()
+        collectText(harness.activity.window.decorView, said)
+        assertTrue("the reader is told it awaits review: $said", said.any { "等待审核" in it })
+        harness.renderApp("reply-held-for-review")
+        assertEquals("no failure dialog", null, harness.topFragment()?.visibleDialog)
+        harness.assertNoTelegramSideEffects()
+    }
+
+    private fun sendThenHold(gate: java.util.concurrent.CountDownLatch, status: Int, body: String) {
+        site.serveResponse("posts.json") {
+            gate.await(20, java.util.concurrent.TimeUnit.SECONDS)
+            okhttp3.mockwebserver.MockResponse().setResponseCode(status)
+                .setHeader("Content-Type", "application/json").setBody(body)
+        }
+        harness.bootApp()
+        harness.await("the topic list to load") { rowCount() == 2 }
+        openTopic()
+        val before = postAttempts()
+        composer()!!.setFieldText(MARKER)
+        harness.idle()
+        composer()!!.sendMessage()
+        harness.idleClock(400)
+        harness.await("the reply to be on its way") { postAttempts() == before + 1 }
+    }
+
+    private fun openTopic() {
+        harness.present(TopicFragment.forTopic(TOPIC_ID, "Reply"))
+        harness.await("the topic to load") { rowCount() == 1 }
+        harness.idleClock(200)
+    }
+
+    private fun leaveTopic() {
+        harness.topFragment()!!.finishFragment(false)
+        harness.idleClock(600)
+        assertEquals("the reader is back on the list", "TopicListFragment", harness.visibleFragmentName())
+    }
+
+    /** The passing note with [part] in it, caught before a broad looper drain runs past its life. */
+    private fun awaitNote(part: String): org.telegram.ui.Components.Bulletin {
+        repeat(20_000) {
+            harness.idle(1)
+            val note = org.telegram.ui.Components.Bulletin.getVisibleBulletin()
+            val text = mutableListOf<String>().also { collectText(note?.layout, it) }
+            if (text.any { part in it }) return note
+            java.util.concurrent.locks.LockSupport.parkNanos(500_000L)
+        }
+        throw AssertionError("no note said: $part")
+    }
+
+    /** The note on the main tabs, whose strip it must not cover. */
+    private fun renderNote(note: org.telegram.ui.Components.Bulletin, name: String) {
+        harness.layoutApp()
+        repeat(12) { harness.idle(20); harness.drawApp() }
+        harness.renderApp(name)
+        val strip = tabStrip(harness.activity.window.decorView)!!
+        val at = IntArray(2).also { strip.getLocationInWindow(it) }
+        val layout = note.layout
+        val bottom = IntArray(2).also { layout.getLocationInWindow(it) }[1] + layout.height
+        assertTrue("the note ends at $bottom, above the strip at ${at[1]}", bottom <= at[1] + strip.paddingTop)
+    }
+
+    private fun tabStrip(view: android.view.View?): android.view.View? = when (view) {
+        is org.telegram.ui.MainTabsLayout -> view
+        is ViewGroup -> (0 until view.childCount).firstNotNullOfOrNull { tabStrip(view.getChildAt(it)) }
+        else -> null
+    }
+
+    /** The held answer crosses a real socket, then lands on the simulated main thread. */
+    private fun settleAnswer() = repeat(30) {
+        harness.idleClock(50)
+        java.util.concurrent.locks.LockSupport.parkNanos(20_000_000L)
+    }
+
     /** The reply-failure dialog, which may not be the last dialog another test left behind. */
     private fun awaitReplyFailureDialog(): org.telegram.ui.ActionBar.AlertDialog {
         val shell = harness.activity as io.github.baba983.nativedo.app.NativeDoActivity
@@ -277,6 +404,7 @@ internal class ReplyTest {
         contentListOf(harness.activity)
 
     private companion object {
+        const val MARKER = "a reply the reader still owns"
         const val TOPIC_ID = 808L
     }
 }

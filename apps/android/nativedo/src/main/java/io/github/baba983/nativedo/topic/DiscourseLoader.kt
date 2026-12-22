@@ -330,13 +330,16 @@ object DiscourseLoader {
         }
     }
 
-    /** Starts a topic: the title, the category it goes to, and the body of its first floor. */
+    /**
+     * Starts a topic: the title, the category it goes to, and the body of its first floor. The
+     * answer is null when the site holds the topic for review.
+     */
     fun newTopic(
         container: AppContainer,
         title: String,
         categoryId: Int,
         raw: String,
-        onCreated: (Post) -> Unit,
+        onCreated: (Post?) -> Unit,
         onFailed: (Throwable) -> Unit,
     ) {
         scope.launch {
@@ -411,18 +414,21 @@ object DiscourseLoader {
         onImageReady(image)
     }
 
-    /** Posts a reply and reports the site's answer, or the failure the reader has to see. */
+    /**
+     * Posts a reply and reports the post the site made of it - null when the site holds it for
+     * review - or the failure the reader has to see.
+     */
     fun reply(
         container: AppContainer,
         topicId: Long,
         raw: String,
         replyToPostNumber: Int?,
-        onSent: () -> Unit,
+        onSent: (Post?) -> Unit,
         onFailed: (Throwable) -> Unit,
     ) {
         scope.launch {
             runCatching { container.discourseApiClient.createPost(topicId, raw, replyToPostNumber) }
-                .onSuccess { onSent() }
+                .onSuccess(onSent)
                 .onFailure(onFailed)
         }
     }
@@ -557,12 +563,12 @@ object DiscourseLoader {
         container: AppContainer,
         postId: Long,
         reactionId: String,
-        onDone: () -> Unit,
+        onDone: (Post) -> Unit,
         onFailed: (Throwable) -> Unit,
     ) {
         scope.launch {
             runCatching { container.discourseApiClient.toggleReaction(postId, reactionId) }
-                .onSuccess { onDone() }
+                .onSuccess(onDone)
                 .onFailure(onFailed)
         }
     }

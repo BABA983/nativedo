@@ -127,6 +127,71 @@ internal class PostReactionsTest {
 
     private fun rowCount(): Int = contentRowCount(harness)
 
+    /**
+     * A reaction changes one floor. The reader who opened the topic at one floor and scrolled on
+     * stays where they are, and the count comes from the post the toggle itself answers with.
+     */
+    @Test
+    fun aReactionUpdatesItsFloorWithoutMovingTheReader() {
+        val base = JSONObject(harness.fixture("topic-detail.json"))
+        val stream = base.getJSONObject("post_stream")
+        val proto = stream.getJSONArray("posts").getJSONObject(0)
+        fun floor(n: Int, hearts: Int) = JSONObject(proto.toString())
+            .put("id", 1000 + n).put("post_number", n).put("reply_count", 0)
+            .put("cooked", "<p>floor $n</p><p>two</p><p>three</p><p>four</p><p>five</p>")
+            .put("bookmarked", true)
+            .put("reaction_users_count", hearts)
+            .put("reactions", JSONArray().put(JSONObject().put("id", "heart").put("count", hearts)))
+        stream.put("posts", JSONArray((1..20).map { floor(it, 1) }))
+        stream.put("stream", JSONArray((1..20).map { 1000 + it }))
+        base.put("posts_count", 20).put("highest_post_number", 20)
+        site.serveJson("t/$TOPIC_ID.json", base.toString())
+        site.serveJson("t/$TOPIC_ID/3.json", base.toString())
+        // The toggle's own answer is the post, serialized without the topic's view of it: it does
+        // not say whether the reader bookmarked it.
+        site.serveJson(
+            "discourse-reactions/posts/1016/custom-reactions/heart/toggle.json",
+            floor(16, 2).put("current_user_reaction", JSONObject().put("id", "heart"))
+                .apply { remove("bookmarked") }.toString(),
+        )
+        harness.bootApp()
+        harness.await("the topic list to load") { rowCount() == 2 }
+        val fragment = TopicFragment.forFloor(TOPIC_ID, "Reactions", 3)
+        harness.present(fragment)
+        harness.await("the topic to load") { rowCount() >= 20 }
+        harness.layoutApp()
+        harness.idleClock(600)
+        val list = io.github.baba983.nativedo.harness.contentListOf(harness.activity)!!
+        list.scrollToPosition(rowCount() - 6)
+        harness.layoutApp()
+        harness.idleClock(3_000)
+
+        fun cellOf(id: Int) = laidOutCells().firstOrNull {
+            it.messageObject.messageOwner.reactions?.results?.isNotEmpty() == true && it.messageObject.id == id
+        }
+        val cell = cellOf(1016) ?: throw AssertionError(
+            "floor 16 is not on screen: " + laidOutCells().map { it.messageObject.id })
+        val top = cell.top
+        val reads = site.requestPaths.count { it.startsWith("t/$TOPIC_ID") }
+        cell.delegate.didPressReaction(cell, cell.messageObject.messageOwner.reactions.results[0], false, 0f, 0f)
+        harness.await("the site's own count on the floor") {
+            cellOf(1016)?.messageObject?.messageOwner?.reactions?.results?.firstOrNull()?.count == 2
+        }
+        harness.layoutApp()
+        harness.idleClock(600)
+
+        assertEquals("the floor did not move", top, cellOf(1016)!!.top)
+        assertTrue("the reader's own reaction is marked",
+            cellOf(1016)!!.messageObject.messageOwner.reactions.results[0].chosen)
+        assertEquals("the topic was not read again", reads,
+            site.requestPaths.count { it.startsWith("t/$TOPIC_ID") })
+        val floors = TopicFragment::class.java.getDeclaredField("floors").apply { isAccessible = true }
+            .get(fragment) as List<*>
+        assertTrue("the answer did not drop the bookmark", floors
+            .map { it as io.github.baba983.nativedo.core.model.Post }.first { it.id == 1016L }.isBookmarked)
+        harness.assertNoTelegramSideEffects()
+    }
+
     @Test
     fun longPressReadsOnlyTheChosenReactionUsersWithoutToggling() {
         site.serveFixture("discourse-reactions/posts/1001/reactions-users.json", "reaction-users.json")

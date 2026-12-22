@@ -44,7 +44,7 @@ object PrivateMessagesLoader {
         title: String,
         recipients: String,
         raw: String,
-        onCreated: (CreatedTopic) -> Unit,
+        onCreated: (CreatedTopic?) -> Unit,
         onFailed: (Throwable) -> Unit,
     ) {
         scope.launch {

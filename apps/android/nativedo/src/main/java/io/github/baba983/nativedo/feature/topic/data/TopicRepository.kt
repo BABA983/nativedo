@@ -55,7 +55,7 @@ open class TopicRepository protected constructor() {
         client.uploadFile(file = file, mimeType = mimeType, onProgress = {})
     }
 
-    open suspend fun createReply(topicId: Long, raw: String, replyToPostNumber: Int?): Result<Post> = runCatching {
+    open suspend fun createReply(topicId: Long, raw: String, replyToPostNumber: Int?): Result<Post?> = runCatching {
         client.createPost(topicId = topicId, raw = raw, replyToPostNumber = replyToPostNumber)
     }
 

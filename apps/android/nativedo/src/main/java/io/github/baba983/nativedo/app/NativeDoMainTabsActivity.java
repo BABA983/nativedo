@@ -186,6 +186,14 @@ public class NativeDoMainTabsActivity extends ViewPagerActivity {
     public View createView(Context context) {
         super.createView(context);
 
+        // MainTabsActivity:172-181: a note on this host sits above the strip, not under it.
+        org.telegram.ui.Components.Bulletin.addDelegate(this, new org.telegram.ui.Components.Bulletin.Delegate() {
+            @Override
+            public int getBottomOffset(int tag) {
+                return navigationBarHeight + dp(DialogsActivity.MAIN_TABS_HEIGHT + DialogsActivity.MAIN_TABS_MARGIN);
+            }
+        });
+
         tabsView = new MainTabsLayout(context, resourceProvider);
         tabsView.setClipChildren(false);
         final int padding = dp(DialogsActivity.MAIN_TABS_MARGIN + 4);
