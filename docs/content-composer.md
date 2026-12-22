@@ -220,7 +220,8 @@ stores the Discourse message id.
 Tapping a reply follows ChatActivity's `scrollToMessageId`: a loaded original
 scrolls into view and flashes; one outside the window is read around
 (`target_message_id`, no direction), replacing the window and landing on it. The
-page-down button then returns to the reply first, and to the newest after that.
+page-down button, shown whenever the newest message is not in front of the reader,
+then returns to the reply first, and to the newest after that.
 While the window's end is not the live tail (`can_load_more_future`), scrolling
 down pages forward (`direction=future`), live arrivals are counted on that button
 rather than appended after a gap, and nothing is marked read. Each page sets only

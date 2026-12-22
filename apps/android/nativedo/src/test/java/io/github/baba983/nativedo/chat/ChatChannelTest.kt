@@ -789,6 +789,34 @@ internal class ChatChannelTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    /**
+     * Reading up through a channel offers the way back down, as ChatActivity does. The failures: no
+     * button until something arrives, so a long way up is a long way back; and a button that stays
+     * over the newest message once the reader is there.
+     */
+    @Test
+    fun aReaderAwayFromTheNewestIsOfferedTheWayDown() {
+        serveJoinedChannel()
+        site.serveJson("chat/api/channels/71/messages.json", messagesFixture(25))
+        val fragment = openChannel(71L, "站点反馈")
+        harness.await("the window") { fragment.messageCount() == 25 }
+        harness.idleClock(300)
+        harness.layoutApp()
+        assertFalse("nothing is below the newest message", fragment.isPendingShownForTest())
+
+        scrollList(fragment, -1500)
+        harness.idleClock(400)
+        assertTrue("the newest message is out of sight", fragment.isPendingShownForTest())
+        harness.renderApp("chat-page-down")
+
+        pageDownButton(fragment).performClick()
+        harness.layoutApp()
+        harness.idleClock(400)
+        assertFalse("the reader is there", fragment.listViewForTest().canScrollVertically(1))
+        assertFalse("and is offered nothing more", fragment.isPendingShownForTest())
+        harness.assertNoTelegramSideEffects()
+    }
+
     /** An arrival follows a reader already at the newest, instead of creating an unseen badge. */
     @Test
     fun aReaderAtTheNewestFollowsAnIncomingMessageWithoutPendingBadge() {
@@ -1237,10 +1265,9 @@ internal class ChatChannelTest {
                 MotionEvent.obtain(downTime, downTime + i * 16L, MotionEvent.ACTION_MOVE, x, y, 0),
             )
         }
-        harness.idle()
-        assertTrue("the finger moved the list", firstVisiblePosition(fragment) < before)
         // Let the 150 ms fade-in finish; the finger is still down, so nothing has settled yet.
-        harness.idleClock(150)
+        runClockTo(downTime + 200)
+        assertTrue("the finger moved the list", firstVisiblePosition(fragment) < before)
         val pill = pill(fragment)
         assertNotNull("the drag raised the capsule", pill.tag)
         assertTrue("and it is drawn while the finger is down", pill.alpha > 0.5f)
@@ -1324,9 +1351,21 @@ internal class ChatChannelTest {
      * the 150 ms fade-in finish, so the capsule is fully up when a caller asserts on it.
      */
     private fun scrollList(fragment: ChatChannelFragment, dy: Int) {
+        val start = android.os.SystemClock.uptimeMillis()
         fragment.listViewForTest().scrollBy(0, dy)
         harness.layoutApp()
-        harness.idleClock(200)
+        runClockTo(start + 200)
+    }
+
+    /**
+     * Runs the main looper until the clock reads [until]. Every frame of an animation moves the
+     * paused clock, so a full drain can outlast the capsule's own 500 ms.
+     */
+    private fun runClockTo(until: Long) {
+        while (android.os.SystemClock.uptimeMillis() < until) {
+            harness.idle(1)
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(1))
+        }
     }
 
     /** An ISO-8601 instant [days] before now, at [time]; the chat mapper reads the seconds. */
@@ -1398,8 +1437,8 @@ internal class ChatChannelTest {
     }
 
     private fun pageDownButton(fragment: ChatChannelFragment): android.view.View =
-        ChatChannelFragment::class.java.getDeclaredField("pendingButton").apply { isAccessible = true }
-            .get(fragment) as android.view.View
+        (ChatChannelFragment::class.java.getDeclaredField("pendingButtons").apply { isAccessible = true }
+            .get(fragment) as android.view.ViewGroup).getChildAt(0) as android.view.View
 
     private fun busMessage(channel: String, messageId: Long, data: String): String =
         """{"global_id":$messageId,"message_id":$messageId,"channel":"$channel","data":$data}"""
