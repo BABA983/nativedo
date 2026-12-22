@@ -3,6 +3,7 @@ package io.github.baba983.nativedo.bookmarks;
 import android.content.Context;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.FrameLayout;
 
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.LinearLayoutManager;
@@ -13,15 +14,23 @@ import org.telegram.messenger.FileLog;
 import org.telegram.messenger.ImageLocation;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.BaseFragment;
+import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.DialogCell;
+import org.telegram.ui.Components.EmptyTextProgressView;
+import org.telegram.ui.Components.FlickerLoadingView;
+import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RecyclerListView;
 
 import java.util.ArrayList;
 import java.util.List;
 
 import io.github.baba983.nativedo.app.NativeDo;
+import io.github.baba983.nativedo.auth.LoginWebViewFragment;
 import io.github.baba983.nativedo.core.di.AppContainer;
 import io.github.baba983.nativedo.core.model.Bookmark;
+import io.github.baba983.nativedo.sessionui.SessionUi;
+import io.github.baba983.nativedo.sessionui.SessionUiAction;
+import io.github.baba983.nativedo.sessionui.SessionUiState;
 import io.github.baba983.nativedo.topic.DiscourseAvatars;
 import io.github.baba983.nativedo.topic.DiscourseRows;
 import io.github.baba983.nativedo.topic.TopicFragment;
@@ -37,15 +46,25 @@ public class BookmarksFragment extends BaseFragment {
 
     /** How close to the end the list comes before the next page is asked for. */
     private static final int LOAD_MORE_THRESHOLD = 3;
+    /** The site's own page size. */
+    private static final int PAGE_SIZE = 20;
 
     private RecyclerListView listView;
+    /** The chat list's shimmer, until the first page is answered. */
+    private FlickerLoadingView progressView;
+    /** What stands in for the rows: why there are none, and the tap that acts on it. */
+    private EmptyTextProgressView emptyView;
+    /** Why the first page did not arrive, or null. */
+    private SessionUiState failure;
     private final List<Bookmark> bookmarks = new ArrayList<>();
     /** One author per row, so the picture is fetched once and the row can be re-bound for it. */
     private final List<TLRPC.User> authors = new ArrayList<>();
     private AppContainer container;
     private boolean loading;
     private int page;
-    /** Set when a page came back short, or with nothing at all: that is the end of the list. */
+    /** Rows dropped since the last page, which moved every later one up by as many. */
+    private int removed;
+    /** Set when a page came back with nothing at all: that is the end of the list. */
     private boolean reachedTheEnd;
 
     @Override
@@ -86,7 +105,22 @@ public class BookmarksFragment extends BaseFragment {
             }
         });
 
-        fragmentView = listView;
+        progressView = new FlickerLoadingView(context);
+        progressView.setViewType(FlickerLoadingView.DIALOG_CELL_TYPE);
+        progressView.setVisibility(View.GONE);
+        listView.setEmptyView(progressView);
+        emptyView = new EmptyTextProgressView(context, null, resourceProvider);
+        emptyView.setVisibility(View.GONE);
+        // The view consumes touches in its own constructor; the tap that retries has to get through.
+        emptyView.setOnTouchListener(null);
+        emptyView.setOnClickListener(view -> onStateAction());
+
+        FrameLayout frame = new FrameLayout(context);
+        frame.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
+        frame.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+        frame.addView(progressView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+        frame.addView(emptyView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+        fragmentView = frame;
         container = NativeDo.container(getParentActivity());
         loadPage();
         return fragmentView;
@@ -112,11 +146,17 @@ public class BookmarksFragment extends BaseFragment {
 
     /** The row leaves only once the site has dropped the bookmark; a refusal keeps it and says so. */
     private void removeBookmark(Bookmark bookmark) {
-        io.github.baba983.nativedo.topic.DiscourseLoader.INSTANCE.setBookmark(container, bookmark.getPostId(), false, () -> {
+        BookmarksLoader.INSTANCE.remove(container, bookmark.getId(), () -> {
             int index = bookmarks.indexOf(bookmark);
-            if (index >= 0 && listView != null) {
+            if (index >= 0) {
                 bookmarks.remove(index);
+                authors.remove(index);
+                removed++;
                 listView.getAdapter().notifyItemRemoved(index);
+                if (bookmarks.isEmpty()) {
+                    loadPage();
+                    updateStateView();
+                }
             }
             return kotlin.Unit.INSTANCE;
         }, error -> {
@@ -139,21 +179,35 @@ public class BookmarksFragment extends BaseFragment {
     }
 
     private void loadPage() {
+        if (container == null || loading || reachedTheEnd) {
+            return;
+        }
         String username = sessionUsername();
-        if (container == null || loading || reachedTheEnd || username == null) {
+        if (username == null) {
+            failure = SessionUiState.SignIn;
+            updateStateView();
             return;
         }
         loading = true;
-        final int asked = page;
+        failure = null;
+        // The rows that moved up are on an earlier page now; the ones already here are not added again.
+        final int counted = removed;
+        final int asked = Math.max(0, page - (counted + PAGE_SIZE - 1) / PAGE_SIZE);
         BookmarksLoader.INSTANCE.page(container, username, asked, loaded -> {
             loading = false;
             page = asked + 1;
-            // A page with nothing on it is the end of the list: it stays empty rather than growing a
-            // row that says so - the reader got here from a row of their own profile.
+            removed -= counted;
             reachedTheEnd = loaded.isEmpty();
+            int before = bookmarks.size();
             for (Bookmark bookmark : loaded) {
-                bookmarks.add(bookmark);
-                authors.add(author(bookmark));
+                if (indexOf(bookmark.getId()) < 0) {
+                    bookmarks.add(bookmark);
+                    authors.add(author(bookmark));
+                }
+            }
+            if (bookmarks.size() == before && !reachedTheEnd) {
+                loadPage();
+                return kotlin.Unit.INSTANCE;
             }
             notifyRowsChanged();
             fetchAvatars();
@@ -161,8 +215,60 @@ public class BookmarksFragment extends BaseFragment {
         }, error -> {
             loading = false;
             FileLog.e("bookmarks failed", error);
+            // With rows on screen they stand, and the next scroll asks again.
+            if (bookmarks.isEmpty()) {
+                failure = SessionUi.stateForLoadFailure(error);
+            }
+            updateStateView();
             return kotlin.Unit.INSTANCE;
         });
+    }
+
+    private int indexOf(long id) {
+        for (int index = 0; index < bookmarks.size(); index++) {
+            if (bookmarks.get(index).getId() == id) {
+                return index;
+            }
+        }
+        return -1;
+    }
+
+    /** The rows, their shimmer, or the words for why there are none. */
+    private void updateStateView() {
+        String text = null;
+        if (bookmarks.isEmpty() && failure != null) {
+            text = SessionUi.text(emptyView.getContext(), failure).toString();
+        } else if (bookmarks.isEmpty() && reachedTheEnd) {
+            text = "还没有书签\n在帖子菜单里点“添加书签”来收藏";
+        }
+        emptyView.setVisibility(text == null ? View.GONE : View.VISIBLE);
+        if (text != null) {
+            listView.setEmptyView(null);
+            progressView.setVisibility(View.GONE);
+            emptyView.setText(text);
+            emptyView.showTextView();
+        } else {
+            listView.setEmptyView(progressView);
+        }
+    }
+
+    private void onStateAction() {
+        if (failure == null) {
+            return;
+        }
+        SessionUiAction action = SessionUi.action(failure);
+        if (action == SessionUiAction.Retry) {
+            loadPage();
+            updateStateView();
+            return;
+        }
+        LoginWebViewFragment[] holder = new LoginWebViewFragment[1];
+        holder[0] = new LoginWebViewFragment(() -> {
+            holder[0].finishFragment();
+            loadPage();
+            updateStateView();
+        }, action == SessionUiAction.OpenVerification);
+        presentFragment(holder[0]);
     }
 
     private void loadNextPageIfNeeded() {
@@ -198,17 +304,19 @@ public class BookmarksFragment extends BaseFragment {
 
     private void fetchAvatars() {
         for (int index = 0; index < authors.size(); index++) {
-            final int row = index;
+            final TLRPC.User author = authors.get(index);
             String url = DiscourseAvatars.INSTANCE.url(
                     bookmarks.get(index).getAuthorAvatarTemplate(),
                     container.getBaseUrl(),
                     DiscourseAvatars.DEFAULT_SIZE);
-            if (url == null || DiscourseAvatars.INSTANCE.isCached(authors.get(index))) {
+            if (url == null || DiscourseAvatars.INSTANCE.isCached(author)) {
                 continue;
             }
             io.github.baba983.nativedo.topic.DiscourseLoader.INSTANCE.cacheAvatar(
-                    container, url, authors.get(index), () -> {
-                        if (listView != null && listView.getAdapter() != null) {
+                    container, url, author, () -> {
+                        // Rows above it may have gone while the picture was on its way.
+                        int row = authors.indexOf(author);
+                        if (row >= 0) {
                             listView.getAdapter().notifyItemChanged(row);
                         }
                         return kotlin.Unit.INSTANCE;
@@ -220,6 +328,7 @@ public class BookmarksFragment extends BaseFragment {
         if (listView != null && listView.getAdapter() != null) {
             listView.getAdapter().notifyDataSetChanged();
         }
+        updateStateView();
     }
 
     private class BookmarkAdapter extends RecyclerListView.SelectionAdapter {

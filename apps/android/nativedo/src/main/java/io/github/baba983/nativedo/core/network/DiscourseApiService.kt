@@ -402,6 +402,13 @@ interface DiscourseApiService {
         @Header("X-CSRF-Token") csrfToken: String,
     ): retrofit2.Response<Unit>
 
+    /** Drops one bookmark by its own id, whatever it is on: a post, a topic or a chat message. */
+    @DELETE("bookmarks/{id}.json")
+    suspend fun deleteBookmark(
+        @Path("id") bookmarkId: Long,
+        @Header("X-CSRF-Token") csrfToken: String,
+    ): ResponseBody
+
     @DELETE("posts/{id}/bookmark")
     suspend fun deletePostBookmark(
         @Path("id") postId: Long,

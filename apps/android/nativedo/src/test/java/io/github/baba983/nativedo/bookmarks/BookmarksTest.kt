@@ -200,8 +200,8 @@ internal class BookmarksTest {
         harness.renderApp("bookmarks")
 
         // A long press is the list's own way back: the row leaves only once the site has
-        // dropped that post's bookmark - the second row's, not the first.
-        site.serveJson("posts/$SECOND_BOOKMARKED_POST_ID/bookmark", """{"success":"OK","topic_bookmarked":false}""")
+        // dropped that bookmark, by its own id - the second row's, not the first.
+        site.serveJson("bookmarks/$SECOND_BOOKMARK_ID.json", """{"success":"OK","topic_bookmarked":false}""")
         val list = contentListOf(harness.activity) ?: throw AssertionError("no list")
         val second = list.getChildAt(1) ?: throw AssertionError("the list drew one row")
         assertTrue("a long press on a row opens its menu", list.longClickItem(second, positionOf(second)))
@@ -211,7 +211,7 @@ internal class BookmarksTest {
         assertEquals("the row offers its link and the way back", listOf("复制链接", "取消书签"), rowMenu)
         clickMenuItem(menuRows(), "取消书签")
         harness.await("the site to be told the second bookmark goes") {
-            site.recordedRequests.any { it == "DELETE /posts/$SECOND_BOOKMARKED_POST_ID/bookmark" }
+            site.recordedRequests.any { it == "DELETE /bookmarks/$SECOND_BOOKMARK_ID.json" }
         }
         harness.await("and the row to leave") { rowCount() == 1 }
 
@@ -225,6 +225,86 @@ internal class BookmarksTest {
         }
         harness.assertNoTelegramSideEffects()
     }
+
+    /**
+     * Taking bookmarks back while the list still has pages. The failures: a crash when the next page
+     * lands, because the rows and their authors no longer match; a whole-topic bookmark sent as if
+     * its id were a post's; and the row that moved up a page never being read at all.
+     */
+    @Test
+    fun removingARowLeavesTheRestOfTheListReadable() {
+        val stored = (1L..25L).toMutableList()
+        site.serveJsonFor("u/baba/bookmarks.json") { path ->
+            val page = path.substringAfter("page=").substringBefore('&').toInt()
+            val rows = synchronized(stored) { stored.drop(page * 20).take(20) }.map { id ->
+                org.json.JSONObject().put("id", id).put("bookmarkable_id", 500 + id)
+                    .put("bookmarkable_type", if (id == 2L) "Topic" else "Post")
+                    .put("topic_id", 300 + id).put("linked_post_number", 1).put("title", "书签 $id")
+                    .put("user", org.json.JSONObject().put("id", 40 + id).put("username", "u$id").put("name", "U$id")
+                        .put("avatar_template", "/user_avatar/linux.do/u$id/{size}/1.png"))
+            }
+            if (rows.isEmpty()) """{"bookmarks":[]}"""
+            else org.json.JSONObject().put("user_bookmark_list",
+                org.json.JSONObject().put("bookmarks", org.json.JSONArray(rows))).toString()
+        }
+        site.serveFor("bookmarks/2.json") { method ->
+            if (method == "DELETE") synchronized(stored) { stored.remove(2L) }
+            okhttp3.mockwebserver.MockResponse().setHeader("Content-Type", "application/json")
+                .setBody("""{"success":"OK","topic_bookmarked":false}""")
+        }
+        harness.bootApp()
+        harness.await("the topic list to load") { rowCount() == 2 }
+        harness.present(BookmarksFragment())
+        harness.await("the first page") { rowCount() == 20 }
+        harness.layoutApp()
+
+        val list = contentListOf(harness.activity)!!
+        val second = list.getChildAt(1)
+        list.longClickItem(second, list.getChildAdapterPosition(second))
+        harness.idle()
+        clickMenuItem(menuRows(), "取消书签")
+        harness.await("the row to leave") { rowCount() == 19 }
+
+        harness.await("every other bookmark") {
+            list.scrollToPosition(rowCount() - 1)
+            harness.layoutApp()
+            rowCount() == 24
+        }
+        harness.idleClock(300)
+        assertEquals("the list ends there", 24, rowCount())
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /** A blank page says neither that the read failed nor that there is nothing to read. */
+    @Test
+    fun aListWithNoRowsSaysWhyAndCanBeAskedAgain() {
+        site.serveResponse("u/baba/bookmarks.json") { okhttp3.mockwebserver.MockResponse().setResponseCode(502) }
+        harness.bootApp()
+        harness.await("the topic list to load") { rowCount() == 2 }
+        harness.present(BookmarksFragment())
+        harness.await("the failure to be said") { shownText().any { "点一下重试" in it } }
+        harness.idleClock(400)
+        harness.renderApp("bookmarks-failed")
+
+        site.serveResponse("u/baba/bookmarks.json") {
+            okhttp3.mockwebserver.MockResponse().setHeader("Content-Type", "application/json")
+                .setBody("""{"bookmarks":[]}""")
+        }
+        views(harness.visibleFragment()!!.fragmentView)
+            .filterIsInstance<org.telegram.ui.Components.EmptyTextProgressView>().single().performClick()
+        harness.await("the empty list to be said") { shownText().any { "还没有书签" in it } }
+        harness.idleClock(400)
+        harness.renderApp("bookmarks-empty")
+        harness.assertNoTelegramSideEffects()
+    }
+
+    private fun views(view: View): List<View> =
+        listOf(view) + ((view as? ViewGroup)?.let { group ->
+            (0 until group.childCount).flatMap { views(group.getChildAt(it)) }
+        }.orEmpty())
+
+    private fun shownText(): List<String> = views(harness.visibleFragment()!!.fragmentView)
+        .filterIsInstance<TextView>().filter { it.isShown }.map { it.text.toString() }
 
     /**
      * Whether the menu the reader opens offers [item]. The menu is what the reader sees, so it is
@@ -295,6 +375,6 @@ internal class BookmarksTest {
         const val POST_ID = 1001L
         const val BOOKMARKED_TOPIC_ID = 101L
         const val BOOKMARKED_FLOOR = 2
-        const val SECOND_BOOKMARKED_POST_ID = 9003L
+        const val SECOND_BOOKMARK_ID = 41L
     }
 }

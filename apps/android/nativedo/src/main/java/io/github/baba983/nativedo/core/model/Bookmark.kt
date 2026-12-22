@@ -4,8 +4,8 @@ package io.github.baba983.nativedo.core.model
  * One post this reader bookmarked, as the site lists it.
  *
  * <p>A bookmark is a post, not a topic: the list carries the topic the post is in and the post's own
- * floor inside it, which is where a tap on the row goes. `bookmarkableId` is the post's id (the
- * site's `bookmarkable_type` is `Post` for everything this client can bookmark).</p>
+ * floor inside it, which is where a tap on the row goes. The list also holds whole topics and chat
+ * messages, whose `bookmarkable_id` in [postId] is no post's: a row is removed by its own [id].</p>
  */
 data class Bookmark(
     val id: Long,
