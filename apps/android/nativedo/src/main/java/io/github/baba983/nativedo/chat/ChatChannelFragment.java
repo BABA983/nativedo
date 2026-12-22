@@ -248,13 +248,14 @@ public class ChatChannelFragment extends BaseFragment {
     /** The staged-file band over the composer; null until the screen is built. */
     private ComposerAttachmentStrip attachmentStrip;
     /**
-     * The floating round page-down button, upstream's own (the one a chat floats over its composer):
-     * it carries the count of messages that arrived below a reader who is reading history, and its
-     * tap jumps to them.
+     * Upstream's column of floating round buttons over the composer; this chat uses its page-down
+     * one. It is offered to a reader who is away from the newest message, carries the count of
+     * messages that arrived meanwhile, and its tap goes to them.
      */
-    private org.telegram.ui.Components.chat.buttons.ChatActivityBlurredRoundPageDownButton pendingButton;
-    /** How many arrivals the reader has not seen yet; 0 hides the button. */
+    private org.telegram.ui.Components.chat.layouts.ChatActivitySideControlsButtonsLayout pendingButtons;
+    /** How many arrivals the reader has not seen yet. */
     private int pendingCount;
+    private static final int PAGE_DOWN = org.telegram.ui.Components.chat.layouts.ChatActivitySideControlsButtonsLayout.BUTTON_PAGE_DOWN;
 
     /**
      * The chat's own floating date capsule: upstream's floating date view
@@ -516,6 +517,7 @@ public class ChatChannelFragment extends BaseFragment {
                     clearPending();
                     markNewestRead();
                 }
+                updatePendingVisibility();
                 if (dy != 0) {
                     // ChatActivity:6876-6881: while the reader scrolls, the floating capsule carries
                     // the chat date of the message now at the top of the viewport.
@@ -630,21 +632,12 @@ public class ChatChannelFragment extends BaseFragment {
                 Gravity.BOTTOM, 0, 0, 0, 0));
         refreshAttachments();
 
-        // The floating round page-down affordance, upstream's own (the one a chat floats over its
-        // composer): a message that arrives while the reader is in history lands here with its
-        // count, and the tap goes to it.
-        pendingButton =
-                org.telegram.ui.Components.chat.buttons.ChatActivityBlurredRoundPageDownButton.create(
-                        context, 56, 48, resourceProvider, glassHost.getFactory(), inputProvider,
-                        org.telegram.messenger.R.drawable.pagedown);
-        pendingButton.setClipChildren(false);
-        pendingButton.setClipToPadding(false);
-        pendingButton.setVisibility(View.GONE);
-        pendingButton.setPivotX(AndroidUtilities.dp(28));
-        pendingButton.setPivotY(AndroidUtilities.dp(28 + 8));
-        pendingButton.setOnClickListener(v -> onPendingTap());
-        contentView.addView(pendingButton, LayoutHelper.createFrame(
-                56, 64, Gravity.RIGHT | Gravity.BOTTOM));
+        pendingButtons = new org.telegram.ui.Components.chat.layouts.ChatActivitySideControlsButtonsLayout(
+                context, resourceProvider, inputProvider, glassHost.getFactory());
+        pendingButtons.setClipChildren(false);
+        pendingButtons.setOnClickListener((id, view) -> onPendingTap());
+        contentView.addView(pendingButtons, LayoutHelper.createFrame(
+                57, 300, Gravity.RIGHT | Gravity.BOTTOM));
         // The composer is offered only once the channel says the reader may write; it is hidden
         // until then rather than showing a field whose send the site would refuse.
         inputViews.setVisibility(View.GONE);
@@ -2043,23 +2036,28 @@ public class ChatChannelFragment extends BaseFragment {
 
     /** Announces the arrivals a history reader has not seen yet. */
     private void showPending() {
-        if (pendingButton == null) {
+        if (pendingButtons == null) {
             return;
         }
-        pendingButton.setCount(pendingCount, false);
-        pendingButton.setContentDescription(pendingCount > 0
-                ? "下方还有 " + pendingCount + " 条新消息" : null);
-        pendingButton.setVisibility(pendingCount > 0 || returnToMessageId != null || canLoadMoreFuture
-                ? View.VISIBLE : View.GONE);
+        pendingButtons.setButtonCount(PAGE_DOWN, pendingCount, true);
+        updatePendingVisibility();
+        if (pendingCount > 0 && pendingButtons.getChildCount() > 0) {
+            pendingButtons.getChildAt(0).setContentDescription("下方还有 " + pendingCount + " 条新消息");
+        }
+    }
+
+    /** The way down is offered wherever the newest message is not in front of the reader. */
+    private void updatePendingVisibility() {
+        if (pendingButtons != null) {
+            pendingButtons.showButton(PAGE_DOWN, stateUi == null && !chatMessages.isEmpty()
+                    && (pendingCount > 0 || returnToMessageId != null || canLoadMoreFuture || !isAtBottom()), true);
+        }
     }
 
     /** When the reader reaches the newest, the arrivals are no longer unseen. */
     private void clearPending() {
         pendingCount = 0;
         countedArrivals.clear();
-        if (pendingButton != null) {
-            pendingButton.setCount(0, false);
-        }
         showPending();
     }
 
@@ -2088,18 +2086,18 @@ public class ChatChannelFragment extends BaseFragment {
 
     /** The arrivals button floats over the composer at the trailing edge, lifted by its band. */
     private void placePending() {
-        if (pendingButton == null) {
+        if (pendingButtons == null) {
             return;
         }
         boolean composerShown = inputViews != null && inputViews.getVisibility() == View.VISIBLE;
         int bottom = (composerShown ? composerHeight + AndroidUtilities.dp(8) : AndroidUtilities.dp(8))
                 + navigationBarHeight;
-        ViewGroup.LayoutParams params = pendingButton.getLayoutParams();
+        ViewGroup.LayoutParams params = pendingButtons.getLayoutParams();
         if (params instanceof android.widget.FrameLayout.LayoutParams) {
             android.widget.FrameLayout.LayoutParams frame = (android.widget.FrameLayout.LayoutParams) params;
             if (frame.bottomMargin != bottom) {
                 frame.bottomMargin = bottom;
-                pendingButton.setLayoutParams(frame);
+                pendingButtons.setLayoutParams(frame);
             }
         }
     }
@@ -3412,7 +3410,7 @@ public class ChatChannelFragment extends BaseFragment {
         if (glassHost != null) glassHost.updateColors();
         if (fadeView != null) fadeView.updateColors();
         if (inputViews != null) inputViews.updateColors();
-        if (pendingButton != null) pendingButton.updateColors();
+        if (pendingButtons != null) pendingButtons.updateColors();
         if (composer != null) {
             composer.updateColors();
             composer.getEditField().setTextColor(getThemedColor(Theme.key_chat_messagePanelText));
@@ -3498,7 +3496,7 @@ public class ChatChannelFragment extends BaseFragment {
 
     /** Whether the pending-arrivals button is on screen. */
     boolean isPendingShownForTest() {
-        return pendingButton != null && pendingButton.getVisibility() == View.VISIBLE;
+        return pendingButtons != null && pendingButtons.isButtonVisible(PAGE_DOWN);
     }
 
     /** How many arrivals the reader has not seen yet. */
