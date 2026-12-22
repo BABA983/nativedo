@@ -30,4 +30,17 @@ object BookmarksLoader {
                 .onFailure(onFailed)
         }
     }
+
+    fun remove(
+        container: AppContainer,
+        bookmarkId: Long,
+        onDone: () -> Unit,
+        onFailed: (Throwable) -> Unit,
+    ) {
+        scope.launch {
+            runCatching { container.discourseApiClient.deleteBookmark(bookmarkId) }
+                .onSuccess { onDone() }
+                .onFailure(onFailed)
+        }
+    }
 }

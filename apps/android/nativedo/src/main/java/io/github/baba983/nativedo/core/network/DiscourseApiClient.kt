@@ -1003,6 +1003,12 @@ class DiscourseApiClient(
             if (!answer.isSuccessful) throw retrofit2.HttpException(answer)
         }
 
+    /** Drops one row of the reader's bookmark list; its id is the bookmark's, not the post's. */
+    suspend fun deleteBookmark(bookmarkId: Long) =
+        runWithSessionBoundary(requiresAuthentication = true) {
+            service.deleteBookmark(bookmarkId = bookmarkId, csrfToken = csrfToken()).close()
+        }
+
     suspend fun setPostBookmark(postId: Long, bookmarked: Boolean) =
         runWithSessionBoundary(requiresAuthentication = true) {
             val csrfToken = csrfToken()
