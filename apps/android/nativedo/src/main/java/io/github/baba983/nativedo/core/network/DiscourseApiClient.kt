@@ -906,7 +906,10 @@ class DiscourseApiClient(
             ?.let { text -> runCatching { NetworkJson.instance.decodeFromString<DiscourseErrorsDto>(text) }.getOrNull() }
             ?.errors
             ?.firstOrNull()
-        throw if (message.isNullOrBlank()) refused else java.io.IOException(message, refused)
+        // The site's "you need to log in" would only puzzle a reader who did, with a device key.
+        val byLogin = sentWithoutTheKey(refused) && SessionResponseEvidence.classify(
+            refused.code(), refused.response()!!.headers(), body.orEmpty()) == SessionResponseEvidence.LoggedOut
+        throw if (message.isNullOrBlank() || byLogin) refused else java.io.IOException(message, refused)
     }
 
     /**
@@ -1376,7 +1379,9 @@ class DiscourseApiClient(
                     }
                     throw SessionRecoveryRequiredException(cause = error, challenge = true)
                 }
-                SessionResponseEvidence.LoggedOut -> handleLoggedOutResponse(requestContext, requiresAuthentication, error)
+                SessionResponseEvidence.LoggedOut -> if (sentWithoutTheKey(error)) {
+                    throw WebLoginRequiredException(error)
+                } else handleLoggedOutResponse(requestContext, requiresAuthentication, error)
                 SessionResponseEvidence.Csrf -> throw DiscourseRefusalException(403, "请求验证已过期，请重试；无需重新登录", error)
                 SessionResponseEvidence.Forbidden -> throw DiscourseRefusalException(403, "请求被拒绝（403），尚不能确认是权限限制还是站点验证", error)
                 SessionResponseEvidence.RateLimited -> throw DiscourseRefusalException(429, "请求过于频繁，请稍后重试", error)
@@ -1405,6 +1410,10 @@ class DiscourseApiClient(
         // which only runs for GET.
         return method == null || method == "GET" || method == "HEAD"
     }
+
+    /** In key mode, whether the refused request was one the key does not travel on. */
+    private fun sentWithoutTheKey(error: HttpException): Boolean =
+        keyModeActive() && error.response()?.raw()?.request?.header(KeyAuthInterceptor.HEADER) == null
 
     private suspend fun handleLoggedOutResponse(
         requestContext: SessionRequestContext,

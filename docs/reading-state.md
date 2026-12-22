@@ -115,6 +115,9 @@ validates the certificate chain, and OkHttp or the probe checks the original hos
 Without the configuration they use regular platform TLS. WebView controls its own TLS;
 the tunnel cannot add ECH. No global provider is installed. A fresh feed and a newly
 opened topic with host TUN off are the acceptance check, not the anonymous HEAD status.
+The login page is a WebView, so DoH can restore the native feed and still leave login
+unreachable. Its action bar opens the network settings on their own, because without a
+session no other screen is reachable, and a page that had failed loads again on return.
 
 Edge selection is a separate opt-in under DoH
 ([EdgeNodeSelector](../apps/android/nativedo/src/main/java/io/github/baba983/nativedo/core/network/EdgeNodeSelector.kt)):

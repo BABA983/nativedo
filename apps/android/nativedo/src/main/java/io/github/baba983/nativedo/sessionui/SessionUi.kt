@@ -3,6 +3,7 @@ package io.github.baba983.nativedo.sessionui
 import android.content.Context
 import io.github.baba983.nativedo.R
 import io.github.baba983.nativedo.core.di.AppContainer
+import io.github.baba983.nativedo.core.network.WebLoginRequiredException
 import io.github.baba983.nativedo.core.session.AppSessionState
 import io.github.baba983.nativedo.core.session.SessionExpiredReason
 import io.github.baba983.nativedo.topic.TopicLoadFailure
@@ -17,7 +18,7 @@ import kotlinx.coroutines.launch
  * on: signing in, solving the site's challenge, or simply reading again. [Restoring] is the only one
  * with nothing to tap - the answer is still on its way.
  */
-enum class SessionUiState { Restoring, SignIn, Expired, Challenge, Retry, Forbidden }
+enum class SessionUiState { Restoring, SignIn, Expired, Challenge, Retry, Forbidden, WebLogin }
 
 /** What a tap on the state does. */
 enum class SessionUiAction { OpenLogin, OpenVerification, Retry }
@@ -56,14 +57,15 @@ object SessionUi {
     fun stateForLoadFailure(error: Throwable): SessionUiState = when (TopicLoadFailure.of(error)) {
         TopicLoadFailure.Challenge -> SessionUiState.Challenge
         TopicLoadFailure.LoginRequired -> SessionUiState.Expired
-        TopicLoadFailure.Forbidden -> SessionUiState.Forbidden
+        TopicLoadFailure.Forbidden ->
+            if (error is WebLoginRequiredException) SessionUiState.WebLogin else SessionUiState.Forbidden
         TopicLoadFailure.RateLimited, TopicLoadFailure.Network, TopicLoadFailure.Unknown -> SessionUiState.Retry
     }
 
     @JvmStatic
     fun action(state: SessionUiState): SessionUiAction = when (state) {
         SessionUiState.Challenge -> SessionUiAction.OpenVerification
-        SessionUiState.SignIn, SessionUiState.Expired -> SessionUiAction.OpenLogin
+        SessionUiState.SignIn, SessionUiState.Expired, SessionUiState.WebLogin -> SessionUiAction.OpenLogin
         SessionUiState.Retry, SessionUiState.Forbidden, SessionUiState.Restoring -> SessionUiAction.Retry
     }
 
@@ -80,6 +82,7 @@ object SessionUi {
             SessionUiState.Challenge -> R.string.session_state_challenge
             SessionUiState.Retry -> R.string.session_state_retry
             SessionUiState.Forbidden -> R.string.session_state_forbidden
+            SessionUiState.WebLogin -> R.string.session_state_web_login
         },
     )
 

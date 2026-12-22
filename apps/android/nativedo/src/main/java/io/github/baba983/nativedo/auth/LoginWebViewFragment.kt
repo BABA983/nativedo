@@ -51,6 +51,8 @@ import io.github.baba983.nativedo.core.web.saveDiscourseSvgSpriteMarkup
 import java.util.IdentityHashMap
 import java.util.Collections
 
+private const val NETWORK_ITEM = 2
+
 class LoginWebViewFragment @JvmOverloads constructor(
     /** What to do once the session is usable; the gate uses it to move on to the topic list. */
     private val onAuthenticated: Runnable? = null,
@@ -69,6 +71,8 @@ class LoginWebViewFragment @JvmOverloads constructor(
     /** The clearance value when this page opened; a change is the solved challenge. */
     private var clearanceBaseline: String? = null
     private var rendererGone = false
+    /** The reader went to the network settings from a page that had failed to load. */
+    private var retryOnReturn = false
     private var failedUrl: String? = null
     private var navigationGeneration = 0
     private var failedNavigationGeneration = -1
@@ -87,10 +91,16 @@ class LoginWebViewFragment @JvmOverloads constructor(
             // signed-in browser and return with a cookie session (browser authorization),
             // or enter with a device-flow key (device code).
         }
+        // Without a session this page is all there is, so what it takes to load it is reachable here.
+        actionBar.createMenu().addItem(NETWORK_ITEM, org.telegram.messenger.R.drawable.msg_settings)
+            .contentDescription = "网络设置"
         actionBar.setActionBarMenuOnItemClick(object : ActionBar.ActionBarMenuOnItemClick() {
             override fun onItemClick(id: Int) {
                 if (id == -1 && onBackPressed(false)) {
                     finishFragment()
+                } else if (id == NETWORK_ITEM) {
+                    retryOnReturn = failedUrl != null
+                    presentFragment(io.github.baba983.nativedo.settings.SettingsFragment.network())
                 } else if (id == 1 && recoveryMode) {
                     completeVerification()
                 }
@@ -579,6 +589,10 @@ class LoginWebViewFragment @JvmOverloads constructor(
 
     override fun onResume() {
         super.onResume()
+        if (retryOnReturn) {
+            retryOnReturn = false
+            retryFailedPage()
+        }
         webView?.onResume()
     }
 
@@ -723,7 +737,8 @@ class LoginWebViewFragment @JvmOverloads constructor(
         // completion evidence here; the read that follows is the real check. The
         // navigation-generation guard below must not veto this path: the solve itself
         // redirects the page, so the generation moves exactly when completion is due.
-        val clearanceCompletion = appContainer.deviceKeyStore.isKeyModeEnabled() &&
+        // The login page is there to replace the key, so only an account completes it.
+        val clearanceCompletion = recoveryMode && appContainer.deviceKeyStore.isKeyModeEnabled() &&
             appContainer.cookieJar.cfClearance() != null
         restoreJob = fragmentScope.launch {
             val authenticated = if (clearanceCompletion) {

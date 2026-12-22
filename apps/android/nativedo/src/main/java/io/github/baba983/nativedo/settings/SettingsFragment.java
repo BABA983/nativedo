@@ -200,6 +200,7 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
 
     /** The tab host's strip height, added to the navigation bar's own so the last row clears both. */
     private int additionNavigationBarHeight;
+    private boolean networkOnly;
 
     /** The tab host builds its pages with the bundle that says a strip is under them. */
     public SettingsFragment(Bundle args) {
@@ -208,6 +209,13 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
 
     public SettingsFragment() {
         super();
+    }
+
+    /** The network section on its own, for the login page, which is reached before any session. */
+    public static SettingsFragment network() {
+        Bundle args = new Bundle();
+        args.putBoolean("network", true);
+        return new SettingsFragment(args);
     }
 
     /**
@@ -238,6 +246,7 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
         // The page's own strip location: its bar belongs to its screen, and the tab host's glass
         // strip floats over the pages, never under them.
         hasMainTabs = arguments != null && arguments.getBoolean("hasMainTabs", false);
+        networkOnly = arguments != null && arguments.getBoolean("network", false);
         additionNavigationBarHeight = hasMainTabs ? AndroidUtilities.dp(DialogsActivity.MAIN_TABS_HEIGHT_WITH_MARGINS) : 0;
         // Bulletins anchor above the tab strip, not just the system navigation bar: the
         // fragment's own default delegate only knows the system inset, so a hint shown over
@@ -261,7 +270,7 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
         // back: the shell owns the root; a settings page presented on top of another screen keeps
         // the back arrow.
         updateProfileQrButton();
-        simpleActionBar.setTitle("设置");
+        simpleActionBar.setTitle(networkOnly ? "网络设置" : "设置");
         simpleActionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
@@ -597,6 +606,7 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
         avatarContainer.addView(avatarView, LayoutHelper.createFrame(
                 LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
         // Above the list, below the fading bar; the overlay itself never consumes touches.
+        avatarGooey.setVisibility(networkOnly ? View.GONE : View.VISIBLE);
         contentView.addView(avatarGooey, contentView.indexOfChild(listView) + 1,
                 LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 
@@ -796,6 +806,13 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
         // A theme switch rebuilds this list while the screen sits under another one, detached
         // from the activity; the local choices are read from the application's preferences then.
         Context context = getContext() != null ? getContext() : ApplicationLoader.applicationContext;
+        if (networkOnly) {
+            items.add(UItem.asSpace(ActionBar.getCurrentActionBarHeight()));
+            fillNetworkItems(items, context);
+            items.add(UItem.asShadow("DoH 不一定能修好登录网页，因为网页由系统 WebView 加载。仍打不开时，请开启系统代理，"
+                    + "或返回后改用“浏览器授权登录”。"));
+            return;
+        }
         items.add(UItem.asCustomShadow(topView, HEADER_HEIGHT_DP));
 
         items.add(UItem.asHeader("外观"));
@@ -828,36 +845,15 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
                 .setChecked(LinkOpenSettings.INSTANCE.isInApp(context)));
         items.add(UItem.asShadow("默认首页在下次打开应用时生效。关闭“在应用内打开链接”后，普通链接交给系统的自定义标签页；本站话题链接仍在本应用内打开。"));
 
-        items.add(UItem.asHeader("网络"));
-        items.add(UItem.asRippleCheck(ROW_DOH_ENABLED, "DoH 解析")
-                .setChecked(io.github.baba983.nativedo.core.network.DohSettings.INSTANCE.isEnabled(context)));
-        items.add(SettingCell.Factory.of(ROW_DOH_PROVIDER,
-                IconBackgroundColors.BLUE_LIGHT.top, IconBackgroundColors.BLUE_LIGHT.bottom,
-                org.telegram.messenger.R.drawable.settings_privacy, "DoH 服务商",
-                io.github.baba983.nativedo.core.network.DohSettings.INSTANCE.provider(context).getName()));
-        items.add(SettingCell.Factory.of(ROW_DOH_FAMILY,
-                IconBackgroundColors.BLUE_LIGHT.top, IconBackgroundColors.BLUE_LIGHT.bottom,
-                org.telegram.messenger.R.drawable.settings_privacy, "IP 协议",
-                dohFamilyLabel(io.github.baba983.nativedo.core.network.DohSettings.INSTANCE.family(context))));
-        AndroidUtilities.cancelRunOnUIThread(refreshDohStatus);
-        if (DohSettings.INSTANCE.isEnabled(context)) {
-            boolean edge = DohSettings.INSTANCE.edgeEnabled(context);
-            items.add(UItem.asRippleCheck(ROW_DOH_EDGE, "自动优选节点").setChecked(edge));
-            if (edge) {
-                items.add(SettingCell.Factory.of(ROW_DOH_CUSTOM,
-                        IconBackgroundColors.BLUE_LIGHT.top, IconBackgroundColors.BLUE_LIGHT.bottom,
-                        org.telegram.messenger.R.drawable.settings_privacy, "自定义节点", dohCustomLabel()));
-                items.add(UItem.asButton(ROW_DOH_RERACE, "重新优选节点"));
-            }
-            items.add(UItem.asButton(ROW_DOH_CHECK, "测试主站连接"));
-            items.add(UItem.asButton(ROW_DOH_CLEAR, "清除 DNS 缓存"));
-            AndroidUtilities.runOnUIThread(refreshDohStatus, 750);
-        }
-        shownStatus = dohStatusText();
-        items.add(UItem.asShadow(shownStatus));
+        fillNetworkItems(items, context);
 
         items.add(UItem.asHeader("账号"));
         if (authenticated) {
+            if (container.getDeviceKeyStore().isKeyModeEnabled()) {
+                items.add(SettingCell.Factory.of(ROW_SIGN_IN,
+                        IconBackgroundColors.GREEN.top, IconBackgroundColors.GREEN.bottom,
+                        org.telegram.messenger.R.drawable.settings_account, "网页登录", "设备码登录不能回帖和收发私信"));
+            }
             items.add(SettingCell.Factory.of(ROW_VERIFY,
                     IconBackgroundColors.GREEN.top, IconBackgroundColors.GREEN.bottom,
                     org.telegram.messenger.R.drawable.settings_privacy, "打开验证页", "重新通过站点的验证"));
@@ -909,6 +905,36 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
         }
 
         items.add(UItem.asCustomShadow(versionView));
+    }
+
+    private void fillNetworkItems(ArrayList<UItem> items, Context context) {
+        items.add(UItem.asHeader("网络"));
+        items.add(UItem.asRippleCheck(ROW_DOH_ENABLED, "DoH 解析")
+                .setChecked(io.github.baba983.nativedo.core.network.DohSettings.INSTANCE.isEnabled(context)));
+        items.add(SettingCell.Factory.of(ROW_DOH_PROVIDER,
+                IconBackgroundColors.BLUE_LIGHT.top, IconBackgroundColors.BLUE_LIGHT.bottom,
+                org.telegram.messenger.R.drawable.settings_privacy, "DoH 服务商",
+                io.github.baba983.nativedo.core.network.DohSettings.INSTANCE.provider(context).getName()));
+        items.add(SettingCell.Factory.of(ROW_DOH_FAMILY,
+                IconBackgroundColors.BLUE_LIGHT.top, IconBackgroundColors.BLUE_LIGHT.bottom,
+                org.telegram.messenger.R.drawable.settings_privacy, "IP 协议",
+                dohFamilyLabel(io.github.baba983.nativedo.core.network.DohSettings.INSTANCE.family(context))));
+        AndroidUtilities.cancelRunOnUIThread(refreshDohStatus);
+        if (DohSettings.INSTANCE.isEnabled(context)) {
+            boolean edge = DohSettings.INSTANCE.edgeEnabled(context);
+            items.add(UItem.asRippleCheck(ROW_DOH_EDGE, "自动优选节点").setChecked(edge));
+            if (edge) {
+                items.add(SettingCell.Factory.of(ROW_DOH_CUSTOM,
+                        IconBackgroundColors.BLUE_LIGHT.top, IconBackgroundColors.BLUE_LIGHT.bottom,
+                        org.telegram.messenger.R.drawable.settings_privacy, "自定义节点", dohCustomLabel()));
+                items.add(UItem.asButton(ROW_DOH_RERACE, "重新优选节点"));
+            }
+            items.add(UItem.asButton(ROW_DOH_CHECK, "测试主站连接"));
+            items.add(UItem.asButton(ROW_DOH_CLEAR, "清除 DNS 缓存"));
+            AndroidUtilities.runOnUIThread(refreshDohStatus, 750);
+        }
+        shownStatus = dohStatusText();
+        items.add(UItem.asShadow(shownStatus));
     }
 
     /** The reader asked: unlike the daily check, every outcome is answered. */
@@ -1040,7 +1066,9 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
      */
     private void updateActionBarVisible(boolean force, boolean animated) {
         final boolean visible;
-        if (listView.getChildCount() > 0) {
+        if (networkOnly) {
+            visible = true;
+        } else if (listView.getChildCount() > 0) {
             final View firstChild = listView.getChildAt(0);
             visible = listView.getChildAdapterPosition(firstChild) > 0
                     || firstChild.getY() + firstChild.getHeight() < simpleActionBar.getHeight();
