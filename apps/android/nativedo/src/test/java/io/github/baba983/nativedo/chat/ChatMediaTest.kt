@@ -113,6 +113,7 @@ internal class ChatMediaTest {
 
     @After
     fun tearDown() {
+        io.github.baba983.nativedo.topic.SiteAudio.get().run { stop(); playerForTest = null }
         NativeDo.setContainerFactory { context -> site.authenticatedContainer(context) }
         site.stop()
     }
@@ -429,6 +430,7 @@ internal class ChatMediaTest {
         harness.drawApp()
         val cell = cellOf(fragment, 9001)
 
+        io.github.baba983.nativedo.topic.SiteAudio.get().playerForTest = ::ClockPlayer
         cell.delegate.didPressUrl(cell, URLSpan(audioUrl), false)
         harness.await("the clip to be fetched with the session") {
             site.requestPaths.contains(audioPath)

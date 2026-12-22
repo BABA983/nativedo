@@ -1101,6 +1101,8 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
     protected void onStop() {
         super.onStop();
         NativeDo.container(this).getMessageBusSession().onBackground();
+        // No foreground service keeps audio alive behind other apps; the strip resumes it on return.
+        io.github.baba983.nativedo.topic.SiteAudio.onBackground();
         NativeDo.container(this).getBrowserClearanceRefresher().onBackground();
     }
 

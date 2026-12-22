@@ -103,7 +103,7 @@ class ComposerVoiceController internal constructor(
     }
 
     override fun onHoldHint() = Unit
-    override fun onRecordingStarted() = Unit
+    override fun onRecordingStarted() = SiteAudio.get().pause()
     override fun onRecordingTick(durationMillis: Long) = Unit
     override fun onRecordingFinished() = Unit
     override fun onPermissionRequired() = Unit

@@ -43,6 +43,7 @@ public class MessageCenterFragment extends ViewPagerActivity implements NativeDo
     private final int initialPage;
     private final boolean hasMainTabs;
     private ScrollSlidingTextTabStrip tabsView;
+    private io.github.baba983.nativedo.topic.AudioBar audioBar;
     private ActionBarMenuItem optionsItem;
     private GlassPanelHost glassHost;
     private FrameLayout stripBand;
@@ -86,7 +87,7 @@ public class MessageCenterFragment extends ViewPagerActivity implements NativeDo
         // Upstream's page factory is the one place a page is instantiated: hand the strip's own
         // height over here, before the page's view exists, so its list is built with the room
         // already in place rather than laid out once behind the capsule.
-        applyTopInset(page, dp(STRIP_HEIGHT_DP));
+        applyTopInset(page, dp(STRIP_HEIGHT_DP) + audioBarHeight());
         return page;
     }
 
@@ -185,6 +186,9 @@ public class MessageCenterFragment extends ViewPagerActivity implements NativeDo
                 LayoutHelper.WRAP_CONTENT, STRIP_HEIGHT_DP, Gravity.CENTER));
         contentView.addView(stripBand, LayoutHelper.createFrame(
                 LayoutHelper.MATCH_PARENT, STRIP_HEIGHT_DP, Gravity.TOP));
+        audioBar = new io.github.baba983.nativedo.topic.AudioBar(context, this, contentView, glassHost, this::layoutHeader);
+        contentView.addView(audioBar, LayoutHelper.createFrame(
+                LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP));
         contentView.addView(actionBar, LayoutHelper.createFrame(
                 LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP));
         actionBar.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> layoutHeader());
@@ -216,9 +220,14 @@ public class MessageCenterFragment extends ViewPagerActivity implements NativeDo
         // pages made later already have it from createBaseFragmentAt.
         int stripHeight = stripBand.getMeasuredHeight() > 0
                 ? stripBand.getMeasuredHeight() : dp(STRIP_HEIGHT_DP);
+        audioBar.placeUnder(barHeight + stripHeight);
         for (int index = 0; index < fragmentsArr.size(); index++) {
-            applyTopInset(fragmentsArr.valueAt(index).fragment, stripHeight);
+            applyTopInset(fragmentsArr.valueAt(index).fragment, stripHeight + audioBarHeight());
         }
+    }
+
+    private int audioBarHeight() {
+        return audioBar == null ? 0 : audioBar.occupiedHeight();
     }
 
     /** Hands [page] its room above the first row, when it keeps one. */
@@ -283,6 +292,7 @@ public class MessageCenterFragment extends ViewPagerActivity implements NativeDo
     public void clearViews() {
         super.clearViews();
         tabsView = null;
+        audioBar = null;
         optionsItem = null;
         glassHost = null;
         stripBand = null;

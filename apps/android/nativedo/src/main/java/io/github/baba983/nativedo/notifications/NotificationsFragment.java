@@ -474,7 +474,7 @@ public class NotificationsFragment extends BaseFragment
             return;
         }
         messageCenterTopInset = next;
-        checkUi_listPadding();
+        io.github.baba983.nativedo.topic.AudioBar.keepTop(listView, this::checkUi_listPadding);
     }
 
     /** Keeps the page's content below its own action bar, including after a status bar change. */

@@ -44,6 +44,8 @@ public class NativeDoApplication extends ApplicationLoader {
         io.github.baba983.nativedo.hooks.NativeDoHooks.setNativeDoApp(true);
         io.github.baba983.nativedo.hooks.NativeDoHooks.setMtprotoEnabled(false);
         io.github.baba983.nativedo.hooks.NativeDoHooks.setTelegramStorageEnabled(false);
+        io.github.baba983.nativedo.hooks.NativeDoHooks.setMediaControllerHost(
+                io.github.baba983.nativedo.topic.SiteAudio::get);
     }
 
     /**

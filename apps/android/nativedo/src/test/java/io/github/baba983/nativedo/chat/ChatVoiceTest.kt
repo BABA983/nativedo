@@ -84,6 +84,8 @@ internal class ChatVoiceTest {
 
     @After
     fun tearDown() {
+        io.github.baba983.nativedo.topic.SiteAudio.get().stop()
+        io.github.baba983.nativedo.topic.SiteAudio.get().playerForTest = null
         NativeDo.setContainerFactory { context -> site.authenticatedContainer(context) }
         site.stop()
     }
@@ -253,7 +255,134 @@ internal class ChatVoiceTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    /**
+     * Audio belongs to the app once it plays. The failure modes: leaving the channel cuts it off; the
+     * strip on the next screen missing, naming the wrong thing or driving nothing; its tap opening
+     * Telegram's chat, or the channel at the wrong message; the row on return starting a second player;
+     * the list left with the strip's gap after it closes; and playing on behind other apps.
+     */
+    @Test
+    fun audioKeepsPlayingInTheStripAfterLeavingTheChannel() {
+        serveJoinedChannel()
+        servePlayableClip()
+        site.serveJson("chat/api/channels/71/messages.json", harness.fixture("chat-messages-audio.json"))
+        val fragment = openChannel()
+        harness.await("the audio message") { fragment.messageCount() == 1 }
+        harness.layoutApp()
+        harness.idleClock(200)
+        harness.drawApp()
+        assertNull("no strip before anything plays", strip())
+        rowButton(fragment, "播放").performClick()
+        harness.await("the strip in the channel") { harness.layoutApp(); strip() != null }
+        harness.idleClock(600)
+        assertEquals("alice 站点反馈", stripTitle())
+        repeat(20) { harness.drawApp(); harness.idleClock(20) }
+        harness.renderApp("audio-strip-channel")
+
+        fragment.finishFragment(false)
+        harness.await("the home list") { harness.visibleFragmentName() == "TopicListFragment" }
+        harness.layoutApp()
+        harness.idleClock(600)
+        assertEquals("the strip follows the reader home", "alice 站点反馈", stripTitle())
+        assertFalse("and the audio plays on", org.telegram.messenger.MediaController.getInstance().isMessagePaused)
+        val playing = org.telegram.messenger.MediaController.getInstance().playingMessageObject
+        assertTrue("its progress moves: ${playing.audioProgress}", playing.audioProgress > 0f)
+        harness.renderApp("audio-strip-home")
+
+        stripButton("playButton").performClick()
+        harness.idle()
+        assertTrue("the strip pauses it", org.telegram.messenger.MediaController.getInstance().isMessagePaused)
+        stripButton("playButton").performClick()
+        assertFalse("and resumes it", org.telegram.messenger.MediaController.getInstance().isMessagePaused)
+
+        assertTrue(strip()!!.performClick())
+        harness.await("the channel the audio is from") {
+            (harness.visibleFragment() as? ChatChannelFragment)?.messageCount() == 1
+        }
+        val again = harness.visibleFragment() as ChatChannelFragment
+        assertTrue("opened at the message itself",
+            site.queriesFor("chat/api/channels/71/messages.json").last().contains("target_message_id=4711"))
+        harness.layoutApp()
+        harness.idleClock(300)
+        harness.drawApp()
+        rowButton(again, "暂停").performClick()
+        assertTrue("the row drives the same player", org.telegram.messenger.MediaController.getInstance().isMessagePaused)
+        assertTrue(org.telegram.messenger.MediaController.getInstance().playingMessageObject === playing)
+        rowButton(again, "播放").performClick()
+
+        org.robolectric.util.ReflectionHelpers.callInstanceMethod<Any?>(harness.activity, "onStop")
+        assertTrue("it does not play behind other apps", org.telegram.messenger.MediaController.getInstance().isMessagePaused)
+
+        val list = descendants(again.fragmentView).filterIsInstance<org.telegram.ui.Components.RecyclerListView>().first { it.layoutManager is androidx.recyclerview.widget.LinearLayoutManager && it.childCount > 0 }
+        val withStrip = list.paddingTop
+        stripButton("closeButton").performClick()
+        harness.await("the strip to leave") { harness.idleClock(50); harness.layoutApp(); strip() == null }
+        harness.idleClock(600)
+        assertEquals("the list takes the strip's room back",
+            org.telegram.messenger.AndroidUtilities.dp(43f), withStrip - list.paddingTop)
+        assertNull(org.telegram.messenger.MediaController.getInstance().playingMessageObject)
+        rowButton(again, "播放")
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /** Audio fetched with one account's session must not outlive that session. */
+    @Test
+    fun aSessionChangeStopsTheAudio() {
+        serveJoinedChannel()
+        servePlayableClip()
+        site.serveJson("chat/api/channels/71/messages.json", harness.fixture("chat-messages-audio.json"))
+        val fragment = openChannel()
+        harness.await("the audio message") { fragment.messageCount() == 1 }
+        harness.layoutApp()
+        harness.idleClock(200)
+        harness.drawApp()
+        rowButton(fragment, "播放").performClick()
+        harness.await("playback") { org.telegram.messenger.MediaController.getInstance().playingMessageObject != null }
+        fragment.finishFragment(false)
+        harness.await("the home list") { harness.visibleFragmentName() == "TopicListFragment" }
+        kotlinx.coroutines.runBlocking {
+            NativeDo.container(harness.context).sessionCoordinator.markExpired(
+                io.github.baba983.nativedo.core.session.SessionExpiredReason.CookieMissing,
+            )
+        }
+        harness.await("the audio to stop") { org.telegram.messenger.MediaController.getInstance().playingMessageObject == null }
+        harness.assertNoTelegramSideEffects()
+    }
+
     // ------------------------------------------------------------------ helpers
+
+    private fun rowButton(fragment: ChatChannelFragment, label: String): View {
+        harness.idle()
+        val row = descendants(fragment.fragmentView).single { it.javaClass.simpleName == "PlaybackControls" }
+        return descendants(row).single { it.contentDescription == label }
+    }
+
+    private fun descendants(view: View): List<View> = listOf(view) +
+        ((view as? android.view.ViewGroup)?.let { group -> (0 until group.childCount).flatMap { descendants(group.getChildAt(it)) } }
+            ?: emptyList())
+
+    /** The player strip the reader can see on the screen in front. */
+    private fun strip(): org.telegram.ui.Components.FragmentContextView? =
+        descendants(harness.visibleFragment()!!.fragmentView)
+            .filterIsInstance<io.github.baba983.nativedo.topic.AudioBar>().single()
+            .takeIf { it.occupiedHeight() > 0 }
+            ?.let { bar -> descendants(bar).filterIsInstance<org.telegram.ui.Components.FragmentContextView>().single() }
+
+    private fun stripField(name: String): Any =
+        org.telegram.ui.Components.FragmentContextView::class.java.getDeclaredField(name)
+            .apply { isAccessible = true }.get(strip()!!)!!
+
+    private fun stripButton(name: String) = stripField(name) as View
+
+    private fun stripTitle(): String =
+        (stripField("titleTextView") as org.telegram.ui.Components.AudioPlayerAlert.ClippingTextViewSwitcher)
+            .textView.text.toString()
+
+    /** The clip's bytes are not audio, and a JVM decodes none: a clock stands in for ExoPlayer. */
+    private fun servePlayableClip() {
+        site.serveImage("uploads/default/original/2X/9/voice-1.m4a", ByteArray(2048) { 0x22 }, "audio/mp4")
+        io.github.baba983.nativedo.topic.SiteAudio.get().playerForTest = ::ClockPlayer
+    }
 
     private fun pendingTake(): VoiceRecording {
         val file = File(File(harness.activity.cacheDir, "voice-recordings").apply { mkdirs() }, "voice-test.m4a")
@@ -302,4 +431,38 @@ private object ComposerVoicePanelState {
     val HIDDEN = io.github.baba983.nativedo.topic.ComposerVoicePanel.State.Hidden
     val REVIEW = io.github.baba983.nativedo.topic.ComposerVoicePanel.State.Review
     val ERROR = io.github.baba983.nativedo.topic.ComposerVoicePanel.State.Error
+}
+
+/** A long track (the harness's clock leaps while it idles) whose position follows the clock while it plays. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+internal class ClockPlayer : androidx.media3.common.SimpleBasePlayer(android.os.Looper.getMainLooper()) {
+    private var current = State.Builder()
+        .setAvailableCommands(androidx.media3.common.Player.Commands.Builder().addAllCommands().build()).build()
+
+    override fun getState() = current
+
+    private fun update(change: State.Builder.() -> Unit): com.google.common.util.concurrent.ListenableFuture<*> {
+        val position = contentPosition
+        current = current.buildUpon().apply {
+            if (!current.timeline.isEmpty) setContentPositionMs(position)
+            change()
+        }.build()
+        return com.google.common.util.concurrent.Futures.immediateVoidFuture()
+    }
+
+    override fun handleSetMediaItems(items: MutableList<androidx.media3.common.MediaItem>, index: Int, positionMs: Long) =
+        update { setPlaylist(listOf(MediaItemData.Builder("clip").setMediaItem(items.single()).setDurationUs(3_600_000_000).build())) }
+
+    override fun handlePrepare() = update { setPlaybackState(androidx.media3.common.Player.STATE_READY) }
+
+    override fun handleSetPlayWhenReady(playWhenReady: Boolean) =
+        update { setPlayWhenReady(playWhenReady, androidx.media3.common.Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) }
+
+    override fun handleSetPlaybackParameters(parameters: androidx.media3.common.PlaybackParameters) =
+        update { setPlaybackParameters(parameters) }
+
+    override fun handleSetAudioAttributes(attributes: androidx.media3.common.AudioAttributes, handleAudioFocus: Boolean) =
+        update { setAudioAttributes(attributes) }
+
+    override fun handleRelease() = update { }
 }

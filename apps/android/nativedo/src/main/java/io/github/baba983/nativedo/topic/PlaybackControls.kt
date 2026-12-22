@@ -50,7 +50,8 @@ internal class PlaybackControls(context: Context) : LinearLayout(context), Playe
     private val time = TextView(context)
     private val tick = Runnable { update() }
     var start: (() -> Unit)? = null
-    var stop: (() -> Unit)? = null
+    /** Told when the row comes on screen and leaves it; the player outlives the row. */
+    var shown: ((Boolean) -> Unit)? = null
     var loading = false
         set(value) {
             field = value
@@ -104,11 +105,7 @@ internal class PlaybackControls(context: Context) : LinearLayout(context), Playe
         toggle.background = Theme.createCircleDrawable(dp(44f), Theme.getColor(Theme.key_chat_inLoader))
         toggle.setOnClickListener {
             val current = player
-            if (current == null) start?.invoke()
-            else if (current.playbackState == Player.STATE_ENDED) {
-                current.seekTo(0)
-                current.play()
-            } else current.playWhenReady = !current.playWhenReady
+            if (current == null) start?.invoke() else current.playWhenReady = !current.playWhenReady
         }
         addView(toggle, LayoutParams(dp(44f), dp(44f)))
         seek.setColors(Theme.multAlpha(accent, .3f), accent)
@@ -128,7 +125,7 @@ internal class PlaybackControls(context: Context) : LinearLayout(context), Playe
     private fun update() {
         removeCallbacks(tick)
         val current = player
-        val playing = current != null && current.playWhenReady && current.playbackState != Player.STATE_ENDED
+        val playing = current != null && current.playWhenReady
         icon.setPause(playing)
         toggle.contentDescription = if (loading) "取消播放" else if (playing) "暂停" else "播放"
         val duration = current?.duration ?: 0
@@ -150,6 +147,7 @@ internal class PlaybackControls(context: Context) : LinearLayout(context), Playe
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        shown?.invoke(true)
         update()
     }
 
@@ -157,7 +155,7 @@ internal class PlaybackControls(context: Context) : LinearLayout(context), Playe
         loader?.destroy()
         loader = null
         removeCallbacks(tick)
-        stop?.invoke()
+        shown?.invoke(false)
         super.onDetachedFromWindow()
     }
 }

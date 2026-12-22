@@ -42,22 +42,28 @@ import org.telegram.utils.code.highlight.CodeHighlighting
 abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCell.ChatMessageCellDelegate {
     private var pendingSave: File? = null
     private var audioDialog: AlertDialog? = null
-    private var audioRow: PlaybackControls? = null
+    private var loadingRow: PlaybackControls? = null
     private var request = 0L
 
     protected open fun beforePlayback() {}
     protected open fun resolveAudio(url: String, ready: (File?) -> Unit, failed: (Throwable) -> Unit) = ready(null)
 
-    fun stopPlayback() {
+    /** Names [message]'s audio in the player strip and says where a tap on the strip goes. */
+    protected abstract fun audioSource(message: MessageObject): AudioSource
+
+    /** Drops audio that has not started and the audio dialog; what already plays keeps playing. */
+    fun cancelLoading() {
         request++
-        audioRow?.let { controls ->
-            val active = controls.player
-            controls.player = null
-            active?.release()
-        }
-        audioRow = null
+        loadingRow?.loading = false
+        loadingRow = null
         audioDialog?.dismiss()
         audioDialog = null
+    }
+
+    /** Silences the site's audio for something else that is about to make or record sound. */
+    fun pausePlayback() {
+        cancelLoading()
+        SiteAudio.get().pause()
     }
 
     abstract fun openFile(cell: ChatMessageCell, block: TL_iv.PageBlock): Boolean
@@ -82,8 +88,8 @@ abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCe
 
     override fun openArticlePhoto(cell: ChatMessageCell, block: TL_iv.PageBlock): Boolean {
         val activity = owner.parentActivity ?: return false
-        stopPlayback()
         if (ArticlePhotoViewer.videoOf(block) == null) return openFile(cell, block)
+        pausePlayback()
         beforePlayback()
         val message = cell.messageObject
         // As a tap on a chat's video does: upstream's own viewer, streaming the site's address.
@@ -139,52 +145,38 @@ abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCe
 
     @JvmName("audioControls")
     internal fun audioControlsFor(cell: ChatMessageCell, url: String) = PlaybackControls(cell.context).apply row@{
-        stop = { if (audioRow === this) stopPlayback() }
+        shown = { visible ->
+            if (visible) SiteAudio.get().show(this, url) else {
+                SiteAudio.get().hide(this)
+                if (loadingRow === this) cancelLoading()
+            }
+        }
         start = start@{
-            val cancel = audioRow === this
-            stopPlayback()
+            val cancel = loadingRow === this
+            cancelLoading()
             if (cancel) return@start
             beforePlayback()
-            audioRow = this
+            loadingRow = this
             val token = request
             val message = cell.messageObject
             loading = true
             resolveAudio(url, { file ->
                 if (token == request && cell.messageObject === message && !owner.isPaused && !owner.isFinished) {
-                    playRow(this, file, url)
+                    cancelLoading()
+                    SiteAudio.get().play(url, file, audioSource(message))
                 }
             }, {
                 if (token == request) {
-                    stopPlayback()
+                    cancelLoading()
                     notice("音频下载失败，请重试")
                 }
             })
         }
     }
 
-    private fun playRow(row: PlaybackControls, file: File?, url: String) {
-        row.player = mediaPlayer(row.context).apply {
-            addListener(object : Player.Listener {
-                override fun onPlaybackStateChanged(state: Int) {
-                    if (state == Player.STATE_READY && file != null && audioRow === row) row.waveform(file)
-                }
-
-                override fun onPlayerError(error: PlaybackException) {
-                    if (audioRow !== row) return
-                    stopPlayback()
-                    notice("音频播放失败，可长按链接打开原地址")
-                }
-            })
-            setAudioAttributes(AudioAttributes.DEFAULT, true)
-            setMediaItem(if (file == null) MediaItem.fromUri(url) else MediaItem.fromUri(android.net.Uri.fromFile(file)))
-            prepare()
-            play()
-        }
-    }
-
     private fun playAudio(target: String) {
         val activity = owner.parentActivity ?: return
-        stopPlayback()
+        pausePlayback()
         beforePlayback()
         val controls = LayoutInflater.from(activity).inflate(AppR.layout.post_audio, null) as PlayerControlView
         val accent = Theme.getColor(Theme.key_dialogButton)
@@ -238,7 +230,7 @@ abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCe
                     return playAudio(target)
                 }
                 if (target in body.tableVideos) {
-                    stopPlayback()
+                    pausePlayback()
                     beforePlayback()
                     ArticlePhotoViewer.openTableVideo(owner, message, DiscourseImageBridge.linkedVideo(target)) {
                         notice("视频播放失败")
@@ -246,7 +238,6 @@ abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCe
                     return
                 }
                 body.tablePhotos[target]?.let { image ->
-                    stopPlayback()
                     val container = io.github.baba983.nativedo.app.NativeDo.container(cell.context)
                     DiscourseLoader.cacheImages(container, listOf(image)) {
                         if (!owner.isFinished && !owner.isPaused && cell.messageObject === message && cell.isShown) {

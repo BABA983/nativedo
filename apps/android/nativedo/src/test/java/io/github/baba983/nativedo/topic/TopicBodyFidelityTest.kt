@@ -29,6 +29,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.telegram.messenger.ApplicationLoader
 import org.telegram.messenger.MessageObject
+import org.telegram.messenger.NotificationCenter
 import org.telegram.messenger.RichMessageLayout
 import org.telegram.tgnet.TLRPC
 import org.telegram.tgnet.tl.TL_iv
@@ -64,6 +65,7 @@ internal class TopicBodyFidelityTest {
 
     @After
     fun tearDown() {
+        SiteAudio.get().run { stop(); playerForTest = null }
         // The night theme is process-wide; leaving it on would colour whatever runs next.
         runCatching { if (Theme.isCurrentThemeDark()) switchTo(dark = false) }
         NativeDo.setContainerFactory { AppContainer(it) }
@@ -92,6 +94,55 @@ internal class TopicBodyFidelityTest {
         assertTrue("the text keeps its order around the row: $text",
             text.indexOf("前文") in 0 until text.indexOf("后文"))
         assertTrue("no blank paragraph is left by the split: ${layout.blocks.size}", layout.blocks.size <= audio + 2)
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /**
+     * A post's audio follows the reader out of the topic. The failure modes: the strip drawn over the
+     * first post or the message center's rows; the wrong post named; and a tap that does not come
+     * back to the topic.
+     */
+    @Test
+    fun aPostsAudioFollowsTheReaderOutAndLeadsBack() {
+        SiteAudio.get().playerForTest = { io.github.baba983.nativedo.chat.ClockPlayer() }
+        open("<p>前文</p><p><audio controls src='/uploads/song.mp3'></audio></p>", count = 3)
+        harness.drawApp()
+        val restingTop = cell().top
+        fun strip() = allViews(harness.topFragment()!!.fragmentView).filterIsInstance<AudioBar>().single()
+        assertEquals(0, strip().occupiedHeight())
+        allViews(cell()).first { it.contentDescription == "播放" }.performClick()
+        repeat(25) { harness.idleClock(20); harness.layoutApp(); harness.drawApp() }
+        assertEquals("the first post moves down by the strip", strip().occupiedHeight(), cell().top - restingTop)
+        assertTrue(strip().occupiedHeight() > 0)
+        harness.renderApp("audio-strip-topic")
+        val topicTitle = JSONObject(harness.fixture("topic-detail.json")).getString("title")
+        fun titleColor() = allViews(strip()).filterIsInstance<android.widget.TextView>()
+            .first { it.text.endsWith(topicTitle) }.currentTextColor
+        val lightTitle = titleColor()
+        // The way the app switches: the shell animates the colours of the screens it shows.
+        NotificationCenter.getGlobalInstance().postNotificationName(
+            NotificationCenter.needSetDayNightTheme, Theme.getTheme("Dark Blue"),
+            false, null, -1, true, null, null, null, true,
+        )
+        repeat(20) { harness.idleClock(60) }
+        assertTrue(Theme.isCurrentThemeDark())
+        assertEquals("the strip's title follows the theme",
+            Theme.getColor(Theme.key_inappPlayerTitle), titleColor())
+        assertNotEquals(lightTitle, titleColor())
+        rebindPosts()
+        harness.renderApp("audio-strip-topic-dark")
+        switchTo(dark = false)
+
+        harness.present(io.github.baba983.nativedo.messagecenter.MessageCenterFragment.create(0))
+        harness.await("the message center") { harness.topFragment() is io.github.baba983.nativedo.messagecenter.MessageCenterFragment }
+        repeat(25) { harness.idleClock(20); harness.layoutApp(); harness.drawApp() }
+        harness.renderApp("audio-strip-messages")
+        val label = allViews(strip()).filterIsInstance<android.widget.TextView>().map { it.text.toString() }
+        assertTrue("the strip names the topic: $label", label.any { it.endsWith(topicTitle) })
+
+        allViews(strip()).first { it is org.telegram.ui.Components.FragmentContextView }.performClick()
+        harness.await("the topic again") { harness.visibleFragmentName() == "TopicFragment" }
+        assertTrue("still playing", org.telegram.messenger.MediaController.getInstance().playingMessageObject != null)
         harness.assertNoTelegramSideEffects()
     }
 

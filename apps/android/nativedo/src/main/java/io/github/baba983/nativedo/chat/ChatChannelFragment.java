@@ -125,6 +125,7 @@ public class ChatChannelFragment extends BaseFragment {
 
     private static final String ARG_CHANNEL_ID = "chat_channel_id";
     private static final String ARG_CHANNEL_TITLE = "chat_channel_title";
+    private static final String ARG_MESSAGE_ID = "chat_message_id";
 
     private static final int TYPE_MESSAGE = 0;
     private static final int TYPE_NOTE = 1;
@@ -197,6 +198,7 @@ public class ChatChannelFragment extends BaseFragment {
     private boolean loadingNewer;
     /** The message a window being read around a target lands on, once it arrives. */
     private Long landOnMessageId;
+    private io.github.baba983.nativedo.topic.AudioBar audioBar;
     /**
      * The message a reply jump came from (ChatActivity's {@code returnToMessageId}): the page-down
      * button returns there first, then goes to the newest.
@@ -670,6 +672,10 @@ public class ChatChannelFragment extends BaseFragment {
                 glassHost.getFactory(),
                 org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundProviderImpl
                         .topPanelChatActivity(resourceProvider));
+        audioBar = new io.github.baba983.nativedo.topic.AudioBar(context, this, contentView, glassHost,
+                () -> io.github.baba983.nativedo.topic.AudioBar.keepTop(listView, this::applyListPadding));
+        contentView.addView(audioBar, LayoutHelper.createFrame(
+                LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP));
         contentView.addView(actionBar);
         applyListPadding();
 
@@ -800,7 +806,7 @@ public class ChatChannelFragment extends BaseFragment {
 
             @Override
             public void onRecordingStarted() {
-                cellDelegate.stopPlayback();
+                cellDelegate.pausePlayback();
                 showVoicePanel();
                 if (voicePanel != null) voicePanel.showRecording();
             }
@@ -918,7 +924,7 @@ public class ChatChannelFragment extends BaseFragment {
             if (voicePanel != null) voicePanel.setPlaying(false);
             return;
         }
-        cellDelegate.stopPlayback();
+        cellDelegate.pausePlayback();
         voicePreview.play(pendingRecording.getFile());
         if (voicePanel != null) voicePanel.setPlaying(voicePreview.getPlaying() != null);
     }
@@ -1043,7 +1049,7 @@ public class ChatChannelFragment extends BaseFragment {
      * lands in a new draft.
      */
     private void cancelVoice() {
-        cellDelegate.stopPlayback();
+        cellDelegate.cancelLoading();
         if (voiceInput != null) {
             voiceInput.cancelCapture();
         }
@@ -1113,7 +1119,7 @@ public class ChatChannelFragment extends BaseFragment {
     @Override
     public void onPause() {
         if (attachSheet != null) attachSheet.onPause();
-        cellDelegate.stopPlayback();
+        cellDelegate.cancelLoading();
         saveDraft();
         closeLiveHolder();
         if (typingController != null) typingController.pause();
@@ -1180,7 +1186,7 @@ public class ChatChannelFragment extends BaseFragment {
             messageMenu = null;
         }
         if (selection != null) selection.clear();
-        cellDelegate.stopPlayback();
+        cellDelegate.cancelLoading();
         if (inputInsets != null) {
             if (getParentActivity() instanceof NativeDoActivity) {
                 ((NativeDoActivity) getParentActivity()).getRootAnimatedInsetsListener()
@@ -1321,7 +1327,13 @@ public class ChatChannelFragment extends BaseFragment {
             }
             channel = loaded;
             applyChannelHeader();
-            loadMessages(null, null, true);
+            long opened = arguments == null ? 0L : arguments.getLong(ARG_MESSAGE_ID);
+            if (opened > 0) {
+                arguments.remove(ARG_MESSAGE_ID);
+                jumpToMessage(opened);
+            } else {
+                loadMessages(null, null, true);
+            }
             return kotlin.Unit.INSTANCE;
         }, error -> {
             if (epoch != loadEpoch) {
@@ -2011,7 +2023,7 @@ public class ChatChannelFragment extends BaseFragment {
             long id = chatMessages.get(index).getId();
             if (id > 0) {
                 newestCredited = true;
-                ChatLoader.INSTANCE.markRead(container, channelId, id);
+                ChatLoader.markRead(container, channelId, id);
                 return;
             }
         }
@@ -3336,16 +3348,22 @@ public class ChatChannelFragment extends BaseFragment {
         }
         // The header floats over the list, so the first message starts below it: the bar's own
         // measured height (the status bar is already in it) plus the 4dp upstream's lists keep.
-        int top = AndroidUtilities.dp(4) + actionBarHeight();
+        // The player strip hangs under it while audio plays.
+        int header = actionBarHeight();
+        if (audioBar != null) {
+            audioBar.placeUnder(header);
+            header += audioBar.occupiedHeight();
+        }
+        int top = AndroidUtilities.dp(4) + header;
         listView.setPadding(0, top, 0, bottom + navigationBarHeight + AndroidUtilities.dp(4));
         if (fadeView != null) {
-            fadeView.setFadeZoneTop(actionBarHeight() + AndroidUtilities.dp(7 - 6));
+            fadeView.setFadeZoneTop(header + AndroidUtilities.dp(7 - 6));
             fadeView.setFadeZoneBottom(listView.getPaddingBottom());
         }
         // The date pill and the reply strip are bands of the list's own top edge; they move down
         // with the floating bar instead of drawing under it.
         if (floatingDateView != null) {
-            floatingDateView.setTranslationY(actionBarHeight());
+            floatingDateView.setTranslationY(header);
         }
         placePending();
         positionAttachmentStrip();
@@ -3765,8 +3783,32 @@ public class ChatChannelFragment extends BaseFragment {
      * received voice message's own audio link is played here. A clip this screen fetched may only
      * open something while this screen is still the one in front of the reader.</p>
      */
+    /** Static, so audio playing on after the reader left does not keep this screen alive. */
+    private static io.github.baba983.nativedo.topic.AudioSource audioSourceOf(
+            long channelId, String title, String author, long messageId) {
+        return new io.github.baba983.nativedo.topic.AudioSource(author, title, host -> {
+            if (host instanceof ChatChannelFragment && ((ChatChannelFragment) host).channelId == channelId) {
+                if (messageId > 0) ((ChatChannelFragment) host).jumpToMessage(messageId);
+            } else {
+                ChatChannelFragment opened = forChannel(channelId, title);
+                opened.arguments.putLong(ARG_MESSAGE_ID, messageId);
+                host.presentFragment(opened);
+            }
+            return kotlin.Unit.INSTANCE;
+        });
+    }
+
     private class CellDelegate extends RichCellDelegate {
         CellDelegate() { super(ChatChannelFragment.this); }
+
+        @Override
+        protected io.github.baba983.nativedo.topic.AudioSource audioSource(MessageObject message) {
+            int index = bubbles.indexOf(message);
+            ChatMessage sent = index < 0 ? null : chatMessages.get(index);
+            String author = sent == null || sent.getUser() == null ? "" : sent.getUser().getUsername();
+            String title = channel == null || channel.getTitle().isEmpty() ? channelTitle : channel.getTitle();
+            return audioSourceOf(channelId, title == null ? "" : title, author, sent == null ? 0L : sent.getId());
+        }
 
         @Override protected void beforePlayback() { stopTakePreview(); }
 

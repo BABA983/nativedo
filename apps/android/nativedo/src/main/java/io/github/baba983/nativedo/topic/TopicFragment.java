@@ -181,6 +181,7 @@ public class TopicFragment extends BaseFragment
     private org.telegram.ui.Cells.ChatActionCell floatingDate;
     /** How far the pill is pushed up as the day's own date row leaves the top edge. */
     private float floatingDateOffset;
+    private AudioBar audioBar;
     /** Whether the pill is up because that date row is scrolled away; upstream tracks the same. */
     private boolean currentFloatingDateOnScreen;
     /** Whether the row at the top of the viewport is neither a bubble nor a date row. */
@@ -1362,7 +1363,13 @@ public class TopicFragment extends BaseFragment
                 glassHost.getFactory(),
                 org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundProviderImpl
                         .topPanelChatActivity(resourceProvider));
+        audioBar = new AudioBar(context, this, contentView, glassHost,
+                () -> AudioBar.keepTop(listView, this::updateListPadding));
+        contentView.addView(audioBar, org.telegram.ui.Components.LayoutHelper.createFrame(
+                org.telegram.ui.Components.LayoutHelper.MATCH_PARENT,
+                org.telegram.ui.Components.LayoutHelper.WRAP_CONTENT, Gravity.TOP));
         contentView.addView(actionBar);
+        updateListPadding();
         // ChatActivityFragmentView.onLayout re-reads the fade zone on every layout (18627); the
         // bar's measured height follows the status bar inset, so the zone is re-read with it.
         contentView.addOnLayoutChangeListener((view, left, top, right, bottom,
@@ -1679,18 +1686,23 @@ public class TopicFragment extends BaseFragment
      * What the list keeps above its first post: the floating bar's own height (the status bar is
      * already in it, since the bar occupies the status bar the way a chat header does) plus the
      * 4dp every one of upstream's lists keeps (ChatActivity's own list padding starts with it,
-     * 11947).
+     * 11947), and the player strip while audio plays.
      */
     private void updateListPadding() {
         if (listView == null) {
             return;
         }
-        listPaddingTop = AndroidUtilities.dp(4) + actionBarHeight();
+        listPaddingTop = AndroidUtilities.dp(4) + actionBarHeight() + audioBarHeight();
+        if (audioBar != null) audioBar.placeUnder(actionBarHeight());
         applyListPadding();
         // The pill rests just under the edge its list starts at, so a padding change moves it too.
         updateFloatingDate();
         checkUi_topFade();
         checkUi_BlurHeight();
+    }
+
+    private int audioBarHeight() {
+        return audioBar == null ? 0 : audioBar.occupiedHeight();
     }
 
     /** The bar's measured height; before the first layout its resting one, as upstream reads it. */
@@ -1702,14 +1714,14 @@ public class TopicFragment extends BaseFragment
 
     /**
      * ChatActivity.checkUi_topFade (46433-46450): the top zone the fading band covers. Upstream
-     * adds the bar's measured height, a dp(7-6) for its bottom edge, the pinned panel and the
-     * search/tag strips; this screen's header is only the bar, so the bar is the whole zone.
+     * adds the bar's measured height, a dp(7-6) for its bottom edge, the top panel and the
+     * search/tag strips; this screen's header is the bar and the player strip.
      */
     private void checkUi_topFade() {
         if (fadeView == null) {
             return;
         }
-        float fadeHeight = actionBarHeight();
+        float fadeHeight = actionBarHeight() + audioBarHeight();
         fadeHeight += AndroidUtilities.dp(7 - 6);
         fadeView.setFadeZoneTop((int) fadeHeight);
     }
@@ -3849,7 +3861,7 @@ public class TopicFragment extends BaseFragment
 
     @Override
     public void onPause() {
-        postCellDelegate.stopPlayback();
+        postCellDelegate.cancelLoading();
         super.onPause();
         stopTitleGradient();
         if (attachSheet != null) attachSheet.onPause();
@@ -3878,7 +3890,7 @@ public class TopicFragment extends BaseFragment
 
     @Override
     public void onFragmentDestroy() {
-        postCellDelegate.stopPlayback();
+        postCellDelegate.cancelLoading();
         if (inputInsets != null) {
             if (getParentActivity() instanceof NativeDoActivity) {
                 ((NativeDoActivity) getParentActivity()).getRootAnimatedInsetsListener()
@@ -7252,8 +7264,31 @@ public class TopicFragment extends BaseFragment
     }
 
     /** Upstream's own callbacks; a tap on a photo or a link leaves for upstream's viewers. */
+    /** Static, so audio playing on after the reader left does not keep this screen alive. */
+    private static AudioSource audioSourceOf(long topicId, String title, String author, Integer floor) {
+        return new AudioSource(author, title, host -> {
+            if (host instanceof TopicFragment && ((TopicFragment) host).topicId == topicId && floor != null) {
+                ((TopicFragment) host).jumpToFloor(floor);
+            } else {
+                host.presentFragment(forFloor(topicId, title, floor));
+            }
+            return kotlin.Unit.INSTANCE;
+        });
+    }
+
     private class PostCellDelegate extends RichCellDelegate {
         PostCellDelegate() { super(TopicFragment.this); }
+
+        @Override
+        protected AudioSource audioSource(MessageObject message) {
+            int index = floorOf(message);
+            Post post = index < 0 ? null : floors.get(index);
+            String author = post == null ? "" : post.getAuthorDisplayName().isEmpty()
+                    ? post.getAuthorUsername() : post.getAuthorDisplayName();
+            String title = topicDetail != null && topicDetail.getTitle() != null ? topicDetail.getTitle()
+                    : getArguments() == null ? "" : getArguments().getString(ARG_TOPIC_TITLE, "");
+            return audioSourceOf(topicId, title, author, post == null ? null : post.getPostNumber());
+        }
 
         /**
          * A checklist box in a post the site lets this reader edit, while no other box of that post

@@ -1444,7 +1444,7 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
     private static volatile MediaController Instance;
 
     public static MediaController getInstance() {
-        MediaController localInstance = Instance;
+        MediaController localInstance = io.github.baba983.nativedo.hooks.NativeDoHooks.mediaController(Instance);
         if (localInstance == null) {
             synchronized (MediaController.class) {
                 localInstance = Instance;

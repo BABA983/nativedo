@@ -155,6 +155,7 @@ public class TopicListFragment extends BaseFragment
     /** One feed per category tab, as the reader left it: its items, its place, its state. */
     private final android.util.SparseArray<CategoryFeed> feedCache = new android.util.SparseArray<>();
     private FilterTabsView tabsView;
+    private AudioBar audioBar;
     /** The strip's blur source; the recorded content is the list it floats over. */
     private io.github.baba983.nativedo.app.GlassPanelHost glassHost;
     /** DialogsActivity.ContentView's own blurBounds (888) and actionBarDefaultPaint (566). */
@@ -484,6 +485,14 @@ public class TopicListFragment extends BaseFragment
                 LayoutHelper.MATCH_PARENT, TAB_STRIP_HEIGHT_DP, Gravity.TOP,
                 AndroidUtilities.dp(TAB_STRIP_MARGIN_DP), barHeight + searchFieldHeight,
                 AndroidUtilities.dp(TAB_STRIP_MARGIN_DP), 0));
+
+        // The player strip hangs under the category strip (DialogsActivity:4727-4780, 6564).
+        audioBar = new AudioBar(context, this, frame, glassHost, () -> {
+            AudioBar.keepTop(listView, this::checkUi_listPadding);
+            checkUi_pillTop();
+        });
+        frame.addView(audioBar, LayoutHelper.createFrame(
+                LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP));
 
         // The bar itself, above the strip: the frame paints the glass behind it and behind the
         // field (DialogsActivity adds it between the two, 5331-5338, and gives its background up
@@ -1854,6 +1863,11 @@ public class TopicListFragment extends BaseFragment
                         + searchTabsHeight * searchAnimationProgress
                         - AndroidUtilities.dp(4) * searchFieldAlpha());
             }
+            if (audioBar != null) {
+                audioBar.placeUnder(headerBarHeight() + Math.round(panelOffset)
+                        + AndroidUtilities.dp(org.telegram.ui.DialogsActivity.SEARCH_FIELD_HEIGHT - 5)
+                        + (stripHasTabs ? AndroidUtilities.dp(TAB_STRIP_HEIGHT_DP) : 0));
+            }
             // The new-topics pill hangs under the strip, so it rides the same offset: it stays
             // where the strip's lower edge is while the header collapses.
             if (newTopicsPill != null) {
@@ -2151,10 +2165,14 @@ public class TopicListFragment extends BaseFragment
 
     /** checkUi_filterTabsVisible (13990-14010): the strip leaves by 1 - the search's factor. */
     private void checkUi_filterTabsVisible() {
+        final float factor = 1f - animatorSearchVisible.getFloatValue();
+        if (audioBar != null) {
+            audioBar.setAlpha(factor);
+            audioBar.setVisibility(factor > 0 ? View.VISIBLE : View.GONE);
+        }
         if (tabsView == null) {
             return;
         }
-        final float factor = 1f - animatorSearchVisible.getFloatValue();
         tabsView.setAlpha(factor);
         final float s = AndroidUtilities.lerp(0.98f, 1f, factor);
         tabsView.setScaleX(s);
@@ -2301,7 +2319,8 @@ public class TopicListFragment extends BaseFragment
             final int barHeight = headerBarHeight();
             final int topPadding = barHeight + AndroidUtilities.dp(
                     org.telegram.ui.DialogsActivity.SEARCH_FIELD_HEIGHT
-                            + TAB_STRIP_HEIGHT_DP - 5);
+                            + TAB_STRIP_HEIGHT_DP - 5)
+                    + (audioBar == null ? 0 : audioBar.occupiedHeight());
             page.listView.setPadding(0, topPadding, 0,
                     AndroidUtilities.dp(4) + navigationBarHeight + additionNavigationBarHeight);
             if (page.refreshLayout != null) {
@@ -2350,6 +2369,9 @@ public class TopicListFragment extends BaseFragment
                 + AndroidUtilities.dp(org.telegram.ui.DialogsActivity.SEARCH_FIELD_HEIGHT);
         if (tabsView != null && tabsView.getVisibility() == View.VISIBLE) {
             top += AndroidUtilities.dp(TAB_STRIP_HEIGHT_DP);
+        }
+        if (audioBar != null) {
+            top += audioBar.occupiedHeight();
         }
         top += AndroidUtilities.dp(8) - AndroidUtilities.dp(4);
         FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) newTopicsPill.getLayoutParams();

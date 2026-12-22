@@ -90,8 +90,20 @@ split into its own paragraph so it gets the same row; audio inside a list, quote
 or table keeps the seekable dialog. Long press still offers the original address.
 Channel voice rows use the same player with a session-downloaded file. Telegram’s
 FFmpeg loader supplies real peaks to `SeekBarWaveform`; until decoded, the
-regular seek bar remains usable. Starting another item, recording or leaving
-the screen invalidates pending playback. Direct video embeds use
+regular seek bar remains usable. Leaving the screen drops audio still being fetched.
+
+Audio that has started belongs to the app, not to its row or screen:
+[SiteAudio](../apps/android/nativedo/src/main/java/io/github/baba983/nativedo/topic/SiteAudio.kt)
+owns the one player and rows only show it. It stands where upstream's `MediaController`
+does (`NativeDoHooks.mediaController`), presenting the track as a voice message, so
+Telegram's `FragmentContextView` shows and drives it unchanged in topics, channels, the
+home list and the message center (`AudioBar`). A tap on that strip opens the post or
+message the audio came from. Another track replaces it; a video or a recording pauses it;
+an account change stops it. It pauses when the app leaves the foreground, because there is
+no playback service to keep it alive there. The seekable dialog has its own player and
+still ends with its screen.
+
+Direct video embeds use
 the video block; web embeds keep a link instead of running third-party HTML.
 Table cells only hold rich text. Media becomes a short labeled link (🖼 alt text or
 ▶ 视频) at its authored position, opening photos

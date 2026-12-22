@@ -989,7 +989,7 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
      */
     private void checkUi_listPadding() {
         for (BoxPage page : pages) {
-            applyListPadding(page);
+            if (page != null) io.github.baba983.nativedo.topic.AudioBar.keepTop(page.listView, () -> applyListPadding(page));
         }
         if (composeButton != null) {
             composeButton.setTranslationY(-navigationBarHeight - additionFloatingButtonOffset);

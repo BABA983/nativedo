@@ -71,6 +71,26 @@ public final class NativeDoHooks {
     }
 
     /**
+     * This app's player for the site's audio, standing where upstream's own controller does: what
+     * asks {@code MediaController} for the playing message - the player strip, the video viewer -
+     * then gets the site's track. Built on the first request.
+     */
+    public interface MediaControllerHost {
+        org.telegram.messenger.MediaController getMediaController();
+    }
+
+    private static volatile MediaControllerHost mediaControllerHost;
+
+    public static void setMediaControllerHost(MediaControllerHost host) {
+        mediaControllerHost = host;
+    }
+
+    public static org.telegram.messenger.MediaController mediaController(org.telegram.messenger.MediaController upstream) {
+        MediaControllerHost host = mediaControllerHost;
+        return host == null ? upstream : host.getMediaController();
+    }
+
+    /**
      * The files this client is fetching itself, by the name upstream's own media block looks its
      * file up under. A linux.do clip is fetched by our HTTP client - the site serves some uploads
      * to a signed-in reader only, and it is that client which carries the session - so upstream's

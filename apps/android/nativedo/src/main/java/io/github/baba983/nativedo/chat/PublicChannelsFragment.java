@@ -738,7 +738,7 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
             return;
         }
         messageCenterTopInset = next;
-        checkUi_listPadding();
+        io.github.baba983.nativedo.topic.AudioBar.keepTop(listView, this::checkUi_listPadding);
     }
 
     private void checkUi_listPadding() {
