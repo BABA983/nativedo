@@ -230,6 +230,7 @@ public class MessageCenterFragment extends ViewPagerActivity implements NativeDo
     public void onBecomeFullyVisible() {
         super.onBecomeFullyVisible();
         inFront = true;
+        io.github.baba983.nativedo.notifications.SystemNotifications.askOnce(getParentActivity());
         refreshCurrentPage();
     }
 

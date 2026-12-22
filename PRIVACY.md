@@ -5,7 +5,7 @@ notice describes what the app stores and sends. It is about the app, not about t
 linux.do service; the forum's own privacy policy governs the data your account has
 on the server.
 
-_Last updated: 2026-11-14._
+_Last updated: 2026-12-22._
 
 ## What stays on your device
 
@@ -15,7 +15,7 @@ _Last updated: 2026-11-14._
   own requests to the forum and does not copy them anywhere else.
 - **App preferences and caches.** SharedPreferences hold the signed-in user's
   username, display name and avatar template, the reader's Discourse preferences,
-  theme and link-opening choices, drafts, topic read positions, and caches for
+  theme, link-opening and notification choices, drafts, topic read positions, and caches for
   categories, emoji, SVG sprites and read content.
 - **Diagnostics.** The optional session diagnostics and the app's log lines are
   local. Session diagnostics include fixed events, status codes, resolver choice,
@@ -50,6 +50,10 @@ device backup or a device-to-device transfer.
 
 - Requests to the forum's own hosts (`linux.do` and `www.linux.do`) for the API,
   session, CSRF token and message bus.
+- While you are signed in and system notifications are on, the app asks the forum for
+  your newest notifications about every 15 minutes while it is in the background. The
+  request goes only to the forum, not through a push service. You can turn it off in
+  the app's settings or in Android's.
 - Requests for images, avatars and other media to the hosts named in forum content
   (for example `cdn3.ldstatic.com`). These are ordinary content requests to the
   third party that hosts the file; NativeDo does not add analytics or tracking

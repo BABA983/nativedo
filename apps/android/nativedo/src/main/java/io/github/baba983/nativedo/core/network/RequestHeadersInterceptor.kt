@@ -81,7 +81,10 @@ class RequestHeadersInterceptor(
                 }
                 if (cookieJar?.hasAuthenticatedCookies() == true) {
                     header("Discourse-Logged-In", "true")
-                    header("Discourse-Present", "true")
+                    // The site moves the reader's last-seen time by this; a background read says false.
+                    if (originalRequest.header("Discourse-Present") == null) {
+                        header("Discourse-Present", "true")
+                    }
                 }
             }
         }.build()

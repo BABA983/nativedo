@@ -123,6 +123,11 @@ internal class FakeDiscourseSite {
         cookieHeaders[path.trimStart('/')]
     }
 
+    /** What each request on [path] said about the reader being there, in order; null when it did not. */
+    fun presenceFor(path: String): List<String?> = synchronized(this) {
+        presence[path.trimStart('/')]?.toList().orEmpty()
+    }
+
     /** An absolute URL on this site, for a cooked body that has to point at it. */
     fun url(path: String): String = baseUrl.trimEnd('/') + "/" + path.trimStart('/')
 
@@ -232,6 +237,7 @@ internal class FakeDiscourseSite {
                     }
                     lastCookieHeader = request.getHeader("Cookie")
                     request.getHeader("Cookie")?.let { cookieHeaders[path] = it }
+                    presence.getOrPut(path) { mutableListOf() } += request.getHeader("Discourse-Present")
                     queries.getOrPut(path) { mutableListOf() } += request.path.orEmpty().substringAfter('?')
                     requestedPaths += path
                     requests += request.method.orEmpty() + " " + request.path.orEmpty()
@@ -367,6 +373,7 @@ internal class FakeDiscourseSite {
     private val csrfHeaders = mutableMapOf<String, String>()
     private val requestedPaths = mutableListOf<String>()
     private val cookieHeaders = mutableMapOf<String, String>()
+    private val presence = mutableMapOf<String, MutableList<String?>>()
     private val images = mutableMapOf<String, Pair<ByteArray, String>>()
     private val responses = mutableMapOf<String, () -> MockResponse>()
     private val queryResponses = mutableMapOf<String, (String) -> MockResponse>()

@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import org.telegram.messenger.ApplicationLoader
 
 /**
  * Bridges the notifications data layer to the Java fragment, the way
@@ -33,7 +34,12 @@ object NotificationsLoader {
             runCatching {
                 container.notificationRepository.load(username, beforeCreatedAt, beforeId).getOrThrow()
             }
-                .onSuccess(onLoaded)
+                .onSuccess { page ->
+                    if (beforeId == null) {
+                        SystemNotifications.onListRead(ApplicationLoader.applicationContext, username, page)
+                    }
+                    onLoaded(page)
+                }
                 .onFailure(onFailed)
         }
     }

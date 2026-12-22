@@ -1186,6 +1186,14 @@ class DiscourseApiClient(
         }
 
     /**
+     * The newest notifications for a check while the app is away. It stays outside the session
+     * boundary on purpose: nobody is there to act on a logout or a challenge, so a refusal is only
+     * a failed read.
+     */
+    suspend fun peekNotifications(username: String): NotificationPage =
+        service.notifications(username = username, limit = 30, present = "false").toModel()
+
+    /**
      * Marks the reader's own notifications read: one notification when [id] is given, every one of
      * them when it is null (the site's `notifications#mark_read` takes an optional `id`). A refused
      * write keeps the site's own message through [readableRefusal].

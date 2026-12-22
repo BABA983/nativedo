@@ -110,7 +110,10 @@ appending a live chunk to older cached rows. Existing read-position reporting re
 content mutations. Private-message lists and notification lists are not cached by this feature.
 
 MessageBus remains foreground long-polling. This client does not claim OS-level background push
-delivery: no native subscription bridge or push gateway is configured.
+delivery: no native subscription bridge or push gateway is configured. While the app is away a
+periodic job reads the first page of `GET /notifications.json` with `Discourse-Present: false`.
+Discourse moves the reader's last-seen time on an XHR request only when that header is `true`, so
+the check does not make the reader look online.
 
 ## Discourse Chat
 
