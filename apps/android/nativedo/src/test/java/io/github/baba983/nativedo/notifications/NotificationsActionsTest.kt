@@ -42,7 +42,8 @@ import java.util.concurrent.TimeUnit
  *
  * <p>The failures this pins: a tap that only navigates and never tells the site the notification
  * was read; a topic-less notification (a badge, the types the site gives no post) that is not
- * tappable at all, so it can never be cleared without the action bar; a read shown as done before
+ * tappable at all, so it can never be cleared without the action bar; a topic that waits for the
+ * read's answer, so a tap on a slow network does nothing for seconds; a read shown as done before
  * the site took the write, which turns a refusal into a lie; a badge moved by the screen's own
  * guess instead of the site's count; and an all-read action that marks one row or nothing.</p>
  */
@@ -90,7 +91,12 @@ internal class NotificationsActionsTest {
     }
 
     @Test
-    fun tappingANotificationMarksItReadBeforeOpeningItsFloor() {
+    fun tappingANotificationOpensItsFloorWithoutWaitingForTheRead() {
+        val release = CountDownLatch(1)
+        site.serveResponse("notifications/mark-read.json") {
+            release.await(30, TimeUnit.SECONDS)
+            okResponse()
+        }
         harness.bootApp()
         harness.await("the topic list to load") { rowCount() == 2 }
         presentNotifications()
@@ -116,6 +122,11 @@ internal class NotificationsActionsTest {
             drawnPostIds().first(),
         )
         harness.renderApp("notification-marked-read")
+        release.countDown()
+        harness.topFragment()!!.finishFragment(false)
+        harness.await("the row to be read once the site took it") {
+            notificationCells().firstOrNull()?.getHasUnread() == false
+        }
         harness.assertNoTelegramSideEffects()
     }
 
@@ -190,18 +201,16 @@ internal class NotificationsActionsTest {
         harness.bootApp()
         harness.await("the topic list to load") { rowCount() == 2 }
         presentNotifications()
-        val stackBefore = harness.fragmentStack().size
 
-        val cells = notificationCells()
-        listView()!!.clickItem(cells[0], positionOf(cells[0]))
+        val badge = notificationCells().last()
+        listView()!!.clickItem(badge, positionOf(badge))
 
         val texts = awaitBulletin("标记已读失败")
         println("notifications: refusal bulletin = $texts")
         assertTrue(
             "the row keeps its unread badge after a refusal",
-            notificationCells()[0].getHasUnread(),
+            notificationCells().last().getHasUnread(),
         )
-        assertEquals("and nothing was opened", stackBefore, harness.fragmentStack().size)
         harness.renderApp("notification-refused")
         harness.assertNoTelegramSideEffects()
     }
@@ -229,8 +238,8 @@ internal class NotificationsActionsTest {
 
     /**
      * A second tap while the first write is still out. The failure this pins: both taps send their
-     * own mark-read, so the site is told twice (and a slow first answer can still navigate after
-     * the reader has moved on).
+     * own mark-read, so the site is told twice - or the one write blocks every other row, which
+     * then stays unread although the reader opened it.
      */
     @Test
     fun aSecondTapWhileTheWriteIsInFlightOnlyWritesOnce() {
@@ -246,14 +255,19 @@ internal class NotificationsActionsTest {
         val cells = notificationCells()
         listView()!!.clickItem(cells[0], positionOf(cells[0]))
         harness.await("the write to reach the site") { markReadRequests() >= 1 }
-        // The second tap lands while the first write is still out.
-        listView()!!.clickItem(cells[0], positionOf(cells[0]))
-        harness.idle()
+        harness.topFragment()!!.finishFragment(false)
+        harness.idleClock(400)
+        // Both rows are tapped while the first write is still out.
+        val again = notificationCells()
+        listView()!!.clickItem(again[0], positionOf(again[0]))
+        harness.idleClock(400)
+        harness.topFragment()!!.finishFragment(false)
+        harness.idleClock(400)
+        assertEquals("the same row is one write, not two", 1, markReadRequests())
+        val other = notificationCells().last()
+        listView()!!.clickItem(other, positionOf(other))
+        harness.await("the other row's own write") { markReadRequests() == 2 }
         release.countDown()
-        harness.await("the confirmed read to open its topic") {
-            site.requestPaths.contains("t/$TOPIC_ID/$FLOOR.json")
-        }
-        assertEquals("a double tap is one write, not two", 1, markReadRequests())
         harness.assertNoTelegramSideEffects()
     }
 
@@ -273,28 +287,22 @@ internal class NotificationsActionsTest {
         harness.bootApp()
         harness.await("the topic list to load") { rowCount() == 2 }
         presentNotifications()
-        val stackBefore = harness.fragmentStack().size
 
-        val cells = notificationCells()
-        listView()!!.clickItem(cells[0], positionOf(cells[0]))
+        val badge = notificationCells().last()
+        listView()!!.clickItem(badge, positionOf(badge))
         harness.await("the write to reach the site") { markReadRequests() >= 1 }
 
         // The account changes while the write is out; the next account's list carries the same ids.
         switchAccount("carol")
         harness.await("the next account's list") {
-            rowCount() == 2 && notificationCells().getOrNull(0)?.getHasUnread() == true
+            rowCount() == 2 && notificationCells().lastOrNull()?.getHasUnread() == true
         }
 
         release.countDown()
         harness.idleClock(400)
         assertTrue(
             "the previous account's write must not mark the next account's row",
-            notificationCells()[0].getHasUnread(),
-        )
-        assertEquals(
-            "and it must not open anything for the next account",
-            stackBefore,
-            harness.fragmentStack().size,
+            notificationCells().last().getHasUnread(),
         )
         harness.assertNoTelegramSideEffects()
     }
@@ -380,8 +388,8 @@ internal class NotificationsActionsTest {
         allReadItem().performClick()
         harness.await("the all-read write to reach the site") { markReadRequests() >= 1 }
 
-        val cells = notificationCells()
-        listView()!!.clickItem(cells[0], positionOf(cells[0]))
+        val badge = notificationCells().last()
+        listView()!!.clickItem(badge, positionOf(badge))
         harness.idle()
         release.countDown()
         harness.await("every row to lose its badge") { notificationCells().all { !it.getHasUnread() } }

@@ -27,6 +27,7 @@ import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.DialogCell;
 import org.telegram.ui.Cells.TextInfoPrivacyCell;
+import org.telegram.ui.Components.FeedRefreshLayout;
 import org.telegram.ui.Components.FlickerLoadingView;
 import org.telegram.ui.Components.FragmentFloatingButton;
 import org.telegram.ui.Components.ItemOptions;
@@ -47,6 +48,7 @@ import io.github.baba983.nativedo.core.di.AppContainer;
 import io.github.baba983.nativedo.core.model.TopicSummary;
 import io.github.baba983.nativedo.core.session.AppSessionState;
 import io.github.baba983.nativedo.feature.messages.data.PrivateMessageBox;
+import io.github.baba983.nativedo.feature.topic.data.TopicReadMarks;
 import io.github.baba983.nativedo.messagecenter.MessageCenterChild;
 import io.github.baba983.nativedo.sessionui.SessionUi;
 import io.github.baba983.nativedo.sessionui.SessionUiAction;
@@ -180,6 +182,11 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
      * (or another box) cannot repopulate a list.
      */
     private int loadEpoch;
+    /** A message read to its end loses its badge as its screen closes, before the site says so. */
+    private final kotlin.jvm.functions.Function1<Long, kotlin.Unit> readMarkListener = topicId -> {
+        notifyRowsChanged();
+        return kotlin.Unit.INSTANCE;
+    };
     /** The session-state observer; cancelled with the views and started again with the next ones. */
     private kotlinx.coroutines.Job sessionObserver;
 
@@ -384,6 +391,12 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
         frame.addView(composeButton, FragmentFloatingButton.createDefaultLayoutParams());
 
         fragmentView = frame;
+        org.telegram.ui.Components.Bulletin.addDelegate(this, new org.telegram.ui.Components.Bulletin.Delegate() {
+            @Override
+            public int getBottomOffset(int tag) {
+                return navigationBarHeight + additionNavigationBarHeight;
+            }
+        });
         updateColors();
         checkUi_listPadding();
         if (embedded) {
@@ -412,6 +425,7 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
      */
     @Override
     public boolean onFragmentCreate() {
+        TopicReadMarks.INSTANCE.addListener(readMarkListener);
         NotificationCenter.getGlobalInstance().addObserver(
                 themeObserver, NotificationCenter.needSetDayNightTheme);
         NotificationCenter.getGlobalInstance().addObserver(
@@ -446,6 +460,7 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
 
     @Override
     public void onFragmentDestroy() {
+        TopicReadMarks.INSTANCE.removeListener(readMarkListener);
         NotificationCenter.getGlobalInstance().removeObserver(
                 themeObserver, NotificationCenter.needSetDayNightTheme);
         NotificationCenter.getGlobalInstance().removeObserver(
@@ -681,7 +696,114 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
     private void ensureLoaded(BoxPage page) {
         if (!page.loaded) {
             loadPage(page);
+        } else if (page.stale) {
+            refresh(page);
         }
+    }
+
+    /** The box in front is read again now, the others when the reader turns to them. */
+    @Override
+    public void refreshMessageCenterPage() {
+        for (BoxPage page : pages) {
+            page.stale = page.loaded;
+        }
+        ensureLoaded(pages[currentTab]);
+    }
+
+    /**
+     * Reads a box's newest page under the rows it has. The rows older than that page stay, and all
+     * of them do when the read fails; only a reader who pulled for it is told so.
+     */
+    private void refresh(BoxPage page) {
+        String username = sessionUsername();
+        if (container == null || username == null
+                || !(lastSessionState instanceof AppSessionState.Authenticated)) {
+            page.stopRefreshing();
+            return;
+        }
+        if (page.loading) {
+            // The read in hand may have been answered before what this one is for: see readEnded.
+            page.stale = true;
+            return;
+        }
+        page.stale = false;
+        if (page.items.isEmpty()) {
+            page.page = 0;
+            page.reachedTheEnd = false;
+            loadPage(page);
+            return;
+        }
+        page.loading = true;
+        final int epoch = loadEpoch;
+        PrivateMessagesLoader.INSTANCE.page(container, username, page.box, 0, loaded -> {
+            if (epoch != loadEpoch || !username.equals(sessionUsername())) {
+                return kotlin.Unit.INSTANCE;
+            }
+            showNewest(page, loaded.getTopics(), loaded.getMoreTopicsUrl() == null);
+            readEnded(page);
+            return kotlin.Unit.INSTANCE;
+        }, error -> {
+            if (epoch != loadEpoch || !username.equals(sessionUsername())) {
+                return kotlin.Unit.INSTANCE;
+            }
+            FileLog.e("private messages refresh failed", error);
+            if (page.pulling && !page.stale && getParentActivity() != null) {
+                org.telegram.ui.Components.BulletinFactory.of(this)
+                        .createErrorBulletin("刷新失败，请稍后再试").show();
+            }
+            readEnded(page);
+            return kotlin.Unit.INSTANCE;
+        });
+    }
+
+    /** A box's read is over; a refresh that was asked for meanwhile goes now. */
+    private void readEnded(BoxPage page) {
+        page.loading = false;
+        if (page.stale) {
+            refresh(page);
+        } else {
+            page.stopRefreshing();
+        }
+    }
+
+    /**
+     * The newest page goes first. Rows of further pages follow it while the two still overlap;
+     * otherwise something between them is missing and the box starts again from this page.
+     */
+    private void showNewest(BoxPage page, List<TopicSummary> newest, boolean isAll) {
+        Set<Long> ids = new HashSet<>();
+        List<TopicSummary> next = new ArrayList<>();
+        for (TopicSummary topic : newest) {
+            TopicReadMarks.INSTANCE.siteAgrees(topic.getId(), topic.getUnreadCount());
+            if (ids.add(topic.getId())) {
+                next.add(topic);
+            }
+        }
+        boolean overlaps = false;
+        for (TopicSummary topic : page.items) {
+            overlaps |= ids.contains(topic.getId());
+        }
+        if (page.page > 1 && overlaps && !isAll) {
+            for (TopicSummary topic : page.items) {
+                if (ids.add(topic.getId())) {
+                    next.add(topic);
+                }
+            }
+        } else {
+            page.page = 1;
+            page.reachedTheEnd = isAll;
+        }
+        page.seenIds.clear();
+        page.seenIds.addAll(ids);
+        MessageCenterChild.replaceRows(page.listView, page.items, next, TopicSummary::getId, () -> {
+            page.authors.clear();
+            for (TopicSummary topic : page.items) {
+                page.authors.add(author(topic));
+            }
+            page.empty = page.items.isEmpty();
+            notifyRowsChanged(page);
+        });
+        fetchAvatars(page);
     }
 
     /**
@@ -782,6 +904,10 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
         });
         page.listView = list;
         page.progressView = progress;
+        page.refreshLayout = new FeedRefreshLayout(context, list, resourceProvider, () -> {
+            page.pulling = true;
+            refresh(page);
+        });
         // The pager detaches a page when it slides away; its rows stay in the box, and so does its
         // place: the scroll is saved on detach and put back on the next attach.
         FrameLayout pageView = new FrameLayout(context) {
@@ -803,7 +929,7 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
                 super.onDetachedFromWindow();
             }
         };
-        pageView.addView(list, LayoutHelper.createFrame(
+        pageView.addView(page.refreshLayout, LayoutHelper.createFrame(
                 LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
         // The shimmer rides over the list, centred, the way DialogsActivity draws its own (4062).
         pageView.addView(progress, LayoutHelper.createFrame(
@@ -831,11 +957,11 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
             if (epoch != loadEpoch || !askedUsername.equals(sessionUsername())) {
                 return kotlin.Unit.INSTANCE;
             }
-            page.loading = false;
             page.stateUi = null;
             page.page = asked + 1;
             int added = 0;
             for (TopicSummary topic : loaded.getTopics()) {
+                TopicReadMarks.INSTANCE.siteAgrees(topic.getId(), topic.getUnreadCount());
                 if (page.seenIds.add(topic.getId())) {
                     page.items.add(topic);
                     page.authors.add(author(topic));
@@ -848,12 +974,12 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
             page.empty = page.items.isEmpty();
             notifyRowsChanged(page);
             fetchAvatars(page);
+            readEnded(page);
             return kotlin.Unit.INSTANCE;
         }, error -> {
             if (epoch != loadEpoch || !askedUsername.equals(sessionUsername())) {
                 return kotlin.Unit.INSTANCE;
             }
-            page.loading = false;
             FileLog.e("private messages failed", error);
             // A read that did not arrive is its own explicit state, not a blank list - but only
             // while there is nothing to read: a page that failed with rows already on screen leaves
@@ -862,6 +988,7 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
                 page.stateUi = SessionUi.stateForLoadFailure(error);
             }
             notifyRowsChanged(page);
+            readEnded(page);
             return kotlin.Unit.INSTANCE;
         });
     }
@@ -1002,6 +1129,7 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
                     AndroidUtilities.dp(4) + navigationBarHeight
                             + Math.max(additionNavigationBarHeight,
                                     AndroidUtilities.dp(FAB_LIST_CLEARANCE_DP)));
+            page.refreshLayout.setIndicatorTop(page.listView.getPaddingTop());
         }
     }
 
@@ -1088,6 +1216,9 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
 
         SessionUiState stateUi;
         RecyclerListView listView;
+        FeedRefreshLayout refreshLayout;
+        /** Whether the reader pulled for the read in hand, so its drop has to be put away. */
+        boolean pulling;
         FlickerLoadingView progressView;
         MessageAdapter adapter;
         /** The page's scroll, saved when the pager detaches the view and put back when it returns. */
@@ -1098,6 +1229,8 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
         boolean empty;
         /** Set once a read has been sent for this box: switching back to it does not re-read it. */
         boolean loaded;
+        /** Set when the reader came back or something arrived since this box was read. */
+        boolean stale;
         int page;
         /** Set when a page came back with nothing new: that is the end of the list. */
         boolean reachedTheEnd;
@@ -1116,9 +1249,11 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
             loading = false;
             empty = false;
             loaded = false;
+            stale = false;
             page = 0;
             reachedTheEnd = false;
             layoutManagerState = null;
+            stopRefreshing();
         }
 
         /** The views are gone with the screen: keep the scroll, drop the references. */
@@ -1127,8 +1262,16 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
                 layoutManagerState = listView.getLayoutManager().onSaveInstanceState();
             }
             listView = null;
+            refreshLayout = null;
             adapter = null;
             progressView = null;
+        }
+
+        void stopRefreshing() {
+            if (pulling && refreshLayout != null) {
+                refreshLayout.setRefreshing(false);
+            }
+            pulling = false;
         }
     }
 
@@ -1202,7 +1345,8 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
             // never the "last poster · reply count" pairing, which reads as a reply that never
             // happened. The unread badge stays the site's own count (replies to a PM we started are
             // unread too). Only fields the list already carries are used: nothing is read for a row.
-            DialogCell.CustomDialog row = DiscourseRows.topicRow(topic, false);
+            DialogCell.CustomDialog row = DiscourseRows.topicRow(
+                    topic, TopicReadMarks.INSTANCE.isReadInFull(topic.getId()));
             row.message = rowSummary(topic);
             cell.setDialog(row);
             // `setDialog` clears the row's avatar receiver, so the author's photo goes in after it.

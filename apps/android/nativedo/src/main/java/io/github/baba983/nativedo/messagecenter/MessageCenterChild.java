@@ -2,6 +2,13 @@ package io.github.baba983.nativedo.messagecenter;
 
 import android.view.View;
 
+import androidx.recyclerview.widget.LinearLayoutManager;
+
+import org.telegram.ui.Components.RecyclerListView;
+
+import java.util.List;
+import java.util.function.ToLongFunction;
+
 /**
  * A page a {@link MessageCenterFragment} hosts: it hands the center's own title-bar menu the entry
  * point it would have drawn on a bar of its own, and takes the strip's height as the room its
@@ -33,5 +40,34 @@ public interface MessageCenterChild {
      * list of its own may ignore it.</p>
      */
     default void setMessageCenterTopInset(int inset) {
+    }
+
+    /**
+     * Reads the newest rows of this page again, because the reader came back to it or something
+     * arrived. The rows on screen stay until the answer does, and stay for good if it never comes;
+     * a page that keeps itself current may ignore it.
+     */
+    default void refreshMessageCenterPage() {
+    }
+
+    /**
+     * Replaces [rows] with [next] under a list whose adapter [changed] tells about it. A reader at the
+     * top sees what is new there; further down, the row at the top of the screen stays where it is.
+     */
+    static <T> void replaceRows(RecyclerListView list, List<T> rows, List<T> next, ToLongFunction<T> id,
+            Runnable changed) {
+        LinearLayoutManager manager = list == null ? null : (LinearLayoutManager) list.getLayoutManager();
+        int first = manager == null ? 0 : manager.findFirstVisibleItemPosition();
+        View top = first > 0 && first < rows.size() ? manager.findViewByPosition(first) : null;
+        long anchor = top == null ? 0 : id.applyAsLong(rows.get(first));
+        rows.clear();
+        rows.addAll(next);
+        changed.run();
+        for (int index = 0; top != null && index < rows.size(); index++) {
+            if (id.applyAsLong(rows.get(index)) == anchor) {
+                manager.scrollToPositionWithOffset(index, top.getTop() - list.getPaddingTop());
+                return;
+            }
+        }
     }
 }

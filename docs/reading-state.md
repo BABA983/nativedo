@@ -443,6 +443,17 @@ capsule, and keeping the old pager margin instead puts the list's clipping edge
 below the band, where no row can pass the capsule at all. The bottom reservation is
 unaffected.
 
+The notification and private-message pages read their newest page again when the
+reader comes back to the center (from a topic, another main tab or the background),
+when the site's unread count rises, and when the reader pulls down; turning between
+the pages reads each at most once per visit. The new page replaces the rows it
+overlaps, older rows stay, and the row at the top of the screen does not move. A
+failed refresh takes nothing away. Chat keeps its own live updates.
+
+A tap on a notification opens its post at once and marks it read behind it. The row
+loses its badge only when the site takes that write, so a refusal shows as a row that
+is still unread; the message about it appears only where nothing was opened.
+
 Private messages remain private topics, with their subject and the site's excerpt
 when available. Without an excerpt, the list describes the known author rather
 than showing a reply count as a message preview. It does not fetch each topic to
