@@ -90,14 +90,22 @@ internal class StorageTest {
 
         val cacheDir = FileLoader.checkDirectory(FileLoader.MEDIA_DIR_CACHE)
             ?: throw AssertionError("the media directories are not initialised")
+        // A device has these on its external storage, which the harness does not.
+        FileLoader.setMediaDirs(android.util.SparseArray<File>().apply {
+            put(FileLoader.MEDIA_DIR_CACHE, cacheDir)
+            put(FileLoader.MEDIA_DIR_IMAGE, File(cacheDir.parentFile, "test-images").apply { mkdirs() })
+            put(FileLoader.MEDIA_DIR_DOCUMENT, File(cacheDir.parentFile, "test-documents").apply { mkdirs() })
+        })
         val cached = File(cacheDir, "nativedo-cache-test.bin")
         cached.writeBytes(ByteArray(4096))
+        File(FileLoader.checkDirectory(FileLoader.MEDIA_DIR_IMAGE)!!, "nativedo-photo.jpg").writeBytes(ByteArray(20_000))
+        File(FileLoader.checkDirectory(FileLoader.MEDIA_DIR_DOCUMENT)!!, "nativedo-file.bin").writeBytes(ByteArray(9_000))
         assertTrue("the cache file is on disk before the sweep", cached.exists())
 
         clickNamedRow("缓存占用与清理")
         harness.await("the storage screen") { currentFragmentName(shell) == "StorageFragment" }
         harness.layoutApp()
-        harness.idleClock(300)
+        harness.idleClock(1500)
         harness.renderApp("settings-storage")
         clickNamedRow("清理缓存")
         val confirm = ShadowDialog.getLatestDialog() as? AlertDialog

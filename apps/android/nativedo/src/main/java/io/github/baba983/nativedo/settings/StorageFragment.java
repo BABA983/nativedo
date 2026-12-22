@@ -8,6 +8,8 @@ import android.widget.FrameLayout;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
+import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.Components.CacheChart;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.UItem;
@@ -37,6 +39,19 @@ public class StorageFragment extends BaseFragment {
     private static final int ROW_KEEP = 5;
     private static final int ROW_LIMIT = 6;
 
+    /** The chart's segments, in the rows' order; upstream draws the last one ("other") first. */
+    private static final int[] CHART_COLORS = {
+            Theme.key_statisticChartLine_lightblue,
+            Theme.key_statisticChartLine_green,
+            Theme.key_statisticChartLine_golden,
+    };
+    private static final int[] CHART_PARTICLES = {
+            org.telegram.messenger.R.raw.cache_photos,
+            org.telegram.messenger.R.raw.cache_documents,
+            org.telegram.messenger.R.raw.cache_other,
+    };
+
+    private CacheChart chart;
     private UniversalRecyclerView listView;
     private StorageSizes sizes;
     private boolean measuring = true;
@@ -48,6 +63,7 @@ public class StorageFragment extends BaseFragment {
                 if (id != org.telegram.messenger.NotificationCenter.needSetDayNightTheme) {
                     return;
                 }
+                chart.updateColors();
                 notifyRowsChanged();
                 if (simpleActionBar != null) {
                     simpleActionBar.updateColors();
@@ -84,6 +100,8 @@ public class StorageFragment extends BaseFragment {
         });
         simpleActionBar.setBackground(null);
 
+        chart = new CacheChart(context, CHART_COLORS.length, CHART_COLORS, CacheChart.TYPE_CACHE, CHART_PARTICLES);
+        chart.setTag(RecyclerListView.TAG_NOT_SECTION);
         listView = new UniversalRecyclerView(this,
                 (items, adapter) -> fillItems(items),
                 (item, view, position, x, y) -> onClick(item),
@@ -114,6 +132,10 @@ public class StorageFragment extends BaseFragment {
         StorageLoader.INSTANCE.sizes(loaded -> {
             sizes = loaded;
             measuring = false;
+            chart.setSegments(loaded.getTotal(), true,
+                    CacheChart.SegmentSize.of(loaded.getImagesAndVideos()),
+                    CacheChart.SegmentSize.of(loaded.getDocuments()),
+                    CacheChart.SegmentSize.of(loaded.getOtherCache()));
             notifyRowsChanged();
             return kotlin.Unit.INSTANCE;
         });
@@ -126,10 +148,10 @@ public class StorageFragment extends BaseFragment {
     }
 
     private void fillItems(ArrayList<UItem> items) {
-        items.add(UItem.asHeader("存储"));
-        items.add(UItem.asSettingsCell(ROW_IMAGES, "图片与视频", sizeText(sizes == null ? 0 : sizes.getImagesAndVideos())));
-        items.add(UItem.asSettingsCell(ROW_DOCUMENTS, "文件", sizeText(sizes == null ? 0 : sizes.getDocuments())));
-        items.add(UItem.asSettingsCell(ROW_OTHER, "其他缓存", sizeText(sizes == null ? 0 : sizes.getOtherCache())));
+        items.add(UItem.asCustom(chart));
+        items.add(UItem.asSettingsCell(ROW_IMAGES, legend(0, "图片与视频"), sizeText(sizes == null ? 0 : sizes.getImagesAndVideos())));
+        items.add(UItem.asSettingsCell(ROW_DOCUMENTS, legend(1, "文件"), sizeText(sizes == null ? 0 : sizes.getDocuments())));
+        items.add(UItem.asSettingsCell(ROW_OTHER, legend(2, "其他缓存"), sizeText(sizes == null ? 0 : sizes.getOtherCache())));
         items.add(UItem.asShadow(measuring
                 ? "正在计算缓存占用…"
                 : "共 " + sizeText(sizes == null ? 0 : sizes.getTotal())
@@ -144,6 +166,14 @@ public class StorageFragment extends BaseFragment {
         items.add(UItem.asSettingsCell(ROW_KEEP, "保留时间", keepText(StorageJanitor.keepDays(context))));
         items.add(UItem.asSettingsCell(ROW_LIMIT, "缓存上限", limitText(StorageJanitor.limitMb(context))));
         items.add(UItem.asShadow("超过保留时间的缓存，以及总量超出上限时最早的缓存，会在打开应用时自动删除，需要时再重新下载。"));
+    }
+
+    /** A row's name after a dot in its chart segment's colour, so the ring can be read. */
+    private static CharSequence legend(int segment, String name) {
+        android.text.SpannableString text = new android.text.SpannableString("●  " + name);
+        text.setSpan(new android.text.style.ForegroundColorSpan(Theme.getColor(CHART_COLORS[segment])),
+                0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        return text;
     }
 
     private static String keepText(int days) {
