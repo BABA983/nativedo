@@ -1,12 +1,16 @@
 package io.github.baba983.nativedo.topic
 
 import android.content.Context
-import android.graphics.Color
 import android.view.Gravity
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.media3.common.Player
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import io.github.baba983.nativedo.app.NativeDo
 import org.telegram.messenger.AndroidUtilities.dp
 import org.telegram.ui.ActionBar.Theme
 import org.telegram.ui.Components.PlayPauseDrawable
@@ -14,9 +18,20 @@ import org.telegram.ui.Components.SeekBarView
 import org.telegram.ui.Components.SeekBarWaveform
 import org.telegram.ui.Stories.recorder.FfmpegAudioWaveformLoader
 
-/** Shared by the in-bubble audio row and the video surface. */
-internal class PlaybackControls(context: Context, video: Boolean) : LinearLayout(context), Player.Listener {
-    private val accent = if (video) Color.WHITE else Theme.getColor(Theme.key_chat_inAudioSeekbarFill)
+/** The signed-in client every site stream is read with: audio rows here, clips in PhotoViewer. */
+internal fun siteMediaSource(context: Context) = OkHttpDataSource.Factory(NativeDo.container(context).imageOkHttpClient)
+    .setDefaultRequestProperties(mapOf("Accept" to "video/*,audio/*,*/*"))
+
+internal fun mediaPlayer(context: Context) = ExoPlayer.Builder(context)
+    .setMediaSourceFactory(DefaultMediaSourceFactory(
+        androidx.media3.datasource.DefaultDataSource.Factory(context, siteMediaSource(context))))
+    // Keep recent samples for short backwards seeks, never a persistent copy of private media.
+    .setLoadControl(DefaultLoadControl.Builder().setBackBuffer(30_000, true).build())
+    .build()
+
+/** The in-bubble audio row. */
+internal class PlaybackControls(context: Context) : LinearLayout(context), Player.Listener {
+    private val accent = Theme.getColor(Theme.key_chat_inAudioSeekbarFill)
     private val icon = PlayPauseDrawable(28)
     private val toggle = ImageButton(context)
     private var loader: FfmpegAudioWaveformLoader? = null
@@ -83,12 +98,10 @@ internal class PlaybackControls(context: Context, video: Boolean) : LinearLayout
     init {
         gravity = Gravity.CENTER_VERTICAL
         isClickable = true
-        if (video) setBackgroundColor(0x77000000)
         icon.setParent(toggle)
-        icon.setColor(if (video) Color.WHITE else Theme.getColor(Theme.key_chat_inMediaIcon))
+        icon.setColor(Theme.getColor(Theme.key_chat_inMediaIcon))
         toggle.setImageDrawable(icon)
-        toggle.background = if (video) Theme.createSelectorDrawable(0x44ffffff) else
-            Theme.createCircleDrawable(dp(44f), Theme.getColor(Theme.key_chat_inLoader))
+        toggle.background = Theme.createCircleDrawable(dp(44f), Theme.getColor(Theme.key_chat_inLoader))
         toggle.setOnClickListener {
             val current = player
             if (current == null) start?.invoke()
@@ -103,7 +116,7 @@ internal class PlaybackControls(context: Context, video: Boolean) : LinearLayout
             player?.let { if (it.duration > 0) it.seekTo((progress * it.duration).toLong()) }
         }
         addView(seek, LayoutParams(0, dp(44f), 1f))
-        time.setTextColor(if (video) Color.WHITE else Theme.getColor(Theme.key_chat_inAudioDurationText))
+        time.setTextColor(Theme.getColor(Theme.key_chat_inAudioDurationText))
         time.textSize = 12f
         time.setPadding(0, 0, dp(6f), 0)
         addView(time)

@@ -33,13 +33,13 @@ import org.telegram.ui.ActionBar.Theme
 import org.telegram.ui.Cells.ChatMessageCell
 import org.telegram.ui.Components.BulletinFactory
 import org.telegram.ui.Components.ItemOptions
+import org.telegram.ui.Components.RecyclerListView
 import org.telegram.ui.Components.URLSpanMono
 import org.telegram.utils.code.highlight.CodeHighlighting
 
 /** One delegate per screen: the document picker can outlive the row that opened it. */
 abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCell.ChatMessageCellDelegate {
     private var pendingSave: File? = null
-    private var player: PostPlayer? = null
     private var audioDialog: AlertDialog? = null
     private var audioRow: PlaybackControls? = null
     private var request = 0L
@@ -57,8 +57,6 @@ abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCe
         audioRow = null
         audioDialog?.dismiss()
         audioDialog = null
-        player?.release()
-        player = null
     }
 
     abstract fun openFile(cell: ChatMessageCell, block: TL_iv.PageBlock): Boolean
@@ -84,10 +82,12 @@ abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCe
     override fun openArticlePhoto(cell: ChatMessageCell, block: TL_iv.PageBlock): Boolean {
         val activity = owner.parentActivity ?: return false
         stopPlayback()
-        val video = ArticlePhotoViewer.videoOf(block) ?: return openFile(cell, block)
+        if (ArticlePhotoViewer.videoOf(block) == null) return openFile(cell, block)
         beforePlayback()
         val message = cell.messageObject
-        val session = PostPlayer(owner, cell, block, ::stopPlayback) {
+        // As a tap on a chat's video does: upstream's own viewer, streaming the site's address.
+        return ArticlePhotoViewer.open(owner, message, block, cell.parent as? RecyclerListView) {
+            if (owner.isFinished || owner.isPaused) return@open
             owner.showDialog(AlertDialog.Builder(activity)
                 .setTitle("无法在线播放")
                 .setMessage("可以尝试下载后播放。文件超过 25 MiB 或下载失败时，将交给系统播放器打开。")
@@ -95,9 +95,6 @@ abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCe
                     if (cell.messageObject === message) openFile(cell, block)
                 }.setNegativeButton("取消", null).create())
         }
-        player = session
-        session.start(video.url)
-        return true
     }
 
     override fun didPressCodeCopy(cell: ChatMessageCell, block: MessageObject.TextLayoutBlock) {
@@ -117,7 +114,7 @@ abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCe
     protected abstract fun bodyFor(message: MessageObject): PreparedPostBody?
 
     @JvmName("audioControls")
-    internal fun audioControlsFor(cell: ChatMessageCell, url: String) = PlaybackControls(cell.context, false).apply row@{
+    internal fun audioControlsFor(cell: ChatMessageCell, url: String) = PlaybackControls(cell.context).apply row@{
         stop = { if (audioRow === this) stopPlayback() }
         start = start@{
             val cancel = audioRow === this
@@ -219,8 +216,9 @@ abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCe
                 if (target in body.tableVideos) {
                     stopPlayback()
                     beforePlayback()
-                    player = PostPlayer(owner, cell, null, ::stopPlayback) { notice("视频播放失败") }
-                    player?.start(target)
+                    ArticlePhotoViewer.openTableVideo(owner, message, DiscourseImageBridge.linkedVideo(target)) {
+                        notice("视频播放失败")
+                    }
                     return
                 }
                 body.tablePhotos[target]?.let { image ->

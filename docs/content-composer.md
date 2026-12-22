@@ -110,14 +110,13 @@ cache entry; duplicate consumers share the transfer and its outcome. Fetching vi
 bytes remains a separate action from rendering its cover. Never retain recycled
 view/block instances as a data cache.
 
-Topics and channels share the image viewer, attachment cache and [inline player](../apps/android/nativedo/src/main/java/io/github/baba983/nativedo/topic/PostPlayer.kt).
-A tap starts muted playback at the upstream block's current bounds. Fullscreen reuses
-the player and enables audio. Playback speed cycles from 0.75× through 2×.
-Controls hide during playback unless touch exploration is on. Leaving the screen, recycling the row or scrolling the
-inline player out of view releases it. Telegram's included Media3 build supplies the
-player; its OkHttp data source uses NativeDo's media client for range
-requests. The player retains a short back buffer in memory rather than writing private
-streams to a persistent cache. Streaming has no file-size cap.
+Topics and channels share the attachment cache and upstream's PhotoViewer. A tap on a
+clip opens it there and streams it from the site, so controls, picture-in-picture and
+gestures are Telegram's own; a clip in a table cell opens the same way from its link.
+Upstream offers playback speed and looping only for a chat's message, so a hook shows
+that menu for a post's clip too. Casting is hidden: a receiver has no site session. A video block's document names the site's address, and `NativeDoHooks` hands the
+viewer that address and hands upstream's `VideoPlayer` NativeDo's signed-in media client
+for HTTP reads. Streaming keeps no persistent copy and has no file-size cap.
 
 Only after a playback error may the reader choose the older download path. It stores
 up to 25 MiB for PhotoViewer and otherwise hands the URL to the system player while

@@ -44,8 +44,8 @@ import org.telegram.ui.Components.RecyclerListView
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * Inline playback and the optional download-and-open fallback. The host cannot decode video;
- * it can still verify which player is opened and when that player is detached.
+ * Streaming in Telegram's viewer and the optional download-and-open fallback. The host cannot
+ * decode video; it can still verify which player is opened and what it reads.
  *
  * <p>The failure this pins: a topic that carries a clip spends the reader's data on it the moment
  * the topic is opened, whether or not anyone watches it. What a page fetch may bring is the cover -
@@ -90,22 +90,29 @@ internal class PostVideoTest {
     }
 
     @Test
-    fun playStartsInTheBubbleAndLeavingStopsIt() {
+    fun aTapStreamsTheClipInTelegramsViewerWithTheReadersSession() {
         val clip = "uploads/inline.mp4"
+        site.serveImage(clip, ByteArray(2048) { 7 }, contentType = "video/mp4")
         val cell = openTopic(videoPost(clip, poster = null))
         harness.drawApp()
         assertFalse(site.recordedRequests.any { it.contains(clip) })
         val block = videoBlockOf(cell.messageObject!!)
         assertTrue(cell.delegate.openArticlePhoto(cell, block))
-        harness.layoutApp()
-        val view = harness.activity.findViewById<androidx.media3.ui.PlayerView>(io.github.baba983.nativedo.R.id.post_player)
-        assertEquals(site.url(clip), view.player!!.currentMediaItem!!.localConfiguration!!.uri.toString())
-        assertEquals(0f, view.player!!.volume, 0f)
+        assertTrue("upstream's viewer opened on the stream", PhotoViewer.getInstance().isVisibleOrAnimating())
+        for (item in listOf("videoItem", "speedItem")) {
+            val view = PhotoViewer::class.java.getDeclaredField(item).apply { isAccessible = true }
+                .get(PhotoViewer.getInstance()) as android.view.View
+            assertEquals("a post's clip offers the playback speed: $item", android.view.View.VISIBLE, view.visibility)
+        }
+        harness.await("its player to read the clip from the site") { site.recordedRequests.any { it.contains(clip) } }
+        assertTrue("as the signed-in reader", site.cookieHeaderFor(clip).orEmpty().contains("_t="))
+        assertFalse("a stream keeps no copy", DiscourseImageBridge.videoFileExists(block.video_id))
+        // These bytes are no video, so the player gives up: the reader is offered the download.
+        harness.await("the viewer to close and the download to be offered") {
+            !PhotoViewer.getInstance().isVisibleOrAnimating() &&
+                org.robolectric.shadows.ShadowDialog.getLatestDialog()?.isShowing == true
+        }
         assertNull(startedActivity())
-        harness.present(io.github.baba983.nativedo.settings.SettingsFragment())
-        harness.idleClock(500)
-        assertNull(view.player)
-        assertNull(view.parent)
         harness.assertNoTelegramSideEffects()
     }
 
@@ -308,34 +315,6 @@ internal class PostVideoTest {
         assertFalse(
             "and nothing was copied into the app's cache",
             DiscourseImageBridge.videoFileExists(block.video_id),
-        )
-        harness.assertNoTelegramSideEffects()
-    }
-
-    /**
-     * The viewer is only ever handed a file this client holds: opening it on a clip that is not
-     * there would show a player sitting on an empty file.
-     */
-    @Test
-    fun aClipThisClientDidNotFetchIsPlayedElsewhereInsteadOfOpeningOnAnEmptyFile() {
-        val clip = "uploads/never-arrives.mp4"
-        harness.bootApp()
-        site.serveCooked(TOPIC_ID, videoPost(clip, poster = null))
-        harness.await("the topic list to load") { rowCount() == 2 }
-        val fragment = TopicFragment.forTopic(TOPIC_ID, "A clip")
-        harness.present(fragment)
-        harness.await("the topic to load") { rowCount() == 1 }
-
-        val cell = laidOutCells().first { it.messageObject != null }
-        val block = videoBlockOf(cell.messageObject!!)
-
-        val opened = ArticlePhotoViewer.open(fragment, cell.messageObject!!, block)
-        val started = shadowOf(harness.activity).nextStartedActivity
-        assertTrue("the call was handled", opened)
-        assertEquals(
-            "a clip with no file is streamed from the site's own address",
-            site.url(clip),
-            started?.data.toString(),
         )
         harness.assertNoTelegramSideEffects()
     }

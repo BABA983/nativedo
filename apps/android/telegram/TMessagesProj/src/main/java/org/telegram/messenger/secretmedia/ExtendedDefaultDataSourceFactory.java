@@ -57,7 +57,7 @@ public final class ExtendedDefaultDataSourceFactory implements DataSource.Factor
                                     DataSource.Factory baseDataSourceFactory) {
         this.context = context.getApplicationContext();
         this.listener = listener;
-        this.baseDataSourceFactory = baseDataSourceFactory;
+        this.baseDataSourceFactory = io.github.baba983.nativedo.hooks.NativeDoHooks.httpDataSourceFactory(baseDataSourceFactory); // NativeDo: HTTP media uses the app's signed-in client
     }
 
     private final LongSparseArray<Uri> mtprotoUris = new LongSparseArray<>();

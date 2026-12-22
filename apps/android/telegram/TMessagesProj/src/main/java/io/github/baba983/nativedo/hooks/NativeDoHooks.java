@@ -1545,6 +1545,64 @@ public final class NativeDoHooks {
         controller.config.load(preferences);
     }
 
+    /** A video document that streams from an address of its own, not from a Telegram datacenter. */
+    public interface StreamedDocument {
+        android.net.Uri streamUri();
+    }
+
+    /** Where PhotoViewer streams a page block's video from; upstream's own address for the rest. */
+    public static android.net.Uri pageVideoUri(int account, org.telegram.tgnet.TLRPC.Document document, Object parent) {
+        if (document instanceof StreamedDocument) {
+            return ((StreamedDocument) document).streamUri();
+        }
+        return org.telegram.messenger.FileStreamLoadOperation.prepareUri(account, document, parent);
+    }
+
+    /** The viewer's own page adapter, when it can answer for a video that would not play. */
+    public interface PageVideoHost {
+        /** True when the host took over, so upstream's own dialog must not open. */
+        boolean onPageVideoError(int index);
+    }
+
+    public static boolean onPageVideoError(org.telegram.ui.PhotoViewer.PageBlocksAdapter adapter, int index) {
+        return adapter instanceof PageVideoHost && ((PageVideoHost) adapter).onPageVideoError(index);
+    }
+
+    /**
+     * Upstream shows its video menu (speed, loop) for a chat's message only; a host's clip gets it
+     * too. Casting stays out: it describes the media by its message and a receiver has no session.
+     */
+    public static void showPageVideoMenu(org.telegram.ui.PhotoViewer.PageBlocksAdapter adapter, boolean video,
+            android.view.View speed, android.view.View menu, android.view.View cast) {
+        if (!(adapter instanceof PageVideoHost)) {
+            return;
+        }
+        int visibility = video ? android.view.View.VISIBLE : android.view.View.GONE;
+        speed.setVisibility(visibility);
+        menu.setVisibility(visibility);
+        if (cast != null) {
+            cast.setVisibility(android.view.View.GONE);
+        }
+    }
+
+    public static boolean appliesPlaybackSpeed(org.telegram.messenger.MessageObject message,
+            org.telegram.ui.PhotoViewer.PageBlocksAdapter adapter) {
+        return message != null || adapter instanceof PageVideoHost;
+    }
+
+    private static volatile androidx.media3.datasource.DataSource.Factory httpDataSourceFactory;
+
+    /** The signed-in HTTP client upstream's VideoPlayer reads HTTP media through; null restores upstream's. */
+    public static void setHttpDataSourceFactory(androidx.media3.datasource.DataSource.Factory factory) {
+        httpDataSourceFactory = factory;
+    }
+
+    public static androidx.media3.datasource.DataSource.Factory httpDataSourceFactory(
+            androidx.media3.datasource.DataSource.Factory upstream) {
+        androidx.media3.datasource.DataSource.Factory factory = httpDataSourceFactory;
+        return factory == null ? upstream : factory;
+    }
+
     private NativeDoHooks() {
     }
 }

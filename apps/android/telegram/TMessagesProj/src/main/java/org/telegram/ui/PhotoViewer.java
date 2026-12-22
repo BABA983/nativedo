@@ -10629,6 +10629,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                         return;
                     }
                     FileLog.e(e);
+                    if (io.github.baba983.nativedo.hooks.NativeDoHooks.onPageVideoError(pageBlocksAdapter, currentIndex)) return; // NativeDo: a failed site stream offers this client's download
                     if (!menuItem.isSubItemVisible(gallery_menu_openin)) {
                         return;
                     }
@@ -10830,7 +10831,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         if (!isCurrentVideo) {
             scheduleActionBarHide(playerAutoStarted ? 3000 : 1000);
         }
-        if (currentMessageObject != null) {
+        if (io.github.baba983.nativedo.hooks.NativeDoHooks.appliesPlaybackSpeed(currentMessageObject, pageBlocksAdapter)) { // NativeDo: the next clip of a post keeps the chosen speed
             videoPlayer.setPlaybackSpeed(currentVideoSpeed);
         }
 
@@ -15995,6 +15996,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
             sameImage = currentPageBlock != null && currentPageBlock == pageBlock;
             currentPageBlock = pageBlock;
             isVideo = pageBlocksAdapter.isVideo(currentIndex) || pageBlocksAdapter.isHardwarePlayer(currentIndex);
+            io.github.baba983.nativedo.hooks.NativeDoHooks.showPageVideoMenu(pageBlocksAdapter, isVideo, speedItem, videoItem, castItem); // NativeDo: a post's clip has a chat video's speed menu
             menuItem.setSubItemShown(gallery_menu_create_sticker, false);
         } else {
             menuItem.setSubItemShown(gallery_menu_create_sticker, false);
@@ -20797,7 +20799,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
             }
             file = pageBlocksAdapter.getFile(currentIndex);
             if (file != null && !file.exists()) {
-                uri = FileStreamLoadOperation.prepareUri(currentAccount, (TLRPC.Document) media, pageBlocksAdapter.getParentObject());
+                uri = io.github.baba983.nativedo.hooks.NativeDoHooks.pageVideoUri(currentAccount, (TLRPC.Document) media, pageBlocksAdapter.getParentObject()); // NativeDo: a site clip streams from its own address
                 isStreaming = true;
             }
         } else if (sendPhotoType == SELECT_TYPE_NO_SELECT) {

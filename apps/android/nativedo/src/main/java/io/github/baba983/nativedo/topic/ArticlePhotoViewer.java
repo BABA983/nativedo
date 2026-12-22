@@ -56,7 +56,20 @@ public final class ArticlePhotoViewer {
         List<TL_iv.PageBlock> media = java.util.Collections.singletonList(block);
         PhotoViewer viewer = PhotoViewer.getInstance();
         viewer.setParentActivity(fragment.getParentActivity(), fragment.getResourceProvider());
-        viewer.openPhoto(0, new BlocksAdapter(message, media), new SourceProvider(message, media, null));
+        viewer.openPhoto(0, new BlocksAdapter(message, media, null), new SourceProvider(message, media, null));
+    }
+
+    /** A table cell's clip, which upstream lays out as a link and not as a block of its own. */
+    static void openTableVideo(BaseFragment fragment, MessageObject message, PostVideo video, Runnable streamFailed) {
+        TL_iv.pageBlockVideo block = new TL_iv.pageBlockVideo();
+        block.video_id = video.getId();
+        if (documentOf(message.messageOwner.rich_message, video.getId()) == null) {
+            message.messageOwner.rich_message.documents.add(DiscourseImageBridge.INSTANCE.videoDocument(video));
+        }
+        List<TL_iv.PageBlock> media = java.util.Collections.singletonList(block);
+        PhotoViewer viewer = PhotoViewer.getInstance();
+        viewer.setParentActivity(fragment.getParentActivity(), fragment.getResourceProvider());
+        viewer.openPhoto(0, new BlocksAdapter(message, media, streamFailed), new SourceProvider(message, media, null));
     }
 
     public static boolean open(BaseFragment fragment, MessageObject message, TL_iv.PageBlock block) {
@@ -65,17 +78,15 @@ public final class ArticlePhotoViewer {
 
     public static boolean open(BaseFragment fragment, MessageObject message, TL_iv.PageBlock block,
                                RecyclerListView list) {
+        return open(fragment, message, block, list, null);
+    }
+
+    /** [streamFailed] runs, with the viewer closed, when a clip cannot be played from the site. */
+    public static boolean open(BaseFragment fragment, MessageObject message, TL_iv.PageBlock block,
+                               RecyclerListView list, Runnable streamFailed) {
         if (fragment == null || fragment.getParentActivity() == null || message == null
                 || message.messageOwner == null || message.richLayout == null || block == null) {
             return false;
-        }
-        // A video block is drawn from its cover, and the clip's own bytes are fetched when play is
-        // pressed: a clip this client does not hold - one it would not fetch, one the site would
-        // not hand over - is streamed by whatever the device plays videos with, rather than handed
-        // to a player that would sit on a file that is not there.
-        if (block instanceof TL_iv.pageBlockVideo
-                && !DiscourseImageBridge.INSTANCE.videoFileExists(((TL_iv.pageBlockVideo) block).video_id)) {
-            return stream(fragment, block);
         }
         ArrayList<TL_iv.PageBlock> media = new ArrayList<>();
         message.richLayout.collectMediaBlocks(media);
@@ -86,7 +97,7 @@ public final class ArticlePhotoViewer {
         groupMedia(message, media);
         PhotoViewer viewer = PhotoViewer.getInstance();
         viewer.setParentActivity(fragment.getParentActivity(), fragment.getResourceProvider());
-        return viewer.openPhoto(index, new BlocksAdapter(message, media), new SourceProvider(message, media, list));
+        return viewer.openPhoto(index, new BlocksAdapter(message, media, streamFailed), new SourceProvider(message, media, list));
     }
 
     /**
@@ -239,13 +250,24 @@ public final class ArticlePhotoViewer {
         }
     }
 
-    private static class BlocksAdapter implements PhotoViewer.PageBlocksAdapter {
+    private static class BlocksAdapter implements PhotoViewer.PageBlocksAdapter, NativeDoHooks.PageVideoHost {
         private final MessageObject messageObject;
         private final List<TL_iv.PageBlock> blocks;
+        private final Runnable streamFailed;
 
-        BlocksAdapter(MessageObject messageObject, List<TL_iv.PageBlock> blocks) {
+        BlocksAdapter(MessageObject messageObject, List<TL_iv.PageBlock> blocks, Runnable streamFailed) {
             this.messageObject = messageObject;
             this.blocks = blocks;
+            this.streamFailed = streamFailed;
+        }
+
+        @Override
+        public boolean onPageVideoError(int index) {
+            File file = getFile(index);
+            if (streamFailed == null || file != null && file.exists()) return false;
+            PhotoViewer.getInstance().closePhoto(false, false);
+            streamFailed.run();
+            return true;
         }
 
         private TL_iv.RichMessage page() {

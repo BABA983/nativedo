@@ -323,6 +323,16 @@ object DiscourseImageBridge {
         )
     }
 
+    /** The clip behind a table cell's link: its address is all the cell keeps of it. */
+    fun linkedVideo(url: String): PostVideo = PostVideo(
+        id = idOf(url),
+        url = url,
+        name = url.substringBefore('?').substringAfterLast('/').ifEmpty { "video.mp4" },
+        width = DEFAULT_FRAME_WIDTH,
+        height = DEFAULT_FRAME_WIDTH * 9 / 16,
+        cover = null,
+    ).also { videos[it.id] = it }
+
     /** A video tag's own frame, or the ratio the site put on the wrapper around it. */
     private fun frameSize(element: Element): Pair<Int, Int> {
         val width = element.attr("width").toIntOrNull() ?: 0
@@ -357,7 +367,7 @@ object DiscourseImageBridge {
      * thumbnail, fetched to the location the loader looks in, and the clip's own bytes are only
      * needed when someone presses play on it.</p>
      */
-    fun videoDocument(video: PostVideo): TLRPC.TL_document = TLRPC.TL_document().apply {
+    fun videoDocument(video: PostVideo): TLRPC.TL_document = StreamedVideo(video.url).apply {
         id = video.id
         dc_id = 0
         access_hash = 0
@@ -1215,6 +1225,10 @@ object DiscourseImageBridge {
 
     init {
         NativeDoHooks.setMediaBlockDownloadHandler(downloadHandler)
+        // Asked per player, so a clip is always read with the account signed in now.
+        NativeDoHooks.setHttpDataSourceFactory {
+            siteMediaSource(org.telegram.messenger.ApplicationLoader.applicationContext).createDataSource()
+        }
     }
 
     /** Registers how a press on the block's own download button starts (or retries) one fetch. */
@@ -1505,3 +1519,8 @@ data class PostVideo(
     val height: Int,
     val cover: PostImage?,
 )
+
+/** A clip PhotoViewer streams from the site while this client does not hold its file. */
+internal class StreamedVideo(private val url: String) : TLRPC.TL_document(), NativeDoHooks.StreamedDocument {
+    override fun streamUri(): android.net.Uri = android.net.Uri.parse(url)
+}
