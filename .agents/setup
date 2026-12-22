@@ -31,6 +31,27 @@ TEMURIN_JDK_DIR="/opt/temurin-17"
 SECONDS=0
 log() { printf '\n[%s +%ss] %s\n' "$(date +%H:%M:%S)" "$SECONDS" "$*"; }
 
+# --- Full Telegram native dependency trees (the :nativedo build) -------------
+# `apps/android/telegram` keeps upstream's `.gitmodules` and 28 gitlink entries,
+# but a fresh clone has empty dependency directories; the NDK library build and
+# the media included build need them on disk. `scripts/telegram-deps.sh` fetches
+# each pinned tree from its own remote
+# (never from another worktree, no prebuilt `.so`) and skips any tree already
+# stamped at the pin. Best-effort and bounded: unit tests do not need the trees,
+# and a slow network must not fail orb setup.
+# Started before the toolchain install, which it does not depend on, and
+# collected at the end of setup.
+deps_pid=""
+deps_log=/tmp/telegram-deps.log
+if [[ -x "$REPO_ROOT/scripts/telegram-deps.sh" ]]; then
+  log "Fetching Telegram native dependency trees in the background"
+  PYTHONUNBUFFERED=1 timeout --signal=TERM --kill-after=10s 600 \
+    "$REPO_ROOT/scripts/telegram-deps.sh" >"$deps_log" 2>&1 &
+  deps_pid=$!
+  # A failed toolchain install must not leave the fetch running.
+  trap 'kill "$deps_pid" 2>/dev/null || true' EXIT
+fi
+
 # --- System packages ---------------------------------------------------------
 # AGP 9.5 and Kotlin 2.2 both target JVM 17, so a JDK 17+ is required.
 need_jdk=1
@@ -173,20 +194,15 @@ kotlin.compiler.execution.strategy=in-process
 kotlin.daemon.jvmargs=-Xmx1024m
 EOF
 
-# --- Full Telegram native dependency trees (the :nativedo build) -------------
-# `apps/android/telegram` keeps upstream's `.gitmodules` and 28 gitlink entries,
-# but a fresh clone has empty dependency directories; the NDK library build and
-# the media included build need them on disk. `scripts/telegram-deps.sh` fetches
-# each pinned tree from its own remote
-# (never from another worktree, no prebuilt `.so`) and skips any tree already
-# stamped at the pin. Best-effort and bounded: unit tests do not need the trees,
-# and a slow network must not fail orb setup.
-if [[ -x "$REPO_ROOT/scripts/telegram-deps.sh" ]]; then
-  if timeout --signal=TERM --kill-after=10s 600 "$REPO_ROOT/scripts/telegram-deps.sh" >/dev/null 2>&1; then
+# --- Collect the background dependency fetch ---------------------------------
+if [[ -n "$deps_pid" ]]; then
+  if wait "$deps_pid"; then
     log "Telegram native dependency trees materialized"
   else
     echo "WARNING: Telegram dependency trees were not fully materialized; run scripts/telegram-deps.sh before a native build."
+    grep -E '^(FAIL|ERROR)' "$deps_log" || tail -n 5 "$deps_log"
   fi
+  trap - EXIT
 fi
 
 # --- Repo git hooks ----------------------------------------------------------

@@ -36,6 +36,7 @@ import sys
 import tarfile
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, List, Optional
 
@@ -50,6 +51,11 @@ from telegramlib import (  # noqa: E402
     repo_root,
     verify_dependencies,
 )
+
+
+# Each tree has its own remote and destination, and most of a fetch is spent
+# waiting for that remote, so several run at once.
+FETCH_WORKERS = 6
 
 
 def _stderr_text(proc: subprocess.CompletedProcess) -> str:
@@ -139,24 +145,25 @@ def materialize(
     timeout: int,
     log: Callable[[str], None] = print,
 ) -> int:
-    failures = 0
-    for dep in plan:
+    def materialize_one(dep: Dependency) -> bool:
         dest = root / dep.path
         on_disk = read_stamp(dest)
         if on_disk == dep.sha and dest.is_dir() and any(dest.iterdir()):
             log(f"ok      {dep.name} ({dep.sha[:12]})")
-            continue
+            return True
         started = time.time()
         log(f"fetch   {dep.name} ({dep.sha[:12]}) from {dep.url}")
         try:
             _fetch_dependency(dep, dest, timeout)
         except (TelegramPinError, subprocess.SubprocessError, OSError) as exc:
-            failures += 1
             log(f"FAIL    {dep.name}: {exc}")
-            continue
+            return False
         (dest / DEP_STAMP).write_text(dep.sha + "\n", encoding="utf-8")
         log(f"done    {dep.name} in {time.time() - started:.0f}s")
-    return failures
+        return True
+
+    with ThreadPoolExecutor(max_workers=FETCH_WORKERS) as pool:
+        return sum(not ok for ok in pool.map(materialize_one, plan))
 
 
 def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
