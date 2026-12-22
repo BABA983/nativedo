@@ -64,7 +64,7 @@ data class NewTopicDraftKey(
  * A private message that is being written but has not been sent: the title, its recipients and the
  * body. It is kept apart from [NewTopicDraft] on purpose - a half-written public topic and a
  * half-written private message are different pieces of work, and the recipients belong to one of
- * them only. There is no topic id yet, so the key is the account (and the site) alone.
+ * them only.
  */
 data class PrivateMessageDraft(
     val title: String = "",
@@ -72,16 +72,43 @@ data class PrivateMessageDraft(
     val raw: String = "",
 )
 
+/**
+ * There is no topic id yet, so the key is the site, the account and [recipient], the person the form
+ * was opened for. A form opened for nobody keeps the prefix this key always had.
+ */
 data class PrivateMessageDraftKey(
     val baseUrl: String,
     val username: String,
+    val recipient: String = "",
 ) {
     internal fun preferencePrefix(): String = buildString {
         append("pm|")
         append(baseUrl.trim().trimEnd('/').lowercase())
         append('|')
         append(username.trim().lowercase())
+        if (recipient.isNotBlank()) {
+            append("|to|")
+            append(recipient.trim().lowercase())
+        }
     }
+}
+
+/**
+ * An edit the site has not taken: the reader's [raw], and the post's own markdown it was written
+ * over ([original]), which is what the site compares to refuse an edit over somebody else's.
+ */
+data class PostEditDraft(
+    val raw: String,
+    val original: String,
+)
+
+data class PostEditDraftKey(
+    val baseUrl: String,
+    val username: String,
+    val postId: Long,
+) {
+    internal fun preferencePrefix(): String =
+        "edit|${baseUrl.trim().trimEnd('/').lowercase()}|${username.trim().lowercase()}|$postId"
 }
 
 class TopicReplyDraftStore(
@@ -105,6 +132,13 @@ class TopicReplyDraftStore(
     fun savePrivateMessage(key: PrivateMessageDraftKey, draft: PrivateMessageDraft) {
         persistence.savePrivateMessage(key, draft)
     }
+
+    fun loadEdit(key: PostEditDraftKey): PostEditDraft? = persistence.loadEdit(key)
+
+    /** Null forgets the edit. */
+    fun saveEdit(key: PostEditDraftKey, draft: PostEditDraft?) {
+        persistence.saveEdit(key, draft)
+    }
 }
 
 interface TopicReplyDraftPersistence {
@@ -119,6 +153,10 @@ interface TopicReplyDraftPersistence {
     fun loadPrivateMessage(key: PrivateMessageDraftKey): PrivateMessageDraft
 
     fun savePrivateMessage(key: PrivateMessageDraftKey, draft: PrivateMessageDraft)
+
+    fun loadEdit(key: PostEditDraftKey): PostEditDraft?
+
+    fun saveEdit(key: PostEditDraftKey, draft: PostEditDraft?)
 }
 
 class SharedPreferencesTopicReplyDraftPersistence(
@@ -196,6 +234,22 @@ class SharedPreferencesTopicReplyDraftPersistence(
         editor.putString("$prefix.raw", draft.raw)
         editor.apply()
     }
+
+    override fun loadEdit(key: PostEditDraftKey): PostEditDraft? {
+        val prefix = key.preferencePrefix()
+        return PostEditDraft(
+            raw = preferences.getString("$prefix.raw", null) ?: return null,
+            original = preferences.getString("$prefix.original", null) ?: return null,
+        )
+    }
+
+    override fun saveEdit(key: PostEditDraftKey, draft: PostEditDraft?) {
+        val prefix = key.preferencePrefix()
+        preferences.edit()
+            .putString("$prefix.raw", draft?.raw)
+            .putString("$prefix.original", draft?.original)
+            .apply()
+    }
 }
 
 private object NoOpTopicReplyDraftPersistence : TopicReplyDraftPersistence {
@@ -210,4 +264,8 @@ private object NoOpTopicReplyDraftPersistence : TopicReplyDraftPersistence {
     override fun loadPrivateMessage(key: PrivateMessageDraftKey): PrivateMessageDraft = PrivateMessageDraft()
 
     override fun savePrivateMessage(key: PrivateMessageDraftKey, draft: PrivateMessageDraft) = Unit
+
+    override fun loadEdit(key: PostEditDraftKey): PostEditDraft? = null
+
+    override fun saveEdit(key: PostEditDraftKey, draft: PostEditDraft?) = Unit
 }

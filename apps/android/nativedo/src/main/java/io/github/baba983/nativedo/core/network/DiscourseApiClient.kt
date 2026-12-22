@@ -823,7 +823,12 @@ class DiscourseApiClient(
      * `{"post": {...}}`, and that post - its cooked body and its refreshed permissions - is what the
      * caller rebuilds the row from; nothing here derives cooked from raw.
      */
-    suspend fun updatePost(postId: Long, raw: String, editReason: String? = null): Post =
+    suspend fun updatePost(
+        postId: Long,
+        raw: String,
+        editReason: String? = null,
+        originalText: String? = null,
+    ): Post =
         runWithSessionBoundary(requiresAuthentication = true) {
             val csrfToken = csrfToken()
             readableRefusal {
@@ -831,6 +836,7 @@ class DiscourseApiClient(
                     id = postId,
                     raw = raw,
                     editReason = editReason,
+                    originalText = originalText,
                     csrfToken = csrfToken,
                 ).post.toModel(emojiCatalog = emojiGroupsForDecoration().toEmojiCatalog())
             }

@@ -376,20 +376,16 @@ public class NewTopicFragment extends BaseFragment {
 
     /**
      * The recipient an entry point already knew (a profile the reader pressed 私信 on) starts filled
-     * in - but only when the reader has no half-written message of their own in the draft, which is
-     * theirs and wins.
+     * in; a half-written message to that person then brings back the recipients it was left with.
      */
     private void applyInitialRecipient() {
         if (recipientsField == null || initialRecipient == null || initialRecipient.isEmpty()) {
             return;
         }
-        if (container != null) {
-            PrivateMessageDraft draft = container.getTopicReplyDraftStore().loadPrivateMessage(pmDraftKey());
-            if (!draft.getRecipients().isEmpty()) {
-                return;
-            }
-        }
+        // Not the reader's own writing yet, so it is not a draft.
+        restoringDraft = true;
         recipientsField.setText(initialRecipient);
+        restoringDraft = false;
     }
 
     /**
@@ -672,8 +668,9 @@ public class NewTopicFragment extends BaseFragment {
     }
 
     /**
-     * The key a private-message draft is stored under: the site and the account, kept apart from the
-     * public new-topic draft so the two half-written forms never overwrite each other.
+     * The key a private-message draft is stored under: the site, the account and the person the form
+     * was opened for, so what was written to one never appears in a message to another. A message to
+     * this same person begun from a form opened for nobody is still that one draft.
      */
     private PrivateMessageDraftKey pmDraftKey() {
         if (pmDraftKey != null) {
@@ -686,7 +683,17 @@ public class NewTopicFragment extends BaseFragment {
                 username = snapshot.getUsername();
             }
         }
-        return pmDraftKey = new PrivateMessageDraftKey(container == null ? "" : container.getBaseUrl(), username);
+        String baseUrl = container == null ? "" : container.getBaseUrl();
+        PrivateMessageDraftKey unaddressed = new PrivateMessageDraftKey(baseUrl, username, "");
+        if (initialRecipient == null || container == null) {
+            return pmDraftKey = unaddressed;
+        }
+        PrivateMessageDraftKey addressed = new PrivateMessageDraftKey(baseUrl, username, initialRecipient);
+        PrivateMessageDraft begun = container.getTopicReplyDraftStore().loadPrivateMessage(unaddressed);
+        boolean same = begun.getRecipients().trim().equalsIgnoreCase(initialRecipient)
+                && !(begun.getTitle().trim().isEmpty() && begun.getRaw().trim().isEmpty())
+                && container.getTopicReplyDraftStore().loadPrivateMessage(addressed).equals(new PrivateMessageDraft());
+        return pmDraftKey = same ? unaddressed : addressed;
     }
 
     /** Puts the form back: the title, the body, and the recipients (or the category) it carried. */

@@ -282,7 +282,8 @@ interface DiscourseApiService {
 
     /**
      * `PUT /posts/{id}.json`: the edit route. Discourse's `posts#update` requires `post` and reads
-     * `post[raw]` (and optional `post[edit_reason]`), and answers `{"post": {...}}` - not a bare post
+     * `post[raw]` (and optional `post[edit_reason]`; `post[original_text]` makes it refuse with 409 an
+     * edit written over markdown the post no longer has), and answers `{"post": {...}}` - not a bare post
      * like `show`.
      */
     @FormUrlEncoded
@@ -291,6 +292,7 @@ interface DiscourseApiService {
         @Path("id") id: Long,
         @Field("post[raw]") raw: String,
         @Field("post[edit_reason]") editReason: String?,
+        @Field("post[original_text]") originalText: String?,
         @Header("X-CSRF-Token") csrfToken: String,
     ): PostUpdateResponseDto
 

@@ -472,12 +472,12 @@ object DiscourseLoader {
         container: AppContainer,
         postId: Long,
         raw: String,
-        editReason: String?,
+        originalText: String,
         onEdited: (Post) -> Unit,
         onFailed: (Throwable) -> Unit,
     ) {
         scope.launch {
-            runCatching { container.discourseApiClient.updatePost(postId, raw, editReason) }
+            runCatching { container.discourseApiClient.updatePost(postId, raw, originalText = originalText) }
                 .onSuccess(onEdited)
                 .onFailure(onFailed)
         }

@@ -317,7 +317,10 @@ screen or losing the process mid-send keeps it. An accepted write, including one
 site holds for review, removes only what was sent; a refused one returns ahead of
 anything typed since, and if its screen is gone the screen in front says so. Nothing is
 sent again automatically, because a lost answer does not say whether the site took the
-write. An account switch must not transfer an open field to the new reader. The [reading/state design](reading-state.md) owns
+write. An unsent edit of a post is kept too, per post and apart from the reply draft,
+with the markdown it was written over: the next edit of that post resumes it, its strip
+says so, and closing the strip drops it. A private-message draft belongs to the person
+the form was opened for. An account switch must not transfer an open field to the new reader. The [reading/state design](reading-state.md) owns
 session fences, recovery and accepted-write readback rules.
 
 ### IME and clipboard media

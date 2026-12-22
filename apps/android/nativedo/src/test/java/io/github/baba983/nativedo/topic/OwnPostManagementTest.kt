@@ -64,6 +64,8 @@ import java.util.concurrent.TimeUnit
  *   <li>a failed edit whose strip is not put back, leaving the reader still editing with no label
  *       and - because the strip's own close button is the only way out - no way to cancel;</li>
  *   <li>an edit that eats the reply draft the field was holding;</li>
+ *   <li>an edit lost by leaving the topic, or by leaving while a refused one was on its way;</li>
+ *   <li>a resumed edit written over a post somebody else changed meanwhile;</li>
  *   <li>a second press that sends a second write;</li>
  *   <li>a write the site refused that still changes the row;</li>
  *   <li>a delete whose 204 leaves the row claiming permissions the site never confirmed (a guessed
@@ -420,6 +422,96 @@ internal class OwnPostManagementTest {
         harness.renderApp("own-post-edit-cancelled")
         harness.assertNoTelegramSideEffects()
     }
+
+    /**
+     * Leaving with an edit open. The next edit of that post takes it up again, still against the
+     * markdown it was written over; an accepted one leaves nothing to resume, and the reply the
+     * reader had in the field is theirs throughout.
+     */
+    @Test
+    fun anEditLeftOpenIsResumedAgainstTheMarkdownItWasWrittenOver() {
+        servedPost = postJson(raw = "Hello from **Android**.")
+        harness.bootApp()
+        harness.await("the topic list to load") { rowCount() == 2 }
+        openTheTopic()
+        composer().setFieldText("a reply in progress")
+        startEditing("Hello from **Android**.")
+        composer().setFieldText("a long rewrite")
+        harness.idle()
+        leaveTheTopic()
+        assertTrue("the reader is told it is kept", shownTexts().any { "接着写" in it })
+
+        // The post changed on the site while the reader was away.
+        servedPost = postJson(raw = "Changed by a moderator.")
+        openTheTopic()
+        assertEquals("the reply is untouched", "a reply in progress", composer().getFieldText()?.toString())
+        startEditing("a long rewrite")
+        harness.layoutApp()
+        harness.renderApp("own-post-edit-resumed")
+        composer().sendMessage()
+        harness.await("the edit to finish") { composer().getFieldText()?.toString() == "a reply in progress" }
+        assertEquals("Hello from **Android**.",
+            formFields(site.requestBodyFor("posts/$POST_ID.json")!!)["post[original_text]"])
+
+        startEditing("Changed by a moderator.")
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /** Leaving while the write is out: a refusal keeps the text, an acceptance does not offer it again. */
+    @Test
+    fun anEditRefusedAfterItsScreenLeftIsKept() {
+        servedPost = postJson(raw = "Hello from **Android**.")
+        var refuse = true
+        val (arrived, release) = holdTheEditAnswer {
+            if (refuse) MockResponse().setResponseCode(422).setHeader("Content-Type", "application/json")
+                .setBody(harness.fixture("error-422-post.json"))
+            else jsonResponse(updateAnswer.toString())
+        }
+        harness.bootApp()
+        harness.await("the topic list to load") { rowCount() == 2 }
+        openTheTopic()
+        startEditing("Hello from **Android**.")
+        composer().setFieldText("a long rewrite")
+        harness.idle()
+        composer().sendMessage()
+        harness.await("the write to be out") { arrived.count == 0L }
+        leaveTheTopic()
+        release.countDown()
+        harness.await("the refusal to be said on the list") { shownTexts().any { "修改没有提交" in it } }
+
+        openTheTopic()
+        startEditing("a long rewrite")
+        refuse = false
+        composer().sendMessage()
+        leaveTheTopic()
+        harness.await("the second write") {
+            site.recordedRequests.count { it == "PUT /posts/$POST_ID.json" } == 2
+        }
+        harness.idleClock(300)
+        openTheTopic()
+        startEditing("Hello from **Android**.")
+        harness.assertNoTelegramSideEffects()
+    }
+
+    private fun openTheTopic() {
+        harness.present(TopicFragment.forTopic(TOPIC_ID, "Edit"))
+        harness.await("the topic to load") { rowCount() == 1 && laidOutCells().isNotEmpty() }
+    }
+
+    private fun leaveTheTopic() {
+        harness.visibleFragment()!!.finishFragment(false)
+        harness.await("the list to come back") { rowCount() == 2 }
+        harness.idle()
+    }
+
+    /** Opens the editor and waits for the text it must open on. */
+    private fun startEditing(text: String) {
+        openMenuItem("编辑")
+        harness.await("the editor to open on: $text") { composer().getFieldText()?.toString() == text }
+    }
+
+    private fun shownTexts(): List<String> = viewsUnder(harness.activity.window.decorView)
+        .mapNotNull { (it as? android.widget.TextView)?.text?.toString() }
 
     /**
      * A second press while a write is out is refused: one press, one write.
