@@ -1057,6 +1057,7 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
     protected void onStart() {
         super.onStart();
         NativeDo.container(this).getMessageBusSession().onForeground();
+        io.github.baba983.nativedo.notifications.SystemNotifications.onForeground();
         NativeDo.container(this).getBrowserClearanceRefresher().onForeground();
         // Upstream's daily cache and log cleanup runs from LaunchActivity, which this app replaces.
         io.github.baba983.nativedo.settings.StorageJanitor.onForeground(this);
@@ -1101,6 +1102,7 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
     protected void onStop() {
         super.onStop();
         NativeDo.container(this).getMessageBusSession().onBackground();
+        io.github.baba983.nativedo.notifications.SystemNotifications.onBackground(this);
         // No foreground service keeps audio alive behind other apps; the strip resumes it on return.
         io.github.baba983.nativedo.topic.SiteAudio.onBackground();
         NativeDo.container(this).getBrowserClearanceRefresher().onBackground();

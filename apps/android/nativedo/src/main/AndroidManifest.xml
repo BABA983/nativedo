@@ -102,6 +102,12 @@
             </intent-filter>
         </activity>
 
+        <!-- The periodic look for new notifications while the app is away (SystemNotifications). -->
+        <service
+            android:name="io.github.baba983.nativedo.notifications.NotificationCheckService"
+            android:exported="true"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <!--
           Telegram's shell and share screens export the Telegram deep-link routes (tg, tgb, tonsite,
           telegram.me/.dog/t.me). This client must claim none of them: the activities themselves are

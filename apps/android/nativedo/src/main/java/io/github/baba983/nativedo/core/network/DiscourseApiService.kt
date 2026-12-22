@@ -141,6 +141,7 @@ interface DiscourseApiService {
         @Query("before_created_at") beforeCreatedAt: String? = null,
         @Query("before_id") beforeId: Long? = null,
         @Query("limit") limit: Int,
+        @Header("Discourse-Present") present: String? = null,
     ): NotificationsResponseDto
 
     /**

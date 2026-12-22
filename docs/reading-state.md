@@ -480,6 +480,16 @@ followed by failed readback remains accepted: offer reload, do not replay a dele
 or chat send. Notification counts come from bootstrap/MessageBus, not guessed local
 decrements; slow readback must not override newer bus state or another account.
 
+While the app is away there is no push gateway, so a periodic system job
+([SystemNotifications](../apps/android/nativedo/src/main/java/io/github/baba983/nativedo/notifications/SystemNotifications.kt))
+reads the newest notifications about every 15 minutes, the platform's shortest period, and
+later under battery saving. It shows unread items of the types Discourse itself pushes, plus
+chat mentions, invitations and reminders; likes and badges wait in the list. The newest id the
+reader or a check has seen bounds what is news; before any list was read, the time the app was
+left does. The check sends `Discourse-Present: false`, marks nothing read, and stays outside
+the session boundary: with nobody there to act, a refusal or challenge is only a failed read.
+Reading the list, turning the setting off or losing the session empties the shade.
+
 MessageBus is a foreground session-owned poller, not OS background push. Use the
 site's bootstrap polling base, channel-local positions and cross-origin credentials
 as specified in the [endpoint contract](../contracts/discourse/endpoints.md).

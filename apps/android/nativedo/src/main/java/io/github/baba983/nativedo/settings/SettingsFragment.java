@@ -55,6 +55,7 @@ import io.github.baba983.nativedo.core.network.DohSettings;
 import io.github.baba983.nativedo.core.network.EdgeNodeSelector;
 import io.github.baba983.nativedo.core.session.AppSessionState;
 import io.github.baba983.nativedo.core.session.SessionSnapshot;
+import io.github.baba983.nativedo.notifications.SystemNotifications;
 import io.github.baba983.nativedo.profile.ProfileQrFragment;
 import io.github.baba983.nativedo.sessionui.SessionUi;
 import io.github.baba983.nativedo.sessionui.SessionUiState;
@@ -110,6 +111,7 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
     private static final int ROW_CHECK_UPDATE = 27;
     private static final int ROW_HOME_FEED = 28;
     private static final int ROW_DEVICES = 29;
+    private static final int ROW_SYSTEM_NOTIFICATIONS = 30;
 
     /** Upstream's header block: a 120dp avatar container and the two titles, 200dp minus the 12dp
      * the list adds above it ({@code SettingsActivity.fillItems}'s {@code asCustomShadow(topView,
@@ -841,9 +843,11 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
                 IconBackgroundColors.CYAN.top, IconBackgroundColors.CYAN.bottom,
                 org.telegram.messenger.R.drawable.settings_folders, "默认首页",
                 "启动时打开「" + HomeFeedSettings.label(HomeFeedSettings.feed(context)) + "」"));
+        items.add(UItem.asRippleCheck(ROW_SYSTEM_NOTIFICATIONS, "系统通知")
+                .setChecked(SystemNotifications.isOn(context)));
         items.add(UItem.asRippleCheck(ROW_OPEN_IN_APP, "在应用内打开链接")
                 .setChecked(LinkOpenSettings.INSTANCE.isInApp(context)));
-        items.add(UItem.asShadow("默认首页在下次打开应用时生效。关闭“在应用内打开链接”后，普通链接交给系统的自定义标签页；本站话题链接仍在本应用内打开。"));
+        items.add(UItem.asShadow("系统通知在离开应用后约每 15 分钟检查一次，系统省电时会更晚。默认首页在下次打开应用时生效。关闭“在应用内打开链接”后，普通链接交给系统的自定义标签页；本站话题链接仍在本应用内打开。"));
 
         fillNetworkItems(items, context);
 
@@ -984,6 +988,11 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
             // The reader's choice; the browser hook reads the same preference on the next link.
             LinkOpenSettings.INSTANCE.setInApp(getContext(), !LinkOpenSettings.INSTANCE.isInApp(getContext()));
             listView.adapter.update(true);
+        } else if (item.id == ROW_SYSTEM_NOTIFICATIONS) {
+            if (getParentActivity() != null) {
+                SystemNotifications.toggle(getParentActivity());
+                listView.adapter.update(true);
+            }
         } else if (item.id == ROW_DOH_ENABLED) {
             DohSettings.INSTANCE.setEnabled(getContext(), !DohSettings.INSTANCE.isEnabled(getContext()));
             applyDohSettings();

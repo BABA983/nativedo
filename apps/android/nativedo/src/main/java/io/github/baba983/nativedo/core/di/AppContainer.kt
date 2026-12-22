@@ -345,6 +345,7 @@ class AppContainer @JvmOverloads constructor(
                 discourseReadCache.clear()
                 profileRepository.clearCache()
                 deviceKeyStore.clear()
+                appContext?.let(io.github.baba983.nativedo.notifications.SystemNotifications::clear)
             },
             keyModeActive = { deviceKeyStore.isKeyModeEnabled() },
             keyIdentityProbe = {
