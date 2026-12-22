@@ -54,6 +54,8 @@ import io.github.baba983.nativedo.core.presence.TypingPresencePolicy;
 import io.github.baba983.nativedo.core.session.SessionSnapshot;
 import io.github.baba983.nativedo.feature.topic.data.TopicReadMarks;
 import io.github.baba983.nativedo.feature.topic.data.TopicReadReporter;
+import io.github.baba983.nativedo.feature.topic.data.PostEditDraft;
+import io.github.baba983.nativedo.feature.topic.data.PostEditDraftKey;
 import io.github.baba983.nativedo.feature.topic.data.TopicReplyDraft;
 import io.github.baba983.nativedo.feature.topic.data.TopicReplyDraftKey;
 import io.github.baba983.nativedo.hooks.NativeDoHooks;
@@ -539,6 +541,10 @@ public class TopicFragment extends BaseFragment
      */
     private long editPostId = -1;
     private Integer editPostNumber;
+    /** The markdown the site had when this edit was written, kept with the edit across screens. */
+    private String editOriginal = "";
+    /** True when the editor opened on an edit the reader left unsent, which its label says. */
+    private boolean editResumed;
     /** The reply the field held when the edit began; it is what a cancel or a finish restores. */
     private TopicReplyDraft editReplyBackup;
     /**
@@ -3944,6 +3950,12 @@ public class TopicFragment extends BaseFragment
             listView.stopScroll();
         }
         saveDraft();
+        if (editFloor >= 0 && !sendingEdit && container.getTopicReplyDraftStore().loadEdit(editDraftKey()) != null) {
+            // Said once this screen is off the stack, on the one the reader went back to.
+            final android.app.Activity host = getParentActivity();
+            AndroidUtilities.runOnUIThread(() -> noteReplyOutcome(
+                    host, org.telegram.messenger.R.raw.info, "修改还没有提交，再次编辑这一楼时会接着写"));
+        }
         stopReplyPresence(true);
         if (composerTools != null) {
             composerTools.onDestroy();
@@ -5910,6 +5922,14 @@ public class TopicFragment extends BaseFragment
         if (container == null || composer == null) {
             return;
         }
+        if (editFloor >= 0) {
+            // The rebuilt field is still the edit's; the reply waits behind it.
+            PostEditDraft edit = container.getTopicReplyDraftStore().loadEdit(editDraftKey());
+            setFieldTextSilently(edit == null ? editOriginal : edit.getRaw());
+            updateComposerActions();
+            fallbackFieldPanel();
+            return;
+        }
         // A rebuilt view takes back only what was in the field: a reply on its way is not in it.
         TopicReplyDraft draft = sendingReplies.isEmpty()
                 ? container.getTopicReplyDraftStore().load(draftKey())
@@ -5938,12 +5958,26 @@ public class TopicFragment extends BaseFragment
             return;
         }
         if (editFloor >= 0) {
-            // The field holds the post being edited, not a reply: the reader's reply draft is kept
-            // aside and must not be overwritten with the edit's markdown.
+            // The field holds the post being edited, not a reply: it has a draft of its own, and an
+            // edit on its way was stored by the send.
+            if (!sendingEdit) {
+                storeEditDraft(fieldText());
+            }
             return;
         }
         typedReply = fieldText();
         storeReplyDraft();
+    }
+
+    private PostEditDraftKey editDraftKey() {
+        return new PostEditDraftKey(container.getBaseUrl(), draftAccount(), editPostId);
+    }
+
+    /** Keeps the edit for the next time this post is edited; an unchanged or empty one is not kept. */
+    private void storeEditDraft(String raw) {
+        boolean changed = !raw.trim().isEmpty() && !raw.equals(editOriginal);
+        container.getTopicReplyDraftStore().saveEdit(
+                editDraftKey(), changed ? new PostEditDraft(raw, editOriginal) : null);
     }
 
     /**
@@ -6043,7 +6077,8 @@ public class TopicFragment extends BaseFragment
                 Integer number = editPostNumber;
                 // The strip is the edit's own label and its close button is the cancel, labelled
                 // for the edit rather than for a reply.
-                replyPanel.showEdit("编辑 #" + (number == null ? "?" : number.toString()));
+                replyPanel.showEdit("编辑 #" + (number == null ? "?" : number.toString())
+                        + (editResumed ? " · 上次没提交的修改" : ""));
             }
             return;
         }
@@ -6361,7 +6396,16 @@ public class TopicFragment extends BaseFragment
         editFloor = floor;
         editPostId = post.getId();
         editPostNumber = post.getPostNumber();
-        setFieldTextSilently(post.getRaw() == null ? "" : post.getRaw());
+        editOriginal = post.getRaw() == null ? "" : post.getRaw();
+        PostEditDraft kept = container.getTopicReplyDraftStore().loadEdit(editDraftKey());
+        // An edit whose answer never arrived may have landed: then there is nothing left to resume.
+        editResumed = kept != null && !kept.getRaw().trim().equals(editOriginal.trim());
+        if (editResumed) {
+            // Still measured against the markdown it was written over, so a post somebody else has
+            // changed since is refused by the site rather than overwritten.
+            editOriginal = kept.getOriginal();
+        }
+        setFieldTextSilently(editResumed ? kept.getRaw() : editOriginal);
         updateComposerActions();
         // The strip is the edit's own label and its close button is the cancel; the same call a send
         // that did not land uses to put it back.
@@ -6370,11 +6414,12 @@ public class TopicFragment extends BaseFragment
         AndroidUtilities.showKeyboard(composer.getEditField());
     }
 
-    /** The strip's close button while an edit is open: the reader's own reply comes back. */
+    /** The strip's close button while an edit is open drops it: the reader's own reply comes back. */
     private void cancelEdit() {
         if (editFloor < 0 || sendingEdit) {
             return;
         }
+        container.getTopicReplyDraftStore().saveEdit(editDraftKey(), null);
         exitEditMode();
     }
 
@@ -6433,9 +6478,18 @@ public class TopicFragment extends BaseFragment
         }
         final int session = sessionGeneration();
         final int generation = editGeneration;
+        final PostEditDraftKey draft = editDraftKey();
+        final android.app.Activity host = getParentActivity();
         sendingEdit = true;
+        // Until the answer this is the only place the text is: the enter view has emptied its field.
+        storeEditDraft(raw);
         updateComposerActions();
-        DiscourseLoader.INSTANCE.editPost(container, postId, raw, null, updated -> {
+        DiscourseLoader.INSTANCE.editPost(container, postId, raw, editOriginal, updated -> {
+            // The site has it, whoever is looking; a newer edit of the same post stays.
+            PostEditDraft kept = container.getTopicReplyDraftStore().loadEdit(draft);
+            if (kept != null && kept.getRaw().equals(raw)) {
+                container.getTopicReplyDraftStore().saveEdit(draft, null);
+            }
             if (generation != editGeneration) {
                 return kotlin.Unit.INSTANCE;
             }
@@ -6450,6 +6504,10 @@ public class TopicFragment extends BaseFragment
             return kotlin.Unit.INSTANCE;
         }, error -> {
             if (generation != editGeneration) {
+                if (writeStillOwned(session, account)) {
+                    noteReplyOutcome(host, org.telegram.messenger.R.raw.error,
+                            "修改没有提交，再次编辑这一楼时会接着写");
+                }
                 return kotlin.Unit.INSTANCE;
             }
             sendingEdit = false;

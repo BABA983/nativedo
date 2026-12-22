@@ -318,6 +318,46 @@ internal class PrivateMessageComposerTest {
             site.requestPaths.none { it == "t/${createdTopicId()}.json" })
     }
 
+    /**
+     * Drafts belong to the person they were written to. The failure: a message begun to alice comes
+     * up, title and all, in the form opened from bob's profile.
+     */
+    @Test
+    fun aDraftToOnePersonIsNotOfferedForAnother() {
+        harness.bootApp()
+        harness.await("the topic list") { rowCount() == 2 }
+        writeAndLeave("alice", "给 alice 的私信")
+        writeAndLeave(null, "还没有收件人")
+
+        assertEquals(listOf("bob", ""), openForm("bob"))
+        harness.visibleFragment()!!.finishFragment(false)
+        assertEquals(listOf("alice", "给 alice 的私信"), openForm("Alice"))
+        harness.visibleFragment()!!.finishFragment(false)
+        assertEquals(listOf("", "还没有收件人"), openForm(null))
+
+        // Addressed by hand to carol, it is the one her profile opens too.
+        (harness.visibleFragment() as NewTopicFragment).recipientsField()!!.setText("carol")
+        harness.visibleFragment()!!.finishFragment(false)
+        assertEquals(listOf("carol", "还没有收件人"), openForm("carol"))
+    }
+
+    private fun openForm(recipient: String?): List<String> {
+        harness.present(NewTopicFragment.privateMessage(recipient))
+        harness.await("the private composer") {
+            harness.visibleFragmentName() == "NewTopicFragment" && composer() != null
+        }
+        val fragment = harness.visibleFragment() as NewTopicFragment
+        return listOf(fragment.recipientsField()!!.text.toString(), composer()!!.fieldText?.toString().orEmpty())
+    }
+
+    private fun writeAndLeave(recipient: String?, body: String) {
+        openForm(recipient)
+        composer()!!.setFieldText(body)
+        harness.idle()
+        harness.visibleFragment()!!.finishFragment(false)
+        harness.idle()
+    }
+
     // ------------------------------------------------------------------ helpers
 
     private fun createdTopicId(): Long = 5300L
