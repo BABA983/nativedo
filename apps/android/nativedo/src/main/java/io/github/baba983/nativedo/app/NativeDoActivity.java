@@ -1485,6 +1485,20 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
         actionBarLayout.presentFragment(fragment, false);
     }
 
+    /**
+     * A short note on whatever screen is in front, for the outcome of a write whose own screen the
+     * reader has left.
+     */
+    public void showNote(int iconRawId, String text) {
+        BaseFragment front = isFinishing() || isDestroyed() || actionBarLayout == null
+                ? null : actionBarLayout.getSafeLastFragment();
+        if (front == null || !org.telegram.ui.Components.BulletinFactory.canShowBulletin(front)) {
+            return;
+        }
+        org.telegram.ui.Components.BulletinFactory.of(front)
+                .createSimpleBulletin(iconRawId, text, true).show();
+    }
+
     /** Replaces the current screen, for a step that must not stay in the back stack. */
     public void replace(BaseFragment fragment) {
         actionBarLayout.presentFragment(fragment, true);

@@ -301,9 +301,13 @@ and a tile's decoded bitmap is cached per result and released with the panel.
 ### Drafts
 
 Drafts outlive screens but not their identity: topic/thread/channel and site/account
-keys keep unrelated compositions separate. A failed send retains the draft; an
-accepted write clears the submitted draft. An account switch must not transfer an
-open field to the new reader. The [reading/state design](reading-state.md) owns
+keys keep unrelated compositions separate. The composer empties its field before the
+site answers, so the stored draft also holds text that is still on its way: leaving the
+screen or losing the process mid-send keeps it. An accepted write, including one the
+site holds for review, removes only what was sent; a refused one returns ahead of
+anything typed since, and if its screen is gone the screen in front says so. Nothing is
+sent again automatically, because a lost answer does not say whether the site took the
+write. An account switch must not transfer an open field to the new reader. The [reading/state design](reading-state.md) owns
 session fences, recovery and accepted-write readback rules.
 
 ### IME and clipboard media

@@ -308,7 +308,7 @@ interface DiscourseApiService {
         @Field("raw") raw: String,
         @Field("reply_to_post_number") replyToPostNumber: Int?,
         @Header("X-CSRF-Token") csrfToken: String,
-    ): PostDto
+    ): JsonObject
 
     /**
      * `POST /posts.json` as the web composer sends a *new topic*: the same route a reply takes, with
@@ -322,7 +322,7 @@ interface DiscourseApiService {
         @Field("category") categoryId: Int,
         @Field("raw") raw: String,
         @Header("X-CSRF-Token") csrfToken: String,
-    ): PostDto
+    ): JsonObject
 
     /**
      * `POST /posts.json` as the site's own private-message composer sends it: the same route a new
@@ -339,7 +339,7 @@ interface DiscourseApiService {
         @Field("archetype") archetype: String,
         @Field("target_recipients") targetRecipients: String,
         @Header("X-CSRF-Token") csrfToken: String,
-    ): PostDto
+    ): JsonObject
 
     /**
      * `POST /uploads.json` as the web composer sends it: the file as a multipart part, the
@@ -430,7 +430,7 @@ interface DiscourseApiService {
         @Path("id") postId: Long,
         @Path("reaction") reactionId: String,
         @Header("X-CSRF-Token") csrfToken: String,
-    ): ResponseBody
+    ): PostDto
 
     @FormUrlEncoded
     @PUT("polls/vote")

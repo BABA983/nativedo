@@ -80,6 +80,16 @@ data class Post(
         }
         return copy(polls = polls.map { poll -> if (poll.name == updated.name) updated else poll })
     }
+
+    /**
+     * The same post with [answered]'s reactions. A toggle answers with the post serialized outside
+     * its topic, which leaves out what only the topic's view knows, such as the reader's bookmark.
+     */
+    fun withReactionsOf(answered: Post): Post = copy(
+        reactions = answered.reactions,
+        reactionUsersCount = answered.reactionUsersCount,
+        currentUserReaction = answered.currentUserReaction,
+    )
 }
 
 /**

@@ -39,6 +39,7 @@ import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
@@ -568,13 +569,14 @@ class DiscourseApiClient(
      * `archetype=private_message` and `target_recipients` instead of a category. The site decides
      * whether the reader may send to those people and refuses the rest through the usual `errors`
      * array (surfaced by [readableRefusal]); the client never invents a permission answer. The
-     * answer carries the created topic, which is where the writer lands.
+     * answer carries the created topic, which is where the writer lands; null means the site holds
+     * the message for review and there is no topic yet.
      */
     suspend fun createPrivateMessage(
         title: String,
         recipients: String,
         raw: String,
-    ): CreatedTopic = runWithSessionBoundary(requiresAuthentication = true) {
+    ): CreatedTopic? = runWithSessionBoundary(requiresAuthentication = true) {
         val csrfToken = csrfToken()
         readableRefusal {
             service.createPrivateMessage(
@@ -583,7 +585,7 @@ class DiscourseApiClient(
                 archetype = PRIVATE_MESSAGE_ARCHETYPE,
                 targetRecipients = recipients,
                 csrfToken = csrfToken,
-            ).toCreatedTopic()
+            ).createdPost()?.toCreatedTopic()
         }
     }
 
@@ -759,7 +761,19 @@ class DiscourseApiClient(
             replies.map { post -> post.toModel(emojiCatalog = emojiCatalog) }
         }
 
-    suspend fun createPost(topicId: Long, raw: String, replyToPostNumber: Int?): Post =
+    /**
+     * The post the site made of a write to `POST /posts.json`, or null when it took the write but
+     * holds it for review: that answer is a 200 with `"action": "enqueued"` and no post.
+     */
+    private fun JsonObject.createdPost(): PostDto? =
+        if (this["action"]?.jsonPrimitive?.contentOrNull == "enqueued") {
+            null
+        } else {
+            NetworkJson.instance.decodeFromJsonElement<PostDto>(this)
+        }
+
+    /** A reply; null when the site holds it for review. */
+    suspend fun createPost(topicId: Long, raw: String, replyToPostNumber: Int?): Post? =
         runWithSessionBoundary(requiresAuthentication = true) {
             val csrfToken = csrfToken()
             readableRefusal {
@@ -768,12 +782,12 @@ class DiscourseApiClient(
                     raw = raw,
                     replyToPostNumber = replyToPostNumber,
                     csrfToken = csrfToken,
-                ).toModel()
+                ).createdPost()?.toModel()
             }
         }
 
-    /** A new topic: the site creates it, and answers with the topic's first floor. */
-    suspend fun createTopic(title: String, categoryId: Int, raw: String): Post =
+    /** A new topic: the site answers with its first floor; null when it is held for review. */
+    suspend fun createTopic(title: String, categoryId: Int, raw: String): Post? =
         runWithSessionBoundary(requiresAuthentication = true) {
             val csrfToken = csrfToken()
             readableRefusal {
@@ -782,7 +796,7 @@ class DiscourseApiClient(
                     categoryId = categoryId,
                     raw = raw,
                     csrfToken = csrfToken,
-                ).toModel()
+                ).createdPost()?.toModel()
             }
         }
 
@@ -954,14 +968,15 @@ class DiscourseApiClient(
             ).toModel()
         }
 
-    suspend fun toggleReaction(postId: Long, reactionId: String) =
+    /** Toggles one reaction; the site answers with the post, its new counts included. */
+    suspend fun toggleReaction(postId: Long, reactionId: String): Post =
         runWithSessionBoundary(requiresAuthentication = true) {
             val csrfToken = csrfToken()
             service.toggleReaction(
                 postId = postId,
                 reactionId = reactionId,
                 csrfToken = csrfToken,
-            ).close()
+            ).toModel(emojiCatalog = emojiGroupsForDecoration().toEmojiCatalog())
         }
 
     /** discourse-boosts' create: the site's own cook of the boost is what the post then shows. */

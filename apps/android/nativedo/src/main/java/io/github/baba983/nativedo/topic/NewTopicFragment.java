@@ -83,6 +83,13 @@ public class NewTopicFragment extends BaseFragment {
     private CategorySummary category;
     private AppContainer container;
     private boolean sending;
+    /**
+     * The body the site has not answered yet. The enter view empties its field before it hands the
+     * text over, so until the answer the stored form takes its body from here.
+     */
+    private String sendingRaw;
+    /** Runs once this screen has closed and the one under it can show something. */
+    private Runnable afterClose;
     /** True while a stored draft is being put back, so the restore is not written over itself. */
     private boolean restoringDraft;
     private boolean posted;
@@ -706,7 +713,7 @@ public class NewTopicFragment extends BaseFragment {
             return;
         }
         String title = titleField == null ? "" : titleField.getText().toString();
-        String raw = composer == null || composer.getFieldText() == null
+        String raw = sendingRaw != null ? sendingRaw : composer == null || composer.getFieldText() == null
                 ? "" : composer.getFieldText().toString();
         if (privateMessageMode) {
             String recipients = recipientsField == null ? "" : recipientsField.getText().toString();
@@ -807,6 +814,10 @@ public class NewTopicFragment extends BaseFragment {
         }
         inputViews = null;
         super.onFragmentDestroy();
+        if (afterClose != null) {
+            afterClose.run();
+            afterClose = null;
+        }
     }
 
     @Override
@@ -901,14 +912,24 @@ public class NewTopicFragment extends BaseFragment {
             showError("还不能发帖", new java.io.IOException("请先填写" + missing));
             return;
         }
+        final android.app.Activity host = getParentActivity();
         sending = true;
+        sendingRaw = raw;
+        saveDraft();
         updateComposerActions();
         DiscourseLoader.INSTANCE.newTopic(container, title, category.getId(), raw, created -> {
             sending = false;
-            onTopicCreated();
+            sendingRaw = null;
+            onTopicCreated(host, created == null);
             return kotlin.Unit.INSTANCE;
         }, error -> {
             sending = false;
+            sendingRaw = null;
+            if (destroyed) {
+                // The form was stored as the writer left, body included.
+                noteOutcome(host, org.telegram.messenger.R.raw.error, "帖子没有发出，已存为草稿");
+                return kotlin.Unit.INSTANCE;
+            }
             if (composer != null) {
                 composer.setFieldText(raw);
             }
@@ -943,20 +964,36 @@ public class NewTopicFragment extends BaseFragment {
             return;
         }
         final int generation = container.getSessionCoordinator().currentRequestContext().getGeneration();
+        final android.app.Activity host = getParentActivity();
         sending = true;
+        sendingRaw = raw;
+        saveDraft();
         updateComposerActions();
         PrivateMessagesLoader.INSTANCE.send(container, title, recipients, raw, created -> {
             sending = false;
-            if (destroyed || !senderMatches(sender)
+            sendingRaw = null;
+            if (!senderMatches(sender)
                     || generation != container.getSessionCoordinator().currentRequestContext().getGeneration()) {
                 return kotlin.Unit.INSTANCE;
             }
-            onPrivateMessageCreated(created);
+            if (destroyed) {
+                // The site has it, so the form stored as the writer left must not offer it again.
+                clearDraft();
+            } else if (created == null) {
+                onTopicCreated(host, true);
+            } else {
+                onPrivateMessageCreated(created);
+            }
             return kotlin.Unit.INSTANCE;
         }, error -> {
             sending = false;
-            if (destroyed || !senderMatches(sender)
+            sendingRaw = null;
+            if (!senderMatches(sender)
                     || generation != container.getSessionCoordinator().currentRequestContext().getGeneration()) {
+                return kotlin.Unit.INSTANCE;
+            }
+            if (destroyed) {
+                noteOutcome(host, org.telegram.messenger.R.raw.error, "私信没有发出，已存为草稿");
                 return kotlin.Unit.INSTANCE;
             }
             if (composer != null) {
@@ -1011,16 +1048,35 @@ public class NewTopicFragment extends BaseFragment {
 
     /**
      * The topic is the site's now: this screen has nothing left to do, and the list the reader came
-     * from reloads as it comes back - the new topic is the newest thing on it.
+     * from reloads as it comes back - the new topic is the newest thing on it. A topic or message
+     * [heldForReview] is not on any list yet, so the reader is told it was taken.
      */
-    private void onTopicCreated() {
+    private void onTopicCreated(android.app.Activity host, boolean heldForReview) {
         posted = true;
         if (composer != null) {
             composer.setFieldText("");
         }
         // The topic is the site's now; the draft it came from is not.
         clearDraft();
-        finishFragment();
+        if (heldForReview) {
+            Runnable note = () -> noteOutcome(
+                    host, org.telegram.messenger.R.raw.contact_check, "已提交，等待审核");
+            if (destroyed) {
+                note.run();
+            } else {
+                afterClose = note;
+            }
+        }
+        if (!destroyed) {
+            finishFragment();
+        }
+    }
+
+    /** Says how a write ended on whatever screen is in front, since this one is gone or closing. */
+    private static void noteOutcome(android.app.Activity host, int iconRawId, String text) {
+        if (host instanceof NativeDoActivity) {
+            ((NativeDoActivity) host).showNote(iconRawId, text);
+        }
     }
 
     private void showError(String title, Throwable error) {

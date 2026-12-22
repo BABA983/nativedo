@@ -216,6 +216,67 @@ internal class NewTopicTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    /** The enter view empties its field as it sends, so a form left mid-write has only this copy. */
+    @Test
+    fun aTopicRefusedAfterTheWriterLeftKeepsItsBody() {
+        val gate = java.util.concurrent.CountDownLatch(1)
+        sendATopicThenHold(gate, 422, harness.fixture("error-422-post.json"))
+        harness.topFragment()!!.finishFragment(false)
+        harness.idleClock(600)
+        gate.countDown()
+        awaitNote("帖子没有发出")
+
+        startTopic()
+        harness.await("the composer again") { composer() != null }
+        assertEquals("the body is still there", BODY, composer()?.getFieldText()?.toString())
+        assertEquals("and the title", TITLE, titleField()?.text?.toString())
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /** The site took it: no failure, no form to send a second time, and a word on why it is not listed. */
+    @Test
+    fun aTopicHeldForReviewClosesTheComposerAndSaysSo() {
+        sendATopicThenHold(java.util.concurrent.CountDownLatch(0), 200, harness.fixture("post-enqueued.json"))
+        awaitNote("等待审核")
+        assertNull("the composer closed itself", composer())
+        startTopic()
+        harness.await("the composer again") { composer() != null }
+        assertTrue("nothing is left to send twice", composer()?.getFieldText().isNullOrEmpty())
+        harness.assertNoTelegramSideEffects()
+    }
+
+    private fun sendATopicThenHold(gate: java.util.concurrent.CountDownLatch, status: Int, body: String) {
+        site.serveResponse("posts.json") {
+            gate.await(20, java.util.concurrent.TimeUnit.SECONDS)
+            okhttp3.mockwebserver.MockResponse().setResponseCode(status)
+                .setHeader("Content-Type", "application/json").setBody(body)
+        }
+        harness.bootApp()
+        harness.await("the topic list to load") { rowCount() == 2 }
+        harness.await("the site's categories to arrive") { site.requestPaths.contains("categories.json") }
+        startTopic()
+        harness.await("the composer of a new topic") { composer() != null }
+        titleField()?.setText(TITLE)
+        composer()!!.setFieldText(BODY)
+        harness.idle()
+        pickRow(openCategorySheet().first { (_, label) -> label.contains(CATEGORY) }.first)
+        composer()!!.sendMessage()
+        harness.idleClock(400)
+        harness.await("the topic to be on its way") { site.recordedRequests.contains("POST /posts.json") }
+    }
+
+    /** The passing note with [part] in it, caught before a broad looper drain runs past its life. */
+    private fun awaitNote(part: String): org.telegram.ui.Components.Bulletin {
+        repeat(20_000) {
+            harness.idle(1)
+            val note = org.telegram.ui.Components.Bulletin.getVisibleBulletin()
+            val text = mutableListOf<String>().also { collectText(note?.layout, it) }
+            if (text.any { part in it }) return note
+            java.util.concurrent.locks.LockSupport.parkNanos(500_000L)
+        }
+        throw AssertionError("no note said: $part")
+    }
+
     /** Every piece of text the screen shows, dialogs included. */
     private fun shownText(): List<String> {
         val content = harness.activity.findViewById<ViewGroup>(android.R.id.content) ?: return emptyList()
