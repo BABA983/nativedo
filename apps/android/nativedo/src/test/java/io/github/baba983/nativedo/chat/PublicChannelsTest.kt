@@ -329,6 +329,64 @@ internal class PublicChannelsTest {
     }
 
     /**
+     * A message can beat its row: the live list starts with `me/channels`, before the page of public
+     * channels arrives. The failure modes: the message dropped, leaving the page's older preview and
+     * count; and the count raised twice by a message `me/channels` already counted.
+     */
+    @Test
+    fun aMessageThatArrivesBeforeItsChannelRowStillReachesIt() {
+        site.serveJson("chat/api/me/channels.json", harness.fixture("chat-my-channels.json"))
+        site.serveBootstrap()
+        val pageHeld = java.util.concurrent.CountDownLatch(1)
+        site.serveResponse("chat/api/channels.json") {
+            pageHeld.await(60, java.util.concurrent.TimeUnit.SECONDS)
+            okhttp3.mockwebserver.MockResponse().setHeader("Content-Type", "application/json")
+                .setBody(harness.fixture("chat-channels.json"))
+        }
+        val delivered = java.util.concurrent.atomic.AtomicBoolean(false)
+        site.serveMessageBusPoll { path ->
+            val body = site.requestBodyFor(path.trimStart('/').substringBefore('?')).orEmpty()
+            if (body.contains("%2Fchat%2F71%2Fnew-messages") && delivered.compareAndSet(false, true)) {
+                busBatch(
+                    busMessage("/chat/71/new-messages", 4201, newMessage(71, 9003, 8, "alice", "构建脚本的事我们在这里聊")),
+                    busMessage("/chat/71/new-messages", 4202, newMessage(71, 9500, 8, "alice", "脚本更新了")),
+                    // A new conversation shows at once, which tells the test the batch was applied.
+                    busMessage(
+                        "/chat/new-channel", 21,
+                        """{"channel":{"id":303,"title":"dave","slug":null,"chatable_type":"DirectMessage",
+                          "chatable":{"group":false,"users":[{"id":14,"username":"dave","name":"Dave","avatar_template":""}]},
+                          "status":"open","memberships_count":2,"current_user_membership":{"following":false,"last_read_message_id":null},
+                          "meta":{"message_bus_last_ids":{"channel_message_bus_last_id":0,"new_messages":0},"can_join_chat_channel":true}}}""",
+                    ),
+                )
+            } else {
+                "[]"
+            }
+        }
+
+        try {
+            harness.bootApp()
+            harness.await("the topic list to load") { harness.visibleFragmentName() == "TopicListFragment" }
+            val page = PublicChannelsFragment.create()
+            harness.present(page)
+            harness.await("the batch, with the public channels still loading") { page.channelCount() == 3 }
+            pageHeld.countDown()
+            harness.await("the public channels") { page.channelCount() == 5 }
+            harness.idleClock(400)
+            harness.layoutApp()
+
+            val row = rowCells(page.listViewForTest()!!).single { it.nameLayout.text.toString() == "站点反馈" }
+            val preview = DialogCell::class.java.getDeclaredField("messageLayout").apply { isAccessible = true }
+            assertEquals("alice: 脚本更新了", (preview.get(row) as android.text.StaticLayout).text.toString())
+            val unread = DialogCell::class.java.getDeclaredField("unreadCount").apply { isAccessible = true }
+            assertEquals("me/channels' five and the one new message", 6, unread.getInt(row))
+            harness.assertNoTelegramSideEffects()
+        } finally {
+            pageHeld.countDown()
+        }
+    }
+
+    /**
      * The profile's 聊天 opens the conversation with that user through the site's start-or-reuse
      * route, never a second conversation, and only where the site says they can be chatted with.
      */

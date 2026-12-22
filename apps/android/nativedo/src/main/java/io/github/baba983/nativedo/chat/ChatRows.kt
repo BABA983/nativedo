@@ -65,6 +65,14 @@ object ChatRows {
         )
     }
 
+    /** [channel] with [other]'s newest message when that one is newer: two reads of one channel. */
+    @JvmStatic
+    fun withNewerMessageOf(channel: ChatChannel, other: ChatChannel): ChatChannel {
+        val message = other.lastMessage ?: return channel
+        val current = channel.lastMessage
+        return if (current != null && message.id <= current.id) channel else channel.copy(lastMessage = message)
+    }
+
     @JvmStatic
     fun withMembership(channel: ChatChannel, membership: ChatMembership): ChatChannel =
         channel.copy(currentUserMembership = membership)

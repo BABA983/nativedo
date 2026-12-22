@@ -91,6 +91,11 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
     private final Set<Long> seenIds = new HashSet<>();
     /** The reader's unread count per channel id, from {@code me/channels}' tracking. */
     private final Map<Long, Integer> unreadById = new HashMap<>();
+    /**
+     * The reader's public channels from {@code me/channels} whose row the public pages have not
+     * brought yet. They are already followed live, so their messages gather here until it does.
+     */
+    private final Map<Long, ChatChannel> awaitingRow = new HashMap<>();
     /** Whether this load already read the reader's own channels ({@code me/channels}). */
     private boolean myChannelsRead;
     /** The list's live updates, started from this load's {@code me/channels} positions. */
@@ -299,6 +304,7 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
         avatars.clear();
         seenIds.clear();
         unreadById.clear();
+        awaitingRow.clear();
         myChannelsRead = false;
         empty = false;
         loading = false;
@@ -462,6 +468,7 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
             myChannelsRead = true;
             startLiveList(mine.getNewChannelBusLastId(), mine.getUserTrackingBusLastId());
             for (ChatChannel channel : mine.getPublicChannels()) {
+                awaitingRow.put(channel.getId(), channel);
                 unreadById.put(channel.getId(), channel.getUnreadCount());
                 liveList.watchChannel(channel.getId(), channel.getNewMessagesBusLastId());
             }
@@ -500,7 +507,8 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
             int added = 0;
             for (ChatChannel channel : loaded.getChannels()) {
                 if (seenIds.add(channel.getId())) {
-                    channels.add(channel);
+                    ChatChannel followed = awaitingRow.remove(channel.getId());
+                    channels.add(followed == null ? channel : ChatRows.withNewerMessageOf(channel, followed));
                     avatars.add(avatar(channel));
                     added++;
                 }
@@ -644,10 +652,10 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
 
     private void applyNewMessage(ChatListEvent.NewMessage event) {
         int index = indexOfChannel(event.getChannelId());
-        if (index < 0) {
+        ChatChannel before = index >= 0 ? channels.get(index) : awaitingRow.get(event.getChannelId());
+        if (before == null) {
             return;
         }
-        ChatChannel before = channels.get(index);
         ChatChannel after = ChatRows.withLastMessage(before, event.getMessage());
         if (after == before) {
             return;
@@ -655,6 +663,10 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
         if (!event.getFromReader()) {
             Integer unread = unreadById.get(before.getId());
             unreadById.put(before.getId(), (unread == null ? 0 : unread) + 1);
+        }
+        if (index < 0) {
+            awaitingRow.put(before.getId(), after);
+            return;
         }
         if (before.isDirectMessage() && index > 0) {
             channels.remove(index);
