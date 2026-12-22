@@ -469,6 +469,16 @@ class DiscourseApiClient(
             }
         }
 
+    /** Mutes or unmutes one channel for the reader and answers the membership the site now has. */
+    suspend fun muteChatChannel(channelId: Long, muted: Boolean): ChatMembership =
+        runWithSessionBoundary(requiresAuthentication = true) {
+            val csrfToken = chatCsrfToken()
+            readableRefusal {
+                service.muteChatChannel(channelId, muted, csrfToken).membership?.toModel()
+                    ?: throw IOException("PUT /chat/api/channels/$channelId/notifications-settings/me.json answered no membership")
+            }
+        }
+
     private suspend fun chatCsrfToken(): String {
         val owner = sessionContextProvider()
         if (!owner.canUseAuthenticatedSession) throw LoginRequiredException()

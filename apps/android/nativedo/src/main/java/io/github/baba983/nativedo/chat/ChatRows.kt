@@ -3,6 +3,7 @@ package io.github.baba983.nativedo.chat
 import io.github.baba983.nativedo.core.di.AppContainer
 import io.github.baba983.nativedo.core.model.ChatChannel
 import io.github.baba983.nativedo.core.model.ChatLastMessage
+import io.github.baba983.nativedo.core.model.ChatMembership
 import io.github.baba983.nativedo.core.model.ChatMessage
 import io.github.baba983.nativedo.core.model.ChatReplyTarget
 import io.github.baba983.nativedo.core.model.ChatUser
@@ -41,7 +42,7 @@ object ChatRows {
         row.date = epochSeconds(channel.lastMessage?.createdAt)
         row.unread_count = channel.unreadCount
         row.pinned = false
-        row.muted = false
+        row.muted = channel.currentUserMembership?.muted == true
         return row
     }
 
@@ -63,6 +64,10 @@ object ChatRows {
             ),
         )
     }
+
+    @JvmStatic
+    fun withMembership(channel: ChatChannel, membership: ChatMembership): ChatChannel =
+        channel.copy(currentUserMembership = membership)
 
     /** A direct message's title is its people, display names first; a public channel keeps its own. */
     @JvmStatic

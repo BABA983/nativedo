@@ -309,10 +309,30 @@ object ChatLoader {
         return "$suffix-$name"
     }
 
-    /** Advances the reader's last-read position; a failure is silent, the marker is not content. */
-    fun markRead(container: AppContainer, channelId: Long, messageId: Long) {
+    /** Mutes or unmutes one channel for the reader. */
+    fun mute(
+        container: AppContainer,
+        channelId: Long,
+        muted: Boolean,
+        onDone: (ChatMembership) -> Unit,
+        onFailed: (Throwable) -> Unit,
+    ) {
+        scope.launch { container.chatRepository.mute(channelId, muted).onSuccess(onDone).onFailure(onFailed) }
+    }
+
+    /** Advances the reader's last-read position; by default a failure is silent, the marker is not content. */
+    @JvmStatic
+    @JvmOverloads
+    fun markRead(
+        container: AppContainer,
+        channelId: Long,
+        messageId: Long,
+        onDone: () -> Unit = {},
+        onFailed: (Throwable) -> Unit = {},
+    ) {
         scope.launch {
             container.chatRepository.markRead(channelId = channelId, messageId = messageId)
+                .onSuccess { onDone() }.onFailure(onFailed)
         }
     }
 

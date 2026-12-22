@@ -265,6 +265,11 @@ Source (pinned to discourse main at the time of writing):
 - `PUT /chat/api/channels/{id}/read.json` - advances the reader's own last-read position; the form
   field is `message_id` and it answers `{success:"OK"}`. Requires `X-CSRF-Token`. Fixture at
   `fixtures/discourse/chat-read.json`.
+- `PUT /chat/api/channels/{id}/notifications-settings/me.json`
+  (`channels_current_user_notifications_settings#update`) - the reader's own settings for one
+  channel; form `notifications_settings[muted]`. Without `muted_until` a mute lasts until it is
+  undone. Answers `{membership:{...}}` with `muted`, which `me/channels` also carries on each
+  channel's `current_user_membership`. Requires `X-CSRF-Token`.
 - Message writes beyond sending (plugin `config/routes.rb`, `chat_controller#react`,
   `api/channel_messages#update/destroy`), each with `X-CSRF-Token`:
   `PUT /chat/{channel}/react/{message}.json` with form `emoji` and `react_action` `add`/`remove`;

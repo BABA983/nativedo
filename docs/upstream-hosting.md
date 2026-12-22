@@ -158,8 +158,8 @@ value in force is checked; a longer, searchable list (the home tag filter, a new
 topic's category) is `SearchPickerSheet`, built like `CountrySelectBottomSheet`. A
 confirmation whose action deletes or signs out paints its positive button
 `key_text_RedBold`. The outcome of a finished action is a Bulletin, not a Toast or a
-dialog to dismiss. A long press on a list row (topics, private messages,
-notifications, bookmarks) opens an `ItemOptions` over the row with the actions the
+dialog to dismiss. A long press on a list row (topics, private messages, chat
+channels, notifications, bookmarks) opens an `ItemOptions` over the row with the actions the
 row's own data supports; a row that does not know a state, such as a topic row's
 bookmark, offers only the direction it can write.
 

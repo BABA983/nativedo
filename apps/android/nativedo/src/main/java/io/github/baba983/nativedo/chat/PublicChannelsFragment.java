@@ -207,6 +207,13 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
                 open(channels.get(position));
             }
         });
+        listView.setOnItemLongClickListener((view, position) -> {
+            if (showsFailureRow() || position < 0 || position >= channels.size() || getParentActivity() == null) {
+                return false;
+            }
+            showChannelMenu(view, channels.get(position));
+            return true;
+        });
         listView.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
             public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
@@ -367,6 +374,65 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
         resetForReload();
         notifyRowsChanged();
         loadPage();
+    }
+
+    /** A row's actions, as Telegram's chat list offers them: only what this row's own data supports. */
+    private void showChannelMenu(View view, ChatChannel channel) {
+        ItemOptions menu = ItemOptions.makeOptions(this, view)
+                .setScrimViewBackground(listView.getClipBackground(view));
+        Integer unread = unreadById.get(channel.getId());
+        if (unread != null && unread > 0 && channel.getLastMessage() != null && channel.isJoined()) {
+            menu.add(org.telegram.messenger.R.drawable.msg_markread, "标为已读", () -> markRead(channel));
+        }
+        if (channel.isJoined()) {
+            boolean mute = !channel.getCurrentUserMembership().getMuted();
+            menu.add(mute ? org.telegram.messenger.R.drawable.msg_mute : org.telegram.messenger.R.drawable.msg_unmute,
+                    mute ? "静音" : "取消静音", () -> setMuted(channel, mute));
+        }
+        menu.add(org.telegram.messenger.R.drawable.msg_link, "复制链接", () -> {
+            AndroidUtilities.addToClipboard(container.getBaseUrl() + "chat/c/-/" + channel.getId());
+            org.telegram.ui.Components.BulletinFactory.of(this).createCopyLinkBulletin().show();
+        });
+        menu.setMinWidth(190).show();
+    }
+
+    private void markRead(ChatChannel channel) {
+        final int epoch = loadEpoch;
+        ChatLoader.markRead(container, channel.getId(), channel.getLastMessage().getId(), () -> {
+            if (epoch == loadEpoch) {
+                // A message that arrived meanwhile is still unread; the site's tracking push has its count.
+                int index = indexOfChannel(channel.getId());
+                if (index >= 0 && channels.get(index).getLastMessage().getId() == channel.getLastMessage().getId()) {
+                    unreadById.put(channel.getId(), 0);
+                    notifyRowChanged(index);
+                }
+            }
+            return kotlin.Unit.INSTANCE;
+        }, error -> onMenuWriteFailed(epoch));
+    }
+
+    private void setMuted(ChatChannel channel, boolean mute) {
+        final int epoch = loadEpoch;
+        ChatLoader.INSTANCE.mute(container, channel.getId(), mute, membership -> {
+            int index = epoch == loadEpoch ? indexOfChannel(channel.getId()) : -1;
+            if (index >= 0) {
+                channels.set(index, ChatRows.withMembership(channels.get(index), membership));
+                notifyRowChanged(index);
+                if (getParentActivity() != null) {
+                    org.telegram.ui.Components.BulletinFactory.of(this).createSimpleBulletin(
+                            mute ? org.telegram.messenger.R.raw.ic_mute : org.telegram.messenger.R.raw.ic_unmute,
+                            mute ? "已静音" : "已取消静音").show();
+                }
+            }
+            return kotlin.Unit.INSTANCE;
+        }, error -> onMenuWriteFailed(epoch));
+    }
+
+    private kotlin.Unit onMenuWriteFailed(int epoch) {
+        if (epoch == loadEpoch && getParentActivity() != null) {
+            org.telegram.ui.Components.BulletinFactory.of(this).createErrorBulletin("设置失败，请重试").show();
+        }
+        return kotlin.Unit.INSTANCE;
     }
 
     private void open(ChatChannel channel) {

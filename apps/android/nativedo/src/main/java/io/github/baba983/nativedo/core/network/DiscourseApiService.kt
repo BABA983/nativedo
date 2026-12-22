@@ -686,6 +686,19 @@ interface DiscourseApiService {
     ): ChatAckDto
 
     /**
+     * `PUT /chat/api/channels/{id}/notifications-settings/me.json`: the reader's own settings for one
+     * channel, form field `notifications_settings[muted]`. Muting without an end time lasts until it
+     * is undone. Answers `{membership:{...}}`. Requires `X-CSRF-Token`.
+     */
+    @FormUrlEncoded
+    @PUT("chat/api/channels/{id}/notifications-settings/me.json")
+    suspend fun muteChatChannel(
+        @Path("id") channelId: Long,
+        @Field("notifications_settings[muted]") muted: Boolean,
+        @Header("X-CSRF-Token") csrfToken: String,
+    ): ChatMembershipResponseDto
+
+    /**
      * `GET /presence/get?channels[]=/chat-reply/{id}`: the current state of each named presence
      * channel, keyed by the full name. The body is the site's own object whose values are either a
      * state or `null`; it is returned as JSON and decoded by the client so a `null` value (the
@@ -2591,6 +2604,7 @@ data class ChatMembershipDto(
     val following: Boolean = false,
     @SerialName("last_read_message_id")
     val lastReadMessageId: Long? = null,
+    val muted: Boolean = false,
 )
 
 @Serializable
@@ -2778,6 +2792,7 @@ private fun ChatLastMessageDto.toModel(): ChatLastMessage? {
 internal fun ChatMembershipDto.toModel(): ChatMembership = ChatMembership(
     following = following,
     lastReadMessageId = lastReadMessageId,
+    muted = muted,
 )
 
 internal fun PresenceChannelStateDto.toModel(): ChatPresenceState = ChatPresenceState(

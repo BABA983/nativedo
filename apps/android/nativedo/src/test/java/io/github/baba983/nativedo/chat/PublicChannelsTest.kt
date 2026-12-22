@@ -172,6 +172,70 @@ internal class PublicChannelsTest {
     }
 
     /**
+     * A row's long-press menu. The failure modes: a write the site refused shown as done; a mute
+     * that never reaches the row; mark-read sent for the wrong message; and joined-only actions
+     * offered on a channel the reader has not joined.
+     */
+    @Test
+    fun aRowsMenuMarksItReadAndMutesItOnlyWhenTheSiteAccepts() {
+        site.serveJson("chat/api/me/channels.json", harness.fixture("chat-my-channels.json"))
+        site.serveJson("chat/api/channels.json", harness.fixture("chat-channels.json"))
+        site.serveJson("chat/api/channels/302/read.json", harness.fixture("chat-read.json"))
+        val settings = "chat/api/channels/302/notifications-settings/me.json"
+        var accepts = false
+        site.serveResponse(settings) {
+            if (!accepts) okhttp3.mockwebserver.MockResponse().setResponseCode(500)
+            else okhttp3.mockwebserver.MockResponse().setHeader("Content-Type", "application/json")
+                .setBody("""{"membership":{"following":true,"last_read_message_id":9201,"muted":true}}""")
+        }
+
+        harness.bootApp()
+        harness.await("the topic list to load") { harness.visibleFragmentName() == "TopicListFragment" }
+        harness.present(PublicChannelsFragment.create())
+        harness.await("the channels") { listRowCount() == 4 }
+        harness.layoutApp()
+        val list = contentListOf(harness.activity)!!
+        fun menu(position: Int): List<org.telegram.ui.ActionBar.ActionBarMenuSubItem> {
+            harness.layoutApp()
+            val row = list.findViewHolderForAdapterPosition(position)!!.itemView
+            list.longClickItem(row, position)
+            harness.idle()
+            return io.github.baba983.nativedo.harness.latestItemOptionsMenu(harness.activity)
+        }
+        fun labels(position: Int) = io.github.baba983.nativedo.harness.menuItemLabels(menu(position))
+        fun press(label: String) = io.github.baba983.nativedo.harness.clickMenuItem(
+            io.github.baba983.nativedo.harness.latestItemOptionsMenu(harness.activity), label)
+        fun rowField(name: String): Any? {
+            harness.layoutApp()
+            return DialogCell::class.java.getDeclaredField(name).apply { isAccessible = true }
+                .get(list.findViewHolderForAdapterPosition(0)!!.itemView)
+        }
+
+        assertEquals("a channel not joined offers only its link", listOf("复制链接"), labels(3))
+        press("复制链接")
+        assertEquals(listOf("标为已读", "静音", "复制链接"), labels(0))
+        press("静音")
+        harness.await("the refused mute") { site.requestPaths.contains(settings) }
+        harness.idleClock(300)
+        assertEquals("a refused mute leaves the row", false, rowField("dialogMuted"))
+
+        accepts = true
+        menu(0)
+        harness.idleClock(400)
+        harness.renderComposite(".amp/in/artifacts/nativedo/channels-row-menu.png")
+        press("静音")
+        harness.await("the row to show it is muted") { rowField("dialogMuted") == true }
+        assertEquals("notifications_settings[muted]=true",
+            java.net.URLDecoder.decode(site.requestBodyFor(settings)!!, "UTF-8"))
+
+        assertTrue("and offers the way back", labels(0).contains("取消静音"))
+        press("标为已读")
+        harness.await("the badge to clear") { rowField("unreadCount") == 0 }
+        assertEquals("message_id=9203", site.requestBodyFor("chat/api/channels/302/read.json"))
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /**
      * The list follows the site without a refresh, the way the site's own chat sidebar does. The
      * failure modes: a message from someone else that does not reach its row or its count; the
      * reader's own message counted as unread; a replay after a reconnect counted twice; a read on

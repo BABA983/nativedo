@@ -78,6 +78,7 @@ data class ChatUser(
 data class ChatMembership(
     val following: Boolean = false,
     val lastReadMessageId: Long? = null,
+    val muted: Boolean = false,
 )
 
 /**

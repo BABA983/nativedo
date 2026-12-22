@@ -127,6 +127,10 @@ class ChatRepository(
         )
     }
 
+    /** Mutes or unmutes the channel for this reader. */
+    suspend fun mute(channelId: Long, muted: Boolean): Result<ChatMembership> =
+        runCatching { client.muteChatChannel(channelId, muted) }
+
     /** Advances the reader's last-read position in the channel to [messageId]. */
     suspend fun markRead(channelId: Long, messageId: Long): Result<Unit> =
         runCatching { client.markChatChannelRead(channelId, messageId) }
