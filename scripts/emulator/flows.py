@@ -84,7 +84,7 @@ def scroll_down_to(device: Device, last: str) -> None:
     for _ in range(8):
         if device.find_part(last) is not None:
             return
-        device.swipe(1900, 700, 200)
+        device.swipe(1900, 700, 400)
         time.sleep(1)
     raise FlowError(f"scrolling down never led to {last}")
 
@@ -113,7 +113,7 @@ def home(device: Device, site: FakeSite) -> None:
     for _ in range(40):
         if site.count(r"GET /latest\.json\?page=2"):
             break
-        device.swipe(1800, 700, 200)
+        device.swipe(1800, 700, 400)
         time.sleep(0.4)
     else:
         raise FlowError("scrolling never asked for the third page")
@@ -332,16 +332,30 @@ def chat(device: Device, site: FakeSite) -> None:
     time.sleep(12)
     site.down = False
     device.shot("message-failed")
+    # Builds that took the message back said so in a dialog.
+    refused = device.find("好")
+    if refused is not None:
+        device.tap(refused)
 
     device.tap(device.wait_words(*BACK))
     time.sleep(2)
     device.tap_at(560, 800)
     device.wait_part("Chat ")
     scroll_down_to(device, "Chat 30")
-    kept = wait_for("the unsent message in its place", lambda: next(
-        (n for n in device.screen() if n.get("package") == PACKAGE
-         and n.get("class") != EDIT_TEXT
-         and re.search(r"^Yo$", n.get("text"), re.MULTILINE)), None), 30)
+
+    def unsent():
+        nodes = device.screen()
+        field = device.field(nodes)
+        row = next((n for n in nodes if n.get("package") == PACKAGE and n.get("class") != EDIT_TEXT
+                    and re.search(r"^Yo$", n.get("text"), re.MULTILINE)), None)
+        if row is None or field is None:
+            return None
+        if bounds(row)[3] > bounds(field)[1]:
+            # The list also has rows under the text field, where a tap is the field's.
+            device.swipe(1900, 900, 400)
+            return None
+        return row
+    kept = wait_for("the unsent message in its place", unsent, 30)
     device.tap(kept)
     device.tap(device.wait_words("重新发送"))
     wait_for("the message sent again to reach the site",
