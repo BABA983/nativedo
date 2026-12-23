@@ -1,0 +1,72 @@
+{
+  "drafts": [
+    {
+      "created_at": "2026-12-20T08:00:00.000Z",
+      "draft_key": "new_topic_1766400000000",
+      "sequence": 3,
+      "draft_username": "baba",
+      "avatar_template": "/user_avatar/linux.do/baba/{size}/1.png",
+      "data": "{\"reply\":\"写到一半的正文\",\"action\":\"createTopic\",\"title\":\"网页上起的标题\",\"categoryId\":4,\"tags\":[{\"id\":13,\"name\":\"docker\"}],\"archetypeId\":\"regular\",\"composerTime\":61000,\"typingTime\":8200}",
+      "topic_id": null,
+      "username": "baba",
+      "username_lower": "baba",
+      "name": "Baba",
+      "user_id": 7,
+      "title": null,
+      "archetype": null,
+      "excerpt": "写到一半的正文"
+    },
+    {
+      "created_at": "2026-12-20T08:00:00.000Z",
+      "draft_key": "new_private_message_1766400000001",
+      "sequence": 5,
+      "draft_username": "baba",
+      "avatar_template": "/user_avatar/linux.do/baba/{size}/1.png",
+      "data": "{\"reply\":\"私信写了一半\",\"action\":\"privateMessage\",\"title\":\"私信标题\",\"tags\":[],\"archetypeId\":\"private_message\",\"recipients\":\"orchid.hu,quiet-user\",\"composerTime\":9000,\"typingTime\":5200}",
+      "topic_id": null,
+      "username": "baba",
+      "username_lower": "baba",
+      "name": "Baba",
+      "user_id": 7,
+      "title": null,
+      "archetype": null,
+      "excerpt": "私信写了一半"
+    },
+    {
+      "created_at": "2026-12-20T08:00:00.000Z",
+      "draft_key": "topic_101",
+      "sequence": 7,
+      "draft_username": "baba",
+      "avatar_template": "/user_avatar/linux.do/baba/{size}/1.png",
+      "data": "{\"reply\":\"网页上写的回复\",\"action\":\"reply\",\"tags\":[],\"archetypeId\":\"regular\",\"composerTime\":9000,\"typingTime\":5200}",
+      "topic_id": 101,
+      "username": "baba",
+      "username_lower": "baba",
+      "name": "Baba",
+      "user_id": 7,
+      "title": "Welcome to NativeDo",
+      "archetype": "regular",
+      "excerpt": "网页上写的回复",
+      "slug": "welcome",
+      "category_id": 4
+    },
+    {
+      "created_at": "2026-12-20T08:00:00.000Z",
+      "draft_key": "topic_101",
+      "sequence": 7,
+      "draft_username": "baba",
+      "avatar_template": "/user_avatar/linux.do/baba/{size}/1.png",
+      "data": "{\"reply\":\"改到一半的正文\",\"action\":\"edit\",\"title\":\"Welcome to NativeDo\",\"categoryId\":4,\"tags\":[],\"archetypeId\":\"regular\",\"postId\":1001,\"original_text\":\"原文\",\"original_title\":\"Welcome to NativeDo\",\"original_tags\":[]}",
+      "topic_id": 101,
+      "username": "baba",
+      "username_lower": "baba",
+      "name": "Baba",
+      "user_id": 7,
+      "title": "Welcome to NativeDo",
+      "archetype": "regular",
+      "excerpt": "改到一半的正文",
+      "slug": "welcome",
+      "category_id": 4
+    }
+  ]
+}

@@ -63,8 +63,24 @@ public final class DiscourseRows {
         DialogCell.CustomDialog row = new DialogCell.CustomDialog();
         row.id = (int) (bookmark.getTopicId() & 0x7fffffff);
         row.name = bookmark.getTitle();
-        row.message = bookmark.getExcerpt();
+        String reminderAt = bookmark.getReminderAt();
+        row.message = reminderAt.isEmpty() ? bookmark.getExcerpt()
+                : "提醒：" + org.telegram.messenger.LocaleController.formatShortDateTime(epochSeconds(reminderAt))
+                        + " · " + bookmark.getExcerpt();
         row.date = epochSeconds(bookmark.getCreatedAt());
+        return row;
+    }
+
+    /** A web draft: what it is for, and how far it got. */
+    public static DialogCell.CustomDialog draftRow(io.github.baba983.nativedo.core.model.SiteDraft draft) {
+        DialogCell.CustomDialog row = new DialogCell.CustomDialog();
+        row.id = draft.getKey().hashCode() & 0x7fffffff;
+        String title = draft.getTopicTitle().isEmpty() ? draft.getTitle() : draft.getTopicTitle();
+        row.name = title.isEmpty() ? "还没有标题" : title;
+        String kind = draft.isNewTopic() ? "新话题" : draft.isPrivateMessage() ? "私信"
+                : draft.isEdit() ? "编辑" : draft.isReply() ? "回复" : "草稿";
+        row.message = kind + " · " + draft.getRaw().trim();
+        row.date = epochSeconds(draft.getSavedAt());
         return row;
     }
 

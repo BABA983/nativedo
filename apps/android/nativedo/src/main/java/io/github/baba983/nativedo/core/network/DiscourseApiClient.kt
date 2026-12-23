@@ -5,6 +5,8 @@ import io.github.baba983.nativedo.core.model.Post
 import io.github.baba983.nativedo.core.model.PostBoost
 import io.github.baba983.nativedo.core.model.PostPoll
 import io.github.baba983.nativedo.core.model.PostReactionUsersGroup
+import io.github.baba983.nativedo.core.model.PostRevision
+import io.github.baba983.nativedo.core.model.SiteDraft
 import io.github.baba983.nativedo.core.model.Bookmark
 import io.github.baba983.nativedo.core.model.CategorySummary
 import io.github.baba983.nativedo.core.model.ChatChannel
@@ -38,6 +40,8 @@ import io.github.baba983.nativedo.core.session.SessionRequestAuth
 import io.github.baba983.nativedo.core.session.SessionRequestContext
 import io.github.baba983.nativedo.core.session.SessionUserSummary
 import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.decodeFromJsonElement
@@ -1103,7 +1107,78 @@ class DiscourseApiClient(
             service.deleteBookmark(bookmarkId = bookmarkId, csrfToken = csrfToken()).close()
         }
 
-    suspend fun setPostBookmark(postId: Long, bookmarked: Boolean) =
+    /** [name] is the bookmark's own note, sent back so that it stays; a null [reminderAt] clears the reminder. */
+    suspend fun setBookmarkReminder(bookmarkId: Long, name: String, reminderAt: String?) =
+        runWithSessionBoundary(requiresAuthentication = true) {
+            val csrfToken = csrfToken()
+            readableRefusal {
+                service.updateBookmark(bookmarkId, name.ifEmpty { null }, reminderAt, csrfToken).close()
+            }
+        }
+
+    /** Changes what is not null and answers the title as the site cleaned it up. */
+    suspend fun updateTopic(
+        topicId: Long,
+        originalTitle: String,
+        title: String,
+        categoryId: Int?,
+        originalTags: List<Tag>,
+        tags: List<Tag>?,
+    ): String = runWithSessionBoundary(requiresAuthentication = true) {
+        val csrfToken = csrfToken()
+        fun List<Tag>.sent() = map { TopicTagDto(id = it.id, name = it.name) }
+        readableRefusal {
+            service.updateTopic(
+                topicId = topicId,
+                body = TopicUpdateRequestDto(
+                    title = title,
+                    originalTitle = originalTitle,
+                    categoryId = categoryId,
+                    tags = tags?.sent(),
+                    originalTags = tags?.let { originalTags.sent() },
+                ),
+                csrfToken = csrfToken,
+            ).topic.title
+        }
+    }
+
+    /** One edit of a post; the newest when [revision] is null. */
+    suspend fun fetchPostRevision(postId: Long, revision: Int?): PostRevision =
+        runWithSessionBoundary { service.postRevision(postId, revision?.toString() ?: "latest").toModel() }
+
+    suspend fun fetchDrafts(offset: Int, limit: Int): List<SiteDraft> =
+        runWithSessionBoundary(requiresAuthentication = true) {
+            service.drafts(offset, limit).drafts.map { it.toModel() }
+        }
+
+    /** Puts [draft] back on the site with what the reader made of it. */
+    suspend fun saveDraft(draft: SiteDraft) =
+        runWithSessionBoundary(requiresAuthentication = true) {
+            val changed = buildMap<String, JsonElement> {
+                put("reply", JsonPrimitive(draft.raw))
+                put("title", JsonPrimitive(draft.title))
+                if (draft.isPrivateMessage) {
+                    put("recipients", JsonPrimitive(draft.recipients))
+                } else {
+                    put("categoryId", JsonPrimitive(draft.categoryId))
+                    put("tags", JsonArray(draft.tags.map { tag ->
+                        JsonObject(mapOf("id" to JsonPrimitive(tag.id), "name" to JsonPrimitive(tag.name)))
+                    }))
+                }
+            }
+            val data = JsonObject(draftFields(draft.data) + changed).toString()
+            val csrfToken = csrfToken()
+            readableRefusal { service.saveDraft(draft.key, draft.sequence, data, csrfToken).close() }
+        }
+
+    suspend fun deleteDraft(draft: SiteDraft) =
+        runWithSessionBoundary(requiresAuthentication = true) {
+            val csrfToken = csrfToken()
+            readableRefusal { service.deleteDraft(draft.key, draft.sequence, csrfToken).close() }
+        }
+
+    /** Answers the new bookmark's id, or null when one was taken back. */
+    suspend fun setPostBookmark(postId: Long, bookmarked: Boolean): Long? =
         runWithSessionBoundary(requiresAuthentication = true) {
             val csrfToken = csrfToken()
             if (bookmarked) {
@@ -1112,12 +1187,13 @@ class DiscourseApiClient(
                     bookmarkableType = "Post",
                     autoDeletePreference = 0,
                     csrfToken = csrfToken,
-                ).close()
+                ).id
             } else {
                 service.deletePostBookmark(
                     postId = postId,
                     csrfToken = csrfToken,
                 ).close()
+                null
             }
         }
 

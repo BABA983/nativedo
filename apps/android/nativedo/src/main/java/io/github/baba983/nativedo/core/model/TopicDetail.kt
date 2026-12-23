@@ -22,7 +22,9 @@ data class TopicDetail(
     val createdAt: String = "",
     val lastPostedAt: String = "",
     val viewCount: Int = 0,
-    val tags: List<String> = emptyList(),
+    val tags: List<Tag> = emptyList(),
+    /** Whether the site lets this reader change the title, category and tags (`details.can_edit`). */
+    val canEdit: Boolean = false,
     val validReactions: List<String> = emptyList(),
     val emojiCatalog: Map<String, String> = emptyMap(),
     val emojiCategories: List<DiscourseEmojiCategory> = emptyList(),
@@ -45,7 +47,11 @@ data class TopicDetail(
      * answer leaves it false; the UI suppresses writes and says so while it is true.
      */
     val fromCache: Boolean = false,
-)
+) {
+    /** The same topic under what the site now calls it. */
+    fun withEdit(title: String, categoryId: Int, tags: List<Tag>): TopicDetail =
+        copy(title = title, categoryId = categoryId, tags = tags)
+}
 
 data class DiscourseEmojiCategory(
     val id: String,

@@ -31,6 +31,22 @@ object BookmarksLoader {
         }
     }
 
+    /** [reminderAt] is an instant the site can read, or null to take the reminder back. */
+    fun setReminder(
+        container: AppContainer,
+        bookmarkId: Long,
+        name: String,
+        reminderAt: String?,
+        onDone: () -> Unit,
+        onFailed: (Throwable) -> Unit,
+    ) {
+        scope.launch {
+            runCatching { container.discourseApiClient.setBookmarkReminder(bookmarkId, name, reminderAt) }
+                .onSuccess { onDone() }
+                .onFailure(onFailed)
+        }
+    }
+
     fun remove(
         container: AppContainer,
         bookmarkId: Long,

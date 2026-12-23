@@ -12,7 +12,9 @@ import io.github.baba983.nativedo.app.NativeDo;
 import io.github.baba983.nativedo.app.NativeDoActivity;
 import io.github.baba983.nativedo.core.di.AppContainer;
 import io.github.baba983.nativedo.core.model.CategorySummary;
+import io.github.baba983.nativedo.core.model.SiteDraft;
 import io.github.baba983.nativedo.core.model.Tag;
+import io.github.baba983.nativedo.core.model.TopicDetail;
 import io.github.baba983.nativedo.core.model.CreatedTopic;
 import io.github.baba983.nativedo.core.session.SessionSnapshot;
 import io.github.baba983.nativedo.feature.topic.data.NewTopicDraft;
@@ -47,6 +49,9 @@ import java.util.List;
  * upstream's titled input ({@link EditTextBoldCursor}, the field its own name screens use), and the
  * category is one of the site's own, chosen from a list and carried on the row with the site's
  * color.</p>
+ *
+ * <p>The same form continues a draft begun on the web, and without its body it changes the title,
+ * category and tags of a topic that already exists.</p>
  */
 public class NewTopicFragment extends BaseFragment {
 
@@ -111,6 +116,15 @@ public class NewTopicFragment extends BaseFragment {
     /** True while a picked file is uploading; the sheet's entry takes no second tap. */
     private boolean uploadingAttachment;
 
+    /** The web draft this form continues, or null; what it held when the form took it over. */
+    private SiteDraft siteDraft;
+    private Object siteDraftForm;
+    /** Runs when the site's copy of the draft changed or went. */
+    private Runnable onSiteDraftChanged;
+    /** The topic whose title, category and tags are being changed, or null. */
+    private TopicDetail editing;
+    private java.util.function.Consumer<TopicDetail> onEdited;
+
     public NewTopicFragment(android.os.Bundle args) {
         super(args);
     }
@@ -135,12 +149,34 @@ public class NewTopicFragment extends BaseFragment {
         return new NewTopicFragment(args);
     }
 
+    /** The form as the reader left it on the web. Leaving it changed puts the change back there. */
+    public static NewTopicFragment fromSiteDraft(SiteDraft draft, Runnable onChanged) {
+        android.os.Bundle args = new android.os.Bundle();
+        args.putBoolean(ARG_PRIVATE_MESSAGE, draft.isPrivateMessage());
+        NewTopicFragment form = new NewTopicFragment(args);
+        form.siteDraft = draft;
+        form.onSiteDraftChanged = onChanged;
+        // A stored tag comes back without its slug, so the site's are read the same way.
+        form.siteDraftForm = draft.isPrivateMessage()
+                ? new PrivateMessageDraft(draft.getTitle(), draft.getRecipients(), draft.getRaw())
+                : new NewTopicDraft(draft.getTitle(), draft.getCategoryId(), draft.getRaw(), draft.getTags());
+        return form;
+    }
+
+    /** What a topic is called and where it lives; its first post is edited in the topic itself. */
+    public static NewTopicFragment editTopic(TopicDetail topic, java.util.function.Consumer<TopicDetail> onEdited) {
+        NewTopicFragment form = create();
+        form.editing = topic;
+        form.onEdited = onEdited;
+        return form;
+    }
+
     @Override
     protected View createView(Context context) {
         container = NativeDo.container(getParentActivity());
         privateMessageMode = arguments != null && arguments.getBoolean(ARG_PRIVATE_MESSAGE, false);
         initialRecipient = arguments == null ? null : arguments.getString(ARG_RECIPIENT);
-        actionBar.setTitle(privateMessageMode ? "写私信" : "发新帖");
+        actionBar.setTitle(editing != null ? "编辑话题" : privateMessageMode ? "写私信" : "发新帖");
         actionBar.setBackButtonImage(org.telegram.messenger.R.drawable.ic_ab_back);
         actionBar.setAllowOverlayTitle(true);
         actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
@@ -150,11 +186,18 @@ public class NewTopicFragment extends BaseFragment {
                     finishFragment();
                 } else if (id == 1) {
                     openRichEditor();
+                } else if (id == 2) {
+                    saveTopic();
                 }
             }
         });
-        actionBar.createMenu().addItem(1, org.telegram.messenger.R.drawable.msg_edit)
-                .setContentDescription("富文本");
+        if (editing != null) {
+            actionBar.createMenu().addItem(2, org.telegram.messenger.R.drawable.ic_ab_done)
+                    .setContentDescription("保存");
+        } else {
+            actionBar.createMenu().addItem(1, org.telegram.messenger.R.drawable.msg_edit)
+                    .setContentDescription("富文本");
+        }
 
         contentView = new SizeNotifierFrameLayout(context) {
             @Override
@@ -197,7 +240,7 @@ public class NewTopicFragment extends BaseFragment {
             recipientsField = createRecipientsField(context);
             form.addView(recipientsField, LayoutHelper.createLinear(
                     LayoutHelper.MATCH_PARENT, FIELD_HEIGHT_DP, 24, 8, 24, 0));
-        } else {
+        } else if (editing == null || editing.getCategoryId() > 0) {
             categoryRow = new TextSettingsCell(context, resourceProvider);
             categoryRow.setBackground(Theme.createSelectorDrawable(
                     Theme.getColor(Theme.key_listSelector), 3));
@@ -215,44 +258,46 @@ public class NewTopicFragment extends BaseFragment {
         contentView.addView(form, LayoutHelper.createFrame(
                 LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP));
 
-        // The body rides in upstream's floating composer island (ChatActivity.createView:4587-4599),
-        // the same capsule the reply box uses, instead of a strip pinned across the screen.
-        glassHost = new io.github.baba983.nativedo.app.GlassPanelHost(form, contentView);
-        inputViews = new org.telegram.ui.Components.chat.ChatInputViewsContainer(context);
-        inputViews.setClipChildren(false);
-        inputInsets = new org.telegram.ui.Components.inset.WindowInsetsStateHolder(() -> {
-            if (inputViews != null) {
-                inputViews.checkInsets();
-                if (composerTools != null) {
-                    composerTools.updatePosition(0);
+        if (editing == null) {
+            // The body rides in upstream's floating composer island (ChatActivity.createView:4587-4599),
+            // the same capsule the reply box uses, instead of a strip pinned across the screen.
+            glassHost = new io.github.baba983.nativedo.app.GlassPanelHost(form, contentView);
+            inputViews = new org.telegram.ui.Components.chat.ChatInputViewsContainer(context);
+            inputViews.setClipChildren(false);
+            inputInsets = new org.telegram.ui.Components.inset.WindowInsetsStateHolder(() -> {
+                if (inputViews != null) {
+                    inputViews.checkInsets();
+                    if (composerTools != null) {
+                        composerTools.updatePosition(0);
+                    }
                 }
+            });
+            inputViews.setWindowInsetsProvider(inputInsets);
+            if (getParentActivity() instanceof NativeDoActivity) {
+                inputInsets.setupAnimatedInsetsProvider(
+                        ((NativeDoActivity) getParentActivity()).getRootAnimatedInsetsListener(), contentView);
             }
-        });
-        inputViews.setWindowInsetsProvider(inputInsets);
-        if (getParentActivity() instanceof NativeDoActivity) {
-            inputInsets.setupAnimatedInsetsProvider(
-                    ((NativeDoActivity) getParentActivity()).getRootAnimatedInsetsListener(), contentView);
-        }
-        inputViews.getInputIslandBubbleContainer().setClipChildren(false);
-        org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundProvider inputProvider =
-                org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundProviderImpl
-                        .bottomPanelChatActivity(resourceProvider);
-        inputViews.setInputIslandBubbleDrawable(glassHost.createPanel(inputViews, inputProvider));
-        inputViews.setUnderKeyboardBackgroundDrawable(glassHost.createPanel(inputViews, inputProvider));
-        contentView.addView(inputViews, LayoutHelper.createFrame(
-                LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
-        inputViews.getInputIslandBubbleContainer().addView(createComposer(contentView),
-                LayoutHelper.createFrame(
-                        LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT,
-                        Gravity.LEFT | Gravity.BOTTOM, 7, 0, 7, 0));
+            inputViews.getInputIslandBubbleContainer().setClipChildren(false);
+            org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundProvider inputProvider =
+                    org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundProviderImpl
+                            .bottomPanelChatActivity(resourceProvider);
+            inputViews.setInputIslandBubbleDrawable(glassHost.createPanel(inputViews, inputProvider));
+            inputViews.setUnderKeyboardBackgroundDrawable(glassHost.createPanel(inputViews, inputProvider));
+            contentView.addView(inputViews, LayoutHelper.createFrame(
+                    LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+            inputViews.getInputIslandBubbleContainer().addView(createComposer(contentView),
+                    LayoutHelper.createFrame(
+                            LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT,
+                            Gravity.LEFT | Gravity.BOTTOM, 7, 0, 7, 0));
 
-        composerTools = new DiscourseComposerTools(
-                this, container, composer, inputViews, inputInsets, glassHost, null, composerDelegate);
+            composerTools = new DiscourseComposerTools(
+                    this, container, composer, inputViews, inputInsets, glassHost, null, composerDelegate);
+        }
         fragmentView = contentView;
         androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(contentView, this::onInsetsInternal);
         if (privateMessageMode) {
             applyInitialRecipient();
-        } else {
+        } else if (categoryRow != null) {
             showCategory();
             loadCategories();
         }
@@ -664,7 +709,12 @@ public class NewTopicFragment extends BaseFragment {
                 username = snapshot.getUsername();
             }
         }
-        return formDraftKey = new NewTopicDraftKey(container == null ? "" : container.getBaseUrl(), username);
+        return formDraftKey = new NewTopicDraftKey(
+                container == null ? "" : container.getBaseUrl(), username, siteDraftKey());
+    }
+
+    private String siteDraftKey() {
+        return siteDraft == null ? "" : siteDraft.getKey();
     }
 
     /**
@@ -684,11 +734,11 @@ public class NewTopicFragment extends BaseFragment {
             }
         }
         String baseUrl = container == null ? "" : container.getBaseUrl();
-        PrivateMessageDraftKey unaddressed = new PrivateMessageDraftKey(baseUrl, username, "");
+        PrivateMessageDraftKey unaddressed = new PrivateMessageDraftKey(baseUrl, username, "", siteDraftKey());
         if (initialRecipient == null || container == null) {
             return pmDraftKey = unaddressed;
         }
-        PrivateMessageDraftKey addressed = new PrivateMessageDraftKey(baseUrl, username, initialRecipient);
+        PrivateMessageDraftKey addressed = new PrivateMessageDraftKey(baseUrl, username, initialRecipient, "");
         PrivateMessageDraft begun = container.getTopicReplyDraftStore().loadPrivateMessage(unaddressed);
         boolean same = begun.getRecipients().trim().equalsIgnoreCase(initialRecipient)
                 && !(begun.getTitle().trim().isEmpty() && begun.getRaw().trim().isEmpty())
@@ -703,8 +753,21 @@ public class NewTopicFragment extends BaseFragment {
         }
         restoringDraft = true;
         try {
+            if (editing != null) {
+                titleField.setText(editing.getTitle());
+                if (categoryRow != null) {
+                    pendingCategoryId = editing.getCategoryId();
+                    tags = new ArrayList<>(editing.getTags());
+                    showTags();
+                    applyPendingCategory();
+                }
+                return;
+            }
             if (privateMessageMode) {
                 PrivateMessageDraft draft = container.getTopicReplyDraftStore().loadPrivateMessage(pmDraftKey());
+                if (siteDraft != null && draft.equals(new PrivateMessageDraft())) {
+                    draft = (PrivateMessageDraft) siteDraftForm;
+                }
                 pendingCategoryId = null;
                 if (titleField != null && !draft.getTitle().isEmpty()) {
                     titleField.setText(draft.getTitle());
@@ -719,6 +782,9 @@ public class NewTopicFragment extends BaseFragment {
                 return;
             }
             NewTopicDraft draft = container.getTopicReplyDraftStore().loadNewTopic(draftKey());
+            if (siteDraft != null && draft.equals(new NewTopicDraft())) {
+                draft = (NewTopicDraft) siteDraftForm;
+            }
             pendingCategoryId = draft.getCategoryId();
             tags = new ArrayList<>(draft.getTags());
             showTags();
@@ -752,7 +818,7 @@ public class NewTopicFragment extends BaseFragment {
 
     /** Writes the form down; a restore does not write, and a category-less form still saves. */
     private void saveDraft() {
-        if (container == null || restoringDraft || posted) {
+        if (container == null || restoringDraft || posted || editing != null) {
             return;
         }
         String title = titleField == null ? "" : titleField.getText().toString();
@@ -760,14 +826,17 @@ public class NewTopicFragment extends BaseFragment {
                 ? "" : composer.getFieldText().toString();
         if (privateMessageMode) {
             String recipients = recipientsField == null ? "" : recipientsField.getText().toString();
+            PrivateMessageDraft draft = new PrivateMessageDraft(title, recipients, raw);
+            // Unchanged, it is the site's to keep; a copy here would hide what the web does to it next.
             container.getTopicReplyDraftStore().savePrivateMessage(
-                    pmDraftKey(), new PrivateMessageDraft(title, recipients, raw));
+                    pmDraftKey(), draft.equals(siteDraftForm) ? new PrivateMessageDraft() : draft);
             return;
         }
         // A restored category counts before the site's list has arrived to name it.
         Integer categoryId = category == null ? pendingCategoryId : (Integer) category.getId();
+        NewTopicDraft draft = new NewTopicDraft(title, categoryId, raw, tags);
         container.getTopicReplyDraftStore().saveNewTopic(
-                draftKey(), new NewTopicDraft(title, categoryId, raw, tags));
+                draftKey(), draft.equals(siteDraftForm) ? new NewTopicDraft() : draft);
     }
 
     /** Only a write the site accepted earns this; a failure keeps the form for the next press. */
@@ -775,12 +844,139 @@ public class NewTopicFragment extends BaseFragment {
         if (container == null) {
             return;
         }
+        if (siteDraft != null) {
+            final android.app.Activity host = getParentActivity();
+            DiscourseLoader.INSTANCE.deleteDraft(container, siteDraft, () -> {
+                onSiteDraftChanged.run();
+                return kotlin.Unit.INSTANCE;
+            }, error -> {
+                FileLog.e("posted draft was not removed", error);
+                noteOutcome(host, org.telegram.messenger.R.raw.error, "已发出，但网页上的草稿还在，请手动删除");
+                return kotlin.Unit.INSTANCE;
+            });
+        }
         if (privateMessageMode) {
             container.getTopicReplyDraftStore().savePrivateMessage(
                     pmDraftKey(), new PrivateMessageDraft("", "", ""));
             return;
         }
         container.getTopicReplyDraftStore().saveNewTopic(draftKey(), new NewTopicDraft());
+    }
+
+    /**
+     * Puts what the reader changed back on the site as the form goes away. The phone's copy stays
+     * until the site has taken it, so a refused or lost save is offered again from the draft list.
+     */
+    private void saveSiteDraft(android.app.Activity host) {
+        if (siteDraft == null || container == null || posted || sending) {
+            return;
+        }
+        final io.github.baba983.nativedo.feature.topic.data.TopicReplyDraftStore store =
+                container.getTopicReplyDraftStore();
+        final SiteDraft changed;
+        final java.util.function.BooleanSupplier stillThis;
+        final Runnable forget;
+        final String account;
+        if (privateMessageMode) {
+            PrivateMessageDraftKey key = pmDraftKey();
+            PrivateMessageDraft kept = store.loadPrivateMessage(key);
+            if (kept.equals(new PrivateMessageDraft())) {
+                return;
+            }
+            account = key.getUsername();
+            changed = siteDraft.withForm(kept.getTitle(), kept.getRaw(), null, new ArrayList<>(), kept.getRecipients());
+            stillThis = () -> store.loadPrivateMessage(key).equals(kept);
+            forget = () -> store.savePrivateMessage(key, new PrivateMessageDraft());
+        } else {
+            NewTopicDraftKey key = draftKey();
+            NewTopicDraft kept = store.loadNewTopic(key);
+            if (kept.equals(new NewTopicDraft())) {
+                return;
+            }
+            account = key.getUsername();
+            changed = siteDraft.withForm(kept.getTitle(), kept.getRaw(), kept.getCategoryId(), kept.getTags(), "");
+            stillThis = () -> store.loadNewTopic(key).equals(kept);
+            forget = () -> store.saveNewTopic(key, new NewTopicDraft());
+        }
+        if (!senderMatches(account)) {
+            return;
+        }
+        final Runnable onChanged = onSiteDraftChanged;
+        DiscourseLoader.INSTANCE.saveDraft(container, changed, () -> {
+            if (stillThis.getAsBoolean()) {
+                forget.run();
+            }
+            onChanged.run();
+            return kotlin.Unit.INSTANCE;
+        }, error -> {
+            FileLog.e("draft was not saved to the site", error);
+            noteOutcome(host, org.telegram.messenger.R.raw.error, "改动存在手机上，没有同步到网页");
+            return kotlin.Unit.INSTANCE;
+        });
+    }
+
+    private boolean topicChanged() {
+        return editing != null && !posted
+                && (!editing.getTitle().equals(titleField.getText().toString().trim())
+                || chosenCategory() != editing.getCategoryId() || tagsChanged());
+    }
+
+    /** The category as the row has it, or the topic's own until the site's list names it. */
+    private int chosenCategory() {
+        return category == null ? editing.getCategoryId() : category.getId();
+    }
+
+    private boolean tagsChanged() {
+        java.util.Set<Long> before = new java.util.HashSet<>();
+        java.util.Set<Long> now = new java.util.HashSet<>();
+        for (Tag tag : editing.getTags()) {
+            before.add(tag.getId());
+        }
+        for (Tag tag : categoryRow == null ? editing.getTags() : tags) {
+            now.add(tag.getId());
+        }
+        return !before.equals(now);
+    }
+
+    /** Sends what changed; a refusal keeps the form, with the site's reason. */
+    private void saveTopic() {
+        if (sending) {
+            return;
+        }
+        if (!topicChanged()) {
+            finishFragment();
+            return;
+        }
+        String title = titleField.getText().toString().trim();
+        if (title.isEmpty()) {
+            showError("还不能保存", new java.io.IOException("请先填写标题"));
+            return;
+        }
+        sending = true;
+        final int categoryId = chosenCategory();
+        final List<Tag> chosen = tagsChanged() ? tags : editing.getTags();
+        DiscourseLoader.INSTANCE.editTopic(container, editing, title,
+                categoryId == editing.getCategoryId() ? null : categoryId, tagsChanged() ? chosen : null, cleaned -> {
+            sending = false;
+            posted = true;
+            onEdited.accept(editing.withEdit(cleaned, categoryId, chosen));
+            if (!destroyed) {
+                finishFragment();
+            }
+            return kotlin.Unit.INSTANCE;
+        }, error -> {
+            sending = false;
+            if (!destroyed) {
+                showError("没有保存", error);
+            }
+            return kotlin.Unit.INSTANCE;
+        });
+    }
+
+    /** A swipe would drop the changes without the question Back asks. */
+    @Override
+    public boolean isSwipeBackEnabled(android.view.MotionEvent event) {
+        return !topicChanged() && super.isSwipeBackEnabled(event);
     }
 
     @Override
@@ -829,6 +1025,17 @@ public class NewTopicFragment extends BaseFragment {
         if (composerTools != null && composerTools.onBackPressed(invoked)) {
             return false;
         }
+        if (topicChanged()) {
+            if (invoked) {
+                showDialog(new AlertDialog.Builder(getParentActivity(), resourceProvider)
+                        .setTitle("放弃修改？")
+                        .setMessage("改过的内容还没有保存。")
+                        .setPositiveButton("放弃", (dialog, which) -> finishFragment())
+                        .setNegativeButton("继续编辑", null)
+                        .create());
+            }
+            return false;
+        }
         return super.onBackPressed(invoked);
     }
 
@@ -844,6 +1051,7 @@ public class NewTopicFragment extends BaseFragment {
         // A write that has not landed yet must not be written into a screen that is gone.
         destroyed = true;
         saveDraft();
+        saveSiteDraft(getParentActivity());
         if (attachSheet != null) {
             attachSheet.dismissInternal();
             attachSheet = null;

@@ -35,6 +35,8 @@ data class Post(
     val canEdit: Boolean = false,
     val canDelete: Boolean = false,
     val canRecover: Boolean = false,
+    /** The site shows this reader what the post said before its edits. */
+    val canViewHistory: Boolean = false,
     /** The site's reasons this reader may report the post for; empty once they have, or may not. */
     val reportReasonIds: List<Int> = emptyList(),
     /** The site's deletion state and timestamp; a deleted post keeps its content for its author. */

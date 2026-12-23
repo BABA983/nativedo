@@ -2570,6 +2570,7 @@ public class TopicListFragment extends BaseFragment
         io.addGap();
         io.add(org.telegram.messenger.R.drawable.outline_groups_24, "发新帖", this::presentNewTopic);
         io.add(org.telegram.messenger.R.drawable.outline_saved_24, "书签", this::presentBookmarks);
+        io.add(org.telegram.messenger.R.drawable.msg_edit, "草稿", this::presentDrafts);
         // The site's other lists: the same topic-list screen in another feed mode. The one this
         // screen already shows is not offered again.
         if (!isFilteredFeed()) {
@@ -2624,6 +2625,13 @@ public class TopicListFragment extends BaseFragment
         if (getParentActivity() instanceof io.github.baba983.nativedo.app.NativeDoActivity) {
             ((io.github.baba983.nativedo.app.NativeDoActivity) getParentActivity())
                     .present(NewTopicFragment.create());
+        }
+    }
+
+    /** What the reader left unsent on the web. */
+    private void presentDrafts() {
+        if (sessionReady && getParentActivity() instanceof io.github.baba983.nativedo.app.NativeDoActivity) {
+            ((io.github.baba983.nativedo.app.NativeDoActivity) getParentActivity()).present(new DraftsFragment());
         }
     }
 

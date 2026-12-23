@@ -308,6 +308,18 @@ itself. A tag the site marks disabled is not offered. A category's demand for ta
 said in the sheet but does not block sending: the site's refusal carries its own reason,
 and so does its limit on how many. The draft keeps the chosen tags.
 
+### Changing a topic
+
+A topic the site lets the reader edit offers its title, category and tags in the
+new-topic form without a body; the first post is edited in the topic, like any other.
+Only what changed is sent, next to what the reader started from, so a change somebody
+else made meanwhile is refused rather than overwritten. Back asks before it drops a
+change, and nothing is kept as a draft.
+
+A post's edit history shows one edit at a time, as the site compares it, in markdown:
+a changed link or picture address is then visible. Removed words are struck out as well
+as colored.
+
 ### Drafts
 
 Drafts outlive screens but not their identity: topic/thread/channel and site/account
@@ -322,6 +334,14 @@ with the markdown it was written over: the next edit of that post resumes it, it
 says so, and closing the strip drops it. A private-message draft belongs to the person
 the form was opened for. An account switch must not transfer an open field to the new
 reader. The [reading/state design](reading-state.md) owns session fences, recovery and accepted-write readback rules.
+
+The home menu's draft list holds what the reader left unsent on the web. A topic or
+message opens in its form under a key of its own, apart from the phone's own draft; a
+reply or an edit is handed to its topic's stored draft. Where the phone already has other
+text for the same thing the reader chooses, and neither is dropped unasked. A form left
+changed puts the change back on the site; the phone's copy stays until the site has taken
+it. Posting removes the site's draft. Text begun on the phone is not uploaded: the web
+would then offer a half-written copy of something the app may be about to send.
 
 A plain chat message is not a draft once sent: it moves to the channel's outbox, stored
 per site, account and channel. A failed one keeps its place in the channel with

@@ -208,7 +208,7 @@ internal class BookmarksTest {
         harness.idle()
         val rowMenu = menuItems()
         println("bookmarks: the row menu offers $rowMenu")
-        assertEquals("the row offers its link and the way back", listOf("复制链接", "取消书签"), rowMenu)
+        assertEquals("the row offers its link and the way back", listOf("复制链接", "设置提醒", "取消书签"), rowMenu)
         clickMenuItem(menuRows(), "取消书签")
         harness.await("the site to be told the second bookmark goes") {
             site.recordedRequests.any { it == "DELETE /bookmarks/$SECOND_BOOKMARK_ID.json" }
@@ -273,6 +273,90 @@ internal class BookmarksTest {
         harness.idleClock(300)
         assertEquals("the list ends there", 24, rowCount())
         harness.assertNoTelegramSideEffects()
+    }
+
+    /**
+     * Reminders. The failures: one set for the wrong bookmark or the wrong hour (the site speaks
+     * UTC), one that wipes the note the reader gave the bookmark on the web, a row that does not say
+     * it has one, and no way to change or take it back.
+     */
+    @Test
+    fun aBookmarkRemindsTheReaderAndTheReminderCanBeTakenBack() {
+        site.serveFixture("u/baba/bookmarks.json", "user-bookmarks.json")
+        site.serveJson("bookmarks/42.json", """{"success":"OK"}""")
+        harness.bootApp()
+        harness.await("the topic list to load") { rowCount() == 2 }
+        harness.present(BookmarksFragment())
+        harness.await("the bookmarks") { rowCount() == 2 }
+        harness.layoutApp()
+        openRowMenu(0)
+        clickMenuItem(menuRows(), "设置提醒")
+        harness.idleClock(400)
+        val sheet = org.robolectric.shadows.ShadowDialog.getLatestDialog() as org.telegram.ui.ActionBar.BottomSheet
+        assertEquals(listOf("3 小时后", "明天上午 8:00", "下周一上午 8:00", "选择时间…"),
+            sheet.itemViews.map { it.textView.text.toString() })
+        harness.renderComposite(".amp/in/artifacts/nativedo/bookmark-reminder-times.png")
+        val tomorrow = java.time.LocalDate.now().plusDays(1).atTime(8, 0).atZone(java.time.ZoneId.systemDefault()).toInstant()
+        sheet.dismissWithButtonClick(1)
+        harness.await("the reminder") { site.recordedRequests.contains("PUT /bookmarks/42.json") }
+        val sent = reminderFields()
+        assertEquals("the reader's own note stays", "Baba", sent["name"])
+        assertEquals(tomorrow, java.time.Instant.parse(sent["reminder_at"]))
+        awaitInNote("提醒你")
+        harness.layoutApp()
+        harness.renderApp("bookmark-with-reminder")
+        openRowMenu(0)
+        assertEquals(listOf("复制链接", "修改提醒", "取消提醒", "取消书签"), menuItems())
+        clickMenuItem(menuRows(), "取消提醒")
+        harness.await("the reminder to go") { site.requestBodiesFor("bookmarks/42.json").size == 2 }
+        assertEquals(mapOf("name" to "Baba"), reminderFields())
+        harness.await("the row to be as it was") {
+            openRowMenu(0)
+            menuItems() == listOf("复制链接", "设置提醒", "取消书签")
+        }
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /** The moment of bookmarking is when a reader knows they want to come back to it. */
+    @Test
+    fun aNewBookmarkOffersAReminderAtOnce() {
+        site.serveTopic(TOPIC_ID) { post -> post.put("cooked", "<p>一行值得留下的文字。</p>") }
+        site.serveJson("bookmarks.json", """{"success":"OK","id":77}""")
+        site.serveJson("bookmarks/77.json", """{"success":"OK"}""")
+        harness.bootApp()
+        harness.await("the topic list to load") { rowCount() == 2 }
+        harness.present(TopicFragment.forTopic(TOPIC_ID, "Bookmark"))
+        harness.await("the topic to load") { rowCount() == 1 }
+        openTheMenu(laidOutCells().first())
+        clickMenuItem(menuRows(), "添加书签")
+        val offer = awaitInNote("设置提醒")
+        offer.let { if (it.hasOnClickListeners()) it else it.parent as View }.performClick()
+        harness.idleClock(400)
+        (org.robolectric.shadows.ShadowDialog.getLatestDialog() as org.telegram.ui.ActionBar.BottomSheet)
+            .dismissWithButtonClick(0)
+        harness.await("the new bookmark's reminder") { site.recordedRequests.contains("PUT /bookmarks/77.json") }
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /** The text holding [part] in the passing note, caught before a broad drain runs past its life. */
+    private fun awaitInNote(part: String): View {
+        repeat(20_000) {
+            harness.idle(1)
+            org.telegram.ui.Components.Bulletin.getVisibleBulletin()?.layout?.let { views(it) }
+                ?.firstOrNull { it is TextView && part in it.text }?.let { return it }
+            java.util.concurrent.locks.LockSupport.parkNanos(500_000L)
+        }
+        throw AssertionError("no note said: $part")
+    }
+
+    private fun openRowMenu(index: Int) {
+        val list = contentListOf(harness.activity)!!
+        list.longClickItem(list.getChildAt(index), index)
+        harness.idle()
+    }
+
+    private fun reminderFields(): Map<String, String> = site.requestBodyFor("bookmarks/42.json")!!.split('&').associate {
+        it.substringBefore('=') to URLDecoder.decode(it.substringAfter('='), "UTF-8")
     }
 
     /** A blank page says neither that the read failed nor that there is nothing to read. */

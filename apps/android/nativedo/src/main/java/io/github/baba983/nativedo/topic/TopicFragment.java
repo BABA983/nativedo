@@ -152,6 +152,8 @@ public class TopicFragment extends BaseFragment
     private static final int MENU_ITEM_NOTIFICATION = 7;
     /** The overflow's only-original-poster toggle; the label says which way the next tap goes. */
     private static final int MENU_ITEM_ONLY_OP = 8;
+    /** Offered only while the site lets the reader change the topic itself. */
+    private static final int MENU_ITEM_EDIT_TOPIC = 9;
 
     /** Upstream fragments take their arguments through the constructor, not a setter. */
     public TopicFragment(android.os.Bundle args) {
@@ -392,6 +394,9 @@ public class TopicFragment extends BaseFragment
     private org.telegram.ui.ActionBar.ActionBarMenuSubItem notificationLevelMenuItem;
     /** The overflow item's only-original-poster row; null on a discussion page, which is a subset. */
     private org.telegram.ui.ActionBar.ActionBarMenuSubItem onlyOpMenuItem;
+    private org.telegram.ui.ActionBar.ActionBarMenuSubItem editTopicMenuItem;
+    /** The post to start editing once its floor is here, for a web draft of an edit; or 0. */
+    private long editWhenShown;
     /** The overflow item itself, which the level ItemOptions anchors on. */
     private org.telegram.ui.ActionBar.ActionBarMenuItem overflowItem;
     /**
@@ -699,6 +704,12 @@ public class TopicFragment extends BaseFragment
         return this;
     }
 
+    /** Opens the editor on this post as soon as the topic shows it. */
+    public TopicFragment editing(long postId) {
+        editWhenShown = postId;
+        return this;
+    }
+
     /** Whether this screen is a floor's discussion page rather than a topic read. */
     public boolean isThreadMode() {
         return getArguments() != null && getArguments().containsKey(ARG_THREAD_PARENT_POST_ID);
@@ -824,6 +835,8 @@ public class TopicFragment extends BaseFragment
                     showNotificationLevelOptions();
                 } else if (id == MENU_ITEM_ONLY_OP) {
                     toggleOnlyOp();
+                } else if (id == MENU_ITEM_EDIT_TOPIC) {
+                    editTopic();
                 }
             }
         });
@@ -846,6 +859,9 @@ public class TopicFragment extends BaseFragment
             onlyOpMenuItem = overflowItem.addSubItem(
                     MENU_ITEM_ONLY_OP, org.telegram.messenger.R.drawable.msg_openprofile, "只看楼主");
             updateOnlyOpMenuItem();
+            editTopicMenuItem = overflowItem.addSubItem(
+                    MENU_ITEM_EDIT_TOPIC, org.telegram.messenger.R.drawable.msg_edit, "编辑标题和标签");
+            updateEditTopicMenuItem();
         }
         overflowItem.addSubItem(
                 MENU_ITEM_COPY_LINK, org.telegram.messenger.R.drawable.msg_link, "复制链接");
@@ -2908,6 +2924,7 @@ public class TopicFragment extends BaseFragment
         updateBookmarkMenuItem();
         topicNotificationLevel = detail.getNotificationLevel();
         updateNotificationLevelMenuItem();
+        updateEditTopicMenuItem();
         // The site's own title is the authoritative one; a link that named no title gets it here,
         // and it goes into the center capsule the way a chat's title does.
         bindHeader(detail);
@@ -2932,6 +2949,11 @@ public class TopicFragment extends BaseFragment
         bind(detail);
         if (scrollTo > 0) {
             scrollToFloor(scrollTo);
+        }
+        if (editWhenShown > 0 && !showingCachedContent) {
+            int floor = floorOfPost(editWhenShown);
+            editWhenShown = 0;
+            startEdit(floor);
         }
         // The rows were bound inside a layout pass, so a message queued now runs once that pass has
         // placed them: the viewport is only known after it, and a topic whose floors all fit has no
@@ -3432,6 +3454,28 @@ public class TopicFragment extends BaseFragment
         notificationLevelMenuItem.setTextAndIcon(
                 "通知级别 · " + notificationLevelLabel(topicNotificationLevel),
                 org.telegram.messenger.R.drawable.msg_folders_read);
+    }
+
+    /** A private message has no category or tags to change. */
+    private void updateEditTopicMenuItem() {
+        if (editTopicMenuItem == null) {
+            return;
+        }
+        editTopicMenuItem.setTextAndIcon(
+                topicDetail != null && topicDetail.getCategoryId() == 0 ? "编辑标题" : "编辑标题和标签",
+                org.telegram.messenger.R.drawable.msg_edit);
+        overflowItem.setSubItemShown(MENU_ITEM_EDIT_TOPIC, topicDetail != null && topicDetail.getCanEdit());
+    }
+
+    private void editTopic() {
+        if (topicDetail == null || denyWriteWhileOffline()) {
+            return;
+        }
+        presentFragment(NewTopicFragment.editTopic(topicDetail, edited -> {
+            topicDetail = topicDetail.withEdit(edited.getTitle(), edited.getCategoryId(), edited.getTags());
+            getArguments().putString(ARG_TOPIC_TITLE, edited.getTitle());
+            bindHeader(topicDetail);
+        }));
     }
 
     /** The overflow's filter row says which way the next tap goes; the capsule says the mode. */
@@ -5640,6 +5684,10 @@ public class TopicFragment extends BaseFragment
             actions.add(new DiscourseReactionUi.Action(org.telegram.messenger.R.drawable.msg_edit, "编辑",
                     () -> startEdit(floor)));
         }
+        if (reactionPost.getCanViewHistory() && reactionPost.getEditCount() > 0) {
+            actions.add(new DiscourseReactionUi.Action(org.telegram.messenger.R.drawable.msg_recent, "编辑历史",
+                    () -> presentFragment(PostHistoryFragment.forPost(reactionPost.getId()))));
+        }
         if (reactionPost.getCanRecover()) {
             actions.add(new DiscourseReactionUi.Action(org.telegram.messenger.R.drawable.chats_undo, "恢复",
                     () -> recoverFloor(floor)));
@@ -5726,8 +5774,14 @@ public class TopicFragment extends BaseFragment
         }
         Post post = floors.get(floor);
         boolean bookmarked = !post.isBookmarked();
-        DiscourseLoader.INSTANCE.setBookmark(container, post.getId(), bookmarked, () -> {
+        DiscourseLoader.INSTANCE.setBookmark(container, post.getId(), bookmarked, bookmarkId -> {
             floors.set(floor, post.withBookmark(bookmarked));
+            if (bookmarkId != null && getParentActivity() != null && !isFinished) {
+                org.telegram.ui.Components.BulletinFactory.of(this).createSimpleBulletin(
+                        org.telegram.messenger.R.raw.contact_check, "已添加书签", "设置提醒",
+                        () -> io.github.baba983.nativedo.bookmarks.BookmarkReminders.ask(
+                                this, container, bookmarkId, "", at -> { })).show();
+            }
             return kotlin.Unit.INSTANCE;
         }, error -> {
             showError("书签失败", error);

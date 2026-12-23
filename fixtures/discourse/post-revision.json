@@ -1,0 +1,36 @@
+{
+  "created_at": "2026-12-20T08:00:00.000Z",
+  "post_id": 1001,
+  "previous_hidden": false,
+  "current_hidden": false,
+  "first_revision": 2,
+  "previous_revision": 2,
+  "current_revision": 3,
+  "next_revision": null,
+  "last_revision": 3,
+  "current_version": 3,
+  "version_count": 3,
+  "username": "baba",
+  "display_username": "baba",
+  "acting_user_name": "Baba",
+  "avatar_template": "/user_avatar/linux.do/baba/{size}/1.png",
+  "edit_reason": "改了错别字",
+  "body_changes": {
+    "inline": "<div class=\"inline-diff\"><p><del>旧</del><ins>新</ins>的说法 &amp; 保留</p><p>没有变的一行</p></div>",
+    "inline_markdown": "<div class=\"raw-diff\"><del><span>旧的说法</span> &amp; 保留\n</del><ins><span>新的说法</span> &amp; 保留\n</ins><span>\n没有变的一行</span></div>"
+  },
+  "title_changes": {
+    "inline": "<div class=\"inline-diff\"><div><del>旧</del><ins>新</ins>标题</div></div>"
+  },
+  "tags_changes": {
+    "previous": [
+      "docker"
+    ],
+    "current": [
+      "docker",
+      "纯水"
+    ]
+  },
+  "wiki": false,
+  "can_edit": true
+}

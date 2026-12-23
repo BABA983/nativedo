@@ -18,4 +18,10 @@ data class Bookmark(
     val authorUsername: String = "",
     val authorDisplayName: String = "",
     val authorAvatarTemplate: String = "",
-)
+    /** The note the reader gave the bookmark; a write that leaves it out erases it. */
+    val name: String = "",
+    /** When the site reminds the reader, or blank. */
+    val reminderAt: String = "",
+) {
+    fun withReminder(at: String): Bookmark = copy(reminderAt = at)
+}
