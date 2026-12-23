@@ -1,7 +1,7 @@
 # A trial: the shipped app on a real Android emulator, against a fake site on the runner.
 #
-# It runs one flow on two builds. The build from before the fix has to crash, which proves the flow
-# can see the failure; the current build has to survive the same steps.
+# Every flow has to pass on the current build. Some also run on a build from before their fix, which
+# has to fail at the step the fix is about: that proves the flow can see the failure.
 name: emulator
 
 on:
@@ -17,7 +17,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # The last commit whose topic screen crashes when a reply lands after the reader has left.
+  # The last commit before the fixes the flows are held against.
   BROKEN_COMMIT: 7d46c558ceefd78a43d13f68cf54c860be828715
 
 jobs:
@@ -103,20 +103,22 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  reply-and-leave:
+  flow:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        build: [broken, fixed]
-        # Repeated while this is a trial: one pass does not tell a sound flow from a lucky one.
-        attempt: [1, 2, 3, 4, 5]
+        build: [fixed]
+        flow: [login, home, long-topic, leave-editor, offline, theme, chat, notification, reply-and-leave]
         include:
-          - build: broken
-            expect: --expect-crash TopicFragment.loadTopic
-    name: reply-and-leave (${{ matrix.build }}, ${{ matrix.attempt }})
+          - {build: broken, flow: login, expect: --expect-stop "home list to be asked for after the login"}
+          - {build: broken, flow: leave-editor, expect: --login-seconds 6 --expect-stop "unsent edit to be back"}
+          - {build: broken, flow: chat, expect: --login-seconds 6 --expect-stop "unsent message in its place"}
+          - {build: broken, flow: notification, expect: --login-seconds 6 --expect-stop "the notification check"}
+          - {build: broken, flow: reply-and-leave, expect: --login-seconds 6 --expect-crash TopicFragment.loadTopic}
+    name: ${{ matrix.flow }} (${{ matrix.build }})
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -132,7 +134,7 @@ jobs:
         run: |
           sudo chown -R "$USER" "$ANDROID_HOME"
           scripts/emulator/run.sh out \
-            python3 -u scripts/emulator/reply_and_leave.py apks/${{ matrix.build }}.apk out ${{ matrix.expect }}
+            python3 -u scripts/emulator/flows.py ${{ matrix.flow }} apks/${{ matrix.build }}.apk out ${{ matrix.expect }}
       - name: Keep what the runner knows of a dead emulator
         if: failure()
         run: |
@@ -143,6 +145,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: flow-${{ matrix.build }}-${{ matrix.attempt }}
+          name: flow-${{ matrix.flow }}-${{ matrix.build }}
           path: out
           retention-days: 14
