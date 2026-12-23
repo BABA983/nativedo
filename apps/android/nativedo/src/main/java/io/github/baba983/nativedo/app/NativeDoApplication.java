@@ -68,6 +68,10 @@ public class NativeDoApplication extends ApplicationLoader {
     @Override
     public void onCreate() {
         super.onCreate();
+        if (org.telegram.utils.twidget.WidgetEngineService.isEngineProcess()) {
+            // Upstream's isolated process has no files, so nothing of this app can start in it either.
+            return;
+        }
         // First, so a crash anywhere after it - this method included - leaves a report.
         io.github.baba983.nativedo.diagnostics.CrashReports.install(this);
         io.github.baba983.nativedo.core.session.SessionDiagnostics.initialize(this);

@@ -118,6 +118,15 @@ forwards to its top fragment, and a tab host forwards to its visible page. A
 microphone permission answer must release that page's pending request without
 restarting the activity or starting a recording automatically.
 
+Upstream's manifest is merged into the app's, and it describes a Telegram client. The app's own
+[manifest](../apps/android/nativedo/src/main/AndroidManifest.xml) takes out the permissions, services,
+receivers and screens that only a Telegram account uses; some of them run upstream's full account
+startup when the system starts them. What must remain is listed in
+[MergedManifestTest](../apps/android/nativedo/src/test/java/io/github/baba983/nativedo/app/MergedManifestTest.kt),
+so an upstream update that asks for more is noticed. Before hosting an upstream feature, check
+whether it needs a component removed there: starting a missing service does nothing and reports
+nothing.
+
 ## Visual state is upstream state
 
 Reuse upstream Theme and LiteMode rather than a second theme/performance system.
