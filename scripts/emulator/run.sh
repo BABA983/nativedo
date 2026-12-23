@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Boots an emulator, runs one command against it and says how the emulator ended.
 #
-#     run.sh GPU OUTPUT_DIR COMMAND...
+#     run.sh OUTPUT_DIR COMMAND...
 #
 # The image is AOSP without Google's services: Android kills an app that uses a provider of theirs
 # whenever that process restarts, which looks like a crash of ours.
 set -uo pipefail
 
-gpu=$1 output=$2
-shift 2
+output=$1
+shift
 image="system-images;android-34;default;x86_64"
 sdk=$ANDROID_HOME
 tools=$sdk/cmdline-tools/latest/bin
@@ -22,7 +22,8 @@ mkdir -p "$output" "$ANDROID_AVD_HOME"
 echo no | "$tools/avdmanager" create avd --force -n flow --package "$image" --device pixel_6 > /dev/null || exit 3
 printf 'hw.cpu.ncore=4\nhw.ramSize=4096M\n' >> "$ANDROID_AVD_HOME/flow.avd/config.ini"
 
-"$sdk/emulator/emulator" -port 5554 -avd flow -no-window -gpu "$gpu" -no-snapshot -noaudio \
+# Lavapipe, because the emulator itself crashes now and then on its default renderer, SwiftShader.
+"$sdk/emulator/emulator" -port 5554 -avd flow -no-window -gpu lavapipe -no-snapshot -noaudio \
     -no-boot-anim -camera-back none -no-metrics > "$output/emulator.txt" 2>&1 &
 emulator=$!
 
@@ -46,6 +47,8 @@ if [ -n "$booted" ]; then
     "$@"
     code=$?
 fi
+# A crashing emulator is gone for adb at once, but its process lives until its core is written.
+[ $code -ne 2 ] || timeout 60 tail --pid=$emulator -f /dev/null
 
 if kill -0 $emulator 2> /dev/null; then
     echo "EMULATOR: still running"

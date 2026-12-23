@@ -96,8 +96,10 @@ class FakeSite:
         signed_in = '<meta name="current-username" content="baba">'
         if path == "/login":
             # The app's own login page signs in here, by the cookie a real sign-in would leave.
+            # Later than a person could: an app signed in right after its login page opened can stay
+            # on an empty screen, which is a failure of its own and not this flow's subject.
             send(
-                f"<head>{signed_in}</head><script>setTimeout(()=>location.replace('/'),500)</script>",
+                f"<head>{signed_in}</head><script>setTimeout(()=>location.replace('/'),6000)</script>",
                 kind=page,
                 cookie="_t=emulator; Path=/; Max-Age=86400; HttpOnly",
             )

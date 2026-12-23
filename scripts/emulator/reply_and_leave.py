@@ -74,6 +74,12 @@ class Flow:
         return next((n for n in nodes if n.get("package") == PACKAGE
                      and n.get("class") == "android.widget.EditText"), None)
 
+    def ready_to_send(self):
+        nodes = self.screen("typed") or []
+        field = self.composer(nodes)
+        typed = field is not None and field.get("text") == REPLY
+        return nodes if typed and self.described(nodes, SEND) is not None else None
+
     def described(self, nodes, words):
         return next((n for n in nodes if n.get("package") == PACKAGE
                      and n.get("content-desc") in words), None)
@@ -125,9 +131,7 @@ class Flow:
         time.sleep(1)
         adb("shell", "input", "text", REPLY)
         time.sleep(1)
-        nodes = wait_for("the send button", lambda: (
-            lambda seen: seen if self.described(seen, SEND) is not None else None
-        )(self.screen("typed") or []), 30)
+        nodes = wait_for("the whole reply in the field", self.ready_to_send, 60)
         send, back = self.described(nodes, SEND), self.described(nodes, BACK)
         if back is None:
             raise FlowError("the topic has no back button to tap")
@@ -138,8 +142,9 @@ class Flow:
         wait_for("the reply to reach the site", self.site.reply_waiting.is_set, 20, 0.02)
         self.tap(back)
         # The reply is only in flight for a few seconds, so the topic has to be gone by then.
+        # The home has a text field too, its search, so the back button is what tells them apart.
         wait_for("the topic to close", lambda: (
-            lambda seen: seen is not None and self.composer(seen) is None
+            lambda seen: seen is not None and self.described(seen, BACK) is None
         )(self.screen("left")), 8, 0)
         if self.site.reply_answered.is_set():
             raise FlowError("the reply was answered before the topic had closed")
@@ -149,8 +154,10 @@ class Flow:
         wait_for("the reply to be answered", self.site.reply_answered.is_set, 10)
         time.sleep(5)
         self.shot("5-after-the-answer")
-        if self.crash() or self.pid() != before:
+        if self.crash():
             return
+        if self.pid() != before:
+            raise FlowError("the app's process went away without a crash")
         if self.site.replies != [REPLY]:
             raise FlowError(f"the site should hold one reply, it holds {self.site.replies}")
 
