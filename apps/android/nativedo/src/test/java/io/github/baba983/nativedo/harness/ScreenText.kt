@@ -14,6 +14,16 @@ internal fun textsOf(view: View?): List<String> = when (view) {
     else -> emptyList()
 }
 
+/** The view under [view] a screen reader would call [description], or null. */
+internal fun describedView(view: View?, description: String): View? = when {
+    view == null || view.visibility != View.VISIBLE -> null
+    view.contentDescription?.toString() == description -> view
+    view is ViewGroup -> (0 until view.childCount).firstNotNullOfOrNull {
+        describedView(view.getChildAt(it), description)
+    }
+    else -> null
+}
+
 /** Waits for the note the screen says in passing whose text contains [part]; any note without it. */
 internal fun UpstreamUiHarness.awaitNote(part: String = ""): Bulletin {
     await("a note saying \"$part\"") {

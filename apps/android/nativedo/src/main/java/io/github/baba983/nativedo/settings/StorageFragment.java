@@ -38,6 +38,7 @@ public class StorageFragment extends BaseFragment {
     private static final int ROW_CLEAR = 4;
     private static final int ROW_KEEP = 5;
     private static final int ROW_LIMIT = 6;
+    private static final int ROW_PREVIEWS = 7;
 
     /** The chart's segments, in the rows' order; upstream draws the last one ("other") first. */
     private static final int[] CHART_COLORS = {
@@ -162,6 +163,10 @@ public class StorageFragment extends BaseFragment {
         if (context == null) {
             return;
         }
+        items.add(UItem.asHeader("移动网络"));
+        items.add(UItem.asCheck(ROW_PREVIEWS, "只加载预览图")
+                .setChecked(MediaDataSettings.previewsOnMobile(context)));
+        items.add(UItem.asShadow("打开后，用移动网络或按流量计费的网络时，图片先显示预览，点开图片再下载原图。附件在任何网络下都要点按才下载。"));
         items.add(UItem.asHeader("自动清理"));
         items.add(UItem.asSettingsCell(ROW_KEEP, "保留时间", keepText(StorageJanitor.keepDays(context))));
         items.add(UItem.asSettingsCell(ROW_LIMIT, "缓存上限", limitText(StorageJanitor.limitMb(context))));
@@ -223,6 +228,9 @@ public class StorageFragment extends BaseFragment {
     private void onClick(UItem item) {
         if (item.id == ROW_CLEAR) {
             confirmClear();
+        } else if (item.id == ROW_PREVIEWS) {
+            MediaDataSettings.setPreviewsOnMobile(getContext(), !MediaDataSettings.previewsOnMobile(getContext()));
+            notifyRowsChanged();
         } else if (item.id == ROW_KEEP) {
             choose("保留时间", StorageJanitor.KEEP_DAYS, true);
         } else if (item.id == ROW_LIMIT) {

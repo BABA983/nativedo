@@ -10,6 +10,7 @@ import android.view.View
 import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
+import io.github.baba983.nativedo.harness.describedView
 import io.github.baba983.nativedo.harness.shadows.ShadowAnimatedFileNative
 import io.github.baba983.nativedo.harness.shadows.ShadowConnectionsManager
 import io.github.baba983.nativedo.harness.shadows.ShadowIntro
@@ -450,7 +451,7 @@ internal class ChatMediaTest {
      * name and its size drawn over a file nothing ever fetched.
      */
     @Test
-    fun aLinkedFileIsFetchedWithTheMessageAndItsBlockHoldsTheBytes() {
+    fun aLinkedFileIsFetchedOnATapAndItsBlockHoldsTheBytes() {
         val bytes = ByteArray(4096) { 32 }
         site.serveImage(ATTACHMENT, bytes, "application/pdf")
         val fragment = openChannel(
@@ -462,7 +463,15 @@ internal class ChatMediaTest {
                 ),
             ),
         )
-        harness.await("the file to be fetched with the message") {
+        val cell = cellOf(fragment, 9001)
+        harness.await("the block to offer the download") {
+            harness.drawApp()
+            describedView(cell, "点按下载") != null
+        }
+        harness.idleClock(1_000)
+        assertEquals("nothing was fetched before the tap", null, site.cookieHeaderFor(ATTACHMENT))
+        describedView(cell, "点按下载")!!.performClick()
+        harness.await("the file to be fetched") {
             site.cookieHeaderFor(ATTACHMENT) != null
         }
         harness.await("the document block to know the file is here") {

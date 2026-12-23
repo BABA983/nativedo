@@ -693,6 +693,91 @@ internal class TopicImageTest {
     }
 
     /**
+     * With 只加载预览图 on, a connection paid for by the byte brings the preview and leaves the
+     * original to a tap; the same setting on Wi-Fi changes nothing. A picture the site serves
+     * without a preview has nothing smaller to show, so it still arrives.
+     */
+    @Test
+    fun aMeteredConnectionBringsPreviewsAndLeavesTheOriginalToATap() {
+        io.github.baba983.nativedo.settings.MediaDataSettings.setPreviewsOnMobile(
+            ApplicationLoader.applicationContext, true)
+        val run = System.nanoTime()
+        val preview = "uploads/metered-preview-$run.png"
+        val original = "uploads/metered-original-$run.png"
+        val plain = "uploads/metered-plain-$run.png"
+        site.serveImage(preview, solidPng(320, 180, Color.MAGENTA))
+        site.serveImage(original, solidPng(1600, 900, Color.CYAN))
+        site.serveImage(plain, solidPng(320, 180, Color.GREEN))
+        site.serveCooked(TOPIC_ID, """
+            <p><div class="lightbox-wrapper"><a class="lightbox" href="${site.url(original)}">
+            <img src="$preview" width="320" height="180"></a></div></p>
+            <p><img src="${site.url(plain)}" width="320" height="180"></p>
+        """.trimIndent())
+        useNetwork(android.net.ConnectivityManager.TYPE_MOBILE)
+        harness.bootApp()
+        harness.await("home") { rowCount() == 2 }
+        harness.present(TopicFragment.forTopic(TOPIC_ID, "Metered image"))
+        harness.await("the post") { rowCount() == 1 && laidOutCells().isNotEmpty() }
+        val cell = laidOutCells().first()
+        harness.await("the preview to be drawn with a download button over it", iterations = 8_000) {
+            harness.drawApp()
+            photoBlockOf(cell).imageReceiver.bitmap
+                ?.let { it.getPixel(it.width / 2, it.height / 2) == Color.MAGENTA } == true &&
+                buttonStateOf(photoBlockOf(cell)) == 0
+        }
+        harness.await("the picture without a preview") { site.requestPaths.contains(plain) }
+        // The button's icon and the preview's fade advance only with drawn frames.
+        repeat(40) { harness.frame(); harness.drawApp() }
+        harness.renderApp("photo-metered-preview")
+        assertFalse("the original was not fetched", site.requestPaths.contains(original))
+
+        // Opening the picture asks to see it properly, so that fetches the original as well.
+        assertTrue("the preview opens in the viewer", openTheFirstImage())
+        val viewer = PhotoViewer.getInstance()
+        harness.await("the original in the viewer", iterations = 18_000) {
+            harness.drawApp()
+            (field(viewer, "centerImage") as ImageReceiver).bitmap
+                ?.let { it.getPixel(it.width / 2, it.height / 2) == Color.CYAN } == true
+        }
+        viewer.closePhoto(false, false)
+        harness.idleClock(400)
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun wifiBringsTheOriginalWhateverTheMobileSettingSays() {
+        io.github.baba983.nativedo.settings.MediaDataSettings.setPreviewsOnMobile(
+            ApplicationLoader.applicationContext, true)
+        val run = System.nanoTime()
+        val preview = "uploads/wifi-preview-$run.png"
+        val original = "uploads/wifi-original-$run.png"
+        site.serveImage(preview, solidPng(320, 180, Color.MAGENTA))
+        site.serveImage(original, solidPng(1600, 900, Color.CYAN))
+        site.serveCooked(TOPIC_ID, """
+            <p><div class="lightbox-wrapper"><a class="lightbox" href="${site.url(original)}">
+            <img src="$preview" width="320" height="180"></a></div></p>
+        """.trimIndent())
+        useNetwork(android.net.ConnectivityManager.TYPE_WIFI)
+        harness.bootApp()
+        harness.await("home") { rowCount() == 2 }
+        harness.present(TopicFragment.forTopic(TOPIC_ID, "Wi-Fi image"))
+        harness.await("the original") { site.requestPaths.contains(original) }
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun useNetwork(type: Int) {
+        val manager = ApplicationLoader.applicationContext
+            .getSystemService(android.net.ConnectivityManager::class.java)
+        org.robolectric.Shadows.shadowOf(manager).setActiveNetworkInfo(
+            org.robolectric.shadows.ShadowNetworkInfo.newInstance(
+                android.net.NetworkInfo.DetailedState.CONNECTED, type, 0, true,
+                android.net.NetworkInfo.State.CONNECTED))
+        assertEquals("the fake network costs what the test says",
+            type == android.net.ConnectivityManager.TYPE_MOBILE, manager.isActiveNetworkMetered)
+    }
+
+    /**
      * One picture named twice in a post: both blocks are one picture, so the site is asked for it
      * once, and the row that draws it keeps its object and its place as the fetch lands.
      */

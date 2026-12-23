@@ -9,6 +9,7 @@ import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
 import io.github.baba983.nativedo.harness.contentListOf
 import io.github.baba983.nativedo.harness.contentRowCount
+import io.github.baba983.nativedo.harness.describedView
 import io.github.baba983.nativedo.harness.shadows.ShadowAnimatedFileNative
 import io.github.baba983.nativedo.harness.shadows.ShadowConnectionsManager
 import io.github.baba983.nativedo.harness.shadows.ShadowIntro
@@ -87,6 +88,18 @@ internal class AttachmentRenderTest {
         harness.await("the topic list to load") { rowCount() == 2 }
         harness.present(TopicFragment.forTopic(TOPIC_ID, "Attachment post"))
         harness.await("the topic to load") { rowCount() == 1 }
+        // A file can be hundreds of megabytes: nothing is fetched until the reader asks for it, and
+        // the size the site wrote beside the link is what they decide by.
+        harness.await("the block to offer the download") {
+            harness.drawApp()
+            describedView(laidOutCells().firstOrNull(), "点按下载") != null
+        }
+        harness.idleClock(1_000)
+        harness.renderApp("post-attachment-offered")
+        assertEquals("nothing was fetched before the tap", null, site.cookieHeaderFor(ATTACHMENT_PATH))
+        assertEquals("the size the site wrote is shown first", 12_595L,
+            laidOutCells().first().messageObject!!.messageOwner.rich_message!!.documents[0].size)
+        describedView(laidOutCells().first(), "点按下载")!!.performClick()
         harness.await("the attachment to be fetched") { site.cookieHeaderFor(ATTACHMENT_PATH) != null }
 
         var opened = false
@@ -202,7 +215,7 @@ internal class AttachmentRenderTest {
         posts.getJSONObject(0).put(
             "cooked",
             "<p><a class=\"attachment\" href=\"/$ATTACHMENT_PATH\">fixture-report.pdf</a> " +
-                "(${ATTACHMENT_BYTES.size} bytes)</p>",
+                "(12.3 KB)</p>",
         )
         return base.toString()
     }

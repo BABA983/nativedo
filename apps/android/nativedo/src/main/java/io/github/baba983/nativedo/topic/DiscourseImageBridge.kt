@@ -635,8 +635,25 @@ object DiscourseImageBridge {
             url = url,
             name = name,
             extension = extensionOf(name),
-        )
+        ).apply {
+            total = sizeHint(anchor.nextSibling())
+            if (attachmentFile(this).length() > 0) progress.value = 1f
+        }
     }
+
+    /** The size Discourse writes behind a file's link, "(12.3 KB)", in bytes; 0 when it wrote none. */
+    private fun sizeHint(after: Node?): Long {
+        val match = SIZE_HINT.find((after as? TextNode)?.wholeText ?: return 0L) ?: return 0L
+        val unit = when (match.groupValues[2].first().uppercaseChar()) {
+            'K' -> 1024.0
+            'M' -> 1024.0 * 1024
+            'G' -> 1024.0 * 1024 * 1024
+            else -> 1.0
+        }
+        return ((match.groupValues[1].replace(",", "").toDoubleOrNull() ?: return 0L) * unit).toLong()
+    }
+
+    private val SIZE_HINT = Regex("^\\s*\\(([\\d.,]+)\\s*(字节|bytes?|[KMG]?B)\\)", RegexOption.IGNORE_CASE)
 
     private fun postImage(image: Element, baseUrl: String): PostImage? {
         val classes = image.className().split(' ')
@@ -1003,7 +1020,7 @@ object DiscourseImageBridge {
         access_hash = 0
         file_name = attachment.name
         mime_type = mimeOf(attachment.extension)
-        size = file?.length() ?: 0L
+        size = file?.length() ?: attachment.total
         thumbs = ArrayList()
         localPath = attachmentFile(attachment).absolutePath
     }
@@ -1031,23 +1048,6 @@ object DiscourseImageBridge {
     fun documentFor(attachment: PostAttachment): TLRPC.TL_document {
         val file = attachmentFile(attachment).takeIf { it.exists() && it.length() > 0 }
         return documentOf(attachment, file)
-    }
-
-    /**
-     * Points the message's documents at the files that have arrived since it was built.
-     *
-     * <p>A message keeps the rich layout it was built with, so re-binding a row does not read the
-     * document again; the document object itself has to learn where its file is, which is what the
-     * block re-checks when it decides whether it can open it.</p>
-     */
-    fun applyAttachmentFiles(message: TLRPC.Message, attachments: List<PostAttachment>) {
-        val documents = message.rich_message?.documents ?: return
-        for (attachment in attachments) {
-            val file = attachmentFile(attachment).takeIf { it.exists() && it.length() > 0 } ?: continue
-            documents.firstOrNull { it.id == attachment.id }?.let { document ->
-                document.size = file.length()
-            }
-        }
     }
 
     private fun mimeOf(extension: String): String = when (extension.lowercase()) {
@@ -1218,11 +1218,14 @@ object DiscourseImageBridge {
     private val photoStarters = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.CopyOnWriteArrayList<Runnable>>()
 
     private val downloadHandler = object : NativeDoHooks.MediaBlockDownloadHandler {
-        override fun start(fileName: String): Boolean {
-            val starter = photoStarters[fileName]?.lastOrNull() ?: return false
-            starter.run()
-            return true
-        }
+        override fun start(fileName: String): Boolean = startPhoto(fileName)
+    }
+
+    /** Fetches one picture in full through the screen that draws it; false when none does. */
+    fun startPhoto(fileName: String): Boolean {
+        val starter = photoStarters[fileName]?.lastOrNull() ?: return false
+        starter.run()
+        return true
     }
 
     init {
@@ -1264,11 +1267,13 @@ object DiscourseImageBridge {
      * <p>When the site serves a smaller preview beside the original, that preview is fetched first,
      * into its own file, and [onBytes] is called the moment it lands - the block then draws it while
      * the original is still on its way; the original replaces it as the row's main picture once it
-     * arrives, under the same identity, and the viewer opens that file.</p>
+     * arrives, under the same identity, and the viewer opens that file. Without [original] it ends
+     * there and the original waits for a tap; a picture without a preview is fetched either way.</p>
      */
     suspend fun downloadPhoto(
         client: OkHttpClient,
         image: PostImage,
+        original: Boolean = true,
         onBytes: () -> Unit,
     ): PhotoDownload = withContext(Dispatchers.IO) {
         val name = photoFileName(image)
@@ -1283,7 +1288,7 @@ object DiscourseImageBridge {
                 transfer.result.await()
             } else {
                 val outcome = photoPermits.withPermit {
-                    fetchPhoto(client, image, name) { transfer.listeners.forEach { it() } }
+                    fetchPhoto(client, image, name, original) { transfer.listeners.forEach { it() } }
                 }
                 transfer.result.complete(outcome)
                 outcome
@@ -1301,6 +1306,7 @@ object DiscourseImageBridge {
         client: OkHttpClient,
         image: PostImage,
         name: String,
+        original: Boolean,
         onBytes: () -> Unit,
     ): PhotoDownload {
         val targets = localFiles(image)
@@ -1330,7 +1336,8 @@ object DiscourseImageBridge {
                     postPhotoNotification(NotificationCenter.fileLoaded, previewFileName(image),
                         previewLocalFiles(image).first().absolutePath)
                 }
-                if (previewOutcome == PhotoDownload.Cancelled) {
+                if (previewOutcome == PhotoDownload.Cancelled || !original) {
+                    // Without the original the block keeps its download button over the preview.
                     PhotoDownload.Cancelled
                 } else {
                     transferPhoto(client, image.url, targets, name, call, cancelled)
@@ -1488,8 +1495,8 @@ data class PostAttachment(
     val name: String,
     val extension: String,
 ) {
-    // null means retryable failure; 1 is published only after the atomic rename.
-    internal val progress = kotlinx.coroutines.flow.MutableStateFlow<Float?>(0f)
+    // null means not fetched, or failed: a tap starts it. 1 is published only after the atomic rename.
+    internal val progress = kotlinx.coroutines.flow.MutableStateFlow<Float?>(null)
     internal val active = java.util.concurrent.atomic.AtomicReference<okhttp3.Call>()
     @Volatile internal var total = 0L
 }

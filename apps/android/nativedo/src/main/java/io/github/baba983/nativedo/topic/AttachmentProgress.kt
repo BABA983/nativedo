@@ -28,7 +28,7 @@ internal class AttachmentProgress(context: Context, private val block: RichMessa
         setOnClickListener {
             val file = document.attachment
             if (file.progress.compareAndSet(null, 0f)) {
-                DiscourseLoader.cacheAttachments(NativeDo.container(context), listOf(file)) {}
+                DiscourseLoader.fetchAttachment(NativeDo.container(context), file)
             } else if (file.progress.value != 1f) {
                 file.active.get()?.cancel() ?: file.progress.compareAndSet(0f, null)
             }
@@ -56,7 +56,7 @@ internal class AttachmentProgress(context: Context, private val block: RichMessa
                     visibility = GONE
                 } else {
                     contentDescription = when (fraction) {
-                        null -> "点按重新下载"
+                        null -> "点按下载"
                         0f -> "正在下载，点按取消"
                         else -> "已下载 ${(fraction * 100).toInt()}%，点按取消"
                     }
