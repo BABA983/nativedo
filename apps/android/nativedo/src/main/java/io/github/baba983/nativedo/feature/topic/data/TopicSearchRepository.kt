@@ -7,7 +7,7 @@ import kotlinx.coroutines.CancellationException
 class TopicSearchRepository(
     private val client: DiscourseApiClient,
 ) {
-    suspend fun search(query: String, page: Int = 0, typeFilter: String? = null): Result<SearchResult> = try {
+    suspend fun search(query: String, page: Int = 1, typeFilter: String? = null): Result<SearchResult> = try {
         Result.success(client.search(query = query, page = page, typeFilter = typeFilter))
     } catch (cancellation: CancellationException) {
         throw cancellation

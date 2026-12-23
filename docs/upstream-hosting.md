@@ -257,6 +257,12 @@ topic/post rows use message-result `DialogCell` binding rather than altering
 categories and tags refilter immediately. Request generations fence late answers,
 including an A → B → A query, closing and destruction. Telegram transport remains off.
 
+Topics and posts read on, page by page, ten rows ahead of the reader; a failed page
+waits in its footer for a tap. People come from the site's people route, because its
+search answers topics and posts only. Conditions (category, tag, author, age) are
+chips in upstream's own search field and are sent as the site's search syntax; a
+condition alone is a search. An empty field lists the site's own last searches.
+
 Discourse categories remain site categories, not Telegram's hint-peer carousel.
 Search includes child categories; explicitly choosing one adds its own feed tab
 instead of silently opening the parent. Top-level tabs remain the default home

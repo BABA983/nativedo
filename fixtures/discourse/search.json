@@ -33,16 +33,17 @@
       ]
     }
   ],
-  "users": [
-    {
-      "id": 7,
-      "username": "baba",
-      "name": "Baba",
-      "avatar_template": "/user_avatar/linux.do/baba/{size}/1.png"
-    }
-  ],
+  "users": [],
+  "categories": [],
+  "tags": [],
+  "groups": [],
   "grouped_search_result": {
-    "more_posts": true,
-    "more_topics": false
+    "more_posts": null,
+    "more_users": null,
+    "more_categories": null,
+    "term": "NativeDo",
+    "more_full_page_results": null,
+    "can_create_topic": true,
+    "error": null
   }
 }

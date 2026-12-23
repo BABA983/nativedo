@@ -101,6 +101,8 @@ public class TopicListFragment extends BaseFragment
      * its three-dot menu ({@code DialogsActivity.optionsItem}).
      */
     static final int OPTIONS_ITEM = 4;
+    /** The search field's own conditions item; it lives in the field, not on the bar. */
+    private static final int SEARCH_FILTER_ITEM = 5;
 
     /**
      * The all-topics tab. Upstream's tabs are identified by an int, and the all-topics feed is not
@@ -312,6 +314,9 @@ public class TopicListFragment extends BaseFragment
             this, CubicBezierInterpolator.EASE_OUT_QUINT, 350);
     /** Upstream's own search field, the one 12.10.5's chat list shows instead of a bar icon. */
     private org.telegram.ui.Components.FragmentSearchField searchField;
+    /** The search's conditions, and the field's icon that offers them while the search is up. */
+    private io.github.baba983.nativedo.search.SearchFilters searchFilters;
+    private org.telegram.ui.ActionBar.ActionBarMenuItem searchFilterItem;
     /** The search pager's home; the pager itself is built on the first search. */
     private FrameLayout searchContainer;
     private io.github.baba983.nativedo.search.SearchPanel searchPanel;
@@ -553,6 +558,21 @@ public class TopicListFragment extends BaseFragment
         searchField.editText.setHint(context.getString(R.string.search_hint));
         searchField.editText.setContentDescription(context.getString(R.string.search_hint));
         searchField.setCloseButtonOnClickListener(this::closeSearch);
+        searchFilters = new io.github.baba983.nativedo.search.SearchFilters(
+                this, searchField, NativeDo.container(context), () -> {
+                    if (sessionReady && searching && searchPanel != null) {
+                        searchPanel.setFilters(searchFilters.terms());
+                    }
+                });
+        // DialogsActivity's own way to put an item in the field (3226-3232).
+        searchFilterItem = actionBar.createMenu().addItem(
+                SEARCH_FILTER_ITEM, org.telegram.messenger.R.drawable.menu_tag_filter);
+        AndroidUtilities.removeFromParent(searchFilterItem);
+        searchFilterItem.setContentDescription("筛选");
+        searchFilterItem.setOnClickListener(searchFilters::showMenu);
+        searchFilterItem.setVisibility(View.GONE);
+        searchField.addAdditionalIcon(searchFilterItem);
+        searchField.updateColors();
         // Opening on the field's own focus, the way upstream's chat list opens its search
         // (DialogsActivity's field focus listener at 3311-3315): a tap hands the field focus and
         // the keyboard, and that focus is the same gesture. The first keystroke opens it too, for
@@ -2930,6 +2950,7 @@ public class TopicListFragment extends BaseFragment
         if (!searching) {
             return;
         }
+        searchFilters.clear();
         searchField.editText.getText().clear();
         AndroidUtilities.hideKeyboard(searchField.editText);
         searchField.editText.clearFocus();
@@ -2998,6 +3019,7 @@ public class TopicListFragment extends BaseFragment
             invalidateScrollY = false;
             setScrollY(0);
             searchField.setCloseButtonVisible(true);
+            searchFilterItem.setVisibility(View.VISIBLE);
             // The results are what the header's glass now records: the bar's band and the field's
             // glass sample the pager's own rows, so a row behind the header is read through the
             // glass. The recorded view is the result-only pager, never the panel that draws the
@@ -3011,7 +3033,11 @@ public class TopicListFragment extends BaseFragment
             // drawn under the children and so would sit under those rows.
             actionBar.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
             actionBar.invalidate();
+            searchPanel.setFilters("");
             searchPanel.clear();
+            if (sessionReady) {
+                searchPanel.loadRecent();
+            }
             if (getParentActivity() instanceof io.github.baba983.nativedo.app.NativeDoActivity) {
                 ((io.github.baba983.nativedo.app.NativeDoActivity) getParentActivity()).setSearchOpen(true);
             }
@@ -3022,6 +3048,7 @@ public class TopicListFragment extends BaseFragment
             }, 100);
         } else {
             searchField.setCloseButtonVisible(false);
+            searchFilterItem.setVisibility(View.GONE);
             // Back to the feed: the header records the list again. The bar keeps its band until the
             // results have actually left (the close animation clears it), so the header stays
             // covered while the pager is still fading out.
@@ -3163,6 +3190,17 @@ public class TopicListFragment extends BaseFragment
         public void filterByTag(Tag tag) {
             closeSearch();
             selectTag(tag);
+        }
+
+        @Override
+        public void searchAgain(String query) {
+            searchField.editText.setText(query);
+            searchField.editText.setSelection(searchField.editText.length());
+        }
+
+        @Override
+        public void clearingHistoryFailed(Throwable error) {
+            showRowWriteFailure("没能清除最近搜索", error);
         }
     }
 
