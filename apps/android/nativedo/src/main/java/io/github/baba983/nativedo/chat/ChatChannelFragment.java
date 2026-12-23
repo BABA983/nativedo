@@ -3165,7 +3165,7 @@ public class ChatChannelFragment extends BaseFragment {
         FileLog.e(title, error);
         AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
         builder.setTitle(title);
-        builder.setMessage(error.getMessage() == null ? error.toString() : error.getMessage());
+        builder.setMessage(io.github.baba983.nativedo.topic.TopicLoadFailure.textOf(error));
         builder.setPositiveButton("好", null);
         showDialog(builder.create());
     }

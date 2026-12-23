@@ -150,9 +150,8 @@ public final class DiscourseReportUi {
                         }
                     }, error -> {
                         FileLog.e("report refused", error);
-                        String said = error.getMessage();
                         confirm(fragment, author, reason, message == null ? "" : message,
-                                "没有提交成功：" + (said == null ? error.toString() : said), sender);
+                                "没有提交成功：" + TopicLoadFailure.textOf(error), sender);
                     });
                 })
                 .setNegativeButton("取消", null)

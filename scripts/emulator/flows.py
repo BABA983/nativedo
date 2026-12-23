@@ -253,6 +253,7 @@ def offline(device: Device, site: FakeSite) -> None:
     wait_for("the send to be tried", lambda: site.count(r"(POST|GET) .*\(down\)"), 20)
     time.sleep(12)
     device.shot("reply-failed")
+    device.wait_part("没有收到网站的回应")
     device.tap(device.wait_words("好"))
     wait_for("the unsent reply to stay in the field",
              lambda: (f := device.field()) is not None and f.get("text") == TYPED, 40)

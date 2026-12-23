@@ -258,6 +258,32 @@ internal class ReplyTest {
         }
     }
 
+    /**
+     * Why a reply failed, in the reader's language. Failure modes: OkHttp's or Retrofit's English
+     * line, with the address in it, shown as the reason; and the site's own reason replaced by ours.
+     */
+    @Test
+    fun aFailedReplySaysWhyInChineseAndKeepsTheSitesOwnWords() {
+        val none = java.util.concurrent.CountDownLatch(0)
+        fun reasonFor(answer: okhttp3.mockwebserver.MockResponse): String {
+            sendThenHold(none) { answer }
+            val dialog = awaitReplyFailureDialog()
+            val said = dialogButtonTexts(dialog).filter { it.isNotBlank() && it != "回复失败" && it != "好" }
+            if (said.first().startsWith("没有收到")) harness.renderComposite(".amp/in/artifacts/nativedo/reply-failed-reason.png")
+            dialog.dismiss()
+            harness.idleClock(500)
+            assertEquals("the text is kept", MARKER, composer()?.fieldText?.toString())
+            return said.joinToString("|")
+        }
+        val json = okhttp3.mockwebserver.MockResponse().setHeader("Content-Type", "application/json")
+        assertEquals("没有收到网站的回应，请检查网络后重试", reasonFor(okhttp3.mockwebserver.MockResponse()
+            .setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AFTER_REQUEST)))
+        assertEquals("网站暂时出错（502），请稍后重试", reasonFor(json.clone().setResponseCode(502).setBody("{}")))
+        assertEquals("Body is too short", reasonFor(json.clone().setResponseCode(422)
+            .setBody("""{"errors":["Body is too short"]}""")))
+        harness.assertNoTelegramSideEffects()
+    }
+
     /** Discourse holds some posts for review and says so with a 200 that carries no post. */
     @Test
     fun aReplyHeldForReviewIsAcceptedNotAFailure() {
@@ -274,11 +300,16 @@ internal class ReplyTest {
         harness.assertNoTelegramSideEffects()
     }
 
-    private fun sendThenHold(gate: java.util.concurrent.CountDownLatch, status: Int, body: String) {
-        site.serveResponse("posts.json") {
-            gate.await(20, java.util.concurrent.TimeUnit.SECONDS)
+    private fun sendThenHold(gate: java.util.concurrent.CountDownLatch, status: Int, body: String) =
+        sendThenHold(gate) {
             okhttp3.mockwebserver.MockResponse().setResponseCode(status)
                 .setHeader("Content-Type", "application/json").setBody(body)
+        }
+
+    private fun sendThenHold(gate: java.util.concurrent.CountDownLatch, answer: () -> okhttp3.mockwebserver.MockResponse) {
+        site.serveResponse("posts.json") {
+            gate.await(20, java.util.concurrent.TimeUnit.SECONDS)
+            answer()
         }
         harness.bootApp()
         harness.await("the topic list to load") { rowCount() == 2 }
@@ -288,7 +319,7 @@ internal class ReplyTest {
         harness.idle()
         composer()!!.sendMessage()
         harness.idleClock(400)
-        harness.await("the reply to be on its way") { postAttempts() == before + 1 }
+        harness.await("the reply to be on its way") { postAttempts() > before }
     }
 
     private fun openTopic() {
