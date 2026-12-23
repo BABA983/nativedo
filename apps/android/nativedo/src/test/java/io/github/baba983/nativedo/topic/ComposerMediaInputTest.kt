@@ -175,6 +175,52 @@ internal class ComposerMediaInputTest {
     }
 
     /**
+     * A picked video can take seconds to copy. The failure this pins: the copy ran on the thread
+     * that draws the screen, which froze until the whole file was read. The grant still has to
+     * outlive that slower copy.
+     */
+    @Test
+    fun aSlowFileIsCopiedWithoutHoldingTheScreen() {
+        site.serveJson("uploads.json", harness.fixture("upload-response.json"))
+        openTopicWithComposer()
+        val finish = java.util.concurrent.CountDownLatch(1)
+        val bytes = transparentPng()
+        var reader: Thread? = null
+        val stream = object : InputStream() {
+            private var index = 0
+            override fun read(): Int {
+                if (index == 0) {
+                    reader = Thread.currentThread()
+                    // Held only off the screen's thread, so the old code fails here, not by hanging.
+                    if (reader != android.os.Looper.getMainLooper().thread) {
+                        check(finish.await(30, java.util.concurrent.TimeUnit.SECONDS)) { "never let go" }
+                    }
+                }
+                return if (index >= bytes.size) -1 else bytes[index++].toInt() and 0xff
+            }
+        }
+        val uri = Uri.parse("content://io.github.baba983.nativedo.test/slow.png")
+        shadowOf(harness.activity.contentResolver).registerInputStream(uri, stream)
+        var releases = 0
+
+        (harness.visibleFragment() as TopicFragment).attachMediaUri(uri, Runnable { releases++ })
+        harness.await("the copy to begin") { reader != null }
+        assertFalse("the screen's own thread does not read the file",
+            reader == android.os.Looper.getMainLooper().thread)
+        harness.drawApp()
+        assertEquals("the grant is held while the copy runs", 0, releases)
+        assertFalse("nothing is uploaded from half a file", site.requestPaths.contains("uploads.json"))
+
+        finish.countDown()
+        harness.await("the site's markdown to land in the field") {
+            !composer().getFieldText().isNullOrEmpty()
+        }
+        assertEquals("the grant is released once", 1, releases)
+        assertArrayEquals("the whole file went up", bytes, filePart(site.requestBytesFor("uploads.json")!!).second)
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /**
      * The composer's own delegate with no screen behind it (a closed topic, or a field whose host
      * never bound an intake) still owns the content: the grant is released and nothing falls into
      * upstream's Telegram branch.
