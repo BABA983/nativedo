@@ -41,6 +41,9 @@ asserting on where it ends. A view that asked for a layout holds ordinary messag
 back until the next frame, and a list takes changed rows on that frame too, as on a
 device. Look at a passing note with `awaitNote` while it is up.
 
+An exception that nothing caught fails the test that caused it. Upstream's own handler ends
+the process there, which loses the rest of the suite without naming a cause.
+
 The harness is a JUnit rule and cleans up after a failing test as well: it ends slides
 left running, puts the theme back and lets the workers finish. A static of ours or of
 upstream's that a test changes belongs in that cleanup, not at the end of the test,
