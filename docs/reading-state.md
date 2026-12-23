@@ -180,6 +180,11 @@ checks forward/backward reading, the fully-read arrow, deleted floors and jump
 loading/retry. Discussion-page counts remain the root's remaining replies, not
 the ordinary topic's unread badge.
 
+A topic keeps at most about 200 floors loaded. When a page lands beyond that, the floors
+at the other end and more than three pages from the viewport are let go, and paging back
+reads them again; the row being read does not move. Nothing is released while posts are
+picked, or while a page at that end is still on its way.
+
 The way back up floats one control above the page-down button. When nothing
 remains below the viewport the down arrow plays its own hide, and the up arrow
 takes the resting slot it frees - the stack collapses to one button instead of

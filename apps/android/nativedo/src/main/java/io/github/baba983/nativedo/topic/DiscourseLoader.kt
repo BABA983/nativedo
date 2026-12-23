@@ -15,6 +15,7 @@ import io.github.baba983.nativedo.core.model.TopicPostsPage
 import io.github.baba983.nativedo.feature.topic.data.TopicReadPositionKey
 import io.github.baba983.nativedo.feature.topic.data.TopicReadReporter
 import io.github.baba983.nativedo.feature.topic.data.TopicRepository
+import io.github.baba983.nativedo.settings.MediaDataSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -547,11 +548,12 @@ object DiscourseLoader {
         if (images.isEmpty()) {
             return
         }
+        val originals = !MediaDataSettings.previewsOnlyNow()
         scope.launch {
             // One fetch per picture, even when two rows name the same one: they share the file.
             for (image in images.distinctBy { it.id }) {
                 launch {
-                    fetchPhoto(container, image, onImageReady)
+                    fetchPhoto(container, image, originals, onImageReady)
                 }
             }
         }
@@ -564,16 +566,17 @@ object DiscourseLoader {
         onImageReady: (PostImage) -> Unit,
     ) {
         scope.launch {
-            fetchPhoto(container, image, onImageReady)
+            fetchPhoto(container, image, true, onImageReady)
         }
     }
 
     private suspend fun fetchPhoto(
         container: AppContainer,
         image: PostImage,
+        original: Boolean,
         onImageReady: (PostImage) -> Unit,
     ) {
-        DiscourseImageBridge.downloadPhoto(container.imageOkHttpClient, image) { onImageReady(image) }
+        DiscourseImageBridge.downloadPhoto(container.imageOkHttpClient, image, original) { onImageReady(image) }
         onImageReady(image)
     }
 
@@ -838,22 +841,9 @@ object DiscourseLoader {
         }
     }
 
-    /** Fetches the files the posts link to, then reports once they are on disk. */
-    fun cacheAttachments(
-        container: AppContainer,
-        attachments: List<PostAttachment>,
-        onReady: () -> Unit,
-    ) {
-        if (attachments.isEmpty()) {
-            onReady()
-            return
-        }
-        scope.launch {
-            attachments.forEach { attachment ->
-                DiscourseImageBridge.cacheAttachment(container.imageOkHttpClient, attachment)
-            }
-            onReady()
-        }
+    /** Fetches a file a post links to, for a tap on it; the file's own progress tells how it goes. */
+    fun fetchAttachment(container: AppContainer, attachment: PostAttachment) {
+        scope.launch { DiscourseImageBridge.cacheAttachment(container.imageOkHttpClient, attachment) }
     }
 
     /**

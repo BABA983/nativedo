@@ -77,6 +77,7 @@ internal class TopicHistoryPagingTest {
 
     @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
+    private var totalFloors = 70
     private val artifacts: java.io.File = java.io.File(repoRoot(), ".amp/in/artifacts/topic-history")
 
     private fun repoRoot(): java.io.File {
@@ -208,6 +209,67 @@ internal class TopicHistoryPagingTest {
             floorsOf(fragment)[bubbleFloors[added]].postNumber,
         )
         writeVisual("topic-history-prepended")
+    }
+
+    /**
+     * Reading a long topic from end to end lets go of the floors far behind the reader. The
+     * failures this pins: floors held without end; the row being read moving when others are let
+     * go; a gap or a repeat where a released floor is read again; and rows whose floor index still
+     * counts what is gone.
+     */
+    @Test
+    fun aLongReadReleasesDistantFloorsAndReadsThemAgainOnTheWayBack() {
+        totalFloors = 330
+        serveResumeSite()
+        val fragment = openResumeWindow()
+        val list = listView()!!
+        var most = 0
+        var releases = 0
+        fun check(where: String) {
+            val numbers = floorsOf(fragment).map { it.postNumber!! }
+            assertEquals("$where: the floors run on without gap or repeat",
+                (numbers.first()..numbers.last()).toList(), numbers)
+            assertEquals("$where: one floor index per row", bubblesOf(fragment).size, bubbleFloorsOf(fragment).size)
+            assertEquals("$where: one body per row", bubblesOf(fragment).size, bubbleBodiesOf(fragment).size)
+            assertEquals("$where: every floor has its row", numbers.indices.toList(),
+                bubbleFloorsOf(fragment).distinct())
+            most = maxOf(most, numbers.size)
+        }
+        fun page(down: Boolean) {
+            val before = floorsOf(fragment).map { it.postNumber!! }
+            val edge = if (down) before.last() else before.first()
+            list.scrollToPosition(if (down) bubblesOf(fragment).size - 1 else 0)
+            harness.layoutApp()
+            // The row kept in view is the reader's place when the page lands.
+            val kept = laidOutCells().first { !it.messageObject.isDateObject }
+            val message = kept.messageObject
+            list.scrollBy(0, if (down) 1 else -1)
+            harness.idle()
+            val top = laidOutCells().firstOrNull { it.messageObject === message }?.top
+            harness.await("the page after floor $edge") {
+                floorsOf(fragment).let { if (down) it.last().postNumber!! > edge else it.first().postNumber!! < edge }
+            }
+            harness.layoutApp()
+            check(if (down) "down from $edge" else "up from $edge")
+            val after = floorsOf(fragment).map { it.postNumber!! }
+            if (if (down) after.first() > before.first() else after.last() < before.last()) {
+                releases++
+                val now = laidOutCells().firstOrNull { it.messageObject === message }?.top
+                assertTrue("the row being read stays put ($top, now $now)",
+                    top != null && now != null && kotlin.math.abs(now - top) <= 1)
+            }
+        }
+
+        while (floorsOf(fragment).last().postNumber!! < totalFloors) page(down = true)
+        val releasedDown = releases
+        println("history: held at most $most floors, released $releasedDown times going down")
+        assertTrue("floors were let go on the way down", releasedDown > 0)
+        assertTrue("the first floors are gone", floorsOf(fragment).first().postNumber!! > WINDOW_FLOOR_FIRST)
+
+        while (floorsOf(fragment).first().postNumber!! > 1) page(down = false)
+        assertTrue("and the last ones on the way back", releases > releasedDown)
+        assertTrue("a page past the limit is the most ever held ($most)", most <= 220)
+        harness.assertNoTelegramSideEffects()
     }
 
     /**
@@ -972,12 +1034,12 @@ internal class TopicHistoryPagingTest {
     private fun detailJson(floors: List<Int>, lastRead: Int): String {
         val base = JSONObject(harness.fixture("topic-detail.json"))
         val stream = base.getJSONObject("post_stream")
-        stream.put("stream", JSONArray((1..TOTAL_FLOORS).map { idFor(it) }))
+        stream.put("stream", JSONArray((1..totalFloors).map { idFor(it) }))
         stream.put("posts", JSONArray(floors.map { postJson(it) }))
         base.put("id", TOPIC_ID)
         base.put("title", "A long topic")
-        base.put("posts_count", TOTAL_FLOORS)
-        base.put("highest_post_number", TOTAL_FLOORS)
+        base.put("posts_count", totalFloors)
+        base.put("highest_post_number", totalFloors)
         base.put("last_read_post_number", lastRead)
         return base.toString()
     }
@@ -1130,7 +1192,6 @@ internal class TopicHistoryPagingTest {
 
     private companion object {
         const val TOPIC_ID = 424242L
-        const val TOTAL_FLOORS = 70
         /** One page of the fake site's window, and the page size the client is expected to fetch. */
         const val WINDOW_PAGE = 20
         /** Where the reader left off; the head does not carry this floor, so it is read as a window. */

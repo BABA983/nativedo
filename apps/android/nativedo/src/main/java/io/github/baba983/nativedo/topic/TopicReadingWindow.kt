@@ -158,6 +158,14 @@ class TopicReadingWindow {
         isForwardPageFailed = false
     }
 
+    /**
+     * The screen let go of floors at one end. [edge] is the stream index of the outermost floor it
+     * still holds there, so that end's next page starts from it.
+     */
+    fun releaseFloors(above: Boolean, edge: Int) {
+        if (above) windowStart = edge else nextPageStart = edge + 1
+    }
+
     fun canStartBackwardPage(streamSize: Int): Boolean =
         !isLoadingBackwardPage && !isBackwardPageFailed &&
             windowStart > 0 && windowStart <= streamSize

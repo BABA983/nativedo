@@ -97,6 +97,8 @@ public class TopicFragment extends BaseFragment
      * stream with the topic, so a page is a fetch of the next slice of ids.
      */
     private static final int PAGE_SIZE = 20;
+    /** The floors a topic keeps loaded before it lets go of the ones far from the reader. */
+    private static final int HELD_FLOORS = 200;
 
     /** How close to the end the list has to come before the next page is asked for. */
     private static final int LOAD_MORE_THRESHOLD = 4;
@@ -5275,6 +5277,7 @@ public class TopicFragment extends BaseFragment
                 // with this page. Bind it without resetting the list, the header or the scroll.
                 bindNextTopicCandidate(pagePayload.getSuggestedTopics(), topicId);
             }
+            releaseDistantFloors(true);
             return kotlin.Unit.INSTANCE;
         }, error -> {
             if (!reading.isCurrent(generation)) {
@@ -5322,6 +5325,7 @@ public class TopicFragment extends BaseFragment
                 return kotlin.Unit.INSTANCE;
             }
             prependStreamPage(loaded);
+            releaseDistantFloors(false);
             return kotlin.Unit.INSTANCE;
         }, error -> {
             if (!reading.isCurrent(generation)) {
@@ -5498,6 +5502,50 @@ public class TopicFragment extends BaseFragment
                 manager.scrollToPositionWithOffset(at, anchorOffset);
             }
         }
+    }
+
+    /**
+     * Lets go of the floors far behind the reader. Every loaded floor keeps its bubbles and their
+     * text layouts, so a topic read from end to end would otherwise hold all of them; what is let go
+     * is read again as a page when the reader comes back, like any floor that was never loaded.
+     */
+    private void releaseDistantFloors(boolean above) {
+        LinearLayoutManager manager = listView == null ? null : (LinearLayoutManager) listView.getLayoutManager();
+        int first = manager == null ? -1 : manager.findFirstVisibleItemPosition();
+        int last = manager == null ? -1 : manager.findLastVisibleItemPosition();
+        // The picked posts are copied from here, and a page on its way joins the edge it left from.
+        if (first < 0 || last < 0 || last >= bubbleFloors.size() || picks.isActive()
+                || (above ? reading.isLoadingBackwardPage() : reading.isLoadingForwardPage())) {
+            return;
+        }
+        int spare = above ? bubbleFloors.get(first) : floors.size() - 1 - bubbleFloors.get(last);
+        int count = Math.min(floors.size() - HELD_FLOORS, spare - PAGE_SIZE * 3);
+        if (count <= 0) {
+            return;
+        }
+        int edge = streamPostIds.indexOf(floors.get(above ? count : floors.size() - count - 1).getId());
+        if (edge < 0) {
+            return;
+        }
+        int floorFrom = above ? 0 : floors.size() - count;
+        int rowFrom = 0;
+        while (bubbleFloors.get(rowFrom) < floorFrom) {
+            rowFrom++;
+        }
+        int rowTo = rowFrom;
+        while (rowTo < bubbleFloors.size() && bubbleFloors.get(rowTo) < floorFrom + count) {
+            replyTargetFloors.remove(bubbles.get(rowTo));
+            rowTo++;
+        }
+        floors.subList(floorFrom, floorFrom + count).clear();
+        bubbles.subList(rowFrom, rowTo).clear();
+        bubbleBodies.subList(rowFrom, rowTo).clear();
+        bubbleFloors.subList(rowFrom, rowTo).clear();
+        if (above) {
+            bubbleFloors.replaceAll(floor -> floor - count);
+        }
+        reading.releaseFloors(above, edge);
+        listView.getAdapter().notifyItemRangeRemoved(rowFrom, rowTo - rowFrom);
     }
 
     /**
@@ -7414,7 +7462,6 @@ public class TopicFragment extends BaseFragment
             return;
         }
         List<PostImage> images = body.getImages();
-        List<PostAttachment> attachments = body.getAttachments();
         List<PostVideo> videos = body.getVideos();
         List<PostImage> emojis = body.getEmojis();
         Runnable onEmojisReady = () -> {
@@ -7425,10 +7472,6 @@ public class TopicFragment extends BaseFragment
             for (PostImage emoji : emojis) {
                 DiscourseImageBridge.INSTANCE.applyEmojiArtwork(emoji);
             }
-        };
-        Runnable onAttachmentsReady = () -> {
-            DiscourseImageBridge.INSTANCE.applyAttachmentFiles(message.messageOwner, attachments);
-            onReady.run();
         };
         DiscourseLoader.INSTANCE.cachePostPhotos(container, images, photo -> {
             refreshPhotoRowsContaining(photo);
@@ -7443,10 +7486,6 @@ public class TopicFragment extends BaseFragment
                 return kotlin.Unit.INSTANCE;
             });
         }
-        DiscourseLoader.INSTANCE.cacheAttachments(container, attachments, () -> {
-            onAttachmentsReady.run();
-            return kotlin.Unit.INSTANCE;
-        });
         DiscourseLoader.INSTANCE.cacheVideoCovers(container, videos, () -> {
             onReady.run();
             return kotlin.Unit.INSTANCE;

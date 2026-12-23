@@ -7,6 +7,7 @@ import android.net.Uri;
 import android.view.View;
 
 import io.github.baba983.nativedo.hooks.NativeDoHooks;
+import io.github.baba983.nativedo.settings.MediaDataSettings;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.FileLoader;
 import org.telegram.messenger.FileLog;
@@ -344,6 +345,15 @@ public final class ArticlePhotoViewer {
         public void updateSlideshowCell(TL_iv.PageBlock currentPageBlock) {
             if (messageObject.richLayout != null) {
                 messageObject.richLayout.setSlideshowPage(currentPageBlock);
+            }
+            // Upstream calls this for the page it turns to. A picture held back to its preview is
+            // fetched in full once the reader is looking at it.
+            int index = blocks.indexOf(currentPageBlock);
+            if (currentPageBlock instanceof TL_iv.pageBlockPhoto && MediaDataSettings.INSTANCE.previewsOnlyNow()) {
+                File file = getFile(index);
+                if (file == null || !file.exists()) {
+                    DiscourseImageBridge.INSTANCE.startPhoto(getFileName(index));
+                }
             }
         }
 

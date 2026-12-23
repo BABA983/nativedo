@@ -81,7 +81,6 @@ import io.github.baba983.nativedo.sessionui.SessionUiAction;
 import io.github.baba983.nativedo.sessionui.SessionUiState;
 import io.github.baba983.nativedo.topic.DiscourseAttachSheet;
 import io.github.baba983.nativedo.topic.ArticlePhotoViewer;
-import io.github.baba983.nativedo.topic.PostAttachment;
 import io.github.baba983.nativedo.topic.RichCellDelegate;
 import io.github.baba983.nativedo.topic.DiscourseReplyPanel;
 import io.github.baba983.nativedo.topic.DiscoursePostBody;
@@ -1717,16 +1716,6 @@ public class ChatChannelFragment extends BaseFragment {
                 return kotlin.Unit.INSTANCE;
             });
         }
-        // A file a message links to is fetched with the message, the way a topic fetches one: the
-        // block draws the name and the size, and the tap on it opens the file - neither of which a
-        // block can do while the bytes are only an address on the site.
-        List<PostAttachment> attachments = body.getAttachments();
-        if (attachments != null && !attachments.isEmpty()) {
-            DiscourseLoader.INSTANCE.cacheAttachments(container, attachments, () -> {
-                refreshAttachmentRows(attachments);
-                return kotlin.Unit.INSTANCE;
-            });
-        }
         // A clip's cover travels with the message; the clip itself is fetched when it is played.
         List<PostVideo> videos = body.getVideos();
         if (videos != null && !videos.isEmpty()) {
@@ -1734,26 +1723,6 @@ public class ChatChannelFragment extends BaseFragment {
                 refreshVideoCoverRows(videos);
                 return kotlin.Unit.INSTANCE;
             });
-        }
-    }
-
-    /**
-     * Hands the rows that link one of [attachments] the size of what has arrived, and binds them
-     * again: a document block reads its file when it is built, so a file fetched after the row was
-     * drawn has to reach the message the block belongs to.
-     */
-    private void refreshAttachmentRows(List<PostAttachment> attachments) {
-        if (isFinished || listView == null) {
-            return;
-        }
-        for (int index = 0; index < bodies.size(); index++) {
-            PreparedPostBody body = bodies.get(index);
-            if (body == null || !containsAny(body.getAttachments(), attachments)) {
-                continue;
-            }
-            DiscourseImageBridge.INSTANCE.applyAttachmentFiles(
-                    bubbles.get(index).messageOwner, body.getAttachments());
-            invalidateRow(messageRowOffset() + index);
         }
     }
 

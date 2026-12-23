@@ -108,15 +108,18 @@ the video block; web embeds keep a link instead of running third-party HTML.
 Table cells only hold rich text. Media becomes a short labeled link (🖼 alt text or
 ▶ 视频) at its authored position, opening photos
 in PhotoViewer and videos fullscreen on demand, outside the post's gallery.
-While a document is missing, its download button shows the HTTP transfer's
-progress and known size. Tap to cancel or retry through NativeDo. The upstream block opens the
+A linked file is never fetched with its post or message: the block shows the size the
+site wrote beside the link and waits for a tap. While it downloads, the button shows
+the HTTP transfer's progress and known size; tap to cancel or retry through NativeDo. The upstream block opens the
 file only after the atomic write completes.
 
 Media bridges supply the local paths and stable identities upstream loaders expect,
 with Discourse-aware downloads. Photos, document blocks and PhotoViewer use those
 paths, not fake Telegram downloads. A site's smaller photo preview can appear while
 its original downloads; the original replaces it in the retained bubble and open
-PhotoViewer. The HTTP transfer drives upstream progress, cancel and tap-to-retry
+PhotoViewer. With Settings → 存储使用 › 移动网络 › 只加载预览图 on (off by default), a metered
+connection stops after the preview, and the original is fetched when the reader opens the
+picture or taps the block's own download button; a picture without a preview is still fetched. The HTTP transfer drives upstream progress, cancel and tap-to-retry
 controls. Failed, cancelled or non-image responses never become a completed photo
 cache entry; duplicate consumers share the transfer and its outcome. Fetching video
 bytes remains a separate action from rendering its cover. Never retain recycled
