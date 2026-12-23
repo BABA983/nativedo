@@ -53,6 +53,27 @@ object, because other singletons keep their registrations with it.
 The fake site logs each request it has no answer for. A test that waits in vain usually
 names its cause there.
 
+## Emulator flows
+
+The `emulator` workflow runs the built app on an x86_64 system image, against
+[a fake site](../scripts/emulator/fake_site.py) on the runner that no request leaves.
+[Each flow](../scripts/emulator/flows.py) is one thing a reader does, by touch alone,
+in an emulator of its own. It runs on pushes to `emulator-trial`, not on every change.
+
+A flow fails when a step does not come about, when the site did not receive exactly
+what the reader sent, and whenever the app crashes, wherever that happens. Its artifact
+holds screenshots, a recording of the first three minutes, the requests and both logs.
+
+A flow that has only ever passed proves little. Where a build from before the fix still
+exists, the same flow runs on it too and has to stop at the step the fix is about. Give
+a new flow such a run when there is one, and name the step, not just any failure.
+
+The emulator renders in software at about ten frames a second. It finds crashes, lost
+text, wrong screens and races between an answer and a screen that left; it says nothing
+of smoothness. Lists' rows carry no text there, so a flow taps a place and learns from
+the site which topic was opened. What linux.do itself accepts is still for the live-site
+pass below.
+
 ## Device and live-site acceptance
 
 Select affected states rather than repeat a universal checklist: light/dark and

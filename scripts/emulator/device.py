@@ -12,7 +12,6 @@ from pathlib import Path
 PACKAGE = "io.github.baba983.nativedo.debug"
 ACTIVITY = f"{PACKAGE}/io.github.baba983.nativedo.app.NativeDoActivity"
 EDIT_TEXT = "android.widget.EditText"
-BACK_KEY = "4"
 HOME_KEY = "3"
 
 

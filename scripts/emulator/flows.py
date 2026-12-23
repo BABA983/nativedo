@@ -17,8 +17,8 @@ import sys
 import time
 from pathlib import Path
 
-from device import BACK_KEY, HOME_KEY, PACKAGE, Device, FlowError, adb, bounds, wait_for
-from fake_site import BASE, CHANNEL, LONG_FLOORS, LONG_READ, LONG_TOPIC, PORT, SHORT_TOPIC, FakeSite
+from device import ACTIVITY, EDIT_TEXT, HOME_KEY, PACKAGE, Device, FlowError, adb, bounds, wait_for
+from fake_site import BASE, LONG_FLOORS, LONG_READ, LONG_TOPIC, PORT, SHORT_TOPIC, FakeSite
 
 # Short, because the emulator's keyboard needs seconds for a key at first and the system drops the
 # keys that have waited ten.
@@ -33,10 +33,11 @@ NOTIFICATION_JOB = "20036"
 # -------------------------------------------------------------------- steps the flows share
 
 def sign_in(device: Device, site: FakeSite) -> None:
-    adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/io.github.baba983.nativedo.app.NativeDoActivity")
-    wait_for("the login page", lambda: site.count("GET /login"), 180)
-    wait_for("the home after the login", lambda: device.find("话题"), 90)
-    wait_for("the home list to be asked for", lambda: site.count("GET /latest"), 30)
+    logins, lists = site.count("GET /login"), site.count("GET /latest")
+    adb("shell", "am", "start", "-W", "-n", ACTIVITY)
+    wait_for("the login page", lambda: site.count("GET /login") > logins, 180)
+    wait_for("the home after the login", lambda: device.find("话题"), 60)
+    wait_for("the home list to be asked for", lambda: site.count("GET /latest") > lists, 30)
 
 
 def open_tab(device: Device, name: str) -> None:
@@ -79,11 +80,13 @@ def send(device: Device) -> None:
     device.tap_send(device.wait_words(*SEND))
 
 
-def go_to_the_end(device: Device, last: str) -> None:
-    arrow = device.find("到底部")
-    if arrow is not None:
-        device.tap(arrow)
-    device.wait_part(last)
+def scroll_down_to(device: Device, last: str) -> None:
+    for _ in range(8):
+        if device.find_part(last) is not None:
+            return
+        device.swipe(1900, 700, 200)
+        time.sleep(1)
+    raise FlowError(f"scrolling down never led to {last}")
 
 
 def visible_floors(device: Device) -> list[int]:
@@ -97,8 +100,11 @@ def visible_floors(device: Device) -> list[int]:
 # -------------------------------------------------------------------- the flows
 
 def login(device: Device, site: FakeSite) -> None:
-    """A login that is done at once, while its page is still sliding in, leads to the home."""
-    device.wait_words("消息")
+    """Signs in again and again, at once or a moment later, so that some logins are done while their
+    page is still sliding in. Each has to lead to the home."""
+    for site.login_seconds in (0.3, 0.0, 0.6, 0.0, 0.3, 0.0, 0.6):
+        adb("shell", "pm", "clear", PACKAGE)
+        sign_in(device, site)
     device.shot("home")
 
 
@@ -173,19 +179,25 @@ def long_topic(device: Device, site: FakeSite) -> None:
         raise FlowError(f"reading on got only from {top} to {down}")
     device.shot("read-on")
 
-    # The first tap goes to the first unread floor when that is further down, the next to the end.
+    # The arrow goes to the first unread floor below, one screen after another.
     for _ in range(2):
         arrow = wait_for("the page-down arrow", lambda: next(
             (n for n in device.screen() if n.get("package") == PACKAGE
-             and re.search("未读帖子|最新帖子", n.get("content-desc"))), None), 20)
+             and "未读帖子" in n.get("content-desc")), None), 20)
         device.tap(arrow)
-        time.sleep(4)
-        if LONG_FLOORS in visible_floors(device):
-            break
-    else:
-        raise FlowError(f"two taps on the arrow led only to {visible_floors(device)}")
-    look("at the end")
+        time.sleep(2)
+        further = look("after the arrow")
+        if further[-1] <= down[-1]:
+            raise FlowError(f"the arrow did not lead on: {down}, then {further}")
+        down = further
+    device.shot("after-the-arrow")
+
+    go_home(device)
+    device.open_link(f"{BASE}/t/topic/{LONG_TOPIC}/{LONG_FLOORS}")
+    floors = look("at the end")
     device.shot("at-the-end")
+    if floors[-1] != LONG_FLOORS:
+        raise FlowError(f"a link to the last floor shows {floors}")
 
 
 def leave_editor(device: Device, site: FakeSite) -> None:
@@ -300,7 +312,7 @@ def chat(device: Device, site: FakeSite) -> None:
     device.tap_at(560, 800)
     # It opens at the first unread message.
     device.wait_part("Chat 3")
-    go_to_the_end(device, "Chat 30")
+    scroll_down_to(device, "Chat 30")
     device.shot("channel")
     before = len(site.chat_messages)
 
@@ -308,6 +320,11 @@ def chat(device: Device, site: FakeSite) -> None:
     send(device)
     wait_for("the message to reach the site", lambda: len(site.chat_messages) == before + 1, 30)
     time.sleep(3)
+    device.shot("sent-with-the-keyboard-open")
+    nodes = wait_for("the screen after sending", lambda: device.screen() or None, 30)
+    covered_from = bounds(device.field(nodes))[1]
+    in_sight = any(re.search(rf"^{TYPED}$", n.get("text"), re.MULTILINE) and bounds(n)[3] <= covered_from + 20
+                   for n in nodes if n.get("package") == PACKAGE and n.get("class") != EDIT_TEXT)
     type_into_field(device, "Yo")
     site.down = True
     send(device)
@@ -320,10 +337,10 @@ def chat(device: Device, site: FakeSite) -> None:
     time.sleep(2)
     device.tap_at(560, 800)
     device.wait_part("Chat ")
-    go_to_the_end(device, "Chat 30")
+    scroll_down_to(device, "Chat 30")
     kept = wait_for("the unsent message in its place", lambda: next(
         (n for n in device.screen() if n.get("package") == PACKAGE
-         and n.get("class") != "android.widget.EditText"
+         and n.get("class") != EDIT_TEXT
          and re.search(r"^Yo$", n.get("text"), re.MULTILINE)), None), 30)
     device.tap(kept)
     device.tap(device.wait_words("重新发送"))
@@ -334,6 +351,8 @@ def chat(device: Device, site: FakeSite) -> None:
     sent = [message["message"] for message in site.chat_messages[before:]]
     if sent != [TYPED, "Yo"]:
         raise FlowError(f"the site should hold both messages once, it holds {sent}")
+    if not in_sight:
+        raise FlowError("a message sent with the keyboard open stays hidden behind it")
 
 
 def notification(device: Device, site: FakeSite) -> None:
