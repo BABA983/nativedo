@@ -1,0 +1,142 @@
+# A trial: the shipped app on a real Android emulator, against a fake site on the runner.
+#
+# It runs one flow on two builds. The build from before the fix has to crash, which proves the flow
+# can see the failure; the current build has to survive the same steps.
+name: emulator
+
+on:
+  push:
+    branches: [emulator-trial]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: emulator-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The last commit whose topic screen crashes when a reply lands after the reader has left.
+  BROKEN_COMMIT: 7d46c558ceefd78a43d13f68cf54c860be828715
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The subtree pin and its dependency gitlinks need the history.
+          fetch-depth: 0
+      - name: Name the pair of APKs
+        id: apks
+        run: echo "key=emulator-apks-v1-$BROKEN_COMMIT-$(git rev-parse HEAD:apps)" >> "$GITHUB_OUTPUT"
+      # A push that changes only the flow or the site reuses the APKs.
+      - uses: actions/cache@v4
+        id: cache
+        with:
+          path: apks
+          key: ${{ steps.apks.outputs.key }}
+
+      - name: Free disk space
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android/sdk/ndk
+      - uses: actions/setup-java@v4
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          packages: "platforms;android-36 build-tools;36.0.0 ndk;27.2.12479018 ndk;28.2.13676358 cmake;3.22.1 platform-tools"
+      - uses: actions/cache/restore@v4
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-nativedo-v2-${{ runner.os }}-emulator
+          restore-keys: |
+            gradle-nativedo-v2-${{ runner.os }}-
+      - name: Materialize pinned Telegram dependency trees
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: scripts/telegram-deps.sh
+      - name: Build both APKs against the fake site
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.gradle apks
+          cat >> ~/.gradle/gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8
+          org.gradle.workers.max=2
+          org.gradle.parallel=false
+          kotlin.compiler.execution.strategy=in-process
+          EOF
+          app=apps/android/nativedo
+          src=$app/src/main/java/io/github/baba983/nativedo
+          build() {
+            sed -i 's#SITE_URL = "https://linux.do/"#SITE_URL = "http://127.0.0.1:18607/"#' $src/app/NativeDo.java
+            sed -i 's#val baseUrl: String = "https://linux.do/"#val baseUrl: String = "http://127.0.0.1:18607/"#' $src/core/di/AppContainer.kt
+            grep -q 18607 $src/app/NativeDo.java
+            grep -q 18607 $src/core/di/AppContainer.kt
+            rm -rf $app/build/outputs/apk
+            ./apps/android/telegram/gradlew -p apps/android/telegram :nativedo:assembleDebug -PabiFilter=x86_64 --quiet
+            cp "$(find $app/build/outputs/apk/debug -name '*.apk' -print -quit)" "apks/$1.apk"
+          }
+          build fixed
+          # Same native code in both commits, so the second build compiles only our module.
+          rm -rf $app/src
+          git checkout "$BROKEN_COMMIT" -- $app
+          build broken
+          ls -l apks
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apks
+          path: apks
+          if-no-files-found: error
+          retention-days: 7
+
+  reply-and-leave:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - build: broken
+            expect: --expect-crash TopicFragment.loadTopic
+          - build: fixed
+            expect: ""
+    name: reply-and-leave (${{ matrix.build }})
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: apks
+          path: apks
+      - name: Allow hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run the flow
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          cores: 4
+          ram-size: 4096M
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          script: python3 -u scripts/emulator/reply_and_leave.py apks/${{ matrix.build }}.apk out ${{ matrix.expect }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: flow-${{ matrix.build }}
+          path: out
+          retention-days: 14
