@@ -846,6 +846,10 @@ class DiscourseApiClient(
             service.post(postId).toModel(emojiCatalog = emojiGroupsForDecoration().toEmojiCatalog())
         }
 
+    /** What a post the site hid says; the site answers only a reader it lets see it. */
+    suspend fun fetchHiddenPost(postId: Long): String =
+        runWithSessionBoundary(requiresAuthentication = true) { service.postCooked(postId).cooked }
+
     /**
      * Edits one of the reader's own posts with the markdown the site stores. Discourse answers
      * `{"post": {...}}`, and that post - its cooked body and its refreshed permissions - is what the

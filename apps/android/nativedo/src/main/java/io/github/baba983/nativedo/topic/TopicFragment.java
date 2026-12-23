@@ -1025,7 +1025,8 @@ public class TopicFragment extends BaseFragment
         // pressable, which a rich message's text is not, so the row asks for the menu itself. Same
         // floor, same menu as a long press would open, anchored on the row that was pressed.
         listView.setOnItemLongClickListener((view, position) -> {
-            if (position < 0 || position >= bubbleFloors.size() || isDividerRow(position)) {
+            if (position < 0 || position >= bubbleFloors.size() || isDividerRow(position)
+                    || isServiceRow(bubbles.get(position))) {
                 return false;
             }
             showMessageMenu(view, bubbleFloors.get(position));
@@ -4636,6 +4637,24 @@ public class TopicFragment extends BaseFragment
         return row.isDateObject || row == unreadDivider;
     }
 
+    /** A record of what happened to the topic, drawn as a chat's service line. It is a floor. */
+    private MessageObject serviceRow(Post post, String text) {
+        TLRPC.TL_message message = new TLRPC.TL_message();
+        message.message = text;
+        message.id = 0;
+        message.date = DiscourseRows.epochSeconds(post.getCreatedAt());
+        MessageObject row = new MessageObject(currentAccount, message, false, false);
+        row.type = MessageObject.TYPE_DATE;
+        row.contentType = 1;
+        row.messageText = text;
+        return row;
+    }
+
+    /** Whether [row] is a record's service line rather than something a person wrote. */
+    private static boolean isServiceRow(MessageObject row) {
+        return row.contentType == 1 && !row.isDateObject;
+    }
+
     /** The day the last row of [rows] belongs to; the day a floor that follows it opens against. */
     private int lastRowDay(List<MessageObject> rows) {
         if (rows.isEmpty()) {
@@ -4846,13 +4865,21 @@ public class TopicFragment extends BaseFragment
      */
     private void buildBubbles(
             Post post, long topicId, List<MessageObject> outBubbles, List<PreparedPostBody> outBodies) {
+        final String action = DiscourseRows.actionLine(post);
+        if (action != null) {
+            // The record's own words (a split's link to the new topic) follow it as a bubble.
+            outBubbles.add(serviceRow(post, action));
+            outBodies.add(null);
+        }
+        final String hidden = post.getCanRevealHidden()
+                ? "<p><a href=\"" + hiddenPostUrl(post.getId()) + "\">查看隐藏内容</a></p>" : "";
         for (DiscoursePostBody.Segment segment : DiscoursePostBody.segments(
-                post.getCookedHtml() + DiscourseBoosts.marker(post), pollTitles(post))) {
+                post.getCookedHtml() + hidden + DiscourseBoosts.marker(post), pollTitles(post))) {
             // Only the floor's first bubble carries the reply, whatever kind of bubble it is: a floor
             // whose body opens with a poll is as answerable as one that opens with a
             // paragraph. Upstream draws the quote once, at the top of the run, the way a chat shows it
             // on the message that answers.
-            boolean firstBubble = outBubbles.isEmpty();
+            boolean firstBubble = outBubbles.isEmpty() || isServiceRow(outBubbles.get(outBubbles.size() - 1));
             TLRPC.Message replyTo = firstBubble ? replySnapshotFor(post) : null;
             MessageObject message;
             if (segment.isPoll()) {
@@ -4886,7 +4913,7 @@ public class TopicFragment extends BaseFragment
                 replyTargetFloors.put(message, post.getReplyToPostNumber());
             }
         }
-        if (!outBubbles.isEmpty()) {
+        if (!outBubbles.isEmpty() && !isServiceRow(outBubbles.get(outBubbles.size() - 1))) {
             MessageObject lastBubble = outBubbles.get(outBubbles.size() - 1);
             DiscourseRows.attachReactions(lastBubble, post);
             attachReplyFooter(lastBubble, post, topicId);
@@ -6671,6 +6698,26 @@ public class TopicFragment extends BaseFragment
     }
 
     /** The reader's undelete: the site answers the recovered post, which replaces the floor. */
+    /** Where the site answers what a hidden post says; the bubble's own link to it is caught here. */
+    private String hiddenPostUrl(long postId) {
+        return container.getBaseUrl() + "posts/" + postId + "/cooked.json";
+    }
+
+    private void revealHidden(Post post) {
+        final int generation = bindGeneration;
+        DiscourseLoader.INSTANCE.hiddenPost(container, post.getId(), cooked -> {
+            if (generation == bindGeneration) {
+                applyServerPost(post.getPostNumber(), post.revealed(cooked));
+            }
+            return kotlin.Unit.INSTANCE;
+        }, error -> {
+            if (generation == bindGeneration) {
+                showError("没能读到隐藏内容", error);
+            }
+            return kotlin.Unit.INSTANCE;
+        });
+    }
+
     private void recoverFloor(int floor) {
         if (container == null || floor < 0 || floor >= floors.size() || sendingDelete) {
             return;
@@ -7360,7 +7407,7 @@ public class TopicFragment extends BaseFragment
 
         @Override
         public int getItemViewType(int position) {
-            if (bubbles.get(position).isDateObject) {
+            if (bubbles.get(position).isDateObject || isServiceRow(bubbles.get(position))) {
                 return 2;
             }
             return isUnreadDividerRow(position) ? 1 : 0;
@@ -7423,7 +7470,8 @@ public class TopicFragment extends BaseFragment
     private int firstBubbleOfFloor(int position) {
         int floor = bubbleFloors.get(position);
         for (int index = 0; index < bubbleFloors.size(); index++) {
-            if (bubbleFloors.get(index) == floor && !isDividerRow(index)) {
+            // A record's line is not one of the run's bubbles: what follows it starts the run.
+            if (bubbleFloors.get(index) == floor && !isDividerRow(index) && !isServiceRow(bubbles.get(index))) {
                 return index;
             }
         }
@@ -7785,6 +7833,12 @@ public class TopicFragment extends BaseFragment
 
         @Override
         protected void openLink(String target) {
+            for (Post post : floors) {
+                if (post.getCanRevealHidden() && hiddenPostUrl(post.getId()).equals(target)) {
+                    revealHidden(post);
+                    return;
+                }
+            }
             // A link to this site's own topic opens the topic, not a web page: the reader asked
             // for the topic, and the app can draw it natively whether or not the in-app browser is
             // turned on. Plain same-site user profiles also have a native destination.
