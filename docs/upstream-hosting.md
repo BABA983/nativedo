@@ -316,6 +316,19 @@ selected result and uses upstream search-arrow controls. A paged answer reports
 the loaded count, never an invented total. Calendar and author buttons are absent
 until their filters have product behavior; they are not decorative shortcuts.
 
+## Upstream's words are Chinese by override
+
+Upstream's resources are English, and its other languages come from Telegram's servers,
+which stay off here. The app's own
+[strings.xml](../apps/android/nativedo/src/main/res/values/strings.xml) therefore redefines
+upstream's string names. It has to be that file: `LocaleController` reads a table that
+upstream's build makes from files named `strings.xml`, and skips any other resource file.
+It covers the hosted screens, not all of Telegram: an uncovered string shows in English,
+so hosting another upstream screen means adding its words there. Keep each entry's format
+arguments the same as upstream's. Clock times are always 24-hour, because upstream's
+12-hour formatter is fixed to English AM and PM. Weekday names still follow the phone's
+language.
+
 ## Upstream updates
 
 The subtree import is the source pin; it currently carries upstream Telegram 13.4.3

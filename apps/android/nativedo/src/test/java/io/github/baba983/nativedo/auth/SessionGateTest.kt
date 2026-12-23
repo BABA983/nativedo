@@ -291,6 +291,10 @@ internal class SessionGateTest {
         harness.idleClock(400)
         harness.layoutApp()
         harness.renderApp("login-failed")
+        val said = viewsUnder(harness.activity.window.decorView)
+            .filterIsInstance<android.widget.TextView>().filter { it.isShown }.map { it.text.toString() }
+        assertTrue("the failure is told in the app's language: $said",
+            "打不开网页" in said && "网站返回错误 502" in said)
         web.loadUrl("about:blank")
 
         val item = viewsUnder(harness.activity.window.decorView)

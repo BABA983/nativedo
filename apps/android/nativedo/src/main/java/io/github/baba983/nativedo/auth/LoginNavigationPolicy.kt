@@ -2,6 +2,7 @@ package io.github.baba983.nativedo.auth
 
 import android.content.Intent
 import android.net.Uri
+import android.webkit.WebViewClient
 import io.github.baba983.nativedo.core.web.isDiscourseSameOrigin
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -63,6 +64,18 @@ internal fun loginWebShouldShowMainFrameError(
     isForMainFrame: Boolean,
     httpStatusCode: Int? = null,
 ): Boolean = isForMainFrame && (httpStatusCode == null || httpStatusCode >= 400)
+
+/** What went wrong with the login page, in the reader's words, with the browser's own code behind it. */
+internal fun loginWebErrorText(code: Int, description: String?): String {
+    val said = when (code) {
+        WebViewClient.ERROR_HOST_LOOKUP -> "找不到网站地址"
+        WebViewClient.ERROR_CONNECT, WebViewClient.ERROR_IO -> "连不上网站"
+        WebViewClient.ERROR_TIMEOUT -> "连接超时"
+        WebViewClient.ERROR_FAILED_SSL_HANDSHAKE -> "无法建立安全连接"
+        else -> "网页加载失败"
+    }
+    return if (description.isNullOrBlank()) said else "$said（$description）"
+}
 
 /**
  * Cloudflare answers a client without a clearance with `403` and `Cf-Mitigated: challenge`, and the
