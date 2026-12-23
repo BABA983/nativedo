@@ -314,6 +314,74 @@ internal class TopicCookedSemanticsTest {
     private fun coveredTexts(layout: RichMessageLayout): List<RichMessageLayout.Text> =
         layout.textBlocks.filterIsInstance<RichMessageLayout.Text>().filter { it.spoilers.isNotEmpty() }
 
+    /**
+     * Formulas are typeset by upstream's own renderer. The failures: the source left as text, a
+     * formula flattened into its paragraph, one inside a table or bold text missed, and one the
+     * renderer cannot read leaving an empty gap where its source should be.
+     */
+    @Test
+    fun formulasAreTypesetAndAnUnreadableOneKeepsItsSource() {
+        open("<p>质能 <b>方程 <span class='math'>E = mc^2</span></b> 很有名</p>" +
+            "<div class='math'>\n\\int_0^1 x^2 \\, dx = \\frac{1}{3}\n</div>" +
+            "<table><tr><td><span class='math'>a &lt; b</span></td></tr></table>" +
+            "<div class='math'>\n\\nosuchcommand{x\n</div><p>之后</p>")
+        val blocks = cell().messageObject.messageOwner.rich_message.blocks
+        assertEquals(listOf("E = mc^2"), formulas(blocks[0].text))
+        assertTrue(containsPlain(blocks[0].text, "很有名"))
+        assertEquals("\\int_0^1 x^2 \\, dx = \\frac{1}{3}", (blocks[1] as TL_iv.pageBlockMath).source)
+        assertEquals(listOf("a < b"), formulas((blocks[2] as TL_iv.pageBlockTable).rows.single().cells.single().text))
+        assertTrue("the source instead of a gap", containsPlain(blocks[3].text, "nosuchcommand"))
+        assertTrue(containsPlain(blocks[4].text, "之后"))
+        harness.renderApp("cooked-math")
+        harness.assertNoTelegramSideEffects()
+    }
+
+    private fun containsPlain(text: TL_iv.RichText, part: String) = part in RichMessageLayout.getString(text).toString()
+
+    private fun formulas(text: TL_iv.RichText?): List<String> = when (text) {
+        null -> emptyList()
+        is TL_iv.textMath -> listOf(text.source)
+        else -> formulas(text.text) + text.texts.flatMap { formulas(it) }
+    }
+
+    /**
+     * A date is a moment, so each reader sees it on their own clock, in the words the web uses. The
+     * failures: the author's clock shown as the reader's, a date without a time moved by a zone, a
+     * range that says the same day twice, and a passed countdown or a repeating date stuck in the past.
+     */
+    @Test
+    fun datesReadOnTheReadersOwnClock() {
+        val zone = java.time.ZoneId.of("Asia/Shanghai")
+        val now = java.time.ZonedDateTime.of(2026, 12, 23, 20, 0, 0, 0, zone).toInstant()
+        fun said(attributes: String) = org.jsoup.Jsoup.parseBodyFragment(
+            "<p><span class='discourse-local-date' $attributes>raw</span></p>").body()
+            .also { DiscourseDates.localize(it, now, zone) }.text()
+        assertEquals("今天 23:30", said("data-date='2026-12-23' data-time='15:30:00' data-timezone='UTC'"))
+        assertEquals("the next day here", "明天 07:30",
+            said("data-date='2026-12-23' data-time='18:30:00' data-timezone='America/New_York'"))
+        assertEquals("昨天", said("data-date='2026-12-22' data-timezone='Asia/Shanghai'"))
+        assertEquals("2027年1月2日 09:05", said("data-date='2027-01-02' data-time='09:05:00' data-timezone='Asia/Shanghai'"))
+        assertEquals("a day is the author's own", "2027年1月2日 (Paris)", said("data-date='2027-01-02' data-timezone='Europe/Paris'"))
+        assertEquals("2027年1月2日 02:05 (London)",
+            said("data-date='2027-01-02' data-time='10:05:00' data-timezone='Asia/Shanghai' data-displayed-timezone='Europe/London'"))
+        assertEquals("01/02 星期六", said("data-date='2027-01-02' data-timezone='Asia/Shanghai' data-format='MM/DD dddd'"))
+        assertEquals("3 天", said("data-date='2026-12-26' data-time='20:00:00' data-timezone='Asia/Shanghai' data-countdown='true'"))
+        assertEquals("日期已过", said("data-date='2026-12-01' data-countdown='true'"))
+        assertEquals("the next time round", "2026年12月29日 20:00",
+            said("data-date='2026-12-01' data-time='20:00:00' data-timezone='Asia/Shanghai' data-recurring='1.weeks'"))
+        assertEquals("raw", said("data-date='soon'"))
+
+        val range = org.jsoup.Jsoup.parseBodyFragment("<p>" +
+            "<span class='discourse-local-date' data-range='from' data-date='2027-01-02' data-time='10:00:00' data-timezone='Asia/Shanghai'>a</span>→" +
+            "<span class='discourse-local-date' data-range='to' data-date='2027-01-02' data-time='11:30:00' data-timezone='Asia/Shanghai'>b</span></p>").body()
+        DiscourseDates.localize(range, now, zone)
+        assertEquals("2027年1月2日 10:00→11:30", range.text())
+
+        open("<p>截止 <span class='discourse-local-date' data-date='2020-01-02' data-timezone='UTC' data-format='YYYY-MM-DD'>raw</span></p>")
+        assertTrue(containsPlain(cell().messageObject.messageOwner.rich_message.blocks[0].text, "截止 2020-01-02"))
+        harness.assertNoTelegramSideEffects()
+    }
+
     private fun linkUrls(text: TL_iv.RichText?): List<String> {
         if (text == null) return emptyList()
         val styled = RichTextStyle.toSpannable(text)

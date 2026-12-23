@@ -110,6 +110,7 @@ object DiscourseImageBridge {
         // at the cooked-input boundary in DiscoursePostBody.
         document.outputSettings().prettyPrint(false)
         val body = document.body()
+        DiscourseDates.localize(body)
         val images = ArrayList<PostImage>()
         val mediaBlocks = ArrayList<Element>()
         val tablePhotos = mutableMapOf<String, PostImage>()
@@ -233,6 +234,7 @@ object DiscourseImageBridge {
         // stay separate paragraphs and heading/table children retain their own blocks.
         for (wrapper in body.select("div")) {
             val classes = wrapper.className().lowercase()
+            if (wrapper.hasClass("math")) continue // DiscourseCookedHtml typesets it
             if (!classes.contains("collage") && !classes.contains("slideshow") && !classes.contains("button-row")) {
                 wrapper.tagName("section")
             }

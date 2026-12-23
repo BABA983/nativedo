@@ -215,6 +215,84 @@ internal class PollTest {
     }
 
     /**
+     * A ranked poll takes an order, not a tap. The failures: a tap sent as an ordinary vote, which
+     * the site refuses; an option left out of the request, which it refuses too; and a vote it took
+     * shown as failed, because its answer writes each option's rank as a list.
+     */
+    @Test
+    fun aRankedPollSendsTheReadersOrderAndTakesItBack() {
+        site.servePostFixture(TOPIC_ID, "post-poll-ranked.json")
+        val voted = harness.fixture("poll-vote-ranked-response.json")
+        site.serveFor("polls/vote") { method ->
+            val poll = if (method == "DELETE") {
+                org.json.JSONObject().put("poll", org.json.JSONObject(harness.fixture("post-poll-ranked.json"))
+                    .getJSONArray("polls").getJSONObject(0)).toString()
+            } else voted
+            okhttp3.mockwebserver.MockResponse().setHeader("Content-Type", "application/json").setBody(poll)
+        }
+        openTopic(bubbles = 2)
+        fun pollCell() = laidOutCells().first { it.messageObject!!.type == MessageObject.TYPE_POLL }
+        fun question() = (MessageObject.getMedia(pollCell().messageObject!!.messageOwner) as TLRPC.TL_messageMediaPoll)
+            .poll.question.text
+        assertTrue(question(), "排序投票" in question() && "乙方案" in question())
+        harness.drawApp()
+        harness.renderApp("poll-ranked")
+
+        tapFirstAnswer(pollCell())
+        harness.await("the order sheet") { "先选最想要的" in sheetText() }
+        assertTrue("a tap votes for nothing by itself", site.recordedRequests.none { "/polls/vote" in it })
+        press("乙方案")
+        press("丙方案")
+        press("甲方案")
+        press("丙方案") // changed their mind: what follows moves up
+        harness.idleClock(500)
+        harness.renderComposite(".amp/in/artifacts/nativedo/poll-ranked-order.png")
+        press("投票")
+        harness.await("the order to reach the site") { site.recordedRequests.any { it.startsWith("PUT /polls/vote") } }
+        val sent = java.net.URLDecoder.decode(site.requestBodyFor("polls/vote")!!, "UTF-8").split('&')
+        assertEquals(
+            setOf("post_id=2003", "poll_name=order", "options[0][digest]=aaaa539a9df8700d0d05c69356a07b76",
+                "options[0][rank]=2", "options[1][digest]=bbbb522c5ed85034f29f63059eacce87", "options[1][rank]=1",
+                "options[2][digest]=cccc522c5ed85034f29f63059eacce87", "options[2][rank]=0"),
+            sent.toSet(),
+        )
+        harness.await("the floor to show the order") {
+            laidOutCells().any { it.messageObject!!.isVoted() }
+        }
+        harness.idleClock(500)
+        harness.renderApp("poll-ranked-voted")
+        val answers = (MessageObject.getMedia(pollCell().messageObject!!.messageOwner) as TLRPC.TL_messageMediaPoll)
+            .poll.answers.map { it.text.text }
+        assertEquals(listOf("② 甲方案", "① 乙方案", "丙方案"), answers)
+
+        tapFirstAnswer(pollCell())
+        harness.await("the order sheet with the vote in it") { "撤回投票" in sheetText() }
+        press("撤回投票")
+        harness.await("the vote to be taken back") {
+            site.recordedRequests.any { it.startsWith("DELETE /polls/vote") } &&
+                laidOutCells().none { it.messageObject!!.isVoted() }
+        }
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /** A poll its author closed names who closed it, as a person: that must not cost the whole topic. */
+    @Test
+    fun aPollSomeoneClosedStillOpensWithItsTopic() {
+        val post = org.json.JSONObject(harness.fixture("post-polls.json"))
+        post.getJSONArray("polls").getJSONObject(0).put("status", "closed")
+            .put("closed_at", "2026-04-06T09:07:00.000Z")
+            .put("closed_by", org.json.JSONObject("""{"id":2,"username":"baba","name":"Baba","avatar_template":"/a/{size}.png"}"""))
+        site.serveTopic(TOPIC_ID) { shown ->
+            for (key in listOf("cooked", "polls", "polls_votes")) shown.put(key, post.get(key))
+        }
+        openTopic()
+        val media = laidOutCells().first { it.messageObject!!.type == MessageObject.TYPE_POLL }
+            .messageObject!!.messageOwner.let { MessageObject.getMedia(it) as TLRPC.TL_messageMediaPoll }
+        assertTrue(media.poll.closed)
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /**
      * The site's own title travels in two places: `polls[].title` (which the bubble draws above the
      * options) and a `div.poll-title` in the body's markup. Discourse's own cook puts that markup
      * inside the poll, and a payload that carries it next to the poll instead must not end up
@@ -254,13 +332,35 @@ internal class PollTest {
         harness.idle()
     }
 
-    private fun openTopic() {
+    private fun sheetViews(): List<android.view.View> {
+        fun under(view: android.view.View?): List<android.view.View> = when (view) {
+            null -> emptyList()
+            is ViewGroup -> listOf(view) + (0 until view.childCount).flatMap { under(view.getChildAt(it)) }
+            else -> listOf(view)
+        }
+        return under(org.robolectric.shadows.ShadowDialog.getLatestDialog()?.takeIf { it.isShowing }?.window?.decorView)
+    }
+
+    private fun textOf(view: android.view.View): String = (view as? android.widget.TextView)?.text?.toString()
+        .orEmpty()
+
+    private fun sheetText() = sheetViews().joinToString("\n", transform = ::textOf)
+
+    /** Presses the innermost clickable the text sits in, as a finger on the words would. */
+    private fun press(label: String) {
+        var view: android.view.View? = sheetViews().first { textOf(it).substringAfter(' ') == label }
+        while (view != null && !view.hasOnClickListeners()) view = view.parent as? android.view.View
+        view!!.performClick()
+        harness.idle()
+    }
+
+    private fun openTopic(bubbles: Int = 3) {
         harness.bootApp()
         harness.await("the topic list to load") { rowCount() == 2 }
         harness.present(TopicFragment.forTopic(TOPIC_ID, "Poll"))
         // The list's rows include the day's own date row; what the screen draws for the floor is
         // the run of bubbles, so the wait is on those.
-        harness.await("the topic to load") { laidOutCells().size == 3 }
+        harness.await("the topic to load") { laidOutCells().size == bubbles }
     }
 
     private fun digestOf(answer: TLRPC.PollAnswer): String = String(answer.option, java.nio.charset.StandardCharsets.UTF_8)

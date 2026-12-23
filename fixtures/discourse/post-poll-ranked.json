@@ -1,0 +1,73 @@
+{
+  "id": 2003,
+  "post_number": 1,
+  "reply_to_post_number": null,
+  "reply_count": 4,
+  "username": "baba",
+  "name": "Baba",
+  "avatar_template": "/user_avatar/linux.do/baba/{size}/1.png",
+  "created_at": "2026-04-05T09:07:00.000Z",
+  "updated_at": "2026-04-05T09:12:00.000Z",
+  "version": 1,
+  "cooked": "<p>按喜好排一下。</p>\n<div class=\"poll\" data-poll-name=\"order\" data-poll-type=\"ranked_choice\" data-poll-status=\"open\" data-poll-public=\"true\" data-poll-results=\"always\">\n<div class=\"poll-container\">\n<div class=\"poll-title\">先做哪个</div>\n<ul>\n<li data-poll-option-id=\"aaaa539a9df8700d0d05c69356a07b76\">甲方案</li>\n<li data-poll-option-id=\"bbbb522c5ed85034f29f63059eacce87\">乙方案</li>\n<li data-poll-option-id=\"cccc522c5ed85034f29f63059eacce87\">丙方案</li>\n</ul>\n</div>\n</div>",
+  "polls": [
+    {
+      "id": 1560,
+      "name": "order",
+      "type": "ranked_choice",
+      "status": "open",
+      "results": "always",
+      "public": true,
+      "chart_type": "bar",
+      "title": "先做哪个",
+      "options": [
+        {
+          "id": "aaaa539a9df8700d0d05c69356a07b76",
+          "html": "甲方案",
+          "votes": 7
+        },
+        {
+          "id": "bbbb522c5ed85034f29f63059eacce87",
+          "html": "乙方案",
+          "votes": 6
+        },
+        {
+          "id": "cccc522c5ed85034f29f63059eacce87",
+          "html": "丙方案",
+          "votes": 5
+        }
+      ],
+      "voters": 18,
+      "ranked_choice_outcome": {
+        "tied": false,
+        "tied_candidates": null,
+        "winner": true,
+        "winning_candidate": {
+          "digest": "bbbb522c5ed85034f29f63059eacce87",
+          "html": "<strong>乙方案</strong>"
+        },
+        "round_activity": [
+          {
+            "round": 1,
+            "majority": null,
+            "eliminated": [
+              {
+                "digest": "cccc522c5ed85034f29f63059eacce87",
+                "html": "丙方案"
+              }
+            ]
+          },
+          {
+            "round": 2,
+            "majority": {
+              "digest": "bbbb522c5ed85034f29f63059eacce87",
+              "html": "乙方案"
+            },
+            "eliminated": null
+          }
+        ]
+      }
+    }
+  ],
+  "polls_votes": {}
+}

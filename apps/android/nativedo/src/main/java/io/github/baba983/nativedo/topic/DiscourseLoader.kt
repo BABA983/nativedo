@@ -784,6 +784,8 @@ object DiscourseLoader {
             runCatching {
                 if (selection.retract) {
                     container.discourseApiClient.removePollVote(postId, pollName)
+                } else if (selection.ranks.isNotEmpty()) {
+                    container.discourseApiClient.rankPoll(postId, pollName, selection.ranks)
                 } else {
                     container.discourseApiClient.votePoll(postId, pollName, selection.digests)
                 }

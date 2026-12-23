@@ -155,8 +155,14 @@ Respect server permissions, topic `valid_reactions`, hidden results and incomple
 voter/user lists. Topic posts and comment replies resolve reaction IDs through the
 same site emoji catalog even when the replies endpoint omits individual icon URLs.
 A drawn upstream affordance is not proof its Telegram-account
-action is supported by this host; rank-based polls and richer voter UI need their
-own product wiring rather than pretending a tap supplies the missing semantics.
+action is supported by this host. A ranked poll cannot be voted with one tap, so a tap
+opens a dialog that takes the options in order; what is left out is sent as rank 0, the
+site's abstention. The bubble marks the reader's order with ①② and names the leader or
+winner the site computed, because the first-choice counts it draws do not decide the poll.
+
+Dates (`discourse-local-date`) are rewritten to the reader's own clock before parsing, by
+the web's rules; a date this client cannot read keeps the text the site cooked. Formulas
+use upstream's own math spans and blocks, and one its parser rejects stays as its source.
 Boosts (discourse-boosts) end the post's bubble as wrapping pills, an avatar and the
 note, in the reaction chips' colours with the reader's own drawn as chosen. They are a
 block of this client's own (`PostBoosts`) added after upstream's, not body text, so

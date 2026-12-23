@@ -5502,25 +5502,27 @@ public class TopicFragment extends BaseFragment
      * screen loaded is already stale by then - so the floor's bubbles are built again from it and
      * only that floor's rows are rebound; the rest of the topic is not re-read.
      */
-    private void vote(MessageObject message, PostPoll poll, PollVoteSelection selection) {
-        int floor = floorOf(message);
-        if (floor < 0 || container == null || poll == null || selection == null) {
+    private void vote(long postId, PostPoll poll, PollVoteSelection selection) {
+        if (floorOfPost(postId) < 0 || container == null || poll == null || selection == null) {
             return;
         }
         if (denyWriteWhileOffline()) {
             return;
         }
-        Post post = floors.get(floor);
-        DiscourseLoader.INSTANCE.votePoll(container, post.getId(), poll.getName(), selection, updated -> {
-            if (updated != null) {
-                floors.set(floor, post.withUpdatedPoll(updated));
+        DiscourseLoader.INSTANCE.votePoll(container, postId, poll.getName(), selection, updated -> {
+            int floor = floorOfPost(postId); // earlier floors may have arrived meanwhile
+            if (updated != null && floor >= 0) {
+                floors.set(floor, floors.get(floor).withUpdatedPoll(updated));
                 rebuildFloor(floor);
             }
             return kotlin.Unit.INSTANCE;
         }, error -> {
             showError("投票失败", error);
             // Upstream's vote animation has already started; binding the row again is what ends it.
-            rebuildFloor(floor);
+            int floor = floorOfPost(postId);
+            if (floor >= 0) {
+                rebuildFloor(floor);
+            }
             return kotlin.Unit.INSTANCE;
         });
     }
@@ -7765,6 +7767,12 @@ public class TopicFragment extends BaseFragment
             if (poll == null) {
                 return;
             }
+            long postId = floors.get(floorOf(message)).getId();
+            if (poll.isRanked()) {
+                RankedPollUi.ask(TopicFragment.this, poll, selection -> vote(postId, poll, selection));
+                rebuildFloor(floorOf(message)); // ends the vote animation the tap has started
+                return;
+            }
             ArrayList<String> digests = new ArrayList<>();
             for (TLRPC.PollAnswer answer : buttons) {
                 if (answer != null && answer.option != null) {
@@ -7774,14 +7782,13 @@ public class TopicFragment extends BaseFragment
             if (digests.isEmpty()) {
                 return;
             }
-            vote(message, poll, new PollVoteSelection(digests, false));
+            vote(postId, poll, new PollVoteSelection(digests, false));
         }
 
         /**
          * A tap on an answer of a poll the reader has already voted in - upstream routes those here,
          * not to [didPressVoteButtons]. The tap changes the vote, and a tap on the answer that is
-         * already chosen takes the vote back; a poll that takes no tap (closed, or a ranked one
-         * whose order a tap cannot express) opens the floor's menu instead.
+         * already chosen takes the vote back; a closed poll opens the floor's menu instead.
          */
         @Override
         public boolean didLongPressPollOption(ChatMessageCell cell, TLRPC.PollAnswer answer) {
@@ -7790,13 +7797,18 @@ public class TopicFragment extends BaseFragment
             if (poll == null || answer == null || answer.option == null) {
                 return false;
             }
+            long postId = floors.get(floorOf(message)).getId();
+            if (poll.isRanked() && !poll.isClosed()) {
+                RankedPollUi.ask(TopicFragment.this, poll, selection -> vote(postId, poll, selection));
+                return true;
+            }
             String digest = new String(answer.option, java.nio.charset.StandardCharsets.UTF_8);
             PollVoteSelection selection = DiscoursePolls.selectionFor(poll, digest);
             if (selection == null) {
                 showMessageMenu(cell, floorOf(message));
                 return true;
             }
-            vote(message, poll, selection);
+            vote(postId, poll, selection);
             return true;
         }
 

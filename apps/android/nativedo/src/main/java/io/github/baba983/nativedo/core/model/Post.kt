@@ -129,9 +129,10 @@ data class PostPoll(
     val max: Int? = null,
     val step: Int? = null,
     val closedAt: String = "",
-    val closedBy: String = "",
     /** What the reader chose; empty when they have not voted. */
     val votes: List<PostPollVote> = emptyList(),
+    /** Who a `ranked_choice` poll's rounds leave: one winner, several that tie, or none yet. */
+    val rankedWinners: List<String> = emptyList(),
 ) {
     val isClosed: Boolean get() = status == "closed"
 
@@ -140,6 +141,12 @@ data class PostPoll(
 
     /** The reader's own selection, as the digests a vote request carries. */
     val chosenDigests: Set<String> get() = votes.map { vote -> vote.digest }.toSet()
+
+    val isRanked: Boolean get() = type == "ranked_choice"
+
+    /** The reader's order in a ranked poll, first choice first; an option passed over is rank 0. */
+    val rankedDigests: List<String>
+        get() = votes.filter { (it.rank ?: 0) > 0 }.sortedBy { it.rank }.map { it.digest }
 
     /** The reader may change a vote while the poll is open. */
     val canRevote: Boolean get() = !isClosed
@@ -151,7 +158,6 @@ data class PostPollOption(
     /** The site's count, or `null` when the reader may not see results yet. */
     val votes: Int? = null,
     val chosen: Boolean = false,
-    val rank: Int? = null,
 )
 
 /** One option the reader chose, with the rank a `ranked_choice` poll assigned it. */

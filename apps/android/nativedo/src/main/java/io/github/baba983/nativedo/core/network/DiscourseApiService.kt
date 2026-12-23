@@ -572,6 +572,16 @@ interface DiscourseApiService {
         @Header("X-CSRF-Token") csrfToken: String,
     ): PollVoteResponseDto
 
+    /** A ranked poll's vote: `options[n][digest]` and `options[n][rank]` for every option it has. */
+    @FormUrlEncoded
+    @PUT("polls/vote")
+    suspend fun rankPoll(
+        @Field("post_id") postId: Long,
+        @Field("poll_name") pollName: String,
+        @retrofit2.http.FieldMap options: Map<String, String>,
+        @Header("X-CSRF-Token") csrfToken: String,
+    ): PollVoteResponseDto
+
     /**
      * `PUT /checklist/toggle` (the checklist plugin's `checkboxes#toggle`): a JSON body naming the
      * box by its rendered index and the post's `raw` and `updated_at` the reader saw. A post that
@@ -1514,8 +1524,8 @@ data class DiscoursePollDto(
     val step: Int? = null,
     @SerialName("closed_at")
     val closedAt: String? = null,
-    @SerialName("closed_by")
-    val closedBy: String? = null,
+    @SerialName("ranked_choice_outcome")
+    val rankedOutcome: RankedPollOutcomeDto? = null,
     val options: List<DiscoursePollOptionDto> = emptyList(),
 )
 
@@ -1527,8 +1537,19 @@ data class DiscoursePollOptionDto(
     val votes: Int? = null,
     /** Only a vote response carries the reader's own selection. */
     val chosen: Boolean = false,
-    val rank: Int? = null,
 )
+
+/** What a ranked poll's rounds came to, once the reader may see results; null before any vote. */
+@Serializable
+data class RankedPollOutcomeDto(
+    @SerialName("winning_candidate")
+    val winner: RankedPollCandidateDto? = null,
+    @SerialName("tied_candidates")
+    val tied: List<RankedPollCandidateDto>? = null,
+)
+
+@Serializable
+data class RankedPollCandidateDto(val html: String = "")
 
 /** One option of a `polls_votes` entry: a plain digest, or a ranked `{digest, rank}` object. */
 @Serializable(with = PollVoteDtoSerializer::class)
@@ -2409,7 +2430,6 @@ internal fun DiscoursePollDto.toModel(
             label = Jsoup.parse(option.html).text().ifBlank { option.id },
             votes = option.votes,
             chosen = option.chosen,
-            rank = option.rank,
         )
     },
     voters = voters ?: 0,
@@ -2419,8 +2439,9 @@ internal fun DiscoursePollDto.toModel(
     max = max,
     step = step,
     closedAt = closedAt.orEmpty(),
-    closedBy = closedBy.orEmpty(),
     votes = votes.map { vote -> PostPollVote(digest = vote.digest, rank = vote.rank) },
+    rankedWinners = rankedOutcome?.let { outcome -> outcome.winner?.let(::listOf) ?: outcome.tied }.orEmpty()
+        .map { Jsoup.parse(it.html).text() },
 )
 
 

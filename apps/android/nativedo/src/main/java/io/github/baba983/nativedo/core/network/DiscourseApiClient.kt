@@ -1231,6 +1231,16 @@ class DiscourseApiClient(
             response.poll?.toModel(votes = response.vote)
         }
 
+    /** Sends the reader's order: each of the poll's options with its rank, 0 for one passed over. */
+    suspend fun rankPoll(postId: Long, pollName: String, ranks: Map<String, Int>): PostPoll? =
+        runWithSessionBoundary(requiresAuthentication = true) {
+            val options = ranks.entries.withIndex().flatMap { (index, entry) ->
+                listOf("options[$index][digest]" to entry.key, "options[$index][rank]" to entry.value.toString())
+            }.toMap()
+            val response = service.rankPoll(postId, pollName, options, csrfToken())
+            response.poll?.toModel(votes = response.vote)
+        }
+
     /** Retracts the reader's vote; the answer carries the poll's new state. */
     suspend fun removePollVote(postId: Long, pollName: String): PostPoll? =
         runWithSessionBoundary(requiresAuthentication = true) {
