@@ -380,11 +380,14 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
                 if (id != org.telegram.messenger.NotificationCenter.needSetDayNightTheme) {
                     return;
                 }
-                if (actionBar != null) {
-                    actionBar.setItemsBackgroundColor(getThemedColor(Theme.key_avatar_actionBarSelectorBlue), false);
-                    actionBar.updateColors();
-                    actionBar.invalidate();
+                if (actionBar == null) {
+                    // The shell dropped this covered page's views for the same switch; createView
+                    // builds them again in the new colours.
+                    return;
                 }
+                actionBar.setItemsBackgroundColor(getThemedColor(Theme.key_avatar_actionBarSelectorBlue), false);
+                actionBar.updateColors();
+                actionBar.invalidate();
                 if (avatarContainer != null && listView != null) {
                     setAvatarExpandProgress(currentExpanAnimatorFracture);
                 }
@@ -2368,7 +2371,8 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
 
     /** Rebind after a layout pass; row rebuilds preserve their semantic anchor in buildRows. */
     private void flushRowsChanged() {
-        if (listView == null || listView.getAdapter() == null) {
+        // A flush posted before clearViews lands on a page without its views.
+        if (actionBar == null || listView == null || listView.getAdapter() == null) {
             return;
         }
         settleHeaderInList();

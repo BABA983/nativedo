@@ -1108,6 +1108,9 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
 
     /** Upstream's fade: the title and the band under it move together. */
     private void setActionBarVisibilityFactor(float factor) {
+        if (simpleActionBar == null) {
+            return; // the fade outlived the views: the tab host dropped them for a theme switch
+        }
         simpleActionBar.setTitlesAlpha(factor);
         if (actionBarFadeView != null) {
             actionBarFadeView.setAlpha(factor);
