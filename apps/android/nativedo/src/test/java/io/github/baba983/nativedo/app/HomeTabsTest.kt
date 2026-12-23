@@ -65,7 +65,7 @@ import androidx.core.view.WindowInsetsCompat
 )
 internal class HomeTabsTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     @Before
@@ -258,12 +258,14 @@ internal class HomeTabsTest {
             .setVisible(WindowInsetsCompat.Type.ime(), true).build()
         ViewCompat.dispatchApplyWindowInsets(root, keyboard)
         harness.layoutApp()
+        harness.idleClock(400)
         val composer = views(root).filterIsInstance<ChatActivityEnterView>().single()
         val position = IntArray(2)
         composer.getLocationInWindow(position)
         assertTrue("the reply stays above the keyboard", position[1] + composer.height <= root.height - 260)
         ViewCompat.dispatchApplyWindowInsets(root, system)
         harness.layoutApp()
+        harness.idleClock(400)
         composer.getLocationInWindow(position)
         // The reply box is now upstream's floating input island: its bottom sits the navigation
         // inset above the window edge plus the island's own bottom gap (INPUT_BUBBLE_BOTTOM), the

@@ -71,7 +71,7 @@ import java.util.concurrent.TimeUnit
 )
 internal class TopicReplyFidelityTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     @org.junit.Before
@@ -217,7 +217,7 @@ internal class TopicReplyFidelityTest {
 
         release.countDown()
         repeat(80) { step ->
-            harness.idle(1)
+            harness.frame()
             layoutContent()
             java.util.concurrent.locks.LockSupport.parkNanos(500_000L)
             val copies = laidOutCells().count { it.messageObject?.id == 1003 }
@@ -300,7 +300,7 @@ internal class TopicReplyFidelityTest {
                 View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.AT_MOST),
             )
             contentView.layout(0, 0, contentView.measuredWidth, contentView.measuredHeight)
-            harness.idle(80)
+            harness.idle()
         }
         val bitmap = android.graphics.Bitmap.createBitmap(
             contentView.measuredWidth.coerceAtLeast(1),

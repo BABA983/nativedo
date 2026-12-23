@@ -74,7 +74,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 )
 internal class PostVideoTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     @Before
@@ -334,7 +334,7 @@ internal class PostVideoTest {
      */
     private fun settleIconAnimation(rounds: Int = 16) {
         repeat(rounds) {
-            harness.idleClock(30, maxTasks = 60)
+            harness.idleClock(30)
             harness.drawApp()
         }
     }

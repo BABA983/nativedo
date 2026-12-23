@@ -56,7 +56,7 @@ import org.telegram.ui.ActionBar.INavigationLayout
 )
 internal class NativeDoHooksTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
 
     @Test
     fun mtprotoHookDecidesWhetherTgnetInitialises() {

@@ -69,7 +69,7 @@ import org.telegram.ui.ActionBar.Theme
 )
 internal class ShellSystemBarsTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     @Before
@@ -96,14 +96,14 @@ internal class ShellSystemBarsTest {
 
         val context = harness.context
         context.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
-        harness.idle()
+        harness.frame()
         assertFalse(
             "screen off must reach the flag upstream reads",
             ApplicationLoader.isScreenOn,
         )
 
         context.sendBroadcast(Intent(Intent.ACTION_SCREEN_ON))
-        harness.idle()
+        harness.frame()
         assertTrue(
             "screen on must reach it again",
             ApplicationLoader.isScreenOn,

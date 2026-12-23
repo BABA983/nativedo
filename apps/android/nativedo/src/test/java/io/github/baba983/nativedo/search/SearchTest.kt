@@ -70,7 +70,7 @@ import okhttp3.mockwebserver.MockResponse
 )
 internal class SearchTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     @Before
@@ -266,7 +266,7 @@ internal class SearchTest {
         // is a field that is still at its rest slot while the search page is arriving.
         var onTheWayUp = false
         repeat(8) { step ->
-            harness.idle(2)
+            harness.frame(2)
             harness.renderAppFrame(
                 if (step == 3) "search-field-mid-open" else "search-field-open-steps",
                 maxTasks = 2,
@@ -305,7 +305,7 @@ internal class SearchTest {
         closeIcon.performClick()
         var onTheWayDown = false
         repeat(8) { step ->
-            harness.idle(2)
+            harness.frame(2)
             harness.renderAppFrame(
                 if (step == 3) "search-field-mid-close" else "search-field-close-steps",
                 maxTasks = 2,
@@ -823,6 +823,7 @@ internal class SearchTest {
         harness.await("reading window restored") { harness.layoutApp(); drawnPostIds().contains(1001) }
         assertTrue(harness.topFragment() === topic)
         assertEquals("保留这个草稿", composer.editField!!.text.toString())
+        harness.idleClock(400)
         assertTrue("the search field is gone", topicField()?.isShown != true)
         harness.assertNoTelegramSideEffects()
     }

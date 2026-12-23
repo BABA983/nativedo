@@ -7,6 +7,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
+import io.github.baba983.nativedo.harness.awaitNote
 import io.github.baba983.nativedo.harness.clickMenuItem
 import io.github.baba983.nativedo.harness.contentListOf
 import io.github.baba983.nativedo.harness.contentRowCount
@@ -69,7 +70,7 @@ import java.net.URLDecoder
 )
 internal class BookmarksTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     @Before
@@ -338,16 +339,9 @@ internal class BookmarksTest {
         harness.assertNoTelegramSideEffects()
     }
 
-    /** The text holding [part] in the passing note, caught before a broad drain runs past its life. */
-    private fun awaitInNote(part: String): View {
-        repeat(20_000) {
-            harness.idle(1)
-            org.telegram.ui.Components.Bulletin.getVisibleBulletin()?.layout?.let { views(it) }
-                ?.firstOrNull { it is TextView && part in it.text }?.let { return it }
-            java.util.concurrent.locks.LockSupport.parkNanos(500_000L)
-        }
-        throw AssertionError("no note said: $part")
-    }
+    /** The text holding [part] in the passing note. */
+    private fun awaitInNote(part: String): View =
+        views(harness.awaitNote(part).layout).first { it is TextView && part in it.text }
 
     private fun openRowMenu(index: Int) {
         val list = contentListOf(harness.activity)!!

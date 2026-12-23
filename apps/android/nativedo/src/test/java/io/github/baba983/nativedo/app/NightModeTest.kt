@@ -69,7 +69,7 @@ import org.telegram.ui.MainTabsLayout
 )
 internal class NightModeTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     @Before
@@ -131,6 +131,47 @@ internal class NightModeTest {
         val restoredPixel = capsulePixel(shell)
         assertTrue("the capsule drew light again (was ${hex(restoredPixel)})", triSum(restoredPixel) > 480)
 
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /**
+     * The theme page sits over the tabs, and the shell drops the views of every screen under it
+     * before the same notification reaches them. Each main tab the reader has opened is such a
+     * screen: it must neither crash on the views it no longer has nor stay in the old colours.
+     */
+    @Test
+    fun switchingOnTheThemePageLeavesEveryOpenedTabUsable() {
+        site.serveJson("notifications", harness.fixture("notifications.json"))
+        harness.bootApp()
+        harness.await("the topic list to load") { harness.visibleFragmentName() == "TopicListFragment" }
+        val host = harness.topFragment() as NativeDoMainTabsActivity
+        val pager = views(host.fragmentView).filterIsInstance<org.telegram.ui.Components.ViewPagerFixed>().first()
+        val tabs = (hostField(host, "tabs") as Array<GlassTabView>).size
+        val opened = (0 until tabs).map { tab ->
+            pager.setPosition(tab)
+            harness.layoutApp()
+            harness.idleClock(400)
+            harness.visibleFragmentName()
+        }
+        assertTrue("the reader's own profile is one of them: $opened", "ProfileFragment" in opened)
+
+        harness.present(io.github.baba983.nativedo.settings.AppearanceFragment())
+        harness.idleClock(500)
+        switchTheme("Dark Blue", toDark = true)
+        switchTheme("Blue", toDark = false)
+        switchTheme("Dark Blue", toDark = true)
+
+        harness.topFragment()!!.finishFragment()
+        harness.idleClock(600)
+        for (tab in 0 until tabs) {
+            val back = views(host.fragmentView).filterIsInstance<org.telegram.ui.Components.ViewPagerFixed>().first()
+            back.setPosition(tab)
+            harness.layoutApp()
+            harness.idleClock(400)
+            assertTrue("tab $tab draws again", harness.visibleFragment()?.fragmentView?.isAttachedToWindow == true)
+            harness.drawApp()
+        }
+        switchTheme("Blue", toDark = false)
         harness.assertNoTelegramSideEffects()
     }
 

@@ -68,7 +68,7 @@ import org.telegram.ui.Cells.ChatMessageCell
 )
 internal class BoostsTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     @Before
@@ -150,6 +150,7 @@ internal class BoostsTest {
         }
         harness.await("the post to lose it") { pills().none { it.startsWith("baba") } }
         assertEquals("the other reader's boost stays", "alice 的 Boost：写得好", pills().first())
+        harness.idleClock(400)
         assertTrue("and the reader may boost again", "Boost" in menuItems())
         harness.assertNoTelegramSideEffects()
     }

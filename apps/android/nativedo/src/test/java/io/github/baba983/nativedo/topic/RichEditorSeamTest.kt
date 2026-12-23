@@ -72,7 +72,7 @@ import java.io.FileOutputStream
 )
 internal class RichEditorSeamTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     @Before
@@ -88,7 +88,7 @@ internal class RichEditorSeamTest {
     @After
     fun tearDown() {
         (ShadowDialog.getLatestDialog() as? DiscourseAttachSheet)?.dismiss()
-        harness.idleClock(500)
+        harness.idleClock(SETTLE_MS)
         site.stop()
     }
 
@@ -108,7 +108,7 @@ internal class RichEditorSeamTest {
         harness.idle()
 
         editorToolbar().getSendButton().performClick()
-        harness.idleClock(500)
+        harness.idleClock(SETTLE_MS)
 
         harness.await("the editor to close") { !editor.isShowing }
         assertSame("Apply closed only the editor; the owning topic is back", topic, harness.visibleFragment())
@@ -132,13 +132,13 @@ internal class RichEditorSeamTest {
         harness.idle()
 
         editor.selectAction(DiscourseAttachSheet.Action.POLL)
-        harness.idleClock(500)
+        harness.idleClock(SETTLE_MS)
         assertTrue("switching panes saves the article", composer.getFieldText().toString().contains("**keeps**"))
         editor.selectAction(DiscourseAttachSheet.Action.RICH_EDITOR)
-        harness.idleClock(500)
+        harness.idleClock(SETTLE_MS)
         composer.setFieldText("")
         editor.onBackPressed()
-        harness.idleClock(500)
+        harness.idleClock(SETTLE_MS)
 
         harness.await("the editor to close") { !editor.isShowing }
         assertSame("back returns to the owning topic", topic, harness.visibleFragment())
@@ -159,14 +159,14 @@ internal class RichEditorSeamTest {
         form.titleField().setText("A title worth keeping")
         val composer = viewTree().filterIsInstance<ChatActivityEnterView>().last()
         composer.setFieldText("new **topic** body")
-        harness.idleClock(500)
+        harness.idleClock(SETTLE_MS)
         harness.layoutApp()
         viewTree().first { it.contentDescription?.toString() == "富文本" }.performClick()
-        harness.idleClock(500)
+        harness.idleClock(SETTLE_MS)
         val editor = editorSheet()
         composer.setFieldText("")
         editorToolbar().getSendButton().performClick()
-        harness.idleClock(500)
+        harness.idleClock(SETTLE_MS)
         harness.await("the editor to close") { !editor.isShowing }
         assertSame("Apply leaves the same form open", form, harness.visibleFragment())
         assertEquals("the title is not editor content", "A title worth keeping", form.titleField().text.toString())
@@ -182,13 +182,13 @@ internal class RichEditorSeamTest {
         // Inject a Telegram-only block which the normal paste path would resolve or filter out.
         replaceEditorHtml("<p>changed</p><img src=\"12345\">")
         editorToolbar().getSendButton().performClick()
-        harness.idleClock(500)
+        harness.idleClock(SETTLE_MS)
         assertTrue("unsupported Apply keeps the editor open", editor.isShowing)
         editor.selectAction(DiscourseAttachSheet.Action.POLL)
-        harness.idleClock(500)
+        harness.idleClock(SETTLE_MS)
         assertTrue("switching tabs cannot discard unsupported content", editorList().isShown)
         editor.onBackPressed()
-        harness.idleClock(500)
+        harness.idleClock(SETTLE_MS)
         assertTrue("back cannot discard content that cannot be saved", editor.isShowing)
         assertEquals("the prior draft is untouched", "the original draft", composer.getFieldText()?.toString())
         harness.assertNoTelegramSideEffects()
@@ -248,7 +248,7 @@ internal class RichEditorSeamTest {
         val back = editorToolbarBackButton()
         assertTrue("the hosted article pane shows its own top back button", back.isShown)
         back.performClick()
-        harness.idleClock(500)
+        harness.idleClock(SETTLE_MS)
 
         harness.await("the editor to close") { !editor.isShowing }
         assertSame("the top back button returns to the owning topic", topic, harness.visibleFragment())
@@ -274,7 +274,7 @@ internal class RichEditorSeamTest {
         val back = editorToolbarBackButton()
         assertTrue("the hosted article pane shows its own top back button", back.isShown)
         back.performClick()
-        harness.idleClock(500)
+        harness.idleClock(SETTLE_MS)
 
         assertTrue("unsupported content keeps the editor open", editor.isShowing)
         assertEquals("the top back button did not lose the prior draft",
@@ -293,7 +293,7 @@ internal class RichEditorSeamTest {
         assertTrue("saving on pause does not close the editor", editor.isShowing)
         topic.onResume()
         editor.selectAction(DiscourseAttachSheet.Action.POLL)
-        harness.idleClock(500)
+        harness.idleClock(SETTLE_MS)
         composer.setFieldText("newer draft in a different pane")
         topic.onPause()
         assertEquals("a hidden article cannot overwrite a newer draft on pause",
@@ -322,9 +322,7 @@ internal class RichEditorSeamTest {
         val entry = editorsEntry() ?: throw AssertionError("the screen offers no rich-editor entry")
         println("rich: entry = ${entry.text}")
         entry.performClick()
-        harness.idle()
-
-        harness.idleClock(500)
+        harness.idleClock(1_000)
         assertTrue("the real upstream editor pane is open", editorList().isShown)
         return topic to composer
     }
@@ -362,7 +360,7 @@ internal class RichEditorSeamTest {
                 View.MeasureSpec.makeMeasureSpec(harness.height, View.MeasureSpec.EXACTLY),
             )
             decor.layout(0, 0, harness.width, harness.height)
-            harness.idle(120)
+            harness.idle()
         }
         val bitmap = Bitmap.createBitmap(harness.width, harness.height, Bitmap.Config.ARGB_8888)
         try {
@@ -420,6 +418,7 @@ internal class RichEditorSeamTest {
 
     private companion object {
         const val TOPIC_ID = 2790689L
-        const val SETTLE_MS = 400L
+        /** The sheet slides in, and a change of pane ends on a spring that rests after about 0.8 s. */
+        const val SETTLE_MS = 1_000L
     }
 }

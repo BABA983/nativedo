@@ -66,7 +66,7 @@ import org.telegram.ui.Components.ScrollSlidingTextTabStrip
 )
 internal class PublicChannelsTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     @Before
@@ -143,7 +143,7 @@ internal class PublicChannelsTest {
         harness.present(PublicChannelsFragment.create())
         // Two direct messages, then the public page's two channels: 71 is in both answers once.
         harness.await("the direct messages and the channels") { listRowCount() == 4 }
-        harness.layoutApp()
+        harness.idleClock(1_000) // the rows that were there before slide to their new places, or fade out
         val list = contentListOf(harness.activity)!!
         val cells = (0 until list.childCount).map { list.getChildAt(it) as DialogCell }
         assertEquals(

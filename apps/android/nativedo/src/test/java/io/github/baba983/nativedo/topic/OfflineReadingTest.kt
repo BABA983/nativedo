@@ -6,6 +6,7 @@ import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.core.di.AppContainer
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
+import io.github.baba983.nativedo.harness.awaitNote
 import io.github.baba983.nativedo.harness.clickMenuItem
 import io.github.baba983.nativedo.harness.contentListOf
 import io.github.baba983.nativedo.harness.contentRowCount
@@ -76,7 +77,7 @@ import org.telegram.ui.Components.RecyclerListView
 )
 internal class OfflineReadingTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     @Before
@@ -123,8 +124,8 @@ internal class OfflineReadingTest {
         assertEquals("the persistent offline marker", offlineLabel(), homeSubtitle())
         val retry = retryButtonOf(bulletin)
         assertNotNull("the outage is said in passing, with its own retry", retry)
-        harness.idleClock(250, maxTasks = 8)
-        harness.renderComposite(".amp/in/artifacts/nativedo/home-offline-cached.png", maxTasks = 8)
+        harness.idleClock(250)
+        harness.renderComposite(".amp/in/artifacts/nativedo/home-offline-cached.png")
         val host = harness.topFragment() as io.github.baba983.nativedo.app.NativeDoMainTabsActivity
         val tabs = host.javaClass.getDeclaredField("tabsView").apply { isAccessible = true }.get(host) as View
         val retryBounds = android.graphics.Rect()
@@ -197,8 +198,8 @@ internal class OfflineReadingTest {
         assertTrue("the persistent offline marker", topicCapsuleSubtitle(topic).contains(offlineLabel()))
         val retry = retryButtonOf(bulletin)
         assertNotNull("the cached topic offers the retry", retry)
-        harness.idleClock(250, maxTasks = 8)
-        harness.renderComposite(".amp/in/artifacts/nativedo/topic-offline-cached.png", maxTasks = 8)
+        harness.idleClock(250)
+        harness.renderComposite(".amp/in/artifacts/nativedo/topic-offline-cached.png")
 
         // The site answers again with a *different* title: the retry has to replace the cached topic
         // and clear the marker, not merely re-read.
@@ -468,17 +469,7 @@ internal class OfflineReadingTest {
         method.invoke(target)
     }
 
-    /** Observe the transient hint before a broad looper drain advances through its entire lifetime. */
-    private fun awaitOfflineHint(): Bulletin {
-        repeat(10_000) {
-            harness.idle(1)
-            val bulletin = Bulletin.getVisibleBulletin()
-            val layout = bulletin?.layout as? Bulletin.LottieLayout
-            if (bulletin != null && layout?.textView?.text?.toString()?.contains("离线中") == true) return bulletin
-            java.util.concurrent.locks.LockSupport.parkNanos(500_000L)
-        }
-        throw AssertionError("the offline retry hint never appeared")
-    }
+    private fun awaitOfflineHint(): Bulletin = harness.awaitNote("离线中")
 
     /** The hint's own explicit action, when the Bulletin carries a button. */
     private fun retryButtonOf(bulletin: Bulletin): View? {

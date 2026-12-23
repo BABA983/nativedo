@@ -63,7 +63,7 @@ import org.telegram.ui.iv.RichTextStyle
         ShadowSQLiteDatabase::class, ShadowSQLiteCursor::class, ShadowSQLitePreparedStatement::class],
 )
 internal class TopicCookedSemanticsTest {
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     @After

@@ -5,6 +5,8 @@ import androidx.recyclerview.widget.RecyclerView
 import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
+import io.github.baba983.nativedo.harness.textsOf
+import io.github.baba983.nativedo.harness.awaitNote
 import io.github.baba983.nativedo.harness.contentListOf
 import io.github.baba983.nativedo.harness.shadows.ShadowAnimatedFileNative
 import io.github.baba983.nativedo.harness.shadows.ShadowConnectionsManager
@@ -62,7 +64,7 @@ import org.telegram.ui.Components.RecyclerListView
 )
 internal class TopicPagingTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     @Before
@@ -167,9 +169,9 @@ internal class TopicPagingTest {
         list.scrollBy(0, list.height * 4)
         // The failure lands on the main looper and shows a Bulletin that hides itself after a while.
         // A full drain slides past that, so the hint is watched for one task at a time.
-        val bulletin = awaitBulletin()
+        val bulletin = harness.awaitNote()
         assertTrue("the failed page was asked for", site.requestPaths.any { it == "t/$TOPIC_ID/posts.json" })
-        val shown = bulkText(bulletin.getLayout())
+        val shown = textsOf(bulletin.getLayout())
         println("paging-failure: bulletin=$shown rows=${rowCount()}")
         assertTrue(
             "the page failure is said in passing: $shown",
@@ -241,14 +243,14 @@ internal class TopicPagingTest {
         org.telegram.ui.Components.Bulletin.hideVisible()
         harness.idle()
         list.scrollBy(0, list.height * 4)
-        val bulletin = awaitBulletin()
-        val shown = bulkText(bulletin.getLayout())
+        val bulletin = harness.awaitNote()
+        val shown = textsOf(bulletin.getLayout())
         assertTrue("the hint names the lost session: $shown", shown.any { it.contains("登录已失效") })
         val button = retryButtonOf(bulletin) as? org.telegram.ui.Components.Bulletin.UndoButton
             ?: throw AssertionError("the hint carries no action")
         assertTrue(
-            "the hint's action is the login, not a retry: ${bulkText(button)}",
-            bulkText(button).any { it == "登录" },
+            "the hint's action is the login, not a retry: ${textsOf(button)}",
+            textsOf(button).any { it == "登录" },
         )
         button.performClick()
         harness.idle()
@@ -287,7 +289,7 @@ internal class TopicPagingTest {
         harness.await("the failing page to be asked for") {
             site.requestPaths.contains("t/$TOPIC_ID/posts.json")
         }
-        awaitBulletin()
+        harness.awaitNote()
         assertEquals(
             "the failed page was asked for once",
             1,
@@ -351,7 +353,7 @@ internal class TopicPagingTest {
         org.telegram.ui.Components.Bulletin.hideVisible()
         harness.idle()
         list.scrollBy(0, list.height * 4)
-        val bulletin = awaitBulletin()
+        val bulletin = harness.awaitNote()
         assertEquals(
             "the failed page was asked for once",
             1,
@@ -375,20 +377,6 @@ internal class TopicPagingTest {
         )
         renderContent("topic-scroll-retry-recovered")
         harness.assertNoTelegramSideEffects()
-    }
-
-    /** Waits for the failure Bulletin one main-looper task at a time; a full drain slides past it. */
-    private fun awaitBulletin(): org.telegram.ui.Components.Bulletin {
-        var bulletin: org.telegram.ui.Components.Bulletin? = null
-        repeat(3_000) {
-            if (bulletin == null) {
-                harness.idle(1)
-                bulletin = org.telegram.ui.Components.Bulletin.getVisibleBulletin()
-                java.util.concurrent.locks.LockSupport.parkNanos(500_000L)
-            }
-        }
-        assertNotNull("the page failure is said in passing, not silently", bulletin)
-        return bulletin!!
     }
 
     /** The hint's own explicit action, when the Bulletin carries a button. */
@@ -424,13 +412,6 @@ internal class TopicPagingTest {
         out.parentFile.mkdirs()
         java.io.FileOutputStream(out).use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
         println("paging render: $out")
-    }
-
-    private fun bulkText(view: android.view.View): List<String> = when (view) {
-        is android.widget.TextView -> listOf(view.text.toString())
-        is org.telegram.ui.ActionBar.SimpleTextView -> listOf(view.text.toString())
-        is ViewGroup -> (0 until view.childCount).flatMap { bulkText(view.getChildAt(it)) }
-        else -> emptyList()
     }
 
     /** A topic payload the way Discourse sends one: the posts of one page plus the id stream. */

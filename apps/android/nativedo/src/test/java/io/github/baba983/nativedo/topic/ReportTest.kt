@@ -13,6 +13,7 @@ import io.github.baba983.nativedo.harness.latestItemOptionsMenu
 import io.github.baba983.nativedo.harness.menuItemLabels
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
+import io.github.baba983.nativedo.harness.awaitNote
 import io.github.baba983.nativedo.harness.shadows.ShadowAnimatedFileNative
 import io.github.baba983.nativedo.harness.shadows.ShadowConnectionsManager
 import io.github.baba983.nativedo.harness.shadows.ShadowIntro
@@ -69,7 +70,7 @@ import java.net.URLDecoder
 )
 internal class ReportTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     @Before
@@ -128,17 +129,7 @@ internal class ReportTest {
         refuse = false
         field(form).setText("看这里，附上链接和说明")
         form.getButton(-1).performClick()
-        // One task at a time: a full drain also runs the note's own hide timer.
-        var said = false
-        repeat(12_000) {
-            if (!said) {
-                harness.idle(1)
-                said = org.telegram.ui.Components.Bulletin.getVisibleBulletin()
-                    ?.let { note -> views(note.layout).any { (it as? TextView)?.text?.contains("已举报") == true } } == true
-                java.util.concurrent.locks.LockSupport.parkNanos(500_000L)
-            }
-        }
-        assertTrue("the reader is told it was taken", said)
+        harness.awaitNote("已举报")
         assertEquals(
             mapOf("id" to "$postId", "post_action_type_id" to "7", "message" to "看这里，附上链接和说明"),
             fields("post_actions.json"),

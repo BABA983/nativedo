@@ -60,7 +60,7 @@ import io.github.baba983.nativedo.harness.shadows.ShadowUtilities
 )
 internal class PostCellRenderTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
 
     @Test
     fun tableBlockquotePhoto() = snapshotPost("cooked-table-lightbox-blockquote", "post-table-blockquote-photo")

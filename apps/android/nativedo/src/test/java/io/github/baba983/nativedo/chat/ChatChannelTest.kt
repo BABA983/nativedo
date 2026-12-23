@@ -3,6 +3,8 @@ package io.github.baba983.nativedo.chat
 import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
+import io.github.baba983.nativedo.harness.textsOf
+import io.github.baba983.nativedo.harness.awaitNote
 import io.github.baba983.nativedo.harness.clickMenuItem
 import io.github.baba983.nativedo.harness.latestItemOptionsMenu
 import io.github.baba983.nativedo.harness.menuItemLabels
@@ -73,7 +75,7 @@ import android.view.View
 )
 internal class ChatChannelTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     @Before
@@ -413,26 +415,10 @@ internal class ChatChannelTest {
         fragment.setComposerTextForTest("这条不能发两次")
         fragment.sendForTest("这条不能发两次")
 
-        // Watch the send's readback one task at a time. A full looper drain also runs the hint's
-        // own hide timer, so the write, the readback request and the hint the failure shows are
-        // collected before anything can drain them away.
-        var writeRecorded = false
-        var readbackAsked = false
-        var bulletin: org.telegram.ui.Components.Bulletin? = null
-        repeat(12_000) {
-            if (!writeRecorded || bulletin == null) {
-                harness.idle(1)
-                writeRecorded = writeRecorded || site.requestPaths.count { it == "chat/71.json" } == 1
-                readbackAsked = readbackAsked || site.queriesFor("chat/api/channels/71/messages.json")
-                    .any { it.contains("target_message_id=9004") }
-                bulletin = org.telegram.ui.Components.Bulletin.getVisibleBulletin()
-                java.util.concurrent.locks.LockSupport.parkNanos(500_000L)
-            }
+        harness.await("the failed readback") {
+            site.queriesFor("chat/api/channels/71/messages.json").any { it.contains("target_message_id=9004") }
         }
-        assertTrue("the write reached the site", writeRecorded)
-        assertTrue("the failed readback was asked for", readbackAsked)
-        assertNotNull("the failed readback is said in passing, not silently", bulletin)
-        val hint = bulletin!!
+        val hint = harness.awaitNote()
 
         assertEquals(
             "the failed readback never replays the write",
@@ -443,8 +429,8 @@ internal class ChatChannelTest {
         assertEquals("under the id the site accepted", 9004L, fragment.chatMessageForTest(3)?.id)
 
         val button = retryButtonOf(hint) as? org.telegram.ui.Components.Bulletin.UndoButton
-            ?: throw AssertionError("the failed readback carries no retry")
-        assertEquals("the hint's action is the retry", "重试", bulkText(button).joinToString(" "))
+            ?: throw AssertionError("the failed readback carries no retry: ${textsOf(hint.layout)} ${hint.layout.javaClass}")
+        assertEquals("the hint's action is the retry", "重试", textsOf(button).joinToString(" "))
 
         refuseReadback.set(false)
         val readsBefore = site.queriesFor("chat/api/channels/71/messages.json").size
@@ -555,7 +541,11 @@ internal class ChatChannelTest {
         assertEquals("not on the site yet", listOf(text), failedTexts(fragment))
 
         landed.set(true)
-        fragment.refreshForTest()
+        val reads = site.queriesFor("chat/api/channels/71/messages.json").size
+        harness.await("a read after the first one is answered") {
+            fragment.refreshForTest()
+            site.queriesFor("chat/api/channels/71/messages.json").size > reads
+        }
         harness.await("the site's copy alone") {
             fragment.messageCount() == 4 && fragment.chatMessageForTest(3)?.id == 9004L
         }
@@ -697,7 +687,7 @@ internal class ChatChannelTest {
 
         val row = fragment.listViewForTest().findViewHolderForAdapterPosition(0)?.itemView
             ?: throw AssertionError("the screen says nothing where the conversation was")
-        val shown = bulkText(row).joinToString(" ")
+        val shown = textsOf(row).joinToString(" ")
         assertTrue("the screen names the session: $shown", shown.contains("登录"))
         row.performClick()
         harness.idle()
@@ -744,10 +734,10 @@ internal class ChatChannelTest {
 
         val list = fragment.listViewForTest()
         list.scrollBy(0, -list.height * 20)
-        val bulletin = awaitBulletin()
+        val bulletin = harness.awaitNote()
         val button = retryButtonOf(bulletin) as? org.telegram.ui.Components.Bulletin.UndoButton
             ?: throw AssertionError("the hint carries no action")
-        assertEquals("the hint's action is the retry", "重试", bulkText(button).joinToString(" "))
+        assertEquals("the hint's action is the retry", "重试", textsOf(button).joinToString(" "))
 
         refuseOlder.set(false)
         val olderBefore = site.queriesFor("chat/api/channels/71/messages.json")
@@ -1421,31 +1411,11 @@ internal class ChatChannelTest {
         return field.get(pill) as CharSequence?
     }
 
-    private fun awaitBulletin(): org.telegram.ui.Components.Bulletin {
-        var bulletin: org.telegram.ui.Components.Bulletin? = null
-        repeat(3_000) {
-            if (bulletin == null) {
-                harness.idle(1)
-                bulletin = org.telegram.ui.Components.Bulletin.getVisibleBulletin()
-                java.util.concurrent.locks.LockSupport.parkNanos(500_000L)
-            }
-        }
-        assertNotNull("the page failure is said in passing, not silently", bulletin)
-        return bulletin!!
-    }
-
     /** The hint's own explicit action, when the Bulletin carries a button. */
     private fun retryButtonOf(bulletin: org.telegram.ui.Components.Bulletin): android.view.View? {
         val layout = bulletin.getLayout()
         if (layout !is org.telegram.ui.Components.Bulletin.ButtonLayout) return null
         return layout.getButton()
-    }
-
-    private fun bulkText(view: android.view.View): List<String> = when (view) {
-        is android.widget.TextView -> listOf(view.text.toString())
-        is SimpleTextView -> listOf(view.text.toString())
-        is android.view.ViewGroup -> (0 until view.childCount).flatMap { bulkText(view.getChildAt(it)) }
-        else -> emptyList()
     }
 
     /**
@@ -1464,10 +1434,7 @@ internal class ChatChannelTest {
      * paused clock, so a full drain can outlast the capsule's own 500 ms.
      */
     private fun runClockTo(until: Long) {
-        while (android.os.SystemClock.uptimeMillis() < until) {
-            harness.idle(1)
-            org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(1))
-        }
+        harness.idleClock(until - android.os.SystemClock.uptimeMillis())
     }
 
     /** An ISO-8601 instant [days] before now, at [time]; the chat mapper reads the seconds. */

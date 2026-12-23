@@ -9,6 +9,8 @@ import io.github.baba983.nativedo.core.di.AppContainer
 import io.github.baba983.nativedo.core.network.DohSettings
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
+import io.github.baba983.nativedo.harness.textsOf
+import io.github.baba983.nativedo.harness.awaitNote
 import io.github.baba983.nativedo.harness.contentListOf
 import io.github.baba983.nativedo.harness.shadows.ShadowAnimatedFileNative
 import io.github.baba983.nativedo.harness.shadows.ShadowConnectionsManager
@@ -70,7 +72,7 @@ import org.telegram.ui.MainTabsLayout
 )
 internal class SettingsTabTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
     private lateinit var container: AppContainer
 
@@ -148,7 +150,7 @@ internal class SettingsTabTest {
         clickNamedRow("记录会话诊断") // Stop; exporting does not implicitly re-enable it.
         clickNamedRow("清除诊断日志")
         confirmButton(ShadowDialog.getLatestDialog() as AlertDialog, "清除")
-        awaitBulletin("日志已清除")
+        harness.awaitNote("日志已清除")
         clickNamedRow("分享诊断日志")
         assertFalse("clear removes the recorded events", sharedDiagnosticFiles().values.any { it.contains("event=") })
         harness.assertNoTelegramSideEffects()
@@ -341,7 +343,7 @@ internal class SettingsTabTest {
         val pixel = android.graphics.BitmapFactory.decodeFile(stored.path).let { it.getPixel(it.width / 2, it.height / 2) }
         assertTrue("the stored background is the picked photo",
             Math.abs(android.graphics.Color.blue(pixel) - 0xAA) < 8 && Math.abs(android.graphics.Color.red(pixel) - 0x33) < 8)
-        assertTrue("and the row says it is in use", "使用中" in rowTextsAcrossTheList())
+        harness.await("the row to say it is in use") { "使用中" in rowTextsAcrossTheList() }
 
         viewsUnder(harness.activity.findViewById(android.R.id.content))
             .single { it.contentDescription == "默认背景" }.performClick()
@@ -724,7 +726,8 @@ internal class SettingsTabTest {
             list.scrollToPosition(position)
             harness.layoutApp()
             val child = (0 until list.childCount).map { list.getChildAt(it) }
-                .firstOrNull { label in textsOf(it) }
+                // A row that changes its label is there twice while the old look fades out.
+                .firstOrNull { label in textsOf(it) && list.getChildAdapterPosition(it) >= 0 }
             if (child != null) {
                 list.clickItem(child, list.getChildAdapterPosition(child))
                 harness.idle()
@@ -732,18 +735,6 @@ internal class SettingsTabTest {
             }
         }
         throw AssertionError("no $label row")
-    }
-
-    /** Watches the stock Bulletin one main-looper task at a time, before it hides itself. */
-    private fun awaitBulletin(expected: String) {
-        repeat(5_000) {
-            harness.idle(1)
-            val bulletin = org.telegram.ui.Components.Bulletin.getVisibleBulletin()
-            if (bulletin != null && viewsUnder(bulletin.getLayout()).filterIsInstance<TextView>()
-                    .any { expected in it.text.toString() }) return
-            java.util.concurrent.locks.LockSupport.parkNanos(500_000L)
-        }
-        throw AssertionError("no Bulletin says $expected")
     }
 
     private fun dialogTexts(dialog: AlertDialog): List<String> =

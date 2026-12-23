@@ -69,7 +69,7 @@ import org.telegram.ui.Components.glass.GlassTabView
 )
 internal class MessageBusUiTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     @Before

@@ -52,7 +52,7 @@ import org.telegram.ui.iv.RichHtml
 )
 internal class DiscourseCookedHtmlTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
 
     @Before
     fun setUp() {

@@ -102,7 +102,7 @@ import java.io.File
 )
 internal class ChatMediaTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     @Before
@@ -387,9 +387,8 @@ internal class ChatMediaTest {
 
         strictActivityResolution()
         cell.delegate.didPressUrl(cell, URLSpan("https://docs.example.com/start"), false)
-        harness.idle()
+        harness.await("a foreign link opens in the host's own in-app browser") { browserSheet() != null }
         val sheet = browserSheet()
-        assertNotNull("a foreign link opens in the host's own in-app browser", sheet)
         assertNull(
             "and not in whatever app the device would hand it to",
             shadowOf(harness.activity).nextStartedActivity,

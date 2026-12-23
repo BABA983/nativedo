@@ -7,6 +7,8 @@ import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.core.di.AppContainer
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
+import io.github.baba983.nativedo.harness.textsOf
+import io.github.baba983.nativedo.harness.awaitNote
 import io.github.baba983.nativedo.harness.contentListOf
 import io.github.baba983.nativedo.harness.shadows.ShadowAnimatedFileNative
 import io.github.baba983.nativedo.harness.shadows.ShadowConnectionsManager
@@ -68,7 +70,7 @@ import java.util.concurrent.TimeUnit
 )
 internal class NotificationsActionsTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
     private var container: AppContainer? = null
 
@@ -241,7 +243,7 @@ internal class NotificationsActionsTest {
         harness.await("the topic list to load") { rowCount() == 2 }
         presentNotifications()
         pickKind("赞")
-        harness.await("two pages of likes under the kind's row") { rowCount() == 3 || run { listView()?.scrollBy(0, 1); false } }
+        harness.await("two pages of likes under the kind's row") { rowCount() == 3 }
         harness.layoutApp()
         harness.renderApp("notifications-likes")
         assertEquals(listOf("话题甲" to "searcher · 回应了你的帖子", "话题甲" to "searcher · 赞了你的帖子"),
@@ -336,7 +338,7 @@ internal class NotificationsActionsTest {
         val badge = notificationCells().last()
         listView()!!.clickItem(badge, positionOf(badge))
 
-        val texts = awaitBulletin("标记已读失败")
+        val texts = textsOf(harness.awaitNote("标记已读失败").layout)
         println("notifications: refusal bulletin = $texts")
         assertTrue(
             "the row keeps its unread badge after a refusal",
@@ -578,27 +580,6 @@ internal class NotificationsActionsTest {
         null -> emptyList()
         is ViewGroup -> listOf(view) + (0 until view.childCount).flatMap { views(view.getChildAt(it)) }
         else -> listOf(view)
-    }
-
-    /** Watches the stock Bulletin one main-looper task at a time, before it hides itself. */
-    private fun awaitBulletin(expected: String): List<String> {
-        repeat(5_000) {
-            harness.idle(1)
-            val bulletin = org.telegram.ui.Components.Bulletin.getVisibleBulletin()
-            if (bulletin != null) {
-                val texts = bulkText(bulletin.getLayout())
-                if (texts.any { it.contains(expected) }) return texts
-            }
-            java.util.concurrent.locks.LockSupport.parkNanos(500_000L)
-        }
-        throw AssertionError("the refusal Bulletin never appeared")
-    }
-
-    private fun bulkText(view: View): List<String> = when (view) {
-        is android.widget.TextView -> listOf(view.text.toString())
-        is org.telegram.ui.ActionBar.SimpleTextView -> listOf(view.text.toString())
-        is ViewGroup -> (0 until view.childCount).flatMap { bulkText(view.getChildAt(it)) }
-        else -> emptyList()
     }
 
     private fun notificationCells(): List<DialogCell> {

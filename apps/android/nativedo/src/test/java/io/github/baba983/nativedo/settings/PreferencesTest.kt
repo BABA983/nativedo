@@ -65,7 +65,7 @@ import org.telegram.ui.MainTabsLayout
 )
 internal class PreferencesTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
     private lateinit var container: AppContainer
 
@@ -160,7 +160,7 @@ internal class PreferencesTest {
         clickRow("活动摘要")
         pickDialogItem("每天")
         harness.await("the second write") { site.requestBodiesFor("u/baba.json").size == 2 }
-        harness.layoutApp()
+        harness.idleClock(500) // the changed row cross-fades with its old self
         harness.renderApp("preferences-email")
 
         val (off, daily) = site.requestBodiesFor("u/baba.json")
@@ -199,7 +199,7 @@ internal class PreferencesTest {
         typeIntoDialog("spam_user")
         pickDialogItem("永久")
         harness.await("the ignore") { site.requestBodiesFor("u/spam_user/notification_level.json").size == 2 }
-        harness.layoutApp()
+        harness.idleClock(500) // the changed row cross-fades with its old self
         harness.renderApp("preferences-users")
         val (mute, ignore) = site.requestBodiesFor("u/spam_user/notification_level.json")
         println("preferences: user level writes = [$mute] [$ignore]")
@@ -218,7 +218,7 @@ internal class PreferencesTest {
         (ShadowDialog.getLatestDialog() as AlertDialog).getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
         harness.await("the unmute") { site.requestBodiesFor("u/noisy_user/notification_level.json").size == 1 }
         assertEquals("notification_level=normal", site.requestBodyFor("u/noisy_user/notification_level.json"))
-        harness.layoutApp()
+        harness.idleClock(500)
         assertFalse("and the row is gone", "noisy_user" in rowTexts())
         harness.assertNoTelegramSideEffects()
     }

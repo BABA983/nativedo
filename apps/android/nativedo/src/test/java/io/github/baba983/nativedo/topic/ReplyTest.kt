@@ -5,6 +5,7 @@ import androidx.recyclerview.widget.RecyclerView
 import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
+import io.github.baba983.nativedo.harness.awaitNote
 import io.github.baba983.nativedo.harness.clickMenuItem
 import io.github.baba983.nativedo.harness.contentListOf
 import io.github.baba983.nativedo.harness.contentRowCount
@@ -63,7 +64,7 @@ import java.net.URLDecoder
 )
 internal class ReplyTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     @Before
@@ -203,7 +204,7 @@ internal class ReplyTest {
         harness.idle()
         assertEquals("old auth must not complete recovery on page load", verification, layout.fragmentStack.last())
         shell.onBackPressed()
-        harness.idle()
+        harness.idleClock(400)
         assertEquals("cancel returns to the same topic", "TopicFragment", layout.fragmentStack.last().javaClass.simpleName)
         assertEquals("the original composer and draft survive", marker, composer.fieldText.toString())
         harness.idleClock(12_000)
@@ -234,7 +235,7 @@ internal class ReplyTest {
         sendThenHold(gate, 422, """{"errors":["server said no"]}""")
         leaveTopic()
         gate.countDown()
-        renderNote(awaitNote("回复没有发出"), "reply-failed-after-leaving")
+        renderNote(harness.awaitNote("回复没有发出"), "reply-failed-after-leaving")
         openTopic()
         assertEquals("the text is back in the topic", MARKER, composer()?.fieldText?.toString())
         harness.assertNoTelegramSideEffects()
@@ -302,22 +303,10 @@ internal class ReplyTest {
         assertEquals("the reader is back on the list", "TopicListFragment", harness.visibleFragmentName())
     }
 
-    /** The passing note with [part] in it, caught before a broad looper drain runs past its life. */
-    private fun awaitNote(part: String): org.telegram.ui.Components.Bulletin {
-        repeat(20_000) {
-            harness.idle(1)
-            val note = org.telegram.ui.Components.Bulletin.getVisibleBulletin()
-            val text = mutableListOf<String>().also { collectText(note?.layout, it) }
-            if (text.any { part in it }) return note
-            java.util.concurrent.locks.LockSupport.parkNanos(500_000L)
-        }
-        throw AssertionError("no note said: $part")
-    }
-
     /** The note on the main tabs, whose strip it must not cover. */
     private fun renderNote(note: org.telegram.ui.Components.Bulletin, name: String) {
         harness.layoutApp()
-        repeat(12) { harness.idle(20); harness.drawApp() }
+        repeat(12) { harness.frame(); harness.drawApp() }
         harness.renderApp(name)
         val strip = tabStrip(harness.activity.window.decorView)!!
         val at = IntArray(2).also { strip.getLocationInWindow(it) }

@@ -15,6 +15,8 @@ import io.github.baba983.nativedo.feature.topic.data.TopicReplyDraft
 import io.github.baba983.nativedo.feature.topic.data.TopicReplyDraftKey
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
+import io.github.baba983.nativedo.harness.textsOf
+import io.github.baba983.nativedo.harness.awaitNote
 import io.github.baba983.nativedo.harness.clickMenuItem
 import io.github.baba983.nativedo.harness.contentListOf
 import io.github.baba983.nativedo.harness.contentRowCount
@@ -94,7 +96,7 @@ import org.telegram.ui.Components.chat.buttons.ChatActivityBlurredRoundPageDownB
 )
 internal class TopicRepliesThreadTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
     private lateinit var container: AppContainer
 
@@ -283,7 +285,7 @@ internal class TopicRepliesThreadTest {
         val before = site.queriesFor("posts/$PARENT_ID/replies").size
         repeat(30) {
             listView()?.scrollBy(0, 300)
-            harness.idle(30)
+            harness.idle()
         }
         harness.await("the page the real scroll asked for") {
             site.queriesFor("posts/$PARENT_ID/replies").size > before
@@ -535,7 +537,7 @@ internal class TopicRepliesThreadTest {
         footerCell.delegate.didPressCommentButton(footerCell)
         // The Bulletin hides itself shortly after it appears, so it is watched one task at a time
         // from the moment the page opens, rather than after a full drain.
-        val announced = awaitBulletin()
+        val announced = textsOf(harness.awaitNote("这一页没能读出来").layout)
         // The hint keeps its normal place above the composer, and the page-down arrow it names
         // rides above the hint instead of sitting under it (DialogsActivity's floating-button
         // delegate); when the hint goes, the arrow settles back to its resting offset.
@@ -626,7 +628,7 @@ internal class TopicRepliesThreadTest {
         harness.layoutApp()
         repeat(10) {
             list.scrollBy(0, 400)
-            harness.idle(30)
+            harness.idle()
         }
         harness.layoutApp()
         harness.idleClock(200)
@@ -1202,8 +1204,7 @@ internal class TopicRepliesThreadTest {
         cell.delegate.didLongPress(cell, 0f, 0f)
         harness.idle()
         clickMenuItem(latestItemOptionsMenu(harness.activity), "回复")
-        harness.idle()
-        assertTrue("an explicit target shows its strip", composer.isTopViewVisible())
+        harness.await("an explicit target to show its strip") { composer.isTopViewVisible() }
 
         findCloseButton(composer)?.performClick()
             ?: throw AssertionError("the reply strip has no close button")
@@ -1299,7 +1300,7 @@ internal class TopicRepliesThreadTest {
         assertEquals("nothing is drawn while the parent is on its way", 0, floorsOf(thread).size)
 
         (harness.activity as io.github.baba983.nativedo.app.NativeDoActivity).onBackPressed()
-        harness.idle()
+        harness.await("the page to be gone") { harness.topFragment() !== thread }
         gate.countDown()
         settle(800)
 
@@ -1537,7 +1538,7 @@ internal class TopicRepliesThreadTest {
     /** Whether anything the presented screen draws still carries [text]. */
     private fun contentViewHasText(fragment: TopicFragment, text: String): Boolean {
         val content = harness.activity.findViewById<ViewGroup>(android.R.id.content) ?: return false
-        return bulkText(content).any { it.contains(text) }
+        return textsOf(content).any { it.contains(text) }
     }
 
     /** The page-down button must sit entirely above the composer's top edge. */
@@ -1578,7 +1579,7 @@ internal class TopicRepliesThreadTest {
                 View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.AT_MOST),
             )
             contentView.layout(0, 0, contentView.measuredWidth, contentView.measuredHeight)
-            harness.idle(150)
+            harness.idle()
         }
         val bitmap = Bitmap.createBitmap(
             contentView.measuredWidth.coerceAtLeast(1),
@@ -1622,28 +1623,6 @@ internal class TopicRepliesThreadTest {
             }
         }
         return null
-    }
-
-    /** Every text a view tree draws, for reading a Bulletin the screen showed in passing. */
-    private fun bulkText(view: View): List<String> = when (view) {
-        is android.widget.TextView -> listOf(view.text.toString())
-        is org.telegram.ui.ActionBar.SimpleTextView -> listOf(view.text.toString())
-        is ViewGroup -> (0 until view.childCount).flatMap { bulkText(view.getChildAt(it)) }
-        else -> emptyList()
-    }
-
-    /** The text of the pass-through Bulletin, watched for before it hides itself. */
-    private fun awaitBulletin(): List<String> {
-        repeat(5_000) {
-            harness.idle(1)
-            val bulletin = org.telegram.ui.Components.Bulletin.getVisibleBulletin()
-            if (bulletin != null) {
-                val texts = bulkText(bulletin.getLayout())
-                if (texts.any { it.contains("这一页没能读出来") }) return texts
-            }
-            java.util.concurrent.locks.LockSupport.parkNanos(500_000L)
-        }
-        throw AssertionError("the failure Bulletin never appeared")
     }
 
     /** Let an off-thread round trip land: drain the main looper while real time passes. */

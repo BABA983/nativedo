@@ -68,7 +68,7 @@ import kotlin.math.abs
 )
 internal class ProfileRedesignTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     @Before

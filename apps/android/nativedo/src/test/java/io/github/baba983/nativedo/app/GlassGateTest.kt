@@ -69,7 +69,7 @@ import org.telegram.utils.glass.source.GlassSourceRenderNode
 )
 internal class GlassGateTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     @Before
