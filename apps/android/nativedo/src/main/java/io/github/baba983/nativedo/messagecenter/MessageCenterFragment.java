@@ -298,7 +298,10 @@ public class MessageCenterFragment extends ViewPagerActivity implements NativeDo
 
     @Override
     protected void onViewPagerTabAnimationUpdate(boolean manual) {
-        if (tabsView == null) return;
+        // A tap moves the highlight with the strip's own animation. When the pages settle first
+        // (the system's animations off, a slow first frame), the pager's last report names the tab
+        // just left and would send that animation back to it.
+        if (tabsView == null || tabsView.isAnimatingIndicator()) return;
         int current = viewPager.getCurrentPosition();
         int next = viewPager.getNextPosition();
         if (next != current && next >= 0 && next < LABELS.length) {

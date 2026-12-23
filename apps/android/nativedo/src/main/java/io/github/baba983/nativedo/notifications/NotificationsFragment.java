@@ -966,6 +966,10 @@ public class NotificationsFragment extends BaseFragment
             notifyRowsChanged();
             fetchAvatars();
             readEnded();
+            // A page too short to fill the screen cannot be scrolled, so no scroll asks for more.
+            if (listView != null) {
+                listView.post(this::loadNextPageIfNeeded);
+            }
             return kotlin.Unit.INSTANCE;
         }, error -> {
             if (epoch != loadEpoch) {
