@@ -372,7 +372,7 @@ class LoginWebViewFragment @JvmOverloads constructor(
                     view = view,
                     url = request.url?.toString().orEmpty(),
                     code = error.errorCode,
-                    description = error.description?.toString(),
+                    description = loginWebErrorText(error.errorCode, error.description?.toString()),
                 )
             }
             super.onReceivedError(view, request, error)
@@ -381,7 +381,7 @@ class LoginWebViewFragment @JvmOverloads constructor(
         @Suppress("DEPRECATION")
         override fun onReceivedError(view: WebView, errorCode: Int, description: String, failingUrl: String) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
-                showLoadError(view, failingUrl, errorCode, description)
+                showLoadError(view, failingUrl, errorCode, loginWebErrorText(errorCode, description))
             }
             super.onReceivedError(view, errorCode, description, failingUrl)
         }
@@ -409,7 +409,7 @@ class LoginWebViewFragment @JvmOverloads constructor(
                     view = view,
                     url = request.url?.toString().orEmpty(),
                     code = errorResponse.statusCode,
-                    description = errorResponse.reasonPhrase,
+                    description = "网站返回错误 ${errorResponse.statusCode}",
                 )
             }
             super.onReceivedHttpError(view, request, errorResponse)
@@ -417,7 +417,7 @@ class LoginWebViewFragment @JvmOverloads constructor(
 
         override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
             handler.cancel()
-            showLoadError(view, error.url.orEmpty(), error.primaryError, error.toString())
+            showLoadError(view, error.url.orEmpty(), error.primaryError, "网站证书有问题，无法安全连接")
         }
 
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail?): Boolean {
@@ -513,9 +513,9 @@ class LoginWebViewFragment @JvmOverloads constructor(
         (view.parent as? ViewGroup)?.removeView(view)
         runCatching { view.destroy() }
         val description = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && detail?.didCrash() == true) {
-            "Android System WebView renderer crashed"
+            "系统网页组件崩溃了"
         } else {
-            "Android System WebView renderer stopped"
+            "系统网页组件已停止运行"
         }
         showErrorContainer(lastUrl, 0, description)
     }
