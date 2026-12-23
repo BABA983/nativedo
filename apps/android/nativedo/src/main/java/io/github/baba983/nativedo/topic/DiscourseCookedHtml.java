@@ -35,10 +35,20 @@ public final class DiscourseCookedHtml {
         }
     }
 
+    /**
+     * Around an inline formula's source while upstream's importer, which knows no formulas, carries
+     * it as text: private-use characters, taken out again by {@link #typeset}.
+     */
+    private static final char FORMULA_START = '\uE010';
+    private static final char FORMULA_END = '\uE011';
+
     public static TL_iv.RichMessage richMessage(PreparedPostBody body) {
         TL_iv.RichMessage richMessage = new TL_iv.RichMessage();
         org.jsoup.nodes.Document document = Jsoup.parseBodyFragment(body.getHtml());
         document.outputSettings().prettyPrint(false);
+        for (Element formula : document.select("span.math")) {
+            formula.text(FORMULA_START + formula.text() + FORMULA_END);
+        }
         richMessage.blocks = parseChildren(document.body());
         richMessage.photos = new ArrayList<>(body.getPhotos());
         richMessage.documents = new ArrayList<>();
@@ -115,6 +125,15 @@ public final class DiscourseCookedHtml {
                 if (summary != null) summary.remove();
                 details.blocks = parseChildren(copy);
                 out.add(details);
+            } else if (tag.equals("div") && element.hasClass("math")) {
+                TL_iv.pageBlockMath formula = new TL_iv.pageBlockMath();
+                formula.source = element.text().trim();
+                // Upstream leaves a blank row for a source it cannot read; the source says more.
+                if (org.telegram.ui.iv.Latex.render(formula.source, 8) != null) {
+                    out.add(formula);
+                } else {
+                    appendImported(out, "<p>" + element.html() + "</p>");
+                }
             } else if (tag.equals("section") || tag.equals("article") || tag.equals("main")) {
                 out.addAll(parseChildren(element));
             } else {
@@ -133,11 +152,47 @@ public final class DiscourseCookedHtml {
 
     private static void appendImported(ArrayList<TL_iv.PageBlock> out, String html) {
         if (html.isBlank()) return;
-        for (BlockRow row : RichHtml.parse(html)) out.add(row.block);
+        for (BlockRow row : RichHtml.parse(html)) {
+            row.block.text = typeset(row.block.text);
+            if (row.block instanceof TL_iv.pageBlockTable) {
+                for (TL_iv.pageTableRow cells : ((TL_iv.pageBlockTable) row.block).rows) {
+                    for (TL_iv.pageTableCell cell : cells.cells) cell.text = typeset(cell.text);
+                }
+            }
+            out.add(row.block);
+        }
+    }
+
+    /** Puts a formula where the importer carried one's source as marked text. */
+    private static TL_iv.RichText typeset(TL_iv.RichText text) {
+        if (text == null) return null;
+        text.text = typeset(text.text);
+        for (int i = 0; i < text.texts.size(); i++) text.texts.set(i, typeset(text.texts.get(i)));
+        String plain = text instanceof TL_iv.textPlain ? ((TL_iv.textPlain) text).text : null;
+        if (plain == null || plain.indexOf(FORMULA_START) < 0) return text;
+        TL_iv.textConcat parts = new TL_iv.textConcat();
+        int from = 0;
+        for (int start; (start = plain.indexOf(FORMULA_START, from)) >= 0; ) {
+            int end = plain.indexOf(FORMULA_END, start);
+            if (end < 0) break;
+            if (start > from) parts.texts.add(plain(plain.substring(from, start)));
+            TL_iv.textMath formula = new TL_iv.textMath();
+            formula.source = plain.substring(start + 1, end);
+            parts.texts.add(formula);
+            from = end + 1;
+        }
+        if (from < plain.length()) parts.texts.add(plain(plain.substring(from)));
+        return parts;
+    }
+
+    private static TL_iv.RichText plain(String value) {
+        TL_iv.textPlain text = new TL_iv.textPlain();
+        text.text = value;
+        return text;
     }
 
     private static TL_iv.RichText inlineText(String html) {
-        return RichHtml.parse("<p>" + html + "</p>").get(0).block.text;
+        return typeset(RichHtml.parse("<p>" + html + "</p>").get(0).block.text);
     }
 
     private static TL_iv.PageBlock parseList(Element list) {

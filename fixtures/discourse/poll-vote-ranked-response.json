@@ -1,0 +1,82 @@
+{
+  "poll": {
+    "id": 1560,
+    "name": "order",
+    "type": "ranked_choice",
+    "status": "open",
+    "results": "always",
+    "public": true,
+    "chart_type": "bar",
+    "title": "先做哪个",
+    "options": [
+      {
+        "id": "aaaa539a9df8700d0d05c69356a07b76",
+        "html": "甲方案",
+        "votes": 8,
+        "rank": [
+          2
+        ]
+      },
+      {
+        "id": "bbbb522c5ed85034f29f63059eacce87",
+        "html": "乙方案",
+        "votes": 7,
+        "rank": [
+          1
+        ]
+      },
+      {
+        "id": "cccc522c5ed85034f29f63059eacce87",
+        "html": "丙方案",
+        "votes": 6,
+        "rank": [
+          0
+        ]
+      }
+    ],
+    "voters": 19,
+    "ranked_choice_outcome": {
+      "tied": false,
+      "tied_candidates": null,
+      "winner": true,
+      "winning_candidate": {
+        "digest": "bbbb522c5ed85034f29f63059eacce87",
+        "html": "<strong>乙方案</strong>"
+      },
+      "round_activity": [
+        {
+          "round": 1,
+          "majority": null,
+          "eliminated": [
+            {
+              "digest": "cccc522c5ed85034f29f63059eacce87",
+              "html": "丙方案"
+            }
+          ]
+        },
+        {
+          "round": 2,
+          "majority": {
+            "digest": "bbbb522c5ed85034f29f63059eacce87",
+            "html": "乙方案"
+          },
+          "eliminated": null
+        }
+      ]
+    }
+  },
+  "vote": [
+    {
+      "digest": "aaaa539a9df8700d0d05c69356a07b76",
+      "rank": "2"
+    },
+    {
+      "digest": "bbbb522c5ed85034f29f63059eacce87",
+      "rank": "1"
+    },
+    {
+      "digest": "cccc522c5ed85034f29f63059eacce87",
+      "rank": "0"
+    }
+  ]
+}

@@ -6,11 +6,24 @@ import org.telegram.messenger.MessageObject
 import org.telegram.tgnet.TLRPC
 import java.nio.charset.StandardCharsets
 
-/** What a tap on a poll answer means for the site: send [digests], or retract the vote. */
-class PollVoteSelection(
+/**
+ * What a tap on a poll answer means for the site: send [digests], or retract the vote. A ranked poll
+ * sends [ranks] instead, which names every option, because the site refuses an order with gaps.
+ */
+class PollVoteSelection @JvmOverloads constructor(
     @JvmField val digests: List<String>,
     @JvmField val retract: Boolean,
-)
+    @JvmField val ranks: Map<String, Int> = emptyMap(),
+) {
+    companion object {
+        @JvmStatic
+        fun ranked(poll: PostPoll, order: List<String>) = PollVoteSelection(
+            order,
+            retract = false,
+            ranks = poll.options.associate { option -> option.id to order.indexOf(option.id) + 1 },
+        )
+    }
+}
 
 /**
  * A Discourse poll as the message upstream's poll cell draws.
@@ -45,15 +58,15 @@ object DiscoursePolls {
     /**
      * What a tap on one answer does: a single-choice poll replaces the vote, and re-tapping the
      * chosen answer retracts it; a multiple-choice poll sends the whole selection, and an empty one
-     * retracts. Null means the poll takes no tap at all (closed, or ranked, which needs an order a
-     * tap cannot express).
+     * retracts. Null means the poll takes no tap at all (closed, or ranked, whose order is asked for
+     * by [RankedPollUi]).
      */
     @JvmStatic
     fun selectionFor(
         poll: PostPoll,
         digest: String,
     ): PollVoteSelection? {
-        if (poll.isClosed || poll.type == "ranked_choice" || digest.isEmpty()) {
+        if (poll.isClosed || poll.isRanked || digest.isEmpty()) {
             return null
         }
         val chosen = poll.chosenDigests
@@ -76,11 +89,13 @@ object DiscoursePolls {
      * A post's poll as the media of its own message. The question is the site's own poll title: the
      * body already carries the post's prose, and a poll the site gave a title to is the one place
      * that title belongs - upstream draws it above the options, where an empty question would only
-     * leave a blank line. A poll the site left untitled keeps an empty question.
+     * leave a blank line. A poll the site left untitled keeps an empty question. A ranked one says
+     * so, and whom its rounds leave: the bars only count who ranked an option at all.
      */
     @JvmStatic
     fun media(poll: PostPoll): TLRPC.TL_messageMediaPoll {
-        val chosen = poll.chosenDigests
+        val order = poll.rankedDigests
+        val chosen = if (poll.isRanked) order.toSet() else poll.chosenDigests
         val answers = ArrayList<TLRPC.PollAnswer>()
         val results = ArrayList<TLRPC.PollAnswerVoters>()
         var counted = 0
@@ -88,7 +103,8 @@ object DiscoursePolls {
             val optionBytes = option.id.toByteArray(StandardCharsets.UTF_8)
             val answer = TLRPC.TL_pollAnswer()
             answer.text = TLRPC.TL_textWithEntities()
-            answer.text.text = option.label
+            val rank = order.indexOf(option.id) + 1
+            answer.text.text = if (rank == 0 || !poll.isRanked) option.label else rankMark(rank) + " " + option.label
             answer.option = optionBytes
             answers.add(answer)
 
@@ -105,7 +121,8 @@ object DiscoursePolls {
         val tlPoll = TLRPC.TL_poll()
         tlPoll.id = poll.id
         tlPoll.question = TLRPC.TL_textWithEntities()
-        tlPoll.question.text = poll.title.trim()
+        tlPoll.question.text = listOf(poll.title.trim(), if (poll.isRanked) rankedLine(poll) else "")
+            .filter { it.isNotEmpty() }.joinToString("\n")
         tlPoll.answers = answers
         tlPoll.closed = poll.isClosed
         tlPoll.public_voters = poll.isPublic
@@ -121,6 +138,16 @@ object DiscoursePolls {
         media.results = tlResults
         return media
     }
+
+    private fun rankedLine(poll: PostPoll): String = "排序投票" + when (poll.rankedWinners.size) {
+        0 -> ""
+        1 -> " · 领先：" + poll.rankedWinners.single()
+        else -> " · 平手：" + poll.rankedWinners.joinToString("、")
+    }
+
+    /** ① to ⑳, then the number itself. */
+    @JvmStatic
+    fun rankMark(rank: Int): String = if (rank in 1..20) ('①' + (rank - 1)).toString() else "$rank."
 
     /**
      * A poll bubble: one floor's poll as the message upstream's poll cell draws, from the same
