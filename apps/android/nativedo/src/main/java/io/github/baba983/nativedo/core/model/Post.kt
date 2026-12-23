@@ -35,6 +35,8 @@ data class Post(
     val canEdit: Boolean = false,
     val canDelete: Boolean = false,
     val canRecover: Boolean = false,
+    /** The site's reasons this reader may report the post for; empty once they have, or may not. */
+    val reportReasonIds: List<Int> = emptyList(),
     /** The site's deletion state and timestamp; a deleted post keeps its content for its author. */
     val isDeleted: Boolean = false,
     val deletedAt: String = "",
@@ -56,6 +58,9 @@ data class Post(
      * screen keeps, so the menu that offered to add a bookmark offers to take it back next time.
      */
     fun withBookmark(bookmarked: Boolean): Post = copy(isBookmarked = bookmarked)
+
+    /** The same post after the reader reported it, with the reasons the site still accepts. */
+    fun withReportReasons(ids: List<Int>): Post = copy(reportReasonIds = ids)
 
     /**
      * The same post with the reader's new boost at the end. The site allows one per reader, so the

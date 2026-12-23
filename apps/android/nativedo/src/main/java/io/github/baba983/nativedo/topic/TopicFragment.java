@@ -5617,6 +5617,10 @@ public class TopicFragment extends BaseFragment
             actions.add(new DiscourseReactionUi.Action(org.telegram.messenger.R.drawable.chats_undo, "恢复",
                     () -> recoverFloor(floor)));
         }
+        if (!reactionPost.getReportReasonIds().isEmpty()) {
+            actions.add(new DiscourseReactionUi.Action(org.telegram.messenger.R.drawable.msg_report, "举报",
+                    () -> report(reactionPost)));
+        }
         if (reactionPost.getCanDelete()) {
             actions.add(new DiscourseReactionUi.Action(org.telegram.messenger.R.drawable.msg_delete, "删除",
                     () -> confirmDelete(floor), true));
@@ -5705,6 +5709,33 @@ public class TopicFragment extends BaseFragment
     }
 
     /** The floor that holds the post with [postId] now; the list may have moved while a write was out. */
+    /** The post's own reasons are the site's; what is left of them after a report is its answer. */
+    private void report(Post post) {
+        if (container == null || denyWriteWhileOffline()) {
+            return;
+        }
+        final String account = draftAccount();
+        final int session = sessionGeneration();
+        DiscourseReportUi.show(this, container, post.getAuthorUsername(),
+                reason -> post.getReportReasonIds().contains(reason.getId()),
+                (reason, message, done, failed) -> {
+                    if (!writeStillOwned(session, account)) {
+                        return;
+                    }
+                    DiscourseLoader.INSTANCE.reportPost(container, post.getId(), reason.getId(), message, left -> {
+                        int floor = floorOfPost(post.getId());
+                        if (floor >= 0) {
+                            floors.set(floor, floors.get(floor).withReportReasons(left));
+                        }
+                        done.run();
+                        return kotlin.Unit.INSTANCE;
+                    }, error -> {
+                        failed.accept(error);
+                        return kotlin.Unit.INSTANCE;
+                    });
+                });
+    }
+
     private int floorOfPost(long postId) {
         for (int index = 0; index < floors.size(); index++) {
             if (floors.get(index).getId() == postId) {

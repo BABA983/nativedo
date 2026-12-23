@@ -84,6 +84,9 @@ class ChatRepository(
     suspend fun edit(channelId: Long, messageId: Long, message: String): Result<Unit> =
         runCatching { client.editChatMessage(channelId, messageId, message) }
 
+    suspend fun report(channelId: Long, messageId: Long, reasonId: Int, message: String?): Result<Unit> =
+        runCatching { client.reportChatMessage(channelId, messageId, reasonId, message) }
+
     suspend fun delete(channelId: Long, messageId: Long): Result<Unit> =
         runCatching { client.deleteChatMessage(channelId, messageId) }
 

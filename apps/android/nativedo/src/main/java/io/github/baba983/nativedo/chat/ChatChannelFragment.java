@@ -3065,6 +3065,39 @@ public class ChatChannelFragment extends BaseFragment {
         writeChange(message.getId(), "react", emoji, !reacted, null);
     }
 
+    /**
+     * Reports a message. Its reasons are read again first: one that arrived live came without them,
+     * and a report made meanwhile leaves none.
+     */
+    private void report(ChatMessage message) {
+        final int epoch = loadEpoch;
+        final long id = message.getId();
+        final String author = message.getUser() == null ? "" : message.getUser().getUsername();
+        ChatLoader.INSTANCE.messages(container, channelId, id, null, null, page -> {
+            if (epoch != loadEpoch) return kotlin.Unit.INSTANCE;
+            List<String> keys = new ArrayList<>();
+            for (ChatMessage read : page.getMessages()) {
+                if (read.getId() == id) keys.addAll(read.getReportKeys());
+            }
+            io.github.baba983.nativedo.topic.DiscourseReportUi.show(this, container, author,
+                    reason -> keys.contains(reason.getKey()),
+                    (reason, words, done, failed) -> {
+                        if (epoch != loadEpoch) return;
+                        ChatLoader.INSTANCE.report(container, channelId, id, reason.getId(), words, () -> {
+                            done.run();
+                            return kotlin.Unit.INSTANCE;
+                        }, error -> {
+                            failed.accept(error);
+                            return kotlin.Unit.INSTANCE;
+                        });
+                    });
+            return kotlin.Unit.INSTANCE;
+        }, error -> {
+            if (epoch == loadEpoch) io.github.baba983.nativedo.topic.DiscourseReportUi.showFailure(this, error);
+            return kotlin.Unit.INSTANCE;
+        });
+    }
+
     private void confirmDelete(MessageObject object) {
         int index = bubbles.indexOf(object);
         if (index < 0 || getParentActivity() == null) return;
@@ -4033,6 +4066,9 @@ public class ChatChannelFragment extends BaseFragment {
                 actions.add(action(org.telegram.messenger.R.drawable.msg_edit, "编辑", () -> startEdit(object)));
             }
             actions.add(action(org.telegram.messenger.R.drawable.msg_select, "选择", () -> toggleMessageSelection(object)));
+            if (channel != null && channel.getCanFlag() && !own) {
+                actions.add(action(org.telegram.messenger.R.drawable.msg_report, "举报", () -> report(message)));
+            }
             if (channel != null && (own ? channel.getCanDeleteSelf() : channel.getCanDeleteOthers())) {
                 actions.add(new io.github.baba983.nativedo.topic.DiscourseReactionUi.Action(
                         org.telegram.messenger.R.drawable.msg_delete, "删除", () -> confirmDelete(object), true));

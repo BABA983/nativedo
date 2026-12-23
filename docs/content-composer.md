@@ -331,6 +331,13 @@ but the site's copy shows up (the reader's own message, same text, newer than an
 loaded at the send), the marked copy goes. A chat message with files still returns to
 the composer when refused.
 
+### Reporting
+
+Posts and other readers' chat messages can be reported from their menu. The reasons are
+the site's own and only the ones it opens to this reader for that item; the client adds
+none. Every report is confirmed on a second step that says what the reason means, and a
+refused one returns with the site's words and the text that was typed.
+
 ### IME and clipboard media
 
 Upstream's composer hands the app media the reader's keyboard commits

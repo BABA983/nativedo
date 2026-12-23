@@ -46,6 +46,34 @@ object DiscourseLoader {
             scope = scope,
         )
 
+    fun reportReasons(
+        container: AppContainer,
+        onLoaded: (List<io.github.baba983.nativedo.core.model.ReportReason>) -> Unit,
+        onFailed: (Throwable) -> Unit,
+    ) {
+        scope.launch {
+            runCatching { container.discourseApiClient.fetchReportReasons() }
+                .onSuccess(onLoaded)
+                .onFailure(onFailed)
+        }
+    }
+
+    /** Reports a post; [onDone] gets the reasons it may still be reported for. */
+    fun reportPost(
+        container: AppContainer,
+        postId: Long,
+        reasonId: Int,
+        message: String?,
+        onDone: (List<Int>) -> Unit,
+        onFailed: (Throwable) -> Unit,
+    ) {
+        scope.launch {
+            runCatching { container.discourseApiClient.reportPost(postId, reasonId, message) }
+                .onSuccess(onDone)
+                .onFailure(onFailed)
+        }
+    }
+
     /** Adds the reader's boost to a post; the caller draws the site's answer, not what was typed. */
     fun createBoost(
         container: AppContainer,
