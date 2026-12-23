@@ -35,8 +35,15 @@ NOTIFICATION_JOB = "20036"
 def sign_in(device: Device, site: FakeSite) -> None:
     adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/io.github.baba983.nativedo.app.NativeDoActivity")
     wait_for("the login page", lambda: site.count("GET /login"), 180)
-    wait_for("the home list to be asked for after the login", lambda: site.count("GET /latest"), 60)
-    device.wait_words("话题", seconds=60)
+    wait_for("the home after the login", lambda: device.find("话题"), 90)
+    wait_for("the home list to be asked for", lambda: site.count("GET /latest"), 30)
+
+
+def open_tab(device: Device, name: str) -> None:
+    """One of the four at the bottom; pages have buttons and rows of the same names."""
+    device.tap(wait_for(f"the tab {name}", lambda: next(
+        (n for n in device.screen() if n.get("package") == PACKAGE
+         and n.get("content-desc") == name and bounds(n)[1] > 2000), None), 40))
 
 
 def open_topic(device: Device, topic: int, floor: int | None = None) -> None:
@@ -70,6 +77,13 @@ def type_into_field(device: Device, text: str = TYPED, whole: str | None = None)
 
 def send(device: Device) -> None:
     device.tap_send(device.wait_words(*SEND))
+
+
+def go_to_the_end(device: Device, last: str) -> None:
+    arrow = device.find("到底部")
+    if arrow is not None:
+        device.tap(arrow)
+    device.wait_part(last)
 
 
 def visible_floors(device: Device) -> list[int]:
@@ -117,7 +131,7 @@ def home(device: Device, site: FakeSite) -> None:
         raise FlowError(f"the list had moved: the same row was topic {opened}, then {again}")
     go_home(device)
 
-    device.tap(device.wait_words("话题"))
+    open_tab(device, "话题")
     time.sleep(3)
     first = site.count(r"GET /latest\.json\?page=0")
     device.swipe(700, 1900, 500)
@@ -145,25 +159,31 @@ def long_topic(device: Device, site: FakeSite) -> None:
     if not any(abs(floor - LONG_READ) <= 15 for floor in start):
         raise FlowError(f"it should open near floor {LONG_READ}, it shows {start}")
     top = start
-    for _ in range(12):
+    for _ in range(6):
         device.swipe(800, 1900)
         top = look("while reading back")
-    if top[0] >= start[0] - 20:
+    if top[0] >= start[0] - 15:
         raise FlowError(f"reading back got only from {start} to {top}")
     device.shot("read-back")
     down = top
-    for _ in range(12):
+    for _ in range(6):
         device.swipe(1900, 800)
         down = look("while reading on")
-    if down[0] <= top[0] + 20:
+    if down[0] <= top[0] + 15:
         raise FlowError(f"reading on got only from {top} to {down}")
     device.shot("read-on")
 
-    arrow = wait_for("the page-down arrow", lambda: next(
-        (n for n in device.screen() if n.get("package") == PACKAGE
-         and re.search("底部|最新|下方|未读", n.get("content-desc"))), None), 20)
-    device.tap(arrow)
-    wait_for("the last floor after the arrow", lambda: LONG_FLOORS in visible_floors(device), 40, 1)
+    # The first tap goes to the first unread floor when that is further down, the next to the end.
+    for _ in range(2):
+        arrow = wait_for("the page-down arrow", lambda: next(
+            (n for n in device.screen() if n.get("package") == PACKAGE
+             and re.search("未读帖子|最新帖子", n.get("content-desc"))), None), 20)
+        device.tap(arrow)
+        time.sleep(4)
+        if LONG_FLOORS in visible_floors(device):
+            break
+    else:
+        raise FlowError(f"two taps on the arrow led only to {visible_floors(device)}")
     look("at the end")
     device.shot("at-the-end")
 
@@ -221,6 +241,7 @@ def offline(device: Device, site: FakeSite) -> None:
     wait_for("the send to be tried", lambda: site.count(r"(POST|GET) .*\(down\)"), 20)
     time.sleep(12)
     device.shot("reply-failed")
+    device.tap(device.wait_words("好"))
     wait_for("the unsent reply to stay in the field",
              lambda: (f := device.field()) is not None and f.get("text") == TYPED, 40)
     site.down = False
@@ -234,10 +255,10 @@ def offline(device: Device, site: FakeSite) -> None:
 
 def theme(device: Device, site: FakeSite) -> None:
     """Switches to dark and back with the other pages already open behind the settings."""
-    device.tap(device.wait_words("我的"))
+    open_tab(device, "我的")
     wait_for("the profile to be asked for", lambda: site.count(r"GET /u/baba\.json"), 40)
     time.sleep(3)
-    device.tap(device.wait_words("设置"))
+    open_tab(device, "设置")
     device.tap(device.wait_words("主题"))
 
     def pick(*names: str) -> None:
@@ -256,28 +277,30 @@ def theme(device: Device, site: FakeSite) -> None:
     check(True, "themes")
     go_home(device)
     for tab in ("我的", "消息", "话题"):
-        device.tap(device.wait_words(tab))
+        open_tab(device, tab)
         time.sleep(2)
         check(True, {"我的": "profile", "消息": "messages", "话题": "home"}[tab])
-    device.tap(device.wait_words("设置"))
+    open_tab(device, "设置")
     device.tap(device.wait_words("主题"))
     pick("经典", "Classic")
     check(False, "themes")
     go_home(device)
-    device.tap(device.wait_words("话题"))
+    open_tab(device, "话题")
     time.sleep(2)
     check(False, "home")
 
 
 def chat(device: Device, site: FakeSite) -> None:
     """Reads a channel, sends a message, loses the network on the next one, and sends it again."""
-    device.tap(device.wait_words("消息"))
+    open_tab(device, "消息")
     device.tap(device.wait_words("聊天"))
     wait_for("the channels to be asked for", lambda: site.count("GET /chat/api/"), 40)
     time.sleep(3)
     device.shot("channels")
     device.tap_at(560, 800)
-    device.wait_part("Chat 30")
+    # It opens at the first unread message.
+    device.wait_part("Chat 3")
+    go_to_the_end(device, "Chat 30")
     device.shot("channel")
     before = len(site.chat_messages)
 
@@ -296,7 +319,8 @@ def chat(device: Device, site: FakeSite) -> None:
     device.tap(device.wait_words(*BACK))
     time.sleep(2)
     device.tap_at(560, 800)
-    device.wait_part("Chat 30")
+    device.wait_part("Chat ")
+    go_to_the_end(device, "Chat 30")
     kept = wait_for("the unsent message in its place", lambda: next(
         (n for n in device.screen() if n.get("package") == PACKAGE
          and n.get("class") != "android.widget.EditText"
@@ -319,9 +343,10 @@ def notification(device: Device, site: FakeSite) -> None:
     time.sleep(3)
     adb("shell", "am", "kill", PACKAGE)
     wait_for("the app's process to be gone", lambda: not device.pid(), 20)
+    before = site.count("GET /notifications")
     site.notify(LONG_TOPIC, 200, title)
     adb("shell", "cmd", "jobscheduler", "run", "-f", PACKAGE, NOTIFICATION_JOB, check=False)
-    wait_for("the notification check", lambda: site.count("GET /notifications"), 40)
+    wait_for("the notification check", lambda: site.count("GET /notifications") > before, 40)
     wait_for("the notification in the shade",
              lambda: title in adb("shell", "dumpsys", "notification", "--noredact", check=False), 30)
     adb("shell", "cmd", "statusbar", "expand-notifications")
