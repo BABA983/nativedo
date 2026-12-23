@@ -795,7 +795,7 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
         }
         page.seenIds.clear();
         page.seenIds.addAll(ids);
-        MessageCenterChild.replaceRows(page.listView, page.items, next, TopicSummary::getId, () -> {
+        MessageCenterChild.replaceRows(page.listView, 0, page.items, next, TopicSummary::getId, () -> {
             page.authors.clear();
             for (TopicSummary topic : page.items) {
                 page.authors.add(author(topic));

@@ -20,11 +20,12 @@ object NotificationsLoader {
 
     /**
      * One page of the reader's notifications: the first page when both cursor values are null,
-     * otherwise the page strictly after that boundary.
+     * otherwise the page strictly after that boundary. [types] narrows it to one kind.
      */
     fun page(
         container: AppContainer,
         username: String,
+        types: String?,
         beforeCreatedAt: String?,
         beforeId: Long?,
         onLoaded: (NotificationPage) -> Unit,
@@ -32,10 +33,11 @@ object NotificationsLoader {
     ) {
         scope.launch {
             runCatching {
-                container.notificationRepository.load(username, beforeCreatedAt, beforeId).getOrThrow()
+                container.notificationRepository.load(username, beforeCreatedAt, beforeId, types).getOrThrow()
             }
                 .onSuccess { page ->
-                    if (beforeId == null) {
+                    // One kind of notification is not the list: the rest is still news.
+                    if (beforeId == null && types == null) {
                         SystemNotifications.onListRead(ApplicationLoader.applicationContext, username, page)
                     }
                     onLoaded(page)

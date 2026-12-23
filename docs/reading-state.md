@@ -418,7 +418,7 @@ session checks and requests rather than building another combined feed. Its
 Horizontal drags switch message categories, while the bottom main tabs remain
 reachable by tap. This avoids two pagers competing for the same gesture.
 
-One title bar owns the current page's actions: mark all notifications read,
+One title bar owns the current page's actions: mark all notifications read or narrow them,
 choose the private-message inbox/sent/unread box, or refresh the chat list (the
 reader's direct messages above the public channels).
 Private-message boxes retain independent lists and scroll positions but do not add
@@ -458,7 +458,15 @@ failed refresh takes nothing away. Chat keeps its own live updates.
 
 A tap on a notification opens its post at once and marks it read behind it. The row
 loses its badge only when the site takes that write, so a refusal shows as a row that
-is still unread; the message about it appears only where nothing was opened.
+is still unread; the message about it appears only where nothing was opened. A chat
+message opens its channel at that message and a person their profile; a badge, a chat
+thread and the pages with no native screen open the site's own page.
+
+The page's menu narrows the list to replies and mentions, likes, private messages or
+followed topics, the groups the web's menu has. Like the private-message boxes it is a
+menu choice, not a second row of tabs. The site does the narrowing, page by page, and
+the list names the kind above its rows with the way back to all. "Mark all read" still
+means every kind, and only the whole list counts as read for the system's shade.
 
 Private messages remain private topics, with their subject and the site's excerpt
 when available. Without an excerpt, the list describes the known author rather

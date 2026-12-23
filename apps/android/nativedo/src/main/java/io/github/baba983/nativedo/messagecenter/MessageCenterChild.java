@@ -53,19 +53,20 @@ public interface MessageCenterChild {
     /**
      * Replaces [rows] with [next] under a list whose adapter [changed] tells about it. A reader at the
      * top sees what is new there; further down, the row at the top of the screen stays where it is.
+     * [above] is how many rows of its own the adapter keeps over them, before and after.
      */
-    static <T> void replaceRows(RecyclerListView list, List<T> rows, List<T> next, ToLongFunction<T> id,
+    static <T> void replaceRows(RecyclerListView list, int above, List<T> rows, List<T> next, ToLongFunction<T> id,
             Runnable changed) {
         LinearLayoutManager manager = list == null ? null : (LinearLayoutManager) list.getLayoutManager();
-        int first = manager == null ? 0 : manager.findFirstVisibleItemPosition();
-        View top = first > 0 && first < rows.size() ? manager.findViewByPosition(first) : null;
+        int first = manager == null ? 0 : manager.findFirstVisibleItemPosition() - above;
+        View top = first > 0 && first < rows.size() ? manager.findViewByPosition(first + above) : null;
         long anchor = top == null ? 0 : id.applyAsLong(rows.get(first));
         rows.clear();
         rows.addAll(next);
         changed.run();
         for (int index = 0; top != null && index < rows.size(); index++) {
             if (id.applyAsLong(rows.get(index)) == anchor) {
-                manager.scrollToPositionWithOffset(index, top.getTop() - list.getPaddingTop());
+                manager.scrollToPositionWithOffset(index + above, top.getTop() - list.getPaddingTop());
                 return;
             }
         }

@@ -1275,6 +1275,7 @@ class DiscourseApiClient(
         beforeCreatedAt: String? = null,
         beforeId: Long? = null,
         limit: Int,
+        types: String? = null,
     ): NotificationPage =
         runWithSessionBoundary(requiresAuthentication = true) {
             service.notifications(
@@ -1282,6 +1283,7 @@ class DiscourseApiClient(
                 beforeCreatedAt = beforeCreatedAt,
                 beforeId = beforeId,
                 limit = limit,
+                types = types,
             ).toModel()
         }
 

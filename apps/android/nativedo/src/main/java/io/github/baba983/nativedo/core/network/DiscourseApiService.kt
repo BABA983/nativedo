@@ -163,6 +163,8 @@ interface DiscourseApiService {
         @Query("before_id") beforeId: Long? = null,
         @Query("limit") limit: Int,
         @Header("Discourse-Present") present: String? = null,
+        /** Comma-separated type names; the site refuses the read when it does not know one. */
+        @Query("filter_by_types") types: String? = null,
     ): NotificationsResponseDto
 
     /**
@@ -2366,6 +2368,29 @@ data class NotificationDataDto(
     @SerialName("boost_raw")
     val boostRaw: String? = null,
     val message: String? = null,
+    val title: String? = null,
+    @SerialName("group_name")
+    val groupName: String? = null,
+    @SerialName("inbox_count")
+    val inboxCount: Int? = null,
+    @SerialName("badge_id")
+    val badgeId: Long? = null,
+    @SerialName("badge_slug")
+    val badgeSlug: String? = null,
+    @SerialName("bookmarkable_url")
+    val bookmarkableUrl: String? = null,
+    @SerialName("chat_channel_id")
+    val chatChannelId: Long? = null,
+    @SerialName("chat_message_id")
+    val chatMessageId: Long? = null,
+    @SerialName("chat_thread_id")
+    val chatThreadId: Long? = null,
+    @SerialName("chat_channel_title")
+    val chatChannelTitle: String? = null,
+    @SerialName("mentioned_by_username")
+    val mentionedByUsername: String? = null,
+    @SerialName("invited_by_username")
+    val invitedByUsername: String? = null,
 )
 
 @Serializable
@@ -2496,7 +2521,9 @@ internal fun NotificationDto.toModel(): NotificationItem {
     val actor = if (consolidated > 1) {
         ""
     } else {
-        data.displayUsername.orAlternate(data.originalUsername, data.username)
+        data.displayUsername.orAlternate(
+            data.originalUsername, data.mentionedByUsername, data.invitedByUsername, data.username,
+        )
     }
     return NotificationItem(
         id = id,
@@ -2505,15 +2532,25 @@ internal fun NotificationDto.toModel(): NotificationItem {
         createdAt = createdAt,
         topicId = topicId ?: 0,
         postNumber = postNumber?.takeIf { it > 0 },
-        title = fancyTitle.orAlternate(data.topicTitle).orEmpty(),
+        // `data.title` is a bookmark's own name, but a translation key everywhere else.
+        title = fancyTitle.orAlternate(data.topicTitle, data.title.takeIf { data.bookmarkableUrl != null }),
         actorUsername = actor,
         actorName = if (consolidated > 1) "" else actingUserName.orEmpty(),
         actorAvatarTemplate = if (consolidated > 1) "" else actingUserAvatarTemplate.orEmpty(),
         secondUsername = if (consolidated > 1) "" else data.username2.orEmpty(),
-        count = data.count ?: 0,
+        count = data.count ?: data.inboxCount ?: 0,
         badgeName = data.badgeName.orEmpty(),
         boostRaw = data.boostRaw.orEmpty(),
         consolidatedCount = consolidated,
+        message = data.message.orEmpty(),
+        groupName = data.groupName.orEmpty(),
+        badgeId = data.badgeId ?: 0,
+        badgeSlug = data.badgeSlug.orEmpty(),
+        url = data.bookmarkableUrl.orEmpty(),
+        chatChannelId = data.chatChannelId ?: 0,
+        chatMessageId = data.chatMessageId ?: 0,
+        chatThreadId = data.chatThreadId ?: 0,
+        chatTitle = data.chatChannelTitle.orEmpty(),
     )
 }
 
