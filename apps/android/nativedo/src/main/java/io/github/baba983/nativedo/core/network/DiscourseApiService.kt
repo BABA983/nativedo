@@ -1417,6 +1417,9 @@ data class TopicResponseDto(
      */
     @SerialName("suggested_topics")
     val suggestedTopics: List<TopicDto> = emptyList(),
+    /** Where `/topic/{id}` stood when this answer was made; its live updates start from here. */
+    @SerialName("message_bus_last_id")
+    val messageBusLastId: Long? = null,
 )
 
 @Serializable
@@ -2321,6 +2324,7 @@ internal fun TopicResponseDto.toModel(
         emojiCategories = emojiCategories,
         totalPosts = postsCount.takeIf { it > 0 } ?: streamPostIds.size,
         streamPostIds = streamPostIds,
+        messageBusLastId = messageBusLastId,
         suggestedTopics = suggestedTopics.map { topic -> topic.toTopicSummary(usersById = emptyMap()) },
     )
 }
@@ -3366,6 +3370,22 @@ fun decodeChatMessageBusEvent(element: JsonElement): ChatBusEvent? = runCatching
         deletedId = dto.deletedId,
     )
 }.getOrNull()
+
+/** One post's change on `/topic/{id}`: the ids, never the post itself. */
+@Serializable
+data class TopicPostEvent(
+    val type: String = "",
+    val id: Long = 0L,
+    @SerialName("post_number")
+    val postNumber: Int = 0,
+    /** Only a `created` event names the author. */
+    val username: String? = null,
+)
+
+/** A `/topic/{id}` event about a post, or null for the other things that channel carries. */
+fun decodeTopicPostEvent(element: JsonElement): TopicPostEvent? = runCatching {
+    NetworkJson.instance.decodeFromJsonElement(TopicPostEvent.serializer(), element)
+}.getOrNull()?.takeIf { it.id > 0 && it.postNumber > 0 }
 
 /** The `message` of a `/chat/{id}/new-messages` event, decoded with the HTTP read's own DTO. */
 fun decodeChatNewMessagesEvent(element: JsonElement): ChatBusEvent? = runCatching {

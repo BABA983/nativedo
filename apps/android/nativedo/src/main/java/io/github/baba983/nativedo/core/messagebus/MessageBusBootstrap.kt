@@ -1,6 +1,7 @@
 package io.github.baba983.nativedo.core.messagebus
 
 import io.github.baba983.nativedo.core.network.NetworkJson
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -39,6 +40,8 @@ data class MessageBusBootstrap(
      * the site itself (a separate message-bus process). Null means the site's own origin.
      */
     val longPollingBaseUrl: String? = null,
+    /** `currentUser.ignored_users`: the usernames whose posts the site leaves out for this reader. */
+    val ignoredUsernames: List<String> = emptyList(),
 ) {
     /** The site's position for [channel], or the no-lookbehind default when it did not name one. */
     fun lastIdFor(channel: String): Long = channelLastIds[channel] ?: MessageBusClient.INITIAL_LAST_ID
@@ -102,6 +105,8 @@ data class MessageBusBootstrap(
                 sharedSessionKey = sharedSessionKey,
                 notificationCounts = readNotificationCounts(currentUser),
                 longPollingBaseUrl = readLongPollingBaseUrl(preloaded, json),
+                ignoredUsernames = (currentUser?.get("ignored_users") as? JsonArray).orEmpty()
+                    .mapNotNull { (it as? JsonPrimitive)?.contentOrNull },
             )
         }
 

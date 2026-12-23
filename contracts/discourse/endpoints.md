@@ -357,6 +357,14 @@ Foreground live updates ride the app's existing message-bus poller, subscribed a
 foreground long-polling only, exactly like the rest of the message bus: no OS-level push is claimed,
 and a readback or explicit refresh remains the fallback.
 
+An open topic follows `/topic/{id}`, seeded from the topic answer's `message_bus_last_id`. A post
+event is `{id, post_number, type, user_id, updated_at, version}` with `username` only when `type` is
+`created`; this client acts on `created`, `deleted` and `destroyed`. The event never carries the
+post, so a new floor is read through `GET /t/{id}/posts.json`. The same channel also carries
+`{type:"stats"}`, whose `id` is the topic's, and reload or notification-level messages; those are
+ignored. The site filters ignored authors out of topic answers but not out of this channel, so the
+client drops them by `currentUser.ignored_users` from the bootstrap, as the web client does.
+
 The chat list follows the channels the site's own sidebar follows (`chat-subscriptions-manager.js`),
 seeded from `me/channels`: each listed channel's `/chat/{id}/new-messages` from its
 `meta.message_bus_last_ids.new_messages`; `/chat/new-channel` from the envelope's

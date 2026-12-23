@@ -88,6 +88,11 @@ class MessageBusSession(
     var currentUserId: Long? = null
         private set
 
+    /** The people the reader ignores, from the same bootstrap; the site leaves their posts out. */
+    @Volatile
+    var ignoredUsernames: List<String> = emptyList()
+        private set
+
     /** The running client's id, or null while no session is running; diagnostics and tests. */
     val clientId: String?
         get() = client?.clientId
@@ -310,6 +315,7 @@ class MessageBusSession(
             )
             client = bus
             currentUserId = bootstrap.currentUserId
+            ignoredUsernames = bootstrap.ignoredUsernames
             _runningClient.value = bus
             attachHolders(bus, bootstrap, counts, startedGeneration)
             MessageBusDiagnostics.event(
@@ -377,6 +383,7 @@ class MessageBusSession(
         // screens' observers read on a sign-out.
         client = null
         currentUserId = null
+        ignoredUsernames = emptyList()
         _runningClient.value = null
         MessageBusDiagnostics.event("session_stopped")
     }
