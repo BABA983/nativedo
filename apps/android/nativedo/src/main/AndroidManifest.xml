@@ -44,8 +44,9 @@
             </intent-filter>
 
             <!--
-              linux.do topic links, in the site's own URL shape: a link tapped anywhere opens the
-              topic in this client. The host is the site this app serves; the parser re-checks the
+              linux.do links to a topic, a category, a tag or a chat channel, in the site's own URL
+              shapes: one tapped anywhere opens in this client. Pages the app has no screen for are
+              not claimed. The host is the site this app serves; the parser re-checks the
               origin against the configured base URL, so a link that only looks like one is refused.
             -->
             <intent-filter>
@@ -56,6 +57,11 @@
                     android:scheme="https"
                     android:host="linux.do"
                     android:pathPrefix="/t/" />
+                <data android:scheme="https" android:host="linux.do" android:pathPrefix="/c/" />
+                <data android:scheme="https" android:host="linux.do" android:pathPrefix="/tag/" />
+                <data android:scheme="https" android:host="linux.do" android:pathPrefix="/tags/c/" />
+                <data android:scheme="https" android:host="linux.do" android:pathPrefix="/chat/c/" />
+                <data android:scheme="https" android:host="linux.do" android:pathPrefix="/chat/channel/" />
             </intent-filter>
 
             <!--
@@ -86,6 +92,18 @@
                 <data android:scheme="linuxdo" android:host="linux.do" android:pathPrefix="/t/" />
             </intent-filter>
 
+            <!-- The system's share menu: text and files start a new topic or a private message. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+
             <!--
               The browser-authorization login return: after the reader approves the classic
               User API Key page in their own browser, the site redirects to
@@ -114,8 +132,40 @@
           kept because upstream's viewer/editor/browser glue reaches them, but their external entry
           routes are removed here rather than by editing the upstream subtree. Each removal repeats
           the filter's own actions, categories and data, which is how the merger identifies it.
+          The system's share menu is removed the same way: there it led to Telegram's chat picker,
+          which closes at once without a Telegram account.
         -->
         <activity android:name="org.telegram.ui.LaunchActivity" android:exported="true">
+            <intent-filter tools:node="remove">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+            <intent-filter tools:node="remove">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="video/*" />
+            </intent-filter>
+            <intent-filter tools:node="remove">
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+            <intent-filter tools:node="remove">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <intent-filter tools:node="remove">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter tools:node="remove">
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
             <intent-filter tools:node="remove">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />

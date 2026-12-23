@@ -217,9 +217,17 @@ interface DiscourseApiService {
     ): TagSearchResponseDto
 
     /** One tag's own latest feed. */
-    @GET("tag/{slug}/l/latest.json")
+    @GET("tag/{slug}/{id}/l/latest.json")
     suspend fun tagTopics(
         @Path("slug") slug: String,
+        @Path("id") id: Long,
+        @Query("page") page: Int,
+    ): TopicListResponseDto
+
+    /** The same feed for a tag known by its name only; the site does not take a slug here. */
+    @GET("tag/{name}/l/latest.json")
+    suspend fun tagTopicsByName(
+        @Path("name") name: String,
         @Query("page") page: Int,
     ): TopicListResponseDto
 

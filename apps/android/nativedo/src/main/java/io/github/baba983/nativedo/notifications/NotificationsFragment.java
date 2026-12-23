@@ -600,9 +600,9 @@ public class NotificationsFragment extends BaseFragment
                 ? ((AppSessionState.Authenticated) lastSessionState).getUsername() : "";
         String path = DiscourseNotifications.INSTANCE.sitePath(item, reader);
         String url = path.startsWith("http") ? path : container.getBaseUrl() + path;
-        String person = io.github.baba983.nativedo.core.web.DiscourseLinks.profileUsername(url, container.getBaseUrl());
-        if (person != null) {
-            presentFragment(io.github.baba983.nativedo.profile.ProfileFragment.forUser(person, item.getActorName()));
+        BaseFragment screen = io.github.baba983.nativedo.app.SiteLinks.screenFor(url, container.getBaseUrl());
+        if (screen != null) {
+            presentFragment(screen);
         } else {
             org.telegram.messenger.browser.Browser.openUrl(getParentActivity(), url);
         }

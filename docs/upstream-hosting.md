@@ -61,6 +61,19 @@ maintain a second per-call-site ledger here.
 - Other hooks cover concrete host differences such as local media loading and
   in-app-browser preferences. They do not authorize redesigning upstream renderers.
 
+An address of the site that the app has a screen for (a topic, a category, a tag, a chat
+channel, a person) opens there, from any screen and as text or preview card alike;
+[SiteLinks](../apps/android/nativedo/src/main/java/io/github/baba983/nativedo/app/SiteLinks.kt)
+is the one place that decides. The manifest claims only those shapes for links tapped in other
+apps, without people: a profile's address shares its prefix with pages the app does not have.
+Android asks the reader to allow such links in the system's own page, which settings opens.
+
+Text, links and files that another app shares go into a new topic or a private message, the
+reader's choice, after whatever draft is already there; nothing is sent by sharing. Any app can
+start that entry, so [SharedContent](../apps/android/nativedo/src/main/java/io/github/baba983/nativedo/app/SharedContent.kt)
+takes only files another app's provider hands over. Upstream's own share entries lead to
+Telegram chats and are taken out of the merged manifest.
+
 Ordinary links default to the in-app browser; the reader can disable this in settings.
 [LinkOpenSettings](../apps/android/nativedo/src/main/java/io/github/baba983/nativedo/settings/LinkOpenSettings.kt)
 owns that local choice because Telegram's server-delivered browser settings never

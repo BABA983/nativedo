@@ -673,7 +673,8 @@ class DiscourseApiClient(
                         page = page,
                     )
                     category != null -> service.categoryLatest(slug = category.slug, id = category.id, page = page)
-                    tag != null -> service.tagTopics(slug = tag.slug, page = page)
+                    tag != null && tag.id > 0 -> service.tagTopics(slug = tag.slug, id = tag.id, page = page)
+                    tag != null -> service.tagTopicsByName(name = tag.name, page = page)
                     else -> service.latest(page)
                 }
             },

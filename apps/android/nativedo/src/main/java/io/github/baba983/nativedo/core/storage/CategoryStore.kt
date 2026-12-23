@@ -32,14 +32,15 @@ class CategoryStore(
     fun cachedCategories(): List<CategorySummary> = persistence.load()
 
     /** Asks the site and writes the answer down; the reader's own call, so it always goes out. */
-    suspend fun refresh(): Result<List<CategorySummary>> =
-        mutex.withLock {
-            runCatching { client.fetchCategories() }
-                .onSuccess { loaded ->
-                    _categories.value = loaded.associateBy(CategorySummary::id)
-                    persistence.save(loaded)
-                }
-        }
+    suspend fun refresh(): Result<List<CategorySummary>> = mutex.withLock { read() }
+
+    /** The read itself; the caller holds [mutex], which does not admit its holder twice. */
+    private suspend fun read(): Result<List<CategorySummary>> =
+        runCatching { client.fetchCategories() }
+            .onSuccess { loaded ->
+                _categories.value = loaded.associateBy(CategorySummary::id)
+                persistence.save(loaded)
+            }
 
     suspend fun loadIfNeeded(): Result<Map<Int, CategorySummary>> {
         categories.value
@@ -51,7 +52,7 @@ class CategoryStore(
                 .takeIf { it.isNotEmpty() }
                 ?.let { cached -> return@withLock Result.success(cached) }
 
-            refresh().map { loaded -> loaded.associateBy(CategorySummary::id) }
+            read().map { loaded -> loaded.associateBy(CategorySummary::id) }
         }
     }
 }
