@@ -48,15 +48,18 @@ data class NewTopicDraft(
     val tags: List<Tag> = emptyList(),
 )
 
+/** [siteDraft] is the key of the web draft the form continues; blank for the phone's own. */
 data class NewTopicDraftKey(
     val baseUrl: String,
     val username: String,
+    val siteDraft: String = "",
 ) {
     internal fun preferencePrefix(): String = buildString {
         append("new|")
         append(baseUrl.trim().trimEnd('/').lowercase())
         append('|')
         append(username.trim().lowercase())
+        if (siteDraft.isNotEmpty()) append("|site|").append(siteDraft)
     }
 }
 
@@ -80,6 +83,8 @@ data class PrivateMessageDraftKey(
     val baseUrl: String,
     val username: String,
     val recipient: String = "",
+    /** The key of the web draft the form continues, as in [NewTopicDraftKey]. */
+    val siteDraft: String = "",
 ) {
     internal fun preferencePrefix(): String = buildString {
         append("pm|")
@@ -90,6 +95,7 @@ data class PrivateMessageDraftKey(
             append("|to|")
             append(recipient.trim().lowercase())
         }
+        if (siteDraft.isNotEmpty()) append("|site|").append(siteDraft)
     }
 }
 

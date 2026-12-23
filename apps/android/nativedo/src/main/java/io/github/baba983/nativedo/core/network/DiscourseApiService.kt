@@ -7,6 +7,7 @@ import io.github.baba983.nativedo.core.model.PostPollOption
 import io.github.baba983.nativedo.core.model.PostPollVote
 import io.github.baba983.nativedo.core.model.PostBoost
 import io.github.baba983.nativedo.core.model.PostReaction
+import io.github.baba983.nativedo.core.model.PostRevision
 import io.github.baba983.nativedo.core.model.PostReactionUser
 import io.github.baba983.nativedo.core.model.PostReactionUsersGroup
 import io.github.baba983.nativedo.core.html.plainTextFromHtml
@@ -22,6 +23,7 @@ import io.github.baba983.nativedo.core.model.ChatMyChannels
 import io.github.baba983.nativedo.core.model.ChatReplyTarget
 import io.github.baba983.nativedo.core.model.ChatUser
 import io.github.baba983.nativedo.core.model.CreatedTopic
+import io.github.baba983.nativedo.core.model.SiteDraft
 import io.github.baba983.nativedo.core.model.Tag
 import io.github.baba983.nativedo.core.model.TagChoices
 import io.github.baba983.nativedo.core.model.CategorySummary
@@ -415,6 +417,55 @@ interface DiscourseApiService {
         @Field("bookmarkable_type") bookmarkableType: String,
         @Field("auto_delete_preference") autoDeletePreference: Int,
         @Header("X-CSRF-Token") csrfToken: String,
+    ): BookmarkCreatedDto
+
+    /** Sets a bookmark's note and reminder; a field left out is cleared, not kept. */
+    @FormUrlEncoded
+    @PUT("bookmarks/{id}.json")
+    suspend fun updateBookmark(
+        @Path("id") bookmarkId: Long,
+        @Field("name") name: String?,
+        @Field("reminder_at") reminderAt: String?,
+        @Header("X-CSRF-Token") csrfToken: String,
+    ): ResponseBody
+
+    /**
+     * `PUT /t/{id}` as the web's topic edit sends it. The body is JSON because the site compares the
+     * ids in `original_tags` as numbers, which a form cannot carry; a title or tags that no longer
+     * match the originals answer 409.
+     */
+    @PUT("t/{id}.json")
+    suspend fun updateTopic(
+        @Path("id") topicId: Long,
+        @Body body: TopicUpdateRequestDto,
+        @Header("X-CSRF-Token") csrfToken: String,
+    ): TopicUpdateResponseDto
+
+    /** One edit of a post, by the site's number for it or `latest`. */
+    @GET("posts/{id}/revisions/{revision}.json")
+    suspend fun postRevision(
+        @Path("id") postId: Long,
+        @Path("revision") revision: String,
+    ): PostRevisionDto
+
+    @GET("drafts.json")
+    suspend fun drafts(@Query("offset") offset: Int, @Query("limit") limit: Int): SiteDraftsResponseDto
+
+    @FormUrlEncoded
+    @POST("drafts.json")
+    suspend fun saveDraft(
+        @Field("draft_key") key: String,
+        @Field("sequence") sequence: Long,
+        @Field("data") data: String,
+        @Header("X-CSRF-Token") csrfToken: String,
+    ): ResponseBody
+
+    /** Answers success for a sequence that is no longer the draft's too, and then removes nothing. */
+    @DELETE("drafts/{key}.json")
+    suspend fun deleteDraft(
+        @Path("key") key: String,
+        @Query("sequence") sequence: Long,
+        @Header("X-CSRF-Token") csrfToken: String,
     ): ResponseBody
 
     /** Reports a post for one of the site's reasons; answers the post, bare, as this reader now sees it. */
@@ -798,6 +849,72 @@ interface DiscourseApiService {
     ): JsonObject
 }
 
+/** What an edit of a topic changes; a field left null stays as it is. */
+@Serializable
+data class TopicUpdateRequestDto(
+    val title: String? = null,
+    @SerialName("original_title") val originalTitle: String? = null,
+    @SerialName("category_id") val categoryId: Int? = null,
+    val tags: List<TopicTagDto>? = null,
+    @SerialName("original_tags") val originalTags: List<TopicTagDto>? = null,
+)
+
+@Serializable
+data class TopicTagDto(val id: Long, val name: String)
+
+@Serializable
+data class TopicUpdateResponseDto(@SerialName("basic_topic") val topic: BasicTopicDto)
+
+@Serializable
+data class BasicTopicDto(val title: String)
+
+@Serializable
+data class BookmarkCreatedDto(val id: Long? = null)
+
+@Serializable
+data class PostRevisionDto(
+    @SerialName("previous_revision") val previousRevision: Int? = null,
+    @SerialName("next_revision") val nextRevision: Int? = null,
+    @SerialName("current_version") val currentVersion: Int = 0,
+    @SerialName("version_count") val versionCount: Int = 0,
+    @SerialName("display_username") val displayUsername: String? = null,
+    @SerialName("created_at") val createdAt: String = "",
+    @SerialName("edit_reason") val editReason: String? = null,
+    @SerialName("body_changes") val bodyChanges: RevisionDiffDto? = null,
+    @SerialName("title_changes") val titleChanges: RevisionDiffDto? = null,
+    @SerialName("tags_changes") val tagsChanges: RevisionTagsDto? = null,
+    @SerialName("category_id_changes") val categoryChanges: RevisionCategoryDto? = null,
+)
+
+@Serializable
+data class RevisionDiffDto(
+    val inline: String? = null,
+    @SerialName("inline_markdown") val inlineMarkdown: String? = null,
+)
+
+@Serializable
+data class RevisionTagsDto(
+    @Serializable(with = TopicTagListSerializer::class) val previous: List<String> = emptyList(),
+    @Serializable(with = TopicTagListSerializer::class) val current: List<String> = emptyList(),
+)
+
+@Serializable
+data class RevisionCategoryDto(val previous: Int? = null, val current: Int? = null)
+
+@Serializable
+data class SiteDraftsResponseDto(val drafts: List<SiteDraftDto> = emptyList())
+
+@Serializable
+data class SiteDraftDto(
+    @SerialName("draft_key") val key: String,
+    val sequence: Long = 0,
+    val data: String = "{}",
+    @SerialName("created_at") val createdAt: String = "",
+    @SerialName("topic_id") val topicId: Long? = null,
+    /** The topic's title; a new topic's own is in [data]. */
+    val title: String? = null,
+)
+
 /** The body of `PUT /checklist/toggle`: one box, and the post as the reader last saw it. */
 @Serializable
 data class ChecklistToggleRequestDto(
@@ -1138,6 +1255,9 @@ data class UserBookmarkDto(
     val excerpt: String = "",
     @SerialName("created_at")
     val createdAt: String = "",
+    val name: String? = null,
+    @SerialName("reminder_at")
+    val reminderAt: String? = null,
     val user: TopicListUserDto? = null,
 )
 
@@ -1188,15 +1308,15 @@ data class TopicResponseDto(
     val lastReadPostId: Long? = null,
     @SerialName("created_at")
     val createdAt: String = "",
+    /** Null for a private message. */
     @SerialName("category_id")
-    val categoryId: Int = 0,
+    val categoryId: Int? = null,
     /** The reader's own topic-level bookmark; a post's own flag is the same idea one level down. */
     val bookmarked: Boolean = false,
     @SerialName("last_posted_at")
     val lastPostedAt: String = "",
     val views: Int = 0,
-    @Serializable(with = TopicTagListSerializer::class)
-    val tags: List<String> = emptyList(),
+    val tags: JsonElement? = null,
     @SerialName("valid_reactions")
     val validReactions: List<String> = emptyList(),
     @SerialName("post_stream")
@@ -1223,6 +1343,8 @@ data class TopicDetailsDto(
      */
     @SerialName("notification_level")
     val notificationLevel: Int? = null,
+    @SerialName("can_edit")
+    val canEdit: Boolean = false,
 )
 
 /** `details.created_by`, the topic's original poster (Discourse's own BasicUserSerializer). */
@@ -1320,6 +1442,8 @@ data class PostDto(
     val canDelete: Boolean? = null,
     @SerialName("can_recover")
     val canRecover: Boolean? = null,
+    @SerialName("can_view_edit_history")
+    val canViewHistory: Boolean? = null,
     @SerialName("actions_summary")
     val actionsSummary: List<PostActionSummaryDto> = emptyList(),
     @SerialName("deleted_at")
@@ -1996,7 +2120,54 @@ private fun UserBookmarkDto.toModel(): Bookmark = Bookmark(
     authorUsername = user?.username.orEmpty(),
     authorDisplayName = user?.name.orEmpty(),
     authorAvatarTemplate = user?.avatarTemplate.orEmpty(),
+    name = name.orEmpty(),
+    reminderAt = reminderAt.orEmpty(),
 )
+
+internal fun PostRevisionDto.toModel(): PostRevision = PostRevision(
+    version = currentVersion,
+    versionCount = versionCount,
+    previous = previousRevision,
+    next = nextRevision,
+    editor = displayUsername.orEmpty(),
+    editedAt = createdAt,
+    reason = editReason.orEmpty(),
+    bodyDiff = bodyChanges?.inlineMarkdown.orEmpty(),
+    titleDiff = titleChanges?.inline.orEmpty(),
+    tags = tagsChanges?.let { it.previous to it.current },
+    categories = categoryChanges?.let { it.previous to it.current },
+)
+
+internal fun SiteDraftDto.toModel(): SiteDraft {
+    val fields = draftFields(data)
+    fun text(name: String) = (fields[name] as? JsonPrimitive)?.contentOrNull.orEmpty()
+    return SiteDraft(
+        key = key,
+        sequence = sequence,
+        data = data,
+        savedAt = createdAt,
+        topicId = topicId ?: 0,
+        topicTitle = title.orEmpty(),
+        action = text("action"),
+        raw = text("reply"),
+        title = text("title"),
+        categoryId = text("categoryId").toIntOrNull(),
+        tags = fields["tags"].topicTags().filter { it.id > 0 },
+        recipients = text("recipients"),
+        postId = text("postId").toLongOrNull() ?: 0,
+        originalText = text("original_text"),
+    )
+}
+
+/** The web composer's fields in a draft; one that cannot be read has none. */
+internal fun draftFields(data: String): JsonObject =
+    runCatching { NetworkJson.instance.parseToJsonElement(data) as JsonObject }.getOrDefault(JsonObject(emptyMap()))
+
+/** A topic's tags with their ids; a site that sends only names leaves the ids 0. */
+private fun JsonElement?.topicTags(): List<Tag> = (this as? JsonArray).orEmpty().mapNotNull { element ->
+    val id = ((element as? JsonObject)?.get("id") as? JsonPrimitive)?.contentOrNull?.toLongOrNull() ?: 0
+    topicTagNameOrNull(element)?.let { name -> Tag(id = id, name = name, slug = "$id-tag") }
+}
 
 internal fun CategoriesResponseDto.toModel(): List<CategorySummary> =
     categoryList?.categories.orEmpty().flatMap { category -> category.flattenedModels() }
@@ -2013,7 +2184,8 @@ internal fun TopicResponseDto.toModel(
         highestPostNumber = highestPostNumber,
         lastReadPostNumber = lastReadPostNumber ?: 0,
         lastReadPostId = lastReadPostId,
-        categoryId = categoryId,
+        categoryId = categoryId ?: 0,
+        canEdit = details?.canEdit == true,
         bookmarked = bookmarked,
         createdBy = details?.createdBy?.toModel(),
         notificationLevel = details?.notificationLevel ?: 1,
@@ -2032,7 +2204,7 @@ internal fun TopicResponseDto.toModel(
         createdAt = createdAt,
         lastPostedAt = lastPostedAt,
         viewCount = views,
-        tags = tags,
+        tags = tags.topicTags(),
         validReactions = validReactions,
         emojiCatalog = emojiCatalog,
         emojiCategories = emojiCategories,
@@ -2178,6 +2350,7 @@ internal fun PostDto.toModel(
         canEdit = canEdit == true,
         canDelete = canDelete == true,
         canRecover = canRecover == true,
+        canViewHistory = canViewHistory == true,
         reportReasonIds = actionsSummary.filter { it.canAct && it.id != LIKE_ACTION_ID }.map { it.id },
         isDeleted = deletedAt != null,
         deletedAt = deletedAt.orEmpty(),

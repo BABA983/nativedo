@@ -7,6 +7,9 @@ import io.github.baba983.nativedo.core.media.replyUploadMarkup
 import io.github.baba983.nativedo.core.model.Post
 import io.github.baba983.nativedo.core.model.PostPoll
 import io.github.baba983.nativedo.core.model.PostReaction
+import io.github.baba983.nativedo.core.model.PostRevision
+import io.github.baba983.nativedo.core.model.SiteDraft
+import io.github.baba983.nativedo.core.model.Tag
 import io.github.baba983.nativedo.core.model.TopicDetail
 import io.github.baba983.nativedo.core.model.TopicPostsPage
 import io.github.baba983.nativedo.feature.topic.data.TopicReadPositionKey
@@ -105,18 +108,19 @@ object DiscourseLoader {
 
     /**
      * The reader's bookmark on one post, from where it is now to where it is not (and back). The
-     * site is told first: the caller only draws the new state once the site has taken it.
+     * site is told first: the caller only draws the new state once the site has taken it. A new
+     * bookmark's id is what a reminder is set on.
      */
     fun setBookmark(
         container: AppContainer,
         postId: Long,
         bookmarked: Boolean,
-        onDone: () -> Unit,
+        onDone: (Long?) -> Unit,
         onFailed: (Throwable) -> Unit,
     ) {
         scope.launch {
             runCatching { container.discourseApiClient.setPostBookmark(postId, bookmarked) }
-                .onSuccess { onDone() }
+                .onSuccess(onDone)
                 .onFailure(onFailed)
         }
     }
@@ -577,6 +581,68 @@ object DiscourseLoader {
         scope.launch {
             runCatching { container.discourseApiClient.updatePost(postId, raw, originalText = originalText) }
                 .onSuccess(onEdited)
+                .onFailure(onFailed)
+        }
+    }
+
+    /** Changes a topic's title and, where not null, its category and tags; reports the site's title. */
+    fun editTopic(
+        container: AppContainer,
+        topic: TopicDetail,
+        title: String,
+        categoryId: Int?,
+        tags: List<Tag>?,
+        onEdited: (String) -> Unit,
+        onFailed: (Throwable) -> Unit,
+    ) {
+        scope.launch {
+            runCatching {
+                container.discourseApiClient.updateTopic(topic.id, topic.title, title, categoryId, topic.tags, tags)
+            }.onSuccess(onEdited).onFailure(onFailed)
+        }
+    }
+
+    /** One edit of a post, the newest when [revision] is null. */
+    fun postRevision(
+        container: AppContainer,
+        postId: Long,
+        revision: Int?,
+        onLoaded: (PostRevision) -> Unit,
+        onFailed: (Throwable) -> Unit,
+    ) {
+        scope.launch {
+            runCatching { container.discourseApiClient.fetchPostRevision(postId, revision) }
+                .onSuccess(onLoaded)
+                .onFailure(onFailed)
+        }
+    }
+
+    fun drafts(
+        container: AppContainer,
+        offset: Int,
+        limit: Int,
+        onLoaded: (List<SiteDraft>) -> Unit,
+        onFailed: (Throwable) -> Unit,
+    ) {
+        scope.launch {
+            runCatching { container.discourseApiClient.fetchDrafts(offset, limit) }
+                .onSuccess(onLoaded)
+                .onFailure(onFailed)
+        }
+    }
+
+    fun saveDraft(container: AppContainer, draft: SiteDraft, onDone: () -> Unit, onFailed: (Throwable) -> Unit) {
+        scope.launch {
+            runCatching { container.discourseApiClient.saveDraft(draft) }
+                .onSuccess { onDone() }
+                .onFailure(onFailed)
+        }
+    }
+
+    fun deleteDraft(container: AppContainer, draft: SiteDraft, onDone: () -> Unit, onFailed: (Throwable) -> Unit) {
+        scope.launch {
+            runCatching { container.discourseApiClient.deleteDraft(draft) }
+                .onSuccess { onDone() }
                 .onFailure(onFailed)
         }
     }

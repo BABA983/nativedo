@@ -133,12 +133,24 @@ public class BookmarksFragment extends BaseFragment {
         }
         String url = container.getBaseUrl() + "t/" + bookmark.getTopicId()
                 + (bookmark.getPostNumber() > 0 ? "/" + bookmark.getPostNumber() : "");
+        boolean reminds = !bookmark.getReminderAt().isEmpty();
+        java.util.function.Consumer<String> onReminder = at -> {
+            int index = indexOf(bookmark.getId());
+            if (index >= 0) {
+                bookmarks.set(index, bookmarks.get(index).withReminder(at));
+                listView.getAdapter().notifyItemChanged(index);
+            }
+        };
         org.telegram.ui.Components.ItemOptions.makeOptions(this, cell)
                 .setScrimViewBackground(listView.getClipBackground(cell))
                 .add(org.telegram.messenger.R.drawable.msg_link, "复制链接", () -> {
                     AndroidUtilities.addToClipboard(url);
                     org.telegram.ui.Components.BulletinFactory.of(this).createCopyLinkBulletin().show();
                 })
+                .add(org.telegram.messenger.R.drawable.msg_calendar2, reminds ? "修改提醒" : "设置提醒", () ->
+                        BookmarkReminders.ask(this, container, bookmark.getId(), bookmark.getName(), onReminder))
+                .addIf(reminds, org.telegram.messenger.R.drawable.msg_mute, "取消提醒", () ->
+                        BookmarkReminders.clear(this, container, bookmark.getId(), bookmark.getName(), onReminder))
                 .add(org.telegram.messenger.R.drawable.msg_unfave, "取消书签", true, () -> removeBookmark(bookmark))
                 .setMinWidth(190)
                 .show();
@@ -147,7 +159,7 @@ public class BookmarksFragment extends BaseFragment {
     /** The row leaves only once the site has dropped the bookmark; a refusal keeps it and says so. */
     private void removeBookmark(Bookmark bookmark) {
         BookmarksLoader.INSTANCE.remove(container, bookmark.getId(), () -> {
-            int index = bookmarks.indexOf(bookmark);
+            int index = indexOf(bookmark.getId());
             if (index >= 0) {
                 bookmarks.remove(index);
                 authors.remove(index);
