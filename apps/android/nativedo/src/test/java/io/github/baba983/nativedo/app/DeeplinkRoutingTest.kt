@@ -63,7 +63,7 @@ import org.telegram.messenger.ApplicationLoader
 )
 internal class DeeplinkRoutingTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     @Before
@@ -114,6 +114,10 @@ internal class DeeplinkRoutingTest {
         val appRoutes = listOf(
             "https://linux.do/t/welcome-to-linux-do/123",
             "https://linux.do/t/123/4",
+            "https://linux.do/c/develop/4",
+            "https://linux.do/tag/15-tag/15",
+            "https://linux.do/tags/c/develop/4/15-tag/15",
+            "https://linux.do/chat/c/-/71/9001",
             "nativedo://topic/123",
             "nativedo://topic/123/4",
             "linuxdo://topic/123",
@@ -165,6 +169,23 @@ internal class DeeplinkRoutingTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    /** A cold start by a category's address opens that category over the feed. */
+    @Test
+    fun aColdStartCategoryLinkOpensTheCategoryOverTheFeed() {
+        site.serveFixture("categories.json", "categories.json")
+        site.serveFixture("c/domestic-lv1/99/l/latest.json", "category-latest.json")
+        harness.bootApp(viewIntent(site.url("c/domestic/domestic-lv1/99")))
+        harness.await("the linked category") {
+            harness.topFragment()?.javaClass?.simpleName == "TopicListFragment" &&
+                harness.topFragment()!!.actionBar.title == "一号水区"
+        }
+        assertTrue(
+            "the tab shell is behind it, so back returns to the feed",
+            harness.fragmentStack().any { it.javaClass.simpleName == "NativeDoMainTabsActivity" },
+        )
+        harness.assertNoTelegramSideEffects()
+    }
+
     /** A link that arrives while signed out stays pending: it opens only after login completes. */
     @Test
     fun aColdStartLinkWhileSignedOutWaitsForLogin() {
@@ -205,7 +226,86 @@ internal class DeeplinkRoutingTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    // ------------------------------------------------------------------ the system's share menu
+
+    /** One entry in the share menu, ours: Telegram's own closes without an account. */
+    @Test
+    fun onlyTheShellTakesWhatOtherAppsShare() {
+        for (action in listOf(Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE)) {
+            for (type in listOf("text/plain", "image/png", "video/mp4", "application/pdf")) {
+                val names = harness.context.packageManager
+                    .queryIntentActivities(Intent(action).setType(type), 0)
+                    .filter { it.activityInfo.packageName == harness.context.packageName }
+                    .map { it.activityInfo.name.substringAfterLast('.') }
+                assertEquals("$action $type", listOf("NativeDoActivity"), names)
+            }
+        }
+    }
+
+    /**
+     * A page shared from a browser and a picture beside it land in the form the reader picks, after
+     * the draft it already held. The failures: the draft replaced, the title lost, the picture not
+     * uploaded, and a file of this app's own, named by the other app, uploaded with the rest.
+     */
+    @Test
+    fun whatAnotherAppSharesIsAddedToTheFormTheReaderPicks() {
+        val shell = harness.bootApp()
+        harness.await("the topic list") { harness.visibleFragmentName() == "TopicListFragment" }
+        val picture = Uri.parse("content://com.example.gallery/shot.png")
+        val own = Uri.parse("content://${shell.packageName}.provider/private.png")
+        for (uri in listOf(picture, own)) {
+            shadowOf(shell.contentResolver).registerInputStream(uri, png().inputStream())
+        }
+        site.serveJson("uploads.json", """{"id":9,"url":"/uploads/default/original/1X/shot.png",""" +
+            """"short_url":"upload://shot.png","original_filename":"shot.png","width":2,"height":2}""")
+
+        fun share(form: String, intent: Intent): io.github.baba983.nativedo.topic.NewTopicFragment {
+            controllerOf(shell).newIntent(intent)
+            fun choice() = org.robolectric.shadows.ShadowDialog.getLatestDialog()
+            harness.await("the choice of forms") { choice()?.isShowing == true }
+            val dialog = choice()
+            harness.renderComposite(".amp/in/artifacts/nativedo/share-choice.png")
+            views(dialog.window!!.decorView).first { v -> io.github.baba983.nativedo.harness.textsOf(v) == listOf(form) && v.hasOnClickListeners() }
+                .performClick()
+            harness.await(form) { harness.visibleFragmentName() == "NewTopicFragment" }
+            return harness.visibleFragment() as io.github.baba983.nativedo.topic.NewTopicFragment
+        }
+        fun body() = views(shell.window.decorView)
+            .filterIsInstance<org.telegram.ui.Components.ChatActivityEnterView>().last().fieldText?.toString().orEmpty()
+
+        val page = Intent(Intent.ACTION_SEND).setType("text/plain")
+            .putExtra(Intent.EXTRA_SUBJECT, "A page").putExtra(Intent.EXTRA_TEXT, "https://example.com/a")
+        share("发新帖", page)
+        assertEquals("https://example.com/a", body())
+        assertTrue("the page's title is the topic's", "A page" in io.github.baba983.nativedo.harness.textsOf(shell.window.decorView))
+        harness.visibleFragment()!!.finishFragment()
+        harness.await("the feed again") { harness.visibleFragmentName() == "TopicListFragment" }
+
+        share("发新帖", Intent(Intent.ACTION_SEND_MULTIPLE).setType("image/*")
+            .putParcelableArrayListExtra(Intent.EXTRA_STREAM, arrayListOf(own, picture)))
+        harness.await("the picture's own markup") { "upload://shot.png" in body() }
+        assertTrue("the draft is still there, before it: ${body()}", body().startsWith("https://example.com/a"))
+        assertEquals("only the other app's file was uploaded", 1, site.requestPaths.count { it == "uploads.json" })
+        harness.idleClock(400)
+        harness.renderApp("share-new-topic")
+        harness.visibleFragment()!!.finishFragment()
+        harness.await("the feed again") { harness.visibleFragmentName() == "TopicListFragment" }
+
+        share("写私信", page)
+        assertEquals("the message is a form of its own", "https://example.com/a", body())
+        harness.assertNoTelegramSideEffects()
+    }
+
     // ------------------------------------------------------------------ helpers
+
+    private fun views(view: android.view.View): List<android.view.View> = listOf(view) +
+        ((view as? android.view.ViewGroup)?.let { group -> (0 until group.childCount).flatMap { views(group.getChildAt(it)) } }
+            ?: emptyList())
+
+    private fun png(): ByteArray = java.io.ByteArrayOutputStream().also { out ->
+        android.graphics.Bitmap.createBitmap(2, 2, android.graphics.Bitmap.Config.ARGB_8888)
+            .compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+    }.toByteArray()
 
     /** The activities of this package the platform resolver reports for [url]. */
     private fun claimersInThisPackage(url: String): List<String> {

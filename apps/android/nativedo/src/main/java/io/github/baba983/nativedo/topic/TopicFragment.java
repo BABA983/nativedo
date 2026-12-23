@@ -7893,39 +7893,24 @@ public class TopicFragment extends BaseFragment
                     return;
                 }
             }
-            // A link to this site's own topic opens the topic, not a web page: the reader asked
-            // for the topic, and the app can draw it natively whether or not the in-app browser is
-            // turned on. Plain same-site user profiles also have a native destination.
-            io.github.baba983.nativedo.core.web.DiscourseTopicLink topicLink =
-                    container == null ? null
-                            : io.github.baba983.nativedo.core.web.DiscourseLinks.topicLink(
-                                    target, container.getBaseUrl());
-            if (topicLink != null && topicLink.getTopicId() > 0) {
-                Integer floor = topicLink.getFloor() > 0 ? topicLink.getFloor() : null;
-                presentFragment(TopicFragment.forFloor(topicLink.getTopicId(), null, floor));
-                return;
-            }
-            String username = container == null ? null
-                    : io.github.baba983.nativedo.core.web.DiscourseLinks.profileUsername(
-                            target, container.getBaseUrl());
-            if (username != null) {
-                presentFragment(io.github.baba983.nativedo.profile.ProfileFragment.forUser(username, username));
+            // An address the app has a screen for opens there, whether or not the in-app browser is
+            // turned on: the reader asked for the topic, the category or the person, not a web page.
+            BaseFragment screen = container == null ? null
+                    : io.github.baba983.nativedo.app.SiteLinks.screenFor(target, container.getBaseUrl());
+            if (screen != null) {
+                presentFragment(screen);
                 return;
             }
             Browser.openUrl(getParentActivity(), target);
         }
 
-        /**
-         * A tap on a link preview (an onebox): upstream's own delegate default calls
-         * {@code Browser.openUrl} directly, and the shared CookieManager makes that the
-         * signed-in page for linux.do URLs.
-         */
+        /** A tap on a link preview (an onebox) leads where the same link in the text would. */
         @Override
         public void didPressWebPage(ChatMessageCell cell, TLRPC.WebPage webpage, String url, boolean safe) {
             if (url == null || url.isEmpty()) {
                 return;
             }
-            Browser.openUrl(getParentActivity(), url);
+            openLink(url);
         }
 
         /**

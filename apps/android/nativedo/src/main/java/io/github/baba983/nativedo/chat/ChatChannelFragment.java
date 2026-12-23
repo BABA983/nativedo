@@ -71,8 +71,6 @@ import io.github.baba983.nativedo.core.media.VoiceRecordingFeedback;
 import io.github.baba983.nativedo.core.presence.TypingPresenceController;
 import io.github.baba983.nativedo.core.session.AppSessionState;
 import io.github.baba983.nativedo.core.session.SessionSnapshot;
-import io.github.baba983.nativedo.core.web.DiscourseLinks;
-import io.github.baba983.nativedo.core.web.DiscourseTopicLink;
 import io.github.baba983.nativedo.feature.chat.data.ChatAttachmentState;
 import io.github.baba983.nativedo.feature.chat.data.ChatAttachmentStaging;
 import io.github.baba983.nativedo.feature.chat.data.StagedChatAttachment;
@@ -4188,15 +4186,9 @@ public class ChatChannelFragment extends BaseFragment {
         @Override
         protected void openLink(String target) {
             if (isFinished || container == null) return;
-            DiscourseTopicLink topicLink = DiscourseLinks.topicLink(target, container.getBaseUrl());
-            if (topicLink != null && topicLink.getTopicId() > 0) {
-                Integer floor = topicLink.getFloor() > 0 ? topicLink.getFloor() : null;
-                presentFragment(TopicFragment.forFloor(topicLink.getTopicId(), null, floor));
-                return;
-            }
-            String username = DiscourseLinks.profileUsername(target, container.getBaseUrl());
-            if (username != null) {
-                presentFragment(ProfileFragment.forUser(username, username));
+            BaseFragment screen = io.github.baba983.nativedo.app.SiteLinks.screenFor(target, container.getBaseUrl());
+            if (screen != null) {
+                presentFragment(screen);
                 return;
             }
             Browser.openUrl(getParentActivity(), target);
@@ -4212,7 +4204,7 @@ public class ChatChannelFragment extends BaseFragment {
             if (isFinished || url == null || url.isEmpty()) {
                 return;
             }
-            Browser.openUrl(getParentActivity(), url);
+            openLink(url);
         }
     }
 

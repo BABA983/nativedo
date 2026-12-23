@@ -1,6 +1,8 @@
 package io.github.baba983.nativedo.core.web
 
 import android.net.Uri
+import io.github.baba983.nativedo.core.model.CategorySummary
+import io.github.baba983.nativedo.core.model.Tag
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -30,6 +32,21 @@ internal fun normalizeHttpUrl(value: String): String? {
 data class DiscourseTopicLink(
     val topicId: Long,
     val floor: Int,
+)
+
+/**
+ * A topic list a link points at: a category, a tag, or a category narrowed by a tag. An address
+ * carries slugs and ids only, so the slug stands in for the name until the site's own lists are read.
+ */
+data class DiscourseFeedLink(
+    val category: CategorySummary?,
+    val tag: Tag?,
+)
+
+/** A chat channel a link points at, and the message when it names one; 0 while it names none. */
+data class DiscourseChatLink(
+    val channelId: Long,
+    val messageId: Long,
 )
 
 /**
@@ -68,6 +85,41 @@ object DiscourseLinks {
             // `tg`, `tgb`, `tonsite` and every other scheme are not this app's to open.
             else -> null
         }
+    }
+
+    /**
+     * `/c/<slug>[/<sub>]/<id>`, `/tag/<slug>/<id>`, the older `/tag/<name>`, and the two together
+     * under `/tags/c/`. What follows (`/l/top`, `/none`) only sorts or narrows the same list.
+     */
+    @JvmStatic
+    fun feedLink(url: String?, baseUrl: String): DiscourseFeedLink? {
+        val path = sitePath(url, baseUrl) ?: return null
+        if (path.first() == "tag") {
+            return tagIn(path.drop(1))?.let { DiscourseFeedLink(category = null, tag = it) }
+        }
+        val combined = path.take(2) == listOf("tags", "c")
+        if (!combined && path.first() != "c") return null
+        val after = path.drop(if (combined) 2 else 1)
+        // The first number behind a slug is the category's id, whatever the slug itself looks like.
+        val at = (1 until after.size).firstOrNull { isAsciiDigits(after[it]) } ?: return null
+        val id = after[at].toIntOrNull()?.takeIf { it > 0 } ?: return null
+        val category = CategorySummary(id = id, name = after[at - 1], slug = after[at - 1])
+        if (!combined) return DiscourseFeedLink(category, tag = null)
+        val tag = tagIn(after.drop(at + 1).dropWhile { it == "none" || it == "all" }) ?: return null
+        return DiscourseFeedLink(category, tag)
+    }
+
+    /** `/chat/c/<title>/<id>[/<message>]` and the older `/chat/channel/<id>`. */
+    @JvmStatic
+    fun chatLink(url: String?, baseUrl: String): DiscourseChatLink? {
+        val path = sitePath(url, baseUrl) ?: return null
+        val ids = when (path.take(2)) {
+            listOf("chat", "c") -> path.drop(3)
+            listOf("chat", "channel") -> path.drop(2)
+            else -> return null
+        }
+        val channelId = ids.firstOrNull()?.let(::topicId) ?: return null
+        return DiscourseChatLink(channelId, ids.getOrNull(1)?.let(::topicId) ?: 0L)
     }
 
     /** Plain same-origin profile pages; JSON endpoints and profile subpages stay web links. */
@@ -206,7 +258,29 @@ private fun resolveSameOrigin(value: String, baseUrl: String): HttpUrl? {
     return resolved
 }
 
-/** A positive topic id, or null when the segment is not an ASCII-decimal number in `Long` range. */
+/** The segments of an address on this site, or null for another site's and for the front page. */
+private fun sitePath(url: String?, baseUrl: String): List<String>? {
+    val value = url?.trim()?.takeIf(String::isNotEmpty) ?: return null
+    return resolveSameOrigin(value, baseUrl)?.pathSegments
+        ?.dropLastWhile(String::isEmpty)
+        ?.takeIf { it.isNotEmpty() && it.none(String::isEmpty) }
+}
+
+/**
+ * The tag `<slug>/<id>` or `<name>` names. The site gives a tag whose name has no Latin form the
+ * slug `<id>-tag`, which is no name to show. A bare number could be either, so it is neither.
+ */
+private fun tagIn(segments: List<String>): Tag? {
+    val slug = segments.firstOrNull() ?: return null
+    val id = segments.getOrNull(1)?.let(::topicId)
+    return when {
+        id != null -> Tag(id = id, name = if (slug == "$id-tag") "" else slug, slug = slug)
+        isAsciiDigits(slug) || slug == "none" -> null
+        else -> Tag(id = 0, name = slug, slug = slug)
+    }
+}
+
+/** A positive id, or null when the segment is not an ASCII-decimal number in `Long` range. */
 private fun topicId(segment: String): Long? =
     if (isAsciiDigits(segment)) segment.toLongOrNull()?.takeIf { it > 0 } else null
 

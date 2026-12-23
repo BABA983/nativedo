@@ -124,6 +124,8 @@ public class NewTopicFragment extends BaseFragment {
     /** The topic whose title, category and tags are being changed, or null. */
     private TopicDetail editing;
     private java.util.function.Consumer<TopicDetail> onEdited;
+    /** What another app shared, until the form has taken it in. */
+    private io.github.baba983.nativedo.app.SharedContent shared;
 
     public NewTopicFragment(android.os.Bundle args) {
         super(args);
@@ -161,6 +163,12 @@ public class NewTopicFragment extends BaseFragment {
                 ? new PrivateMessageDraft(draft.getTitle(), draft.getRecipients(), draft.getRaw())
                 : new NewTopicDraft(draft.getTitle(), draft.getCategoryId(), draft.getRaw(), draft.getTags());
         return form;
+    }
+
+    /** Adds what another app shared to the form, after the draft it may already hold. */
+    public NewTopicFragment withShared(io.github.baba983.nativedo.app.SharedContent content) {
+        shared = content;
+        return this;
     }
 
     /** What a topic is called and where it lives; its first post is edited in the topic itself. */
@@ -303,7 +311,30 @@ public class NewTopicFragment extends BaseFragment {
         }
         // A half-written draft is handed back whole: title, recipients (or category) and body.
         loadDraft();
+        takeShared();
         return fragmentView;
+    }
+
+    private void takeShared() {
+        if (shared == null || composer == null) {
+            return;
+        }
+        final io.github.baba983.nativedo.app.SharedContent taken = shared;
+        shared = null;
+        CharSequence written = composer.getFieldText();
+        StringBuilder raw = new StringBuilder(written == null ? "" : written);
+        String text = taken.getText();
+        if (titleField.length() == 0) {
+            titleField.setText(taken.getTitle());
+        } else if (!taken.getTitle().isEmpty()) {
+            text = taken.getTitle() + "\n" + text;
+        }
+        if (!text.isEmpty()) {
+            raw.append(raw.length() == 0 ? "" : "\n\n").append(text);
+            composer.setFieldText(raw);
+        }
+        saveDraft();
+        attachMediaUris(taken.getFiles());
     }
 
     /**

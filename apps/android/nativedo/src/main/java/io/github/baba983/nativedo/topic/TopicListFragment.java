@@ -334,6 +334,8 @@ public class TopicListFragment extends BaseFragment
     private final List<Tag> tags = new ArrayList<>();
     /** The tag the list is filtered by, or null while it is not filtered by one. */
     private Tag selectedTag;
+    /** The category a link opened this list on; null for the home list and its other feeds. */
+    private CategorySummary linkedCategory;
     /**
      * The feed this screen is: the site's filterable latest list, or one of the home overflow's
      * other entrances (hot, top, new, unread). A mode that is not {@link #FEED_LATEST} carries no
@@ -372,6 +374,14 @@ public class TopicListFragment extends BaseFragment
         super();
     }
 
+    /** The list a link names, pushed over the screen the link is on. */
+    public static TopicListFragment forLink(io.github.baba983.nativedo.core.web.DiscourseFeedLink link) {
+        TopicListFragment list = new TopicListFragment(new Bundle());
+        list.linkedCategory = link.getCategory();
+        list.selectedTag = link.getTag();
+        return list;
+    }
+
     @Override
     protected View createView(Context context) {
         feedMode = arguments == null ? FEED_LATEST : arguments.getString("feed", FEED_LATEST);
@@ -392,7 +402,7 @@ public class TopicListFragment extends BaseFragment
         actionBar.setUseContainerForTitles();
         actionBar.setTitle(HOME_TITLE);
         // The app's mark before the home list's title; the other lists name only themselves.
-        if (isFilteredFeed()) {
+        if (isFilteredFeed() && hasMainTabs) {
             actionBar.getTitleTextView().setLeftDrawable(io.github.baba983.nativedo.R.drawable.nativedo_title_mark);
             actionBar.getTitleTextView().setDrawablePadding(AndroidUtilities.dp(8));
         }
@@ -457,6 +467,12 @@ public class TopicListFragment extends BaseFragment
         }
         if (FEED_TOP.equals(feedMode)) {
             viewPages[0].selectedType = TOP_FIRST_TAB_ID;
+        } else if (linkedCategory != null) {
+            // Known by its address alone until the categories are read, which is enough to ask for it.
+            if (categoryOf(linkedCategory.getId()) == null) {
+                categories.add(linkedCategory);
+            }
+            viewPages[0].selectedType = linkedCategory.getId();
         }
         selectCurrentPage(viewPages[0]);
         viewPages[1].selectedType = viewPages[0].selectedType;
@@ -744,7 +760,10 @@ public class TopicListFragment extends BaseFragment
         bindPage(viewPages[0], viewPages[0].selectedType, false);
         // A confirmed reader loads at once; a session still being restored (or expired) shows its
         // own state instead of the previous account's feed.
+        // The answer is taken here, not from the observer: a list opened by the session's own answer
+        // (a link held through the launch) hears the observer only after this method has asked.
         lastSessionState = container.getSessionCoordinator().getSessionState().getValue();
+        sessionReady = lastSessionState instanceof AppSessionState.Authenticated;
         observeSession();
         updateHomeEntrances();
         if (lastSessionState instanceof AppSessionState.Authenticated) {
@@ -3244,16 +3263,24 @@ public class TopicListFragment extends BaseFragment
      * The categories the strip is built from: the site's top-level ones, in its own order. It runs
      * twice - the cached list, then the site's answer - so the tabs are cleared first. It builds
      * even with no categories: the all-topics folder is a tab of its own, so the strip stands from
-     * the first frame and the site's answer only adds to it.
+     * the first frame and the site's answer only adds to it. The category in front stays a tab when
+     * it is a subcategory, which the site's top level does not list.
      */
     private void publishCategories(List<CategorySummary> loaded) {
+        CategorySummary shown = categoryOf(selectedTabId);
         categories.clear();
         for (CategorySummary category : loaded) {
             if (category.getParentCategoryId() == null) {
                 categories.add(category);
+            } else if (shown != null && category.getId() == shown.getId()) {
+                shown = category;
             }
         }
+        if (shown != null && categoryOf(shown.getId()) == null) {
+            categories.add(shown);
+        }
         buildTabs();
+        updateTitle();
     }
 
     private void buildTabs() {
@@ -3276,6 +3303,9 @@ public class TopicListFragment extends BaseFragment
                     category.getId(), category.getId(), CategoryLabels.of(category), false, false, false);
         }
         tabsView.finishAddingTabs(false);
+        if (tabsView.getCurrentTabId() != selectedTabId) {
+            tabsView.selectTabWithId(selectedTabId, 1f);
+        }
         // The all-topics folder is always a tab of the strip, so the strip is never the empty band
         // that would justify hiding it: it is shown from the first frame, before the site's
         // categories land, and stays shown when they never do (the list is still readable).
@@ -3401,7 +3431,7 @@ public class TopicListFragment extends BaseFragment
             if (title.length() > 0) {
                 title.append(" · ");
             }
-            title.append('#').append(selectedTag.getName());
+            title.append(selectedTag.getName().isEmpty() ? "标签" : "#" + selectedTag.getName());
         }
         actionBar.setTitle(title.length() > 0 ? title.toString() : HOME_TITLE);
     }
@@ -3422,6 +3452,7 @@ public class TopicListFragment extends BaseFragment
                     if (SessionUi.identity(lastSessionState).equals(identityAtRequest)) {
                         tags.clear();
                         tags.addAll(loaded);
+                        nameSelectedTag();
                     }
                     return kotlin.Unit.INSTANCE;
                 },
@@ -3429,6 +3460,25 @@ public class TopicListFragment extends BaseFragment
                     FileLog.e("topic list tags failed", error);
                     return kotlin.Unit.INSTANCE;
                 });
+    }
+
+    /** Gives a tag that came from an address its own name, and its id when the address had none. */
+    private void nameSelectedTag() {
+        final Tag shown = selectedTag;
+        if (shown == null) {
+            return;
+        }
+        for (Tag tag : tags) {
+            if (shown.getId() == 0 && tag.getName().equalsIgnoreCase(shown.getName())) {
+                selectTag(tag);
+                return;
+            }
+            if (tag.getId() == shown.getId()) {
+                selectedTag = tag;
+                updateTagActions();
+                return;
+            }
+        }
     }
 
     /** The site's tags in a searchable sheet; the tag in hand is checked and can be dropped there. */

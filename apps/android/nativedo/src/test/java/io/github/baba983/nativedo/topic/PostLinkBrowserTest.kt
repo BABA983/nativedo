@@ -82,7 +82,7 @@ import org.telegram.ui.web.WebMetadataCache
 )
 internal class PostLinkBrowserTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     @Before
@@ -135,7 +135,7 @@ internal class PostLinkBrowserTest {
         // checking is what a real device does when nothing can handle the link.
         strictActivityResolution()
         cell.delegate.didPressUrl(cell, URLSpan(LINK), false)
-        harness.idle()
+        harness.idleClock(200)
 
         // Upstream opens the browser on its layout's own sheet fragment, not on the screen behind
         // it; the sheet is what has to be there.
@@ -167,6 +167,68 @@ internal class PostLinkBrowserTest {
             attemptsBeforeNavigation,
             ShadowConnectionsManager.REQUEST_ATTEMPTS,
         )
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /**
+     * The site's own addresses in a post, tapped as text and as a preview card, open the app's own
+     * screens. The failures: a web page instead, a feed asked by a slug the site only knows as a
+     * name, a subcategory that loses its tab when the site's categories land, or a title that shows
+     * the address's `15-tag` for a name.
+     */
+    @Test
+    fun addressesOfTheSiteOpenTheAppsOwnScreens() {
+        site.serveFixture("categories.json", "categories.json")
+        site.serveFixture("tags.json", "tags.json")
+        site.serveFixture("c/domestic-lv1/99/l/latest.json", "category-latest.json")
+        site.serveFixture("tag/15-tag/15/l/latest.json", "tag-latest.json")
+        site.serveFixture("tag/%E5%8E%9F%E5%88%9B/l/latest.json", "tag-latest.json")
+        site.serveFixture("chat/api/channels/71.json", "chat-channel.json")
+        site.serveFixture("chat/api/channels/71/messages.json", "chat-messages.json")
+        harness.bootApp()
+        harness.await("the topic list to load") { rowCount() == 2 }
+        harness.present(TopicFragment.forTopic(TOPIC_ID, "Links"))
+        harness.await("the topic to load") { rowCount() == 1 }
+
+        fun opened(address: String, asCard: Boolean = false): org.telegram.ui.ActionBar.BaseFragment {
+            val topic = harness.visibleFragment()
+            val cell = laidOutCells().first()
+            if (asCard) {
+                cell.delegate.didPressWebPage(cell, null, site.url(address), false)
+            } else {
+                cell.delegate.didPressUrl(cell, URLSpan(site.url(address)), false)
+            }
+            harness.await("a screen for $address") { harness.visibleFragment() !== topic }
+            return harness.visibleFragment()!!
+        }
+        fun back() {
+            harness.visibleFragment()!!.finishFragment()
+            harness.await("the topic again") { harness.visibleFragment() is TopicFragment }
+        }
+
+        val category = opened("c/domestic/domestic-lv1/99?order=views")
+        harness.await("the category under its own name") { category.actionBar.title == "一号水区" }
+        harness.await("its topics") { rowCount() == 3 }
+        val strip = views(category.fragmentView).filterIsInstance<org.telegram.ui.Components.FilterTabsView>().single()
+        assertEquals("the strip marks the category in front", 99, strip.currentTabId)
+        harness.idleClock(400)
+        harness.renderApp("link-category")
+        back()
+
+        val tag = opened("tag/15-tag/15", asCard = true)
+        harness.await("the tag under its own name") { tag.actionBar.title == "#原创" }
+        harness.await("its topics") { rowCount() == 1 }
+        back()
+
+        val named = opened("tag/原创")
+        harness.await("the tag an older address names") { named.actionBar.title == "#原创" && rowCount() == 1 }
+        back()
+
+        val chat = opened("chat/c/-/71/9001")
+        assertEquals("ChatChannelFragment", chat.javaClass.simpleName)
+        harness.await("the channel read around the message") {
+            site.queriesFor("chat/api/channels/71/messages.json").any { "target_message_id=9001" in it }
+        }
         harness.assertNoTelegramSideEffects()
     }
 
@@ -312,6 +374,10 @@ internal class PostLinkBrowserTest {
 
     private fun rowCount(): Int = contentRowCount(harness)
 
+    private fun views(view: android.view.View): List<android.view.View> = listOf(view) +
+        ((view as? android.view.ViewGroup)?.let { group -> (0 until group.childCount).flatMap { views(group.getChildAt(it)) } }
+            ?: emptyList())
+
     /**
      * Makes Robolectric's instrumentation throw for an intent nothing resolves, the way a device
      * with no matching app does.
@@ -344,7 +410,7 @@ internal class PostLinkBrowserTest {
         val cell = laidOutCells().firstOrNull() ?: throw AssertionError("the topic drew no cell")
         strictActivityResolution()
         cell.delegate.didPressUrl(cell, URLSpan(LINK), false)
-        harness.idle()
+        harness.idleClock(200)
         // The press is over; a later startActivity (the share chooser) is a real one, and strict
         // checking would make Robolectric refuse the chooser that has no registered handler.
         relaxActivityResolution()

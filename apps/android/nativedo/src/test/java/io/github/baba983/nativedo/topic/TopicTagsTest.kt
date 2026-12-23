@@ -63,7 +63,7 @@ import org.telegram.ui.Components.RecyclerListView
 )
 internal class TopicTagsTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     @Before
@@ -72,7 +72,7 @@ internal class TopicTagsTest {
         site.serveFixture("categories.json", "categories.json")
         site.serveFixture("c/develop/4/l/latest.json", "category-latest.json")
         site.serveFixture("tags.json", "tags.json")
-        site.serveFixture("tag/android/l/latest.json", "tag-latest.json")
+        site.serveFixture("tag/android/12/l/latest.json", "tag-latest.json")
         site.serveFixture("tags/c/develop/4/android/12/l/latest.json", "category-latest.json")
         NativeDo.setContainerFactory { context -> site.authenticatedContainer(context) }
     }
@@ -94,13 +94,13 @@ internal class TopicTagsTest {
         pickTag("#android")
 
         harness.await("the tag's own feed") {
-            site.requestPaths.contains("tag/android/l/latest.json")
+            site.requestPaths.contains("tag/android/12/l/latest.json")
         }
         harness.await("the list to hold that tag's topics") { rowCount() == 1 }
-        println("tags: asked=" + site.queriesFor("tag/android/l/latest.json"))
+        println("tags: asked=" + site.queriesFor("tag/android/12/l/latest.json"))
         assertEquals(
-            "the tag travels as its own slug on the site's route for one",
-            "/tag/android/l/latest.json?page=0",
+            "the tag travels as its slug and its id: the site looks a slug alone up as a name",
+            "/tag/android/12/l/latest.json?page=0",
             site.recordedRequests.last { it.startsWith("GET /tag/") }.removePrefix("GET "),
         )
         harness.layoutApp()

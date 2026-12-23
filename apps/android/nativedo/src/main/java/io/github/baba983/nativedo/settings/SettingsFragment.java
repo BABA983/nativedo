@@ -112,6 +112,7 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
     private static final int ROW_HOME_FEED = 28;
     private static final int ROW_DEVICES = 29;
     private static final int ROW_SYSTEM_NOTIFICATIONS = 30;
+    private static final int ROW_DEFAULT_LINKS = 31;
 
     /** Upstream's header block: a 120dp avatar container and the two titles, 200dp minus the 12dp
      * the list adds above it ({@code SettingsActivity.fillItems}'s {@code asCustomShadow(topView,
@@ -843,11 +844,14 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
                 IconBackgroundColors.CYAN.top, IconBackgroundColors.CYAN.bottom,
                 org.telegram.messenger.R.drawable.settings_folders, "默认首页",
                 "启动时打开「" + HomeFeedSettings.label(HomeFeedSettings.feed(context)) + "」"));
+        items.add(SettingCell.Factory.of(ROW_DEFAULT_LINKS,
+                IconBackgroundColors.BLUE.top, IconBackgroundColors.BLUE.bottom,
+                org.telegram.messenger.R.drawable.msg_link, "默认打开 linux.do 链接", "在系统设置里允许，其他应用里的链接就会打开这里"));
         items.add(UItem.asRippleCheck(ROW_SYSTEM_NOTIFICATIONS, "系统通知")
                 .setChecked(SystemNotifications.isOn(context)));
         items.add(UItem.asRippleCheck(ROW_OPEN_IN_APP, "在应用内打开链接")
                 .setChecked(LinkOpenSettings.INSTANCE.isInApp(context)));
-        items.add(UItem.asShadow("系统通知在离开应用后约每 15 分钟检查一次，系统省电时会更晚。默认首页在下次打开应用时生效。关闭“在应用内打开链接”后，普通链接交给系统的自定义标签页；本站话题链接仍在本应用内打开。"));
+        items.add(UItem.asShadow("系统通知在离开应用后约每 15 分钟检查一次，系统省电时会更晚。默认首页在下次打开应用时生效。关闭“在应用内打开链接”后，普通链接交给系统的自定义标签页；本站的话题、版块、标签、聊天和个人主页仍在本应用内打开。"));
 
         fillNetworkItems(items, context);
 
@@ -1027,6 +1031,8 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
             presentFragment(new PreferencesFragment(PreferencesFragment.MODE_DEVICES));
         } else if (item.id == ROW_HOME_FEED) {
             chooseHomeFeed();
+        } else if (item.id == ROW_DEFAULT_LINKS) {
+            openDefaultLinkSettings();
         } else if (item.id == ROW_DIAGNOSTICS) {
             presentFragment(new DiagnosticsFragment());
         } else if (item.id == ROW_POWER) {
@@ -1056,6 +1062,25 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
             openSitePage("/privacy");
         } else if (item.id == ROW_CHECK_UPDATE) {
             checkForUpdate();
+        }
+    }
+
+    /**
+     * The system's own page for the links this app may open. Only the reader can allow them there:
+     * the site does not vouch for this app, so the system never does it by itself.
+     */
+    private void openDefaultLinkSettings() {
+        if (getParentActivity() == null) {
+            return;
+        }
+        String page = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
+                ? android.provider.Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS
+                : android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS;
+        try {
+            getParentActivity().startActivity(new android.content.Intent(page,
+                    android.net.Uri.parse("package:" + getParentActivity().getPackageName())));
+        } catch (Exception e) {
+            org.telegram.messenger.FileLog.e(e);
         }
     }
 

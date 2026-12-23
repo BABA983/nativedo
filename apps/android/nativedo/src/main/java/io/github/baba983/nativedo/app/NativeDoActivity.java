@@ -128,6 +128,10 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
     /** The topic a VIEW link asked for, and the floor it named; 0 while there is none. */
     private long pendingTopicId;
     private int pendingFloor;
+    /** The address of another of the site's pages a VIEW link asked for (a category, a tag, a chat). */
+    private String pendingLink;
+    /** What another app shared, until the reader says what to write with it. */
+    private SharedContent pendingShare;
     /** The root tab a restored shell should open; 0 (the first tab) unless a recreation named one. */
     private int restoredTabPosition;
 
@@ -431,7 +435,7 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
                 handleBrowserAuthRedirect(getIntent().getData(), true);
                 return;
             }
-            readTopicLink(getIntent());
+            readIntent(getIntent());
         } else {
             restoreNavigation(savedInstanceState);
         }
@@ -471,7 +475,7 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
             handleBrowserAuthRedirect(intent.getData(), false);
             return;
         }
-        if (!readTopicLink(intent) || !sessionAuthenticated) {
+        if (!readIntent(intent) || !sessionAuthenticated) {
             return;
         }
         openPendingTopic();
@@ -532,11 +536,16 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
     }
 
     /**
-     * Reads the topic a VIEW intent names, if it names one. The parsing is the app's own Discourse
-     * URL rule ({@code /t/<slug>/<id>[/<floor>]}), not a pattern invented here, and a link that is
-     * not a same-origin topic is left alone rather than guessed at.
+     * Holds what another app shared, or the page of the site a VIEW intent names: a topic by its
+     * number and floor, read by the app's own Discourse URL rule, and any other page the app has a
+     * screen for by its address. Anything else is left alone.
      */
-    private boolean readTopicLink(android.content.Intent intent) {
+    private boolean readIntent(android.content.Intent intent) {
+        SharedContent shared = SharedContent.from(this, intent);
+        if (shared != null) {
+            pendingShare = shared;
+            return true;
+        }
         if (intent == null || !android.content.Intent.ACTION_VIEW.equals(intent.getAction())) {
             return false;
         }
@@ -546,8 +555,15 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
                         data == null ? null : data.toString(),
                         NativeDo.container(this).getBaseUrl());
         if (link == null || link.getTopicId() <= 0) {
-            return false;
+            String url = data == null ? null : data.toString();
+            if (SiteLinks.screenFor(url, NativeDo.container(this).getBaseUrl()) == null) {
+                return false;
+            }
+            pendingTopicId = 0;
+            pendingLink = url;
+            return true;
         }
+        pendingLink = null;
         pendingTopicId = link.getTopicId();
         pendingFloor = link.getFloor();
         return true;
@@ -1258,7 +1274,7 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
      * is done, so the wait is on the navigation lifecycle rather than a guessed delay.
      */
     private void tryOpenPendingTopic() {
-        if (destroyed || !sessionAuthenticated || pendingTopicId == 0 || actionBarLayout == null) {
+        if (destroyed || !sessionAuthenticated || !hasPendingLink() || actionBarLayout == null) {
             return;
         }
         if (actionBarLayout.checkTransitionAnimation()) {
@@ -1323,7 +1339,7 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
      * rather than leaving the app. A plain launch has no pending link and just shows the feed.
      */
     private void showRootOrPendingTopic() {
-        if (pendingTopicId == 0) {
+        if (!hasPendingLink()) {
             presentRoot();
             return;
         }
@@ -1337,7 +1353,41 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
         openPendingTopic();
     }
 
+    private boolean hasPendingLink() {
+        return pendingTopicId != 0 || pendingLink != null || pendingShare != null;
+    }
+
+    /** Asks what the shared content is for; the form it goes to keeps the draft it already holds. */
+    private void offerShared(SharedContent shared) {
+        BaseFragment front = actionBarLayout == null ? null : actionBarLayout.getLastFragment();
+        if (front == null) {
+            return;
+        }
+        front.showDialog(new org.telegram.ui.ActionBar.AlertDialog.Builder(this)
+                .setTitle("分享到 linux.do")
+                .setItems(new CharSequence[]{"发新帖", "写私信"}, (dialog, which) -> present(
+                        (which == 0 ? io.github.baba983.nativedo.topic.NewTopicFragment.create()
+                                : io.github.baba983.nativedo.topic.NewTopicFragment.privateMessage(null))
+                                .withShared(shared)))
+                .setNegativeButton("取消", null)
+                .create());
+    }
+
     private void openPendingTopic() {
+        if (pendingShare != null) {
+            SharedContent shared = pendingShare;
+            pendingShare = null;
+            offerShared(shared);
+            return;
+        }
+        if (pendingLink != null) {
+            BaseFragment screen = SiteLinks.screenFor(pendingLink, NativeDo.container(this).getBaseUrl());
+            pendingLink = null;
+            if (screen != null) {
+                present(screen);
+            }
+            return;
+        }
         long topicId = pendingTopicId;
         if (topicId == 0) {
             return;
