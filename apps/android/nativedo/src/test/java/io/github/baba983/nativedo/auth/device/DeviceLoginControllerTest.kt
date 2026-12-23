@@ -28,11 +28,13 @@ class DeviceLoginControllerTest {
         var lastCreateNonce: String? = null
         val createdScopes = mutableListOf<String>()
         var createRejectionsRemaining = 0
+        var createFailure: Throwable? = null
         val probeUsernames = mutableListOf<String?>()
 
         override suspend fun create(request: DeviceCreateRequest): DeviceCreateResponse {
             assertEquals("nativedo-test", request.clientId)
             createdScopes += request.scopes
+            createFailure?.let { throw it }
             if (createRejectionsRemaining > 0) {
                 createRejectionsRemaining--
                 throw DeviceAuthHttpException(403, "invalid_access", "scope not allowed", null)
@@ -113,7 +115,7 @@ class DeviceLoginControllerTest {
         runCurrent()
 
         assertEquals(
-            DeviceLoginController.State.Failed("授权载荷校验失败：nonce_mismatch"),
+            DeviceLoginController.State.Failed("授权结果没有通过校验，请重新登录"),
             controller.state.value,
         )
         assertFalse(store.hasKey())
@@ -182,6 +184,25 @@ class DeviceLoginControllerTest {
         assertEquals("/user_avatar/example_user/{size}.png", authorized.avatarTemplate)
         assertEquals(DeviceLoginController.LOGIN_SCOPE_FALLBACKS.first(), authorized.scopes)
         assertTrue(store.hasKey())
+    }
+
+    @Test
+    fun `a login without a connection says so without naming the exception`() = runTest {
+        val api = FakeApi()
+        api.createFailure = java.net.UnknownHostException("Unable to resolve host")
+        val controller = DeviceLoginController(
+            api = api,
+            keyStore = DeviceKeyStore(),
+            loginKey = DeviceLoginKeys.softwareForTest(newKeyPair()),
+            clientId = "nativedo-test",
+            now = { testScheduler.currentTime },
+            scope = backgroundScope,
+        )
+
+        controller.startLogin()
+        runCurrent()
+
+        assertEquals(DeviceLoginController.State.Failed("没有收到网站的回应，请检查网络后重试"), controller.state.value)
     }
 
     @Test

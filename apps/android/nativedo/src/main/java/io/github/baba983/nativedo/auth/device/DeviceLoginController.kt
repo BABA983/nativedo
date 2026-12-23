@@ -1,6 +1,7 @@
 package io.github.baba983.nativedo.auth.device
 
 import io.github.baba983.nativedo.core.network.NetworkJson
+import io.github.baba983.nativedo.topic.TopicLoadFailure
 import java.io.IOException
 import java.security.PublicKey
 import java.security.SecureRandom
@@ -129,7 +130,7 @@ class DeviceLoginController(
                         "scopes" to scopesParam,
                         "kind" to error.javaClass.simpleName,
                     )
-                    _state.value = State.Failed("网络错误：${error.javaClass.simpleName}")
+                    _state.value = State.Failed(TopicLoadFailure.textOf(error))
                     return@launch
                 }
                 break
@@ -261,7 +262,7 @@ class DeviceLoginController(
                 "detail" to error.detail,
                 "chars" to encryptedPayload.length,
             )
-            _state.value = State.Failed("授权载荷校验失败：${error.reason}")
+            _state.value = State.Failed("授权结果没有通过校验，请重新登录")
             return
         }
         DeviceLoginDiagnostics.record(
@@ -348,7 +349,6 @@ class DeviceLoginController(
         append(prefix)
         append("：HTTP ")
         append(error.status)
-        error.errorType?.let { append("（").append(it).append("）") }
         error.serverMessage?.takeIf(String::isNotBlank)?.let { append(" ").append(it.take(120)) }
     }
 

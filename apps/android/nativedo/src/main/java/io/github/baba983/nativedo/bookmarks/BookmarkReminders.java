@@ -13,6 +13,7 @@ import java.util.Calendar;
 import java.util.function.Consumer;
 
 import io.github.baba983.nativedo.core.di.AppContainer;
+import io.github.baba983.nativedo.topic.TopicLoadFailure;
 
 /** When the site should remind the reader of a bookmark: a few usual times, or upstream's own picker. */
 public final class BookmarkReminders {
@@ -64,8 +65,7 @@ public final class BookmarkReminders {
             return kotlin.Unit.INSTANCE;
         }, error -> {
             FileLog.e("bookmark reminder failed", error);
-            String said = error.getMessage();
-            note(fragment, R.raw.error, said == null ? "提醒没有设置成功，请重试" : said);
+            note(fragment, R.raw.error, TopicLoadFailure.textOf(error));
             return kotlin.Unit.INSTANCE;
         });
     }

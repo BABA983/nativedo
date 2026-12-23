@@ -189,6 +189,9 @@ A topic's first-read failure uses upstream `ChatActionCell` service styling and
 localized recovery text, not a full-screen progress label or raw exception message.
 Its tap retries the read or opens visible session recovery as appropriate. Paging
 failures retain readable posts and use the existing upstream Bulletin instead.
+A failed action gives its reason through `TopicLoadFailure.textOf`: the site's own words as
+it wrote them, a Chinese sentence for everything else. A library's exception message goes to
+the log only.
 
 Inline emoji reserve their upstream `AnimatedEmojiSpan` from the first layout,
 including on a cold cache. A document path thumbnail supplies Telegram's SVG

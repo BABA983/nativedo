@@ -575,11 +575,9 @@ public class PreferencesFragment extends BaseFragment {
         if (getParentActivity() == null) {
             return;
         }
-        String message = error != null && error.getMessage() != null
-                ? error.getMessage() : "网络不通，请稍后再试";
         AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
         builder.setTitle("没能保存");
-        builder.setMessage(message);
+        builder.setMessage(io.github.baba983.nativedo.topic.TopicLoadFailure.textOf(error));
         builder.setPositiveButton("确定", null);
         showDialog(builder.create());
     }

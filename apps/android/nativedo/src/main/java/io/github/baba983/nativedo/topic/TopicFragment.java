@@ -5685,12 +5685,11 @@ public class TopicFragment extends BaseFragment
             chosenReactions.remove(postId);
             drawReactions(postId, before);
             TopicLoadFailure reason = TopicLoadFailure.of(error);
-            if (reason == TopicLoadFailure.Challenge || reason == TopicLoadFailure.LoginRequired
-                    || error.getMessage() == null) {
+            if (reason == TopicLoadFailure.Challenge || reason == TopicLoadFailure.LoginRequired) {
                 showError("回应失败", error);
             } else if (getParentActivity() != null) {
                 org.telegram.messenger.FileLog.e("reaction failed", error);
-                org.telegram.ui.Components.BulletinFactory.of(this).createErrorBulletin(error.getMessage()).show();
+                org.telegram.ui.Components.BulletinFactory.of(this).createErrorBulletin(TopicLoadFailure.textOf(error)).show();
             }
             return kotlin.Unit.INSTANCE;
         });
@@ -7126,7 +7125,7 @@ public class TopicFragment extends BaseFragment
         org.telegram.ui.ActionBar.AlertDialog.Builder builder =
                 new org.telegram.ui.ActionBar.AlertDialog.Builder(getParentActivity());
         builder.setTitle(title);
-        builder.setMessage(error.getMessage() == null ? error.toString() : error.getMessage());
+        builder.setMessage(TopicLoadFailure.textOf(error));
         TopicLoadFailure reason = TopicLoadFailure.of(error);
         if (reason == TopicLoadFailure.Challenge || reason == TopicLoadFailure.LoginRequired) {
             // The way through is the verification page, and it is the reader who takes it: the write

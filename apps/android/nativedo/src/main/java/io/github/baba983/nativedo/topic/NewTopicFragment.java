@@ -1371,7 +1371,7 @@ public class NewTopicFragment extends BaseFragment {
         FileLog.e(title, error);
         AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
         builder.setTitle(title);
-        builder.setMessage(error.getMessage() == null ? error.toString() : error.getMessage());
+        builder.setMessage(TopicLoadFailure.textOf(error));
         builder.setPositiveButton("好", null);
         showDialog(builder.create());
     }
