@@ -525,7 +525,7 @@ internal class ChatMediaTest {
         // Upstream advances the checkbox slide while drawing, one frame behind.
         harness.idleClock(600); harness.drawApp(); harness.idleClock(100); harness.drawApp()
         assertTrue("picked rows show the checkbox and slide over", cellOf(fragment, 9001).let { it.isCheckBoxVisible && it.translationX > 0f })
-        fragment.actionBar.actionBarMenuOnItemClick.onItemClick(3)
+        fragment.actionBar.actionBarMenuOnItemClick.onItemClick(io.github.baba983.nativedo.topic.MessageSelection.MENU_ITEM_COPY)
         harness.idle()
         val clipboard = harness.activity.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
             as android.content.ClipboardManager

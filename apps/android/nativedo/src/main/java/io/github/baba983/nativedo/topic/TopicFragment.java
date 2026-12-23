@@ -356,6 +356,12 @@ public class TopicFragment extends BaseFragment
      *  helper). One instance for the screen's life: search navigation, a reply's target and an
      *  opened floor all jump through it, so a jump reads the same wherever it starts. */
     private org.telegram.ui.Components.RecyclerAnimationScrollHelper floorScroll;
+    /** The posts picked for copying or sharing together. */
+    private final MessageSelection picks = new MessageSelection(this, this::pickableId, this::textOfPicked);
+    /** The floor the reader was sent to by name, so its landing is lit; 0 when none is. */
+    private int litFloor;
+    /** ChatActivity's {@code returnToMessageId}: where a tapped quote was, for the arrow to go back to. */
+    private int returnFloor;
     /**
      * The bar's search width factor (ActionBar:2244): while the search field owns the bar the
      * center glass capsule must span it instead of the avatar container's own width, or the hint
@@ -821,6 +827,8 @@ public class TopicFragment extends BaseFragment
             public void onItemClick(int id) {
                 if (id == -1 && onBackPressed(true)) {
                     finishFragment();
+                } else if (picks.onItemClick(id)) {
+                    return;
                 } else if (id == MENU_ITEM_BOOKMARK) {
                     toggleTopicBookmark();
                 } else if (id == MENU_ITEM_COPY_LINK) {
@@ -1053,6 +1061,10 @@ public class TopicFragment extends BaseFragment
         listView.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
             public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
+                if (dy > 0 && returnFloor > 0 && !returnsToQuote()) {
+                    // The reader scrolled back to it on their own.
+                    returnFloor = 0;
+                }
                 maybeLoadNextPage(dy);
                 reportViewport();
                 // A holographic tag that scrolled back into view re-arms the frame loop.
@@ -1252,7 +1264,7 @@ public class TopicFragment extends BaseFragment
                 // read the head and land on the first floor instead of scrolling to the window's top.
                 loadWindow(1, 1);
             } else if (listView != null) {
-                listView.smoothScrollToPosition(0);
+                slideToRow(0, false);
             }
         });
         contentView.addView(threadPageUp, org.telegram.ui.Components.LayoutHelper.createFrame(
@@ -1376,6 +1388,7 @@ public class TopicFragment extends BaseFragment
         // is the content the capsules' blur source records.
         avatarContainer = new org.telegram.ui.Components.ChatAvatarContainer(
                 context, this, false, resourceProvider);
+        picks.attach(listView, avatarContainer);
         avatarContainer.setGlassMode();
         avatarContainer.setClipChildren(false);
         avatarContainer.setActionBar(actionBar);
@@ -1977,6 +1990,7 @@ public class TopicFragment extends BaseFragment
         int floor = getArguments() == null ? 0 : getArguments().getInt(ARG_FLOOR, 0);
         if (floor > 0) {
             // An explicit floor - a feed row, a search hit - is where the reader was sent.
+            litFloor = floor;
             loadWindow(floor, floor);
             return;
         }
@@ -2451,6 +2465,9 @@ public class TopicFragment extends BaseFragment
 
     /** The ordinary button's description: what a tap does, as the accessibility contract. */
     private CharSequence topicPageDownDescription(int remaining) {
+        if (returnsToQuote()) {
+            return "回到刚才的 #" + returnFloor;
+        }
         if (remaining > 0) {
             return "还有 " + remaining + " 条未读帖子，点按查看";
         }
@@ -2482,9 +2499,12 @@ public class TopicFragment extends BaseFragment
         if (index >= 0) {
             // Already loaded: only the list moves. No read is made and no spinner is shown, and the
             // reporter advances only when the jump really puts the floor in the viewport.
-            listView.smoothScrollToPosition(index);
+            slideToRow(index, target == returnFloor);
+            returnFloor = 0;
             return;
         }
+        litFloor = target == returnFloor ? target : 0;
+        returnFloor = 0;
         pageDownJumping = true;
         updateTopicPageDown();
         loadPageDownWindow(target);
@@ -2498,6 +2518,9 @@ public class TopicFragment extends BaseFragment
      * taps goes to the newest post.
      */
     private int topicPageDownTargetFloor() {
+        if (returnsToQuote()) {
+            return returnFloor;
+        }
         if (reading.isOnlyOp()) {
             // The filter tracks no read cursor: a tap moves to the next floor after the viewport,
             // and the filtered window read lands on the first poster's floor at or after it.
@@ -2519,6 +2542,45 @@ public class TopicFragment extends BaseFragment
             }
         }
         return highest;
+    }
+
+    /** Whether the arrow's next tap takes the reader back to the floor whose quote they followed. */
+    private boolean returnsToQuote() {
+        Integer last = returnFloor <= 0 ? null : lastVisibleFloorNumber();
+        return last != null && last < returnFloor;
+    }
+
+    /**
+     * Slides to a loaded row the way ChatActivity's {@code scrollToMessageId} does: one screen's
+     * travel however far it is. [lit] marks the row once it stands there.
+     */
+    private void slideToRow(int index, boolean lit) {
+        LinearLayoutManager manager = (LinearLayoutManager) listView.getLayoutManager();
+        listView.stopScroll();
+        // The helper gives up while rows are still sliding to their new places.
+        listView.getItemAnimator().endAnimations();
+        floorScroll.setScrollDirection(index >= manager.findFirstVisibleItemPosition()
+                ? org.telegram.ui.Components.RecyclerAnimationScrollHelper.SCROLL_DIRECTION_DOWN
+                : org.telegram.ui.Components.RecyclerAnimationScrollHelper.SCROLL_DIRECTION_UP);
+        floorScroll.scrollToPosition(index, AndroidUtilities.dp(12), false, true);
+        if (lit) {
+            lightRowOnceLaidOut(index);
+        }
+    }
+
+    /** ChatActivity lights the message it was asked for; the row exists only after the next layout. */
+    private void lightRowOnceLaidOut(int index) {
+        listView.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override
+            public void onLayoutChange(View view, int left, int top, int right, int bottom,
+                    int oldLeft, int oldTop, int oldRight, int oldBottom) {
+                view.removeOnLayoutChangeListener(this);
+                View row = ((RecyclerView) view).getLayoutManager().findViewByPosition(index);
+                if (row instanceof ChatMessageCell) {
+                    ((ChatMessageCell) row).setHighlightedAnimated();
+                }
+            }
+        });
     }
 
     /**
@@ -2946,6 +3008,7 @@ public class TopicFragment extends BaseFragment
         if (reporter != null) {
             reporter.start(detail);
         }
+        picks.clear();
         bind(detail);
         if (scrollTo > 0) {
             scrollToFloor(scrollTo);
@@ -3912,6 +3975,12 @@ public class TopicFragment extends BaseFragment
             }
             return false;
         }
+        if (picks.isActive()) {
+            if (invoked) {
+                picks.clear();
+            }
+            return false;
+        }
         return super.onBackPressed(invoked);
     }
 
@@ -4089,6 +4158,10 @@ public class TopicFragment extends BaseFragment
                 // jump is reserved for jumps inside an already-settled list - search navigation
                 // and the reply target - where nothing pages off the landing instant.
                 listView.scrollToPosition(index);
+                if (floor == litFloor) {
+                    lightRowOnceLaidOut(index);
+                }
+                litFloor = 0;
             }
         }
     }
@@ -4178,6 +4251,7 @@ public class TopicFragment extends BaseFragment
         attachStrip.setVisibility(View.GONE);
         applyPageDownVisible(false, false);
         applyPageUpVisible(false, false);
+        picks.clear();
         threadEmptyCell.setVisibility(View.GONE);
         topicSearch = new io.github.baba983.nativedo.search.TopicSearch(
                 getContext(), container, topicId, (android.widget.FrameLayout) fragmentView,
@@ -4325,25 +4399,13 @@ public class TopicFragment extends BaseFragment
      */
     private void jumpToFloor(int floor) {
         for (int index = 0; index < bubbleFloors.size(); index++) {
+            if (isDividerRow(index)) {
+                continue;
+            }
             Integer number = floors.get(bubbleFloors.get(index)).getPostNumber();
             if (number != null && number == floor) {
-                if (listView != null && listView.getLayoutManager() != null && floorScroll != null) {
-                    final int firstVisible = ((androidx.recyclerview.widget.LinearLayoutManager) listView.getLayoutManager()).findFirstVisibleItemPosition();
-                    floorScroll.setScrollDirection(index >= firstVisible
-                            ? org.telegram.ui.Components.RecyclerAnimationScrollHelper.SCROLL_DIRECTION_DOWN
-                            : org.telegram.ui.Components.RecyclerAnimationScrollHelper.SCROLL_DIRECTION_UP);
-                    final int target = index;
-                    listView.post(() -> {
-                        if (floorScroll != null && listView != null) {
-                            floorScroll.scrollToPosition(target, AndroidUtilities.dp(12), false, true);
-                            View view = listView.getLayoutManager().findViewByPosition(target);
-                            if (view instanceof ChatMessageCell) {
-                                ((ChatMessageCell) view).setHighlightedAnimated();
-                            }
-                        }
-                    });
-                } else if (listView != null && listView.getLayoutManager() != null) {
-                    listView.getLayoutManager().scrollToPosition(index);
+                if (listView != null) {
+                    slideToRow(index, true);
                 }
                 return;
             }
@@ -4352,10 +4414,12 @@ public class TopicFragment extends BaseFragment
             // The target is not one of this thread's floors. A discussion page must not replace its
             // filtered list with a topic window: the reader asked for the post, so the normal topic
             // screen is pushed at that floor, and this page is left exactly as it was.
+            returnFloor = 0;
             presentFragment(TopicFragment.forFloor(
                     topicId, topicDetail == null ? null : topicDetail.getTitle(), floor));
             return;
         }
+        litFloor = floor;
         loadWindow(floor, floor);
     }
 
@@ -5748,6 +5812,10 @@ public class TopicFragment extends BaseFragment
             actions.add(new DiscourseReactionUi.Action(org.telegram.messenger.R.drawable.msg_select, "选择文本",
                     () -> startTextSelection((ChatMessageCell) scrim)));
         }
+        if (scrim instanceof ChatMessageCell) {
+            actions.add(new DiscourseReactionUi.Action(org.telegram.messenger.R.drawable.msg_select, "选择",
+                    () -> picks.toggle(((ChatMessageCell) scrim).getMessageObject())));
+        }
         if (messageMenu != null) {
             messageMenu.dismiss();
         }
@@ -5985,9 +6053,39 @@ public class TopicFragment extends BaseFragment
                 }
             }
         }
+        AndroidUtilities.addToClipboard(wholeText(post));
+    }
+
+    /** All of a post's words, folded ones too. */
+    private static String wholeText(Post post) {
+        String cooked = post.getCookedHtml();
         org.jsoup.nodes.Element body = org.jsoup.Jsoup.parseBodyFragment(cooked == null ? "" : cooked).body();
         body.select("p,li,pre,summary,tr").after("\n");
-        AndroidUtilities.addToClipboard(body.wholeText().strip());
+        return body.wholeText().strip();
+    }
+
+    /** What the action mode knows a bubble by: its post, whichever of the post's bubbles it is. */
+    private long pickableId(MessageObject message) {
+        int floor = message == null || isServiceRow(message) ? -1 : floorOf(message);
+        return floor < 0 ? 0 : floors.get(floor).getId();
+    }
+
+    /** The picked posts in the topic's order, each under its author's name when there are several. */
+    private CharSequence textOfPicked(java.util.Set<Long> ids) {
+        StringBuilder out = new StringBuilder();
+        for (Post post : floors) {
+            if (!ids.contains(post.getId())) {
+                continue;
+            }
+            if (out.length() > 0) {
+                out.append("\n\n");
+            }
+            if (ids.size() > 1) {
+                out.append(post.getAuthorUsername()).append(":\n");
+            }
+            out.append(wholeText(post));
+        }
+        return out;
     }
 
     private String postUrl(int floor) {
@@ -7544,6 +7642,7 @@ public class TopicFragment extends BaseFragment
             if (message.richLayout != null) {
                 message.richLayout.attach(cell);
             }
+            picks.bind(cell);
             // The row is bound, which is the moment a holographic tag becomes drawable: the first
             // frame after the bind sees it. A bind is the one event the initial layout and every
             // recycling pass share, so the loop cannot miss the tag until a scroll happens.
@@ -7751,6 +7850,9 @@ public class TopicFragment extends BaseFragment
             }
             Integer target = replyTargetFloors.get(cell.getMessageObject());
             if (target != null) {
+                int from = floorOf(cell.getMessageObject());
+                Integer number = from < 0 ? null : floors.get(from).getPostNumber();
+                returnFloor = number == null || number <= target ? 0 : number;
                 jumpToFloor(target);
             }
         }

@@ -171,7 +171,11 @@ back cannot make that number grow. Deleted floors are not counted. If the read
 floor is outside the loaded window and the server supplied no matching
 `last_read_post_id`, the arrow omits the number rather than inventing a stream
 position. Its tap still goes to the first unread floor, or the newest post when
-everything is read. The [page-down flow](../apps/android/nativedo/src/test/java/io/github/baba983/nativedo/topic/TopicPageDownTest.kt)
+everything is read. After a tapped quote it goes back to the reply that held the
+quote, once, as ChatActivity's `returnToMessageId` does; scrolling past that reply
+drops the way back. A post reached by name (a quote, a notification, a bookmark, a
+floor link) is lit where it lands, and resuming a topic lights nothing.
+The [page-down flow](../apps/android/nativedo/src/test/java/io/github/baba983/nativedo/topic/TopicPageDownTest.kt)
 checks forward/backward reading, the fully-read arrow, deleted floors and jump
 loading/retry. Discussion-page counts remain the root's remaining replies, not
 the ordinary topic's unread badge.

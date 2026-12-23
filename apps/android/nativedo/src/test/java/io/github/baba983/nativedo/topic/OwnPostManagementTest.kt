@@ -1302,6 +1302,6 @@ internal class OwnPostManagementTest {
         const val TOPIC_ID = 991_001L
         const val POST_ID = 1001L
         const val CHECKLIST_RAW = "- [x] Alpha\n- [ ] Beta\n\nInline [ ] box\n\n- [X] Locked\n- [ ] Gamma"
-        const val ORDINARY_MENU_ITEMS = 6
+        const val ORDINARY_MENU_ITEMS = 7
     }
 }

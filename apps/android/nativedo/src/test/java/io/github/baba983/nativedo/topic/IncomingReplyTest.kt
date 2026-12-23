@@ -117,9 +117,10 @@ internal class IncomingReplyTest {
         replyCell.delegate.didPressReplyMessage(replyCell, replyCell.messageObject!!.getReplyMsgId(), 0f, 0f, false)
         harness.idleClock(600)
         harness.layoutApp()
-        assertTrue(
+        assertEquals(
             "the tap jumped to floor 2's row, not to a row named by the target's post id",
-            manager.findFirstVisibleItemPosition() <= 2,
+            1002,
+            laidOutCells().filter { it.bottom > listView()!!.paddingTop }.minBy { it.top }.messageObject!!.messageOwner.id,
         )
         harness.assertNoTelegramSideEffects()
     }
@@ -175,6 +176,76 @@ internal class IncomingReplyTest {
         }
         harness.assertNoTelegramSideEffects()
     }
+
+    /**
+     * A reader who follows a quote gets back to the reply that quoted it with one tap on the arrow.
+     * The failure modes: the arrow going to the newest post instead; the way back outliving its use;
+     * and neither landing being told apart from the posts around it.
+     */
+    @Test
+    fun theArrowGoesBackToTheReplyWhoseQuoteWasFollowed() {
+        val posts = (1..28).map { floor ->
+            post(id = 1000L + floor, floor = floor, username = "u$floor", name = "User $floor",
+                cooked = "<p>post number $floor</p>".repeat(5), replyTo = if (floor == 25) 2 else null)
+        }
+        site.serveJson("t/$TOPIC_ID.json", topicJson(posts, streamIds = (1..28).map { 1000L + it }))
+        harness.bootApp()
+        harness.await("the topic list") { rowCount() == 2 }
+        harness.present(TopicFragment.forTopic(TOPIC_ID, "Replies"))
+        val fragment = harness.visibleFragment() as TopicFragment
+        harness.await("the topic to load") { rowCount() > 2 && rows(fragment).contains(1028) }
+        harness.idleClock(400)
+        assertTrue("an ordinary opening lights nothing", laidOutCells().none { it.isHighlightedAnimated })
+        val row = rows(fragment).indexOf(1025)
+        listView()!!.scrollToPosition(row)
+        harness.layoutApp()
+        listView()!!.scrollBy(0, 1)
+        harness.idleClock(300)
+
+        val cell = laidOutCells().first { it.messageObject!!.messageOwner.id == 1025 }
+        cell.delegate.didPressReplyMessage(cell, 0, 0f, 0f, false)
+        harness.frame(3)
+        val quoted = laidOutCells().firstOrNull { it.messageObject!!.messageOwner.id == 1002 && it.isHighlightedAnimated }
+        assertNotNull("the quoted post is lit", quoted)
+        harness.idleClock(1500)
+        harness.renderApp("topic-followed-quote")
+        val arrow = fragment.threadStatusView()!!
+        assertEquals("the arrow says where it goes", "回到刚才的 #25", arrow.contentDescription)
+
+        arrow.performClick()
+        harness.frame(3)
+        assertTrue("the reply is back and lit",
+            laidOutCells().any { it.messageObject!!.messageOwner.id == 1025 && it.isHighlightedAnimated })
+        harness.idleClock(1500)
+        harness.layoutApp()
+        assertTrue("the arrow is the ordinary one again",
+            !fragment.threadStatusView()!!.contentDescription.toString().contains("#25"))
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /** A notification or a bookmark names a floor: the reader sees which one it was. */
+    @Test
+    fun aFloorOpenedByNameIsLit() {
+        val posts = (1..30).map { floor ->
+            post(id = 1000L + floor, floor = floor, username = "u$floor", name = "User $floor",
+                cooked = "<p>post number $floor</p>".repeat(3), replyTo = null)
+        }
+        site.serveJson("t/$TOPIC_ID/12.json", topicJson(posts, streamIds = (1..30).map { 1000L + it }))
+        harness.bootApp()
+        harness.await("the topic list") { rowCount() == 2 }
+        harness.present(TopicFragment.forFloor(TOPIC_ID, "Replies", 12))
+        harness.await("the topic to load") { rowCount() >= 30 }
+        harness.frame(2)
+        assertEquals("the floor it was opened for, and only it", listOf(1012),
+            laidOutCells().filter { it.isHighlightedAnimated }.map { it.messageObject!!.messageOwner.id })
+        harness.renderAppFrame("topic-floor-lit")
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /** The post behind each row; a date row has none. */
+    private fun rows(fragment: TopicFragment): List<Int> =
+        (TopicFragment::class.java.getDeclaredField("bubbles").apply { isAccessible = true }.get(fragment) as List<*>)
+            .map { (it as org.telegram.messenger.MessageObject).messageOwner.id }
 
     /**
      * A reply whose target is a *later* floor of the very same loaded window. Discourse lists a
