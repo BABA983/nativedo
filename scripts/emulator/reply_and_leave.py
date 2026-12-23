@@ -44,7 +44,8 @@ def wait_for(what: str, look, seconds: float, pause: float = 0.2):
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         found = look()
-        if found:
+        # An XML element without children is false in itself, so only these two mean "not yet".
+        if found is not None and found is not False:
             return found
         time.sleep(pause)
     raise FlowError(f"waited {seconds:.0f} s for {what}")
@@ -85,14 +86,25 @@ class Flow:
         return adb("shell", "pidof", PACKAGE, check=False).strip()
 
     def crash(self) -> str:
-        log = adb("logcat", "-b", "crash", "-d", check=False)
-        return log if f"Process: {PACKAGE}" in log else ""
+        """What Android's crash log says of the app: a Java stack, or a native one."""
+        log = (self.output / "crash.txt").read_text(encoding="utf-8", errors="replace")
+        return log if f"Process: {PACKAGE}" in log or f">>> {PACKAGE}" in log else ""
+
+    def follow_logs(self) -> None:
+        """Copies the logs out as they are written, so they outlive an emulator that dies."""
+        adb("logcat", "-b", "all", "-c", check=False)
+        for name, buffer in (("logcat", "all"), ("crash", "crash")):
+            with open(self.output / f"{name}.txt", "wb") as target:
+                subprocess.Popen(["adb", "logcat", "-b", buffer], stdout=target,
+                                 stderr=subprocess.DEVNULL)
+
+    def emulator_alive(self) -> bool:
+        return adb("get-state", check=False, timeout=20).strip() == "device"
 
     def run(self, apk: Path) -> None:
         self.site.start()
         adb("reverse", f"tcp:{PORT}", f"tcp:{PORT}")
         adb("install", "-r", "-g", str(apk), timeout=600)
-        adb("logcat", "-b", "all", "-c", check=False)
         adb("shell", "am", "start", "-W", "-n", ACTIVITY)
         wait_for("the home list to be asked for", lambda: self.site.saw("GET /latest.json"), 180)
         time.sleep(4)
@@ -121,7 +133,7 @@ class Flow:
         self.tap(back)
         # The reply is only in flight for a few seconds, so the topic has to be gone by then.
         wait_for("the topic to close", lambda: (
-            lambda seen: seen and self.composer(seen) is None
+            lambda seen: seen is not None and self.composer(seen) is None
         )(self.screen("left")), 8, 0)
         if self.site.reply_answered.is_set():
             raise FlowError("the reply was answered before the topic had closed")
@@ -145,6 +157,7 @@ def main() -> int:
     options = parser.parse_args()
     options.output.mkdir(parents=True, exist_ok=True)
     flow = Flow(options.output)
+    flow.follow_logs()
     # Android stops a recording after three minutes by itself.
     recorder = subprocess.Popen(["adb", "shell", "screenrecord", "--size", "540x1200",
                                  "--bit-rate", "2000000", "/sdcard/flow.mp4"])
@@ -153,8 +166,16 @@ def main() -> int:
         flow.run(options.apk)
     except (FlowError, subprocess.TimeoutExpired) as error:
         problem = str(error)
-        flow.shot("stopped-here")
+    (options.output / "requests.txt").write_text("\n".join(flow.site.requests), encoding="utf-8")
     crash = flow.crash()
+    if not flow.emulator_alive():
+        # Nothing on the device can be asked any more, and every adb call would wait for it.
+        recorder.kill()
+        print(crash)
+        print(f"RESULT: the emulator itself is gone. {problem}")
+        return 2
+    if problem:
+        flow.shot("stopped-here")
     adb("shell", "pkill", "-INT", "screenrecord", check=False)
     try:
         recorder.wait(20)
@@ -162,9 +183,6 @@ def main() -> int:
         recorder.kill()
     time.sleep(1)
     adb("pull", "/sdcard/flow.mp4", str(options.output / "flow.mp4"), check=False)
-    (options.output / "crash.txt").write_text(crash, encoding="utf-8")
-    (options.output / "logcat.txt").write_text(adb("logcat", "-d", check=False), encoding="utf-8")
-    (options.output / "requests.txt").write_text("\n".join(flow.site.requests), encoding="utf-8")
 
     if crash:
         print(crash)

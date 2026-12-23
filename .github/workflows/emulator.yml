@@ -105,12 +105,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        build: [broken, fixed]
+        # Repeated while this is a trial: one pass does not tell a sound flow from a lucky one.
+        attempt: [1, 2, 3]
         include:
           - build: broken
             expect: --expect-crash TopicFragment.loadTopic
-          - build: fixed
-            expect: ""
-    name: reply-and-leave (${{ matrix.build }})
+    name: reply-and-leave (${{ matrix.build }}, ${{ matrix.attempt }})
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -134,9 +135,16 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
           script: python3 -u scripts/emulator/reply_and_leave.py apks/${{ matrix.build }}.apk out ${{ matrix.expect }}
+      - name: Keep what the runner knows of a dead emulator
+        if: failure()
+        run: |
+          mkdir -p out/runner
+          free -m > out/runner/memory.txt
+          sudo dmesg | tail -200 > out/runner/dmesg.txt || true
+          cp -r /tmp/android-*/emu-crash-*.db out/runner/ || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: flow-${{ matrix.build }}
+          name: flow-${{ matrix.build }}-${{ matrix.attempt }}
           path: out
           retention-days: 14
