@@ -471,28 +471,130 @@ internal class ChatChannelTest {
         harness.assertNoTelegramSideEffects()
     }
 
-    /** A refused write keeps the reader's text, so it can be fixed and sent again - never dropped. */
+    /**
+     * A failed message stays where it was written, marked, through a reload and through leaving the
+     * channel, until the reader sends it again or drops it. The failures: the text is gone; it is
+     * resent without being asked; or it is drawn as still on its way.
+     */
     @Test
-    fun aRefusedWriteKeepsTheText() {
+    fun aFailedMessageStaysMarkedUntilTheReaderResendsIt() {
         serveJoinedChannel()
-        site.serveJson("chat/api/channels/71/messages.json", harness.fixture("chat-messages.json"))
-        site.serveFor("chat/71.json") {
-            MockResponse().setResponseCode(422).setBody("""{"errors":["消息太长"]}""")
+        val accepted = AtomicBoolean(false)
+        site.serveJsonFor("chat/api/channels/71/messages.json") {
+            harness.fixture(if (accepted.get()) "chat-messages-sent.json" else "chat-messages.json")
         }
+        site.serveFor("chat/71.json") {
+            if (accepted.get()) MockResponse().setHeader("Content-Type", "application/json")
+                .setBody(harness.fixture("chat-message-sent.json"))
+            else MockResponse().setResponseCode(422).setBody("""{"errors":["消息太长"]}""")
+        }
+        var fragment = openChannel(71L, "站点反馈")
+        harness.await("the first window") { fragment.messageCount() == 3 }
+        fragment.sendForTest("这条会被拒")
+        harness.await("the mark") { failedTexts(fragment) == listOf("这条会被拒") }
+        assertEquals("the field is free for the next message", "", fragment.composerTextForTest())
+        org.robolectric.shadows.ShadowDialog.getLatestDialog()?.dismiss()
+        harness.idleClock(400)
+        harness.layoutApp()
+        harness.renderApp("chat-send-failed")
 
+        fragment.refreshForTest()
+        harness.idleClock(400)
+        assertEquals("a reload keeps it", listOf("这条会被拒"), failedTexts(fragment))
+
+        fragment.finishFragment(false)
+        harness.idle()
+        fragment = ChatChannelFragment.forChannel(71L, "站点反馈")
+        harness.present(fragment)
+        harness.await("the message in the reopened channel") { failedTexts(fragment) == listOf("这条会被拒") }
+        assertEquals("nothing was resent", 1, site.requestPaths.count { it == "chat/71.json" })
+
+        harness.layoutApp()
+        val list = fragment.listViewForTest()
+        val cell = (0 until list.childCount).map { list.getChildAt(it) }
+            .filterIsInstance<org.telegram.ui.Cells.ChatMessageCell>().single { it.messageObject.isSendError }
+        val time = android.os.SystemClock.uptimeMillis()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            list.dispatchTouchEvent(MotionEvent.obtain(time, time + 20, action, list.width * 0.8f, cell.top + cell.height / 2f, 0))
+        }
+        harness.idleClock(300)
+        val menu = io.github.baba983.nativedo.harness.latestItemOptionsMenu(harness.activity)
+        assertEquals(listOf("重新发送", "复制", "删除"), io.github.baba983.nativedo.harness.menuItemLabels(menu))
+        harness.renderComposite(".amp/in/artifacts/nativedo/chat-send-failed-menu.png")
+        accepted.set(true)
+        io.github.baba983.nativedo.harness.clickMenuItem(menu, "重新发送")
+        harness.await("the accepted message") {
+            fragment.messageCount() == 4 && fragment.chatMessageForTest(3)?.id == 9004L
+        }
+        assertEquals(emptyList<String>(), failedTexts(fragment))
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /**
+     * An answer lost after the site took the message. The failure: the reader sees their message
+     * twice, one marked failed, and sends it again. An older message with the same words is no proof.
+     */
+    @Test
+    fun aMessageThatLandedWithoutAnAnswerIsNotLeftMarkedFailed() {
+        serveJoinedChannel()
+        val landed = AtomicBoolean(false)
+        val sent = org.json.JSONObject(harness.fixture("chat-messages-sent.json")).getJSONArray("messages")
+        val text = sent.getJSONObject(sent.length() - 1).getString("message")
+        site.serveJsonFor("chat/api/channels/71/messages.json") {
+            harness.fixture(if (landed.get()) "chat-messages-sent.json" else "chat-messages.json")
+        }
+        site.serveFor("chat/71.json") {
+            MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AFTER_REQUEST)
+        }
         val fragment = openChannel(71L, "站点反馈")
         harness.await("the first window") { fragment.messageCount() == 3 }
+        fragment.sendForTest(text)
+        harness.await("the mark") { failedTexts(fragment) == listOf(text) }
+        fragment.refreshForTest()
+        harness.idleClock(400)
+        assertEquals("not on the site yet", listOf(text), failedTexts(fragment))
 
-        fragment.setComposerTextForTest("这条会被拒")
-        fragment.sendForTest("这条会被拒")
-        harness.await("the refusal") { site.requestPaths.contains("chat/71.json") }
-        // The message was drawn while it was sent; the refusal takes it back.
-        harness.await("the refused bubble withdrawn") { fragment.messageCount() == 3 }
-        harness.idleClock(200)
-
-        assertEquals("a refused write changes no message", 3, fragment.messageCount())
-        assertEquals("the refused text stays in the field", "这条会被拒", fragment.composerTextForTest())
+        landed.set(true)
+        fragment.refreshForTest()
+        harness.await("the site's copy alone") {
+            fragment.messageCount() == 4 && fragment.chatMessageForTest(3)?.id == 9004L
+        }
         harness.assertNoTelegramSideEffects()
+    }
+
+    /** Leaving while the write is out: the reader hears it failed, and the message waits for them. */
+    @Test
+    fun aMessageThatFailsAfterItsScreenLeftWaitsInTheChannel() {
+        serveJoinedChannel()
+        site.serveJson("chat/api/channels/71/messages.json", harness.fixture("chat-messages.json"))
+        val release = java.util.concurrent.CountDownLatch(1)
+        site.serveFor("chat/71.json") {
+            release.await(5, java.util.concurrent.TimeUnit.SECONDS)
+            MockResponse().setResponseCode(422).setBody("""{"errors":["消息太长"]}""")
+        }
+        var fragment = openChannel(71L, "站点反馈")
+        harness.await("the first window") { fragment.messageCount() == 3 }
+        fragment.sendForTest("走了以后才失败")
+        harness.await("the write to be out") { site.requestPaths.contains("chat/71.json") }
+        fragment.finishFragment(false)
+        harness.idle()
+        release.countDown()
+        harness.await("the failure to be said on the list") {
+            descendants(harness.activity.window.decorView).any {
+                (it as? android.widget.TextView)?.text?.contains("消息没有发出") == true
+            }
+        }
+        fragment = ChatChannelFragment.forChannel(71L, "站点反馈")
+        harness.present(fragment)
+        harness.await("the message, marked") { failedTexts(fragment) == listOf("走了以后才失败") }
+        harness.assertNoTelegramSideEffects()
+    }
+
+    private fun failedTexts(fragment: ChatChannelFragment): List<String> {
+        @Suppress("UNCHECKED_CAST")
+        val bubbles = ChatChannelFragment::class.java.getDeclaredField("bubbles").apply { isAccessible = true }
+            .get(fragment) as List<org.telegram.messenger.MessageObject>
+        return bubbles.indices.filter { bubbles[it].isSendError }.map { fragment.chatMessageForTest(it)!!.message!! }
     }
 
     /** A channel the site will not answer is its own state, not a blank conversation. */

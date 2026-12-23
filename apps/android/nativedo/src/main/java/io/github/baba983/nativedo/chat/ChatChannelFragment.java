@@ -64,6 +64,7 @@ import io.github.baba983.nativedo.core.messagebus.ChatLiveEvent;
 import io.github.baba983.nativedo.core.messagebus.MessageBusClient;
 import io.github.baba983.nativedo.core.model.ChatChannel;
 import io.github.baba983.nativedo.core.model.ChatMessage;
+import io.github.baba983.nativedo.feature.chat.data.ChatOutgoing;
 import io.github.baba983.nativedo.core.model.ChatMessagePage;
 import io.github.baba983.nativedo.core.media.VoiceRecording;
 import io.github.baba983.nativedo.core.media.VoiceRecordingFeedback;
@@ -301,8 +302,12 @@ public class ChatChannelFragment extends BaseFragment {
             int icon, String label, Runnable run) {
         return new io.github.baba983.nativedo.topic.DiscourseReactionUi.Action(icon, label, run);
     }
-    /** The next local id for a message still being sent; negative, as upstream's sending state needs. */
-    private long nextPendingId = -1L;
+    /** What a send holds while the composer is hidden for it; the field was emptied by the press. */
+    private String sendingText;
+    private final io.github.baba983.nativedo.feature.chat.data.ChatOutbox.Listener outgoingListener =
+            this::onOutgoingSettled;
+    /** Messages known to be a particular send of this reader's, so none stands for a second one. */
+    private final java.util.HashSet<Long> confirmedIds = new java.util.HashSet<>();
     /**
      * The first message the reader had not read when the channel opened, which ChatActivity marks
      * with its "unread messages" bar and opens on; 0 when there is none. Decided once per entry
@@ -483,6 +488,12 @@ public class ChatChannelFragment extends BaseFragment {
             if (!selectedIds.isEmpty() || index < 0 || isOwn(chatMessages.get(index))) return;
             cell.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
             toggleReaction(cell.getMessageObject(), "heart");
+        });
+        listView.setTapListener(cell -> {
+            // After the tap is over, so its release cannot land in the menu.
+            if (cell.getMessageObject() != null && cell.getMessageObject().isSendError()) {
+                cell.post(() -> showFailedMenu(cell, 0, 0));
+            }
         });
         // Plain text doesn't arm ChatMessageCell's long press. The list handles that area.
         listView.setOnItemLongClickListener((view, position) -> {
@@ -701,7 +712,7 @@ public class ChatChannelFragment extends BaseFragment {
 
         stateUi = null;
         lastSessionState = container.getSessionCoordinator().getSessionState().getValue();
-        draftOwner = lastSessionState instanceof AppSessionState.Authenticated ? draftKey() : null;
+        setDraftOwner(lastSessionState instanceof AppSessionState.Authenticated ? draftKey() : null);
         observeSession();
         restoreDraft();
         updateColors();
@@ -1200,6 +1211,7 @@ public class ChatChannelFragment extends BaseFragment {
         closeLiveHolder();
         loadEpoch++;
         saveDraft();
+        if (container != null) container.getChatOutbox().listen(outgoingListener, null);
         // The screen is gone: a live capture, a pending take and any playback go with it, and the
         // recording host releases only its own delegate binding.
         cancelVoice();
@@ -1258,7 +1270,7 @@ public class ChatChannelFragment extends BaseFragment {
             closeAttachmentSheet();
             discardStagedAttachments();
             sending = false;
-            draftOwner = null;
+            setDraftOwner(null);
             if (composer != null) composer.setFieldText("");
             loadEpoch++;
             closeLiveHolder();
@@ -1269,7 +1281,7 @@ public class ChatChannelFragment extends BaseFragment {
         lastSessionState = state;
         if (state instanceof AppSessionState.Authenticated) {
             if (identityChanged) {
-                draftOwner = draftKey();
+                setDraftOwner(draftKey());
                 restoreDraft();
                 loadChannel();
             }
@@ -1287,6 +1299,7 @@ public class ChatChannelFragment extends BaseFragment {
         if (selection != null) selection.clear();
         channel = null;
         sending = false;
+        sendingText = null;
         chatMessages.clear();
         bubbles.clear();
         bodies.clear();
@@ -1546,6 +1559,7 @@ public class ChatChannelFragment extends BaseFragment {
         }
         boolean wasEmpty = chatMessages.isEmpty();
         boolean wasAtBottom = isAtBottom();
+        int before = chatMessages.size();
         if (replace) {
             chatMessages.clear();
             bubbles.clear();
@@ -1583,6 +1597,8 @@ public class ChatChannelFragment extends BaseFragment {
         // paginated read, so a past page must not end a window's detachment from the live tail.
         if (replace || !newer) canLoadMorePast = page.getCanLoadMorePast();
         if (replace || newer) canLoadMoreFuture = page.getCanLoadMoreFuture();
+        placeOutgoing();
+        int grown = chatMessages.size() - before;
         rebuildBubbles();
         notifyRowsChanged();
         if (replace) {
@@ -1618,8 +1634,8 @@ public class ChatChannelFragment extends BaseFragment {
         } else if (newer && added > 0 && anchor >= 0 && manager != null) {
             // Rows were added below the reader; the rows they are reading stay where they are.
             manager.scrollToPositionWithOffset(anchor, anchorTop);
-        } else if (added > 0 && anchor >= 0 && manager != null) {
-            manager.scrollToPositionWithOffset(anchor + added, anchorTop);
+        } else if (!newer && grown != 0 && anchor >= 0 && manager != null) {
+            manager.scrollToPositionWithOffset(anchor + grown, anchorTop);
         }
         showPending();
         // A prepended or replaced window moves the rows; re-read the capsule so it never names the
@@ -1852,8 +1868,9 @@ public class ChatChannelFragment extends BaseFragment {
             bubble.messageOwner.edit_date = bubble.messageOwner.date;
         }
         if (message.getId() < 0 && bubble.messageOwner != null) {
-            // Not yet accepted: upstream draws the clock for a negative id in the sending state.
-            bubble.messageOwner.send_state = MessageObject.MESSAGE_SEND_STATE_SENDING;
+            // Not accepted: upstream draws the clock, or its error mark, for a negative id.
+            bubble.messageOwner.send_state = container.getChatOutbox().isSending(draftOwner, message.getId())
+                    ? MessageObject.MESSAGE_SEND_STATE_SENDING : MessageObject.MESSAGE_SEND_STATE_SEND_ERROR;
         }
         return bubble;
     }
@@ -2556,6 +2573,8 @@ public class ChatChannelFragment extends BaseFragment {
             return;
         }
         sending = true;
+        sendingText = message;
+        saveDraft();
         final int epoch = loadEpoch;
         final Long inReplyTo = replyTargetId;
         updateComposerVisibility();
@@ -2593,18 +2612,34 @@ public class ChatChannelFragment extends BaseFragment {
             @Override
             public void onRefused(Throwable error) {
                 sending = false;
+                restoreSendingText();
                 updateComposerVisibility();
                 showError("附件上传失败", error);
             }
         });
     }
 
+    /** Gives the field back the text a refused send had taken out of it. */
+    private void restoreSendingText() {
+        String text = sendingText;
+        sendingText = null;
+        if (composer != null && text != null) composer.setFieldText(text);
+    }
+
     /** Writes one message: the text, the reply target, and whatever uploads the staging accepted. */
     private void writeMessage(final String message, final int epoch, final Long inReplyTo) {
         final List<Long> uploadIds = stagedAttachments.uploadIds();
+        final io.github.baba983.nativedo.feature.chat.data.ChatDraftKey owner = draftOwner;
         ChatLoader.INSTANCE.send(container, channelId, message, inReplyTo, acceptedId -> {
-            if (epoch != loadEpoch) return kotlin.Unit.INSTANCE;
+            if (epoch != loadEpoch) {
+                // The screen left with the text stored; the site has it now.
+                if (container.getChatDraftStore().load(owner).getRaw().equals(message)) {
+                    container.getChatDraftStore().save(owner, new io.github.baba983.nativedo.feature.chat.data.ChatDraft());
+                }
+                return kotlin.Unit.INSTANCE;
+            }
             sending = false;
+            sendingText = null;
             // The write is the site's now. The copies are spent before the readback, so a readback
             // that fails cannot leave them staged for a second write.
             discardStagedAttachments();
@@ -2621,9 +2656,7 @@ public class ChatChannelFragment extends BaseFragment {
             FileLog.e("chat send failed", error);
             // A refused write keeps the text and the staged files so it can be fixed and sent again
             // - never replayed by the client itself, and the accepted uploads are not repeated.
-            if (composer != null) {
-                composer.setFieldText(message);
-            }
+            restoreSendingText();
             updateComposerVisibility();
             showError("发送失败", error);
             return kotlin.Unit.INSTANCE;
@@ -2637,37 +2670,155 @@ public class ChatChannelFragment extends BaseFragment {
      * write (upstream's own sending state needs exactly that); it then takes the accepted id and the
      * clock becomes the sent check. The live channel then swaps in the site's cooked body like any
      * edit - or, when the push got there first, the placeholder simply goes. Without a live channel
-     * the accepted id is read back as before. A refused write takes the bubble away and puts the
-     * text back, never resent by the client itself.
+     * the accepted id is read back as before. A failed write leaves the bubble where it is with
+     * upstream's error mark, and its menu sends it again; the client never does so by itself.
      */
-    private void sendOptimistic(final String text, final Long inReplyTo) {
-        final int epoch = loadEpoch;
-        final long pendingId = nextPendingId--;
-        final ChatMessage local = new ChatMessage(pendingId, text, localCooked(text), "", channelId,
-                new io.github.baba983.nativedo.core.model.ChatUser(0L, ownUsername(), "", ""),
-                replyPreview(inReplyTo), java.util.Collections.emptyList(),
-                java.util.Collections.emptyList(), false);
+    private void sendOptimistic(String text, Long inReplyTo) {
+        ChatOutgoing item = keepOutgoing(text, inReplyTo);
         if (composer != null) composer.setFieldText("");
         clearReplyTarget();
         saveDraft();
-        appendLiveMessage(local);
-        ChatLoader.INSTANCE.send(container, channelId, text, inReplyTo, acceptedId -> {
-            if (epoch == loadEpoch) onOptimisticAccepted(pendingId, acceptedId);
+        dispatchOutgoing(item);
+    }
+
+    private ChatOutgoing keepOutgoing(String text, Long inReplyTo) {
+        // Below a window that is not the tail the newest message is not known; it goes last.
+        long after = canLoadMoreFuture ? Long.MAX_VALUE : 0;
+        for (ChatMessage message : chatMessages) after = Math.max(after, message.getId());
+        return container.getChatOutbox().add(draftOwner, text, inReplyTo, after);
+    }
+
+    private void dispatchOutgoing(ChatOutgoing item) {
+        final android.app.Activity host = getParentActivity();
+        if (canLoadMoreFuture) {
+            loadMessages(null, null, true, true);
+        } else {
+            appendLiveMessage(outgoingRow(item));
+        }
+        ChatLoader.INSTANCE.sendOutgoing(container, draftOwner, item, () -> {
+            noteUnsent(host);
             return kotlin.Unit.INSTANCE;
-        }, error -> {
-            if (epoch != loadEpoch) return kotlin.Unit.INSTANCE;
-            FileLog.e("chat send failed", error);
-            removeLiveMessage(pendingId);
-            // The reader may already be typing the next message; only an empty field takes it back.
-            if (composer != null && android.text.TextUtils.isEmpty(composer.getFieldText())) {
-                composer.setFieldText(text);
+        });
+    }
+
+    private static void noteUnsent(android.app.Activity host) {
+        if (host instanceof io.github.baba983.nativedo.app.NativeDoActivity) {
+            ((io.github.baba983.nativedo.app.NativeDoActivity) host).showNote(
+                    org.telegram.messenger.R.raw.error, "消息没有发出，回到频道可以重发");
+        }
+    }
+
+    private ChatMessage outgoingRow(ChatOutgoing item) {
+        return new ChatMessage(item.getId(), item.getText(), localCooked(item.getText()), item.getSentAt(), channelId,
+                new io.github.baba983.nativedo.core.model.ChatUser(0L, ownUsername(), "", ""),
+                replyPreview(item.getInReplyToId()), java.util.Collections.emptyList(),
+                java.util.Collections.emptyList(), false);
+    }
+
+    /**
+     * Puts the messages the site has not confirmed back among the loaded ones, each after the
+     * message it was written after. One whose place is outside this window waits for its page.
+     */
+    private void placeOutgoing() {
+        chatMessages.removeIf(message -> message.getId() < 0);
+        if (draftOwner == null) return;
+        for (ChatOutgoing item : container.getChatOutbox().list(draftOwner)) {
+            if (hasLanded(item)) {
+                container.getChatOutbox().remove(draftOwner, item.getId());
+                continue;
             }
+            int index = 0;
+            while (index < chatMessages.size() && chatMessages.get(index).getId() <= item.getAfterId()) index++;
+            boolean outside = index == chatMessages.size() ? canLoadMoreFuture : index == 0 && canLoadMorePast;
+            if (!outside) chatMessages.add(index, outgoingRow(item));
+        }
+    }
+
+    /**
+     * Whether a write whose answer was lost reached the site after all: the reader's own message
+     * with that text is there, newer than anything they had when sending. One copy stands for one
+     * write.
+     */
+    private boolean hasLanded(ChatOutgoing item) {
+        if (container.getChatOutbox().isSending(draftOwner, item.getId())) return false;
+        for (ChatMessage message : chatMessages) {
+            if (message.getId() > 0 && message.getId() > item.getAfterId() && isOwn(message)
+                    && message.getMessage() != null && message.getMessage().trim().equals(item.getText())
+                    && confirmedIds.add(message.getId())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void dropLanded() {
+        if (draftOwner == null) return;
+        for (ChatOutgoing item : container.getChatOutbox().list(draftOwner)) {
+            if (hasLanded(item)) dropOutgoing(item);
+        }
+    }
+
+    private void dropOutgoing(ChatOutgoing item) {
+        container.getChatOutbox().remove(draftOwner, item.getId());
+        removeLiveMessage(item.getId());
+    }
+
+    private void onOutgoingSettled(ChatOutgoing item, Long acceptedId, Throwable error) {
+        if (acceptedId != null) {
+            onOptimisticAccepted(item.getId(), acceptedId);
+            return;
+        }
+        FileLog.e("chat send failed", error);
+        int index = indexOfMessage(item.getId());
+        if (index >= 0) {
+            bubbles.get(index).messageOwner.send_state = MessageObject.MESSAGE_SEND_STATE_SEND_ERROR;
+            invalidateRow(messageRowOffset() + index);
+        }
+        dropLanded();
+        if (!container.getChatOutbox().list(draftOwner).contains(item)) return;
+        if (!isLastFragment()) {
+            noteUnsent(getParentActivity());
+        } else if (error.getCause() instanceof retrofit2.HttpException
+                || io.github.baba983.nativedo.topic.TopicLoadFailure.of(error)
+                        != io.github.baba983.nativedo.topic.TopicLoadFailure.Network) {
+            // The site's own reason; without a connection the mark on the message says enough.
             showError("发送失败", error);
-            return kotlin.Unit.INSTANCE;
-        }, java.util.Collections.emptyList());
+        }
+    }
+
+    /** A failed message's own menu, as ChatActivity gives one: send again, copy, delete. */
+    private boolean showFailedMenu(ChatMessageCell cell, float x, float y) {
+        MessageObject object = cell.getMessageObject();
+        int index = bubbles.indexOf(object);
+        if (isFinished || index < 0 || !object.isSendError() || !selectedIds.isEmpty()) return false;
+        ChatOutgoing item = null;
+        for (ChatOutgoing kept : container.getChatOutbox().list(draftOwner)) {
+            if (kept.getId() == chatMessages.get(index).getId()) item = kept;
+        }
+        if (item == null) return false;
+        final ChatOutgoing failed = item;
+        List<io.github.baba983.nativedo.topic.DiscourseReactionUi.Action> actions = new ArrayList<>();
+        if (isComposerShown() && !sending) {
+            actions.add(action(org.telegram.messenger.R.drawable.msg_retry, "重新发送", () -> {
+                if (!container.getChatOutbox().list(draftOwner).contains(failed)) return;
+                dropOutgoing(failed);
+                dispatchOutgoing(keepOutgoing(failed.getText(), failed.getInReplyToId()));
+            }));
+        }
+        actions.add(action(org.telegram.messenger.R.drawable.msg_copy, "复制",
+                () -> AndroidUtilities.addToClipboard(failed.getText())));
+        actions.add(new io.github.baba983.nativedo.topic.DiscourseReactionUi.Action(
+                org.telegram.messenger.R.drawable.msg_delete, "删除", () -> dropOutgoing(failed), true));
+        if (messageMenu != null) messageMenu.dismiss();
+        messageMenu = io.github.baba983.nativedo.topic.DiscourseReactionUi.showMenu(
+                this, container, cell, object, java.util.Collections.emptyList(),
+                ChatRows.emojiCatalog(container), ChatRows.post(chatMessages.get(index)), actions,
+                bottomInputHeight(), x, y, id -> kotlin.Unit.INSTANCE);
+        return true;
     }
 
     private void onOptimisticAccepted(long pendingId, long acceptedId) {
+        confirmedIds.add(acceptedId);
         int index = indexOfMessage(pendingId);
         if (index >= 0 && seenIds.contains(acceptedId)) {
             removeLiveMessage(pendingId);
@@ -2684,7 +2835,7 @@ public class ChatChannelFragment extends BaseFragment {
             invalidateRow(messageRowOffset() + index);
             if (isAtBottom()) markNewestRead();
         }
-        if (liveHolder == null) loadMessages(acceptedId, null, true, true);
+        if (index >= 0 && liveHolder == null) loadMessages(acceptedId, null, true, true);
     }
 
     /**
@@ -2728,7 +2879,7 @@ public class ChatChannelFragment extends BaseFragment {
                 target.getId(), target.getCooked(), target.getMessage(), target.getUser());
     }
 
-    /** Whether [object] is a message still being sent, which nothing may act on yet. */
+    /** Whether [object] has only a local id: still being sent, or failed. */
     private static boolean isPending(MessageObject object) {
         return object != null && object.messageOwner != null && object.messageOwner.id < 0;
     }
@@ -3077,12 +3228,18 @@ public class ChatChannelFragment extends BaseFragment {
     // Draft
     // ---------------------------------------------------------------------------------------------
 
+    /** Whose draft and unsent messages this screen shows, and hears the answers of. */
+    private void setDraftOwner(io.github.baba983.nativedo.feature.chat.data.ChatDraftKey owner) {
+        draftOwner = owner;
+        container.getChatOutbox().listen(outgoingListener, owner);
+    }
+
     private void saveDraft() {
         if (editingMessageId != null) return;
         if (container == null || channelId <= 0L || draftOwner == null) {
             return;
         }
-        String raw = composer == null || composer.getFieldText() == null
+        String raw = sendingText != null ? sendingText : composer == null || composer.getFieldText() == null
                 ? "" : composer.getFieldText().toString();
         container.getChatDraftStore().save(draftOwner,
                 new io.github.baba983.nativedo.feature.chat.data.ChatDraft(raw, replyTargetId));
@@ -3165,6 +3322,7 @@ public class ChatChannelFragment extends BaseFragment {
             }
         } else if (seenIds.add(message.getId())) {
             appendLiveMessage(message);
+            dropLanded();
         }
     }
 
@@ -3830,6 +3988,7 @@ public class ChatChannelFragment extends BaseFragment {
         @Override
         public void didLongPress(ChatMessageCell cell, float x, float y) {
             MessageObject object = cell.getMessageObject();
+            if (showFailedMenu(cell, x, y)) return;
             if (isFinished || !bubbles.contains(object) || isPending(object) || selection.isInSelectionMode()) return;
             java.util.List<io.github.baba983.nativedo.topic.DiscourseReactionUi.Action> actions = new ArrayList<>();
             if (isComposerShown() && !sending) {

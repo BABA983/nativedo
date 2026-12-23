@@ -320,8 +320,16 @@ sent again automatically, because a lost answer does not say whether the site to
 write. An unsent edit of a post is kept too, per post and apart from the reply draft,
 with the markdown it was written over: the next edit of that post resumes it, its strip
 says so, and closing the strip drops it. A private-message draft belongs to the person
-the form was opened for. An account switch must not transfer an open field to the new reader. The [reading/state design](reading-state.md) owns
-session fences, recovery and accepted-write readback rules.
+the form was opened for. An account switch must not transfer an open field to the new
+reader. The [reading/state design](reading-state.md) owns session fences, recovery and accepted-write readback rules.
+
+A plain chat message is not a draft once sent: it moves to the channel's outbox, stored
+per site, account and channel. A failed one keeps its place in the channel with
+upstream's error mark, through reloads and restarts, until the reader resends or deletes
+it from its menu; one the process died with counts as failed. When the answer was lost
+but the site's copy shows up (the reader's own message, same text, newer than anything
+loaded at the send), the marked copy goes. A chat message with files still returns to
+the composer when refused.
 
 ### IME and clipboard media
 

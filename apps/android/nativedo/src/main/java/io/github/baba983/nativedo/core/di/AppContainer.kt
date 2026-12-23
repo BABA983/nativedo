@@ -41,6 +41,7 @@ import io.github.baba983.nativedo.core.web.BrowserClearanceRefresher
 import io.github.baba983.nativedo.core.web.DiscourseSvgSpriteLoader
 import io.github.baba983.nativedo.feature.bookmarks.data.BookmarkRepository
 import io.github.baba983.nativedo.feature.chat.data.ChatDraftStore
+import io.github.baba983.nativedo.feature.chat.data.ChatOutbox
 import io.github.baba983.nativedo.feature.chat.data.ChatRepository
 import io.github.baba983.nativedo.feature.chat.data.SharedPreferencesChatDraftPersistence
 import io.github.baba983.nativedo.feature.notifications.data.NotificationRepository
@@ -295,6 +296,10 @@ class AppContainer @JvmOverloads constructor(
         chatDraftPreferences
             ?.let { preferences -> ChatDraftStore(SharedPreferencesChatDraftPersistence(preferences)) }
             ?: ChatDraftStore()
+    val chatOutbox: ChatOutbox =
+        chatDraftPreferences
+            ?.let { preferences -> ChatOutbox(SharedPreferencesChatDraftPersistence(preferences)) }
+            ?: ChatOutbox()
     val categoryStore: CategoryStore =
         CategoryStore(
             client = discourseApiClient,

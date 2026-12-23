@@ -11,6 +11,8 @@ import io.github.baba983.nativedo.core.model.ChatMembership
 import io.github.baba983.nativedo.core.model.ChatMessagePage
 import io.github.baba983.nativedo.core.model.ChatMyChannels
 import io.github.baba983.nativedo.core.model.UploadedFile
+import io.github.baba983.nativedo.feature.chat.data.ChatDraftKey
+import io.github.baba983.nativedo.feature.chat.data.ChatOutgoing
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
@@ -166,6 +168,22 @@ object ChatLoader {
                 inReplyToId = inReplyToId,
                 uploadIds = uploadIds,
             ).onSuccess(onSent).onFailure(onFailed)
+        }
+    }
+
+    /** Sends a message the outbox holds; its answer goes to whichever screens show the channel. */
+    fun sendOutgoing(
+        container: AppContainer,
+        key: ChatDraftKey,
+        item: ChatOutgoing,
+        onUnseenFailure: () -> Unit,
+    ) {
+        scope.launch {
+            container.chatRepository.send(key.channelId, item.text, item.inReplyToId)
+                .onSuccess { acceptedId -> container.chatOutbox.settle(key, item, acceptedId, null) }
+                .onFailure { error ->
+                    if (!container.chatOutbox.settle(key, item, null, error)) onUnseenFailure()
+                }
         }
     }
 
