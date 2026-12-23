@@ -135,6 +135,14 @@ interface DiscourseApiService {
         @Query("page") page: Int,
     ): TopicListResponseDto
 
+    /** The reader's last five searches, on any device; refused by a site that keeps no search log. */
+    @GET("u/recent-searches.json")
+    suspend fun recentSearches(): RecentSearchesDto
+
+    @DELETE("u/recent-searches.json")
+    suspend fun clearRecentSearches(@Header("X-CSRF-Token") csrfToken: String): ResponseBody
+
+    /** [page] counts from 1; the site answers 0 with the first page too. */
     @GET("search.json")
     suspend fun search(
         @Query("q") query: String,
@@ -925,10 +933,16 @@ data class SearchPostDto(
 )
 
 @Serializable
+data class RecentSearchesDto(
+    @SerialName("recent_searches")
+    val recentSearches: List<String> = emptyList(),
+)
+
+@Serializable
 data class SearchUserDto(
     val id: Long? = null,
     val username: String = "",
-    val name: String = "",
+    val name: String? = null,
     @SerialName("avatar_template")
     val avatarTemplate: String = "",
     @SerialName("animated_avatar")
@@ -944,7 +958,7 @@ data class MentionSearchResponseDto(
 @Serializable
 data class MentionUserDto(
     val username: String = "",
-    val name: String = "",
+    val name: String? = null,
     @SerialName("avatar_template")
     val avatarTemplate: String = "",
     @SerialName("animated_avatar")
@@ -957,9 +971,9 @@ data class MentionUserDto(
 data class MentionGroupDto(
     val name: String = "",
     @SerialName("full_name")
-    val fullName: String = "",
+    val fullName: String? = null,
     @SerialName("flair_url")
-    val flairUrl: String = "",
+    val flairUrl: String? = null,
     @SerialName("user_count")
     val userCount: Int? = null,
 )
@@ -1904,7 +1918,7 @@ internal fun SearchResponseDto.toModel(): SearchResult {
             user.username.takeIf(String::isNotBlank)?.let { username ->
                 SearchUserSummary(
                     username = username,
-                    name = user.name,
+                    name = user.name.orEmpty(),
                     avatarTemplate = user.avatarTemplate,
                     animatedAvatarUrl = user.animatedAvatar.orEmpty(),
                 )
@@ -1921,7 +1935,7 @@ internal fun MentionSearchResponseDto.toModel(): MentionSearchResult = MentionSe
         user.username.takeIf(String::isNotBlank)?.let { username ->
             MentionCandidate(
                 username = username,
-                displayName = user.name,
+                displayName = user.name.orEmpty(),
                 avatarTemplate = user.avatarTemplate,
                 animatedAvatarUrl = user.animatedAvatar.orEmpty(),
                 priorityGroup = user.priorityGroup,
@@ -1931,9 +1945,9 @@ internal fun MentionSearchResponseDto.toModel(): MentionSearchResult = MentionSe
         group.name.takeIf(String::isNotBlank)?.let { name ->
             MentionCandidate(
                 username = name,
-                displayName = group.fullName.ifBlank { name },
+                displayName = group.fullName.orEmpty().ifBlank { name },
                 isGroup = true,
-                flairUrl = group.flairUrl,
+                flairUrl = group.flairUrl.orEmpty(),
                 userCount = group.userCount,
             )
         }

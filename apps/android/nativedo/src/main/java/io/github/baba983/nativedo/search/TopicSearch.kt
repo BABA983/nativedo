@@ -77,11 +77,11 @@ class TopicSearch(
     private var query = ""
     private var job: Job? = null
     private var revision = 0
-    private var nextPage = 0
+    private var nextPage = 1
     private var loading = false
     private var hasMore = false
     private var failed = false
-    private var requestedPage = 0
+    private var requestedPage = 1
     private var selected = -1
     private var advanceAfterPage = false
     private var listMode = false
@@ -255,7 +255,7 @@ class TopicSearch(
         job?.cancel(); revision++
         host.queryChanged()
         query = text.trim()
-        hits.clear(); selected = -1; nextPage = 0
+        hits.clear(); selected = -1; nextPage = 1
         hasMore = false; loading = false; failed = false; advanceAfterPage = false
         adapter.notifyDataSetChanged()
         posts.invalidateViews()
@@ -263,7 +263,7 @@ class TopicSearch(
         if (query.isEmpty() || Regex("(?i)\\btopic\\s*:").containsMatchIn(query)) {
             state.setText(if (query.isEmpty()) "输入关键词，搜索当前话题" else "搜索范围已固定为当前话题")
             state.showTextView(); updateUi()
-        } else request(0, true)
+        } else request(1, true)
     }
 
     /** The field's IME search action: land the reader on the hit the arrows currently name. */

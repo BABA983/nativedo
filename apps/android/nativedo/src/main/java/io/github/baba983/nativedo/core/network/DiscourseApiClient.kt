@@ -16,6 +16,7 @@ import io.github.baba983.nativedo.core.model.CreatedTopic
 import io.github.baba983.nativedo.core.model.Tag
 import io.github.baba983.nativedo.core.model.TagChoices
 import io.github.baba983.nativedo.core.model.SearchResult
+import io.github.baba983.nativedo.core.model.SearchUserSummary
 import io.github.baba983.nativedo.core.model.MentionSearchResult
 import io.github.baba983.nativedo.core.model.NotificationItem
 import io.github.baba983.nativedo.core.model.NotificationPage
@@ -290,10 +291,31 @@ class DiscourseApiClient(
         readableRefusal { service.resetNew(dismissTopics = true, csrfToken = csrfToken).close() }
     }
 
-    suspend fun search(query: String, page: Int = 0, typeFilter: String? = null): SearchResult =
+    suspend fun search(query: String, page: Int = 1, typeFilter: String? = null): SearchResult =
         runWithSessionBoundary {
             service.search(query = query, page = page, typeFilter = typeFilter).toModel()
         }
+
+    /** People whose username or name matches; `search.json` only answers topics and their posts. */
+    suspend fun searchPeople(term: String): List<SearchUserSummary> =
+        runWithSessionBoundary {
+            service.searchMentionUsers(term = term, includeGroups = false, limit = 20).users.map { user ->
+                SearchUserSummary(
+                    username = user.username,
+                    name = user.name.orEmpty(),
+                    avatarTemplate = user.avatarTemplate,
+                    animatedAvatarUrl = user.animatedAvatar.orEmpty(),
+                )
+            }
+        }
+
+    suspend fun recentSearches(): List<String> =
+        runWithSessionBoundary(requiresAuthentication = true) { service.recentSearches().recentSearches }
+
+    suspend fun clearRecentSearches() = runWithSessionBoundary(requiresAuthentication = true) {
+        val csrfToken = csrfToken()
+        readableRefusal { service.clearRecentSearches(csrfToken).close() }
+    }
 
     suspend fun searchMentionUsers(term: String, topicId: Long?): MentionSearchResult =
         runWithSessionBoundary {

@@ -27,8 +27,11 @@ import org.telegram.messenger.MessagesController;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.DialogCell;
+import org.telegram.ui.Cells.GraySectionCell;
 import org.telegram.ui.Cells.HashtagSearchCell;
 import org.telegram.ui.Cells.ProfileSearchCell;
+import org.telegram.ui.Cells.TextCell;
+import org.telegram.ui.Cells.TextSettingsCell;
 import org.telegram.ui.Components.FlickerLoadingView;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RecyclerItemsEnterAnimator;
@@ -89,6 +92,11 @@ public class SearchPanel extends FrameLayout {
         void filterByCategory(CategorySummary category);
 
         void filterByTag(Tag tag);
+
+        /** Puts one of the reader's last searches back in the field. */
+        void searchAgain(String query);
+
+        void clearingHistoryFailed(Throwable error);
     }
 
     static final int PAGE_TOPICS = 0;
@@ -128,6 +136,17 @@ public class SearchPanel extends FrameLayout {
     private final List<Page> pages = new ArrayList<>();
     private AppContainer container;
     private String query = "";
+    /** The conditions picked beside the words, as the site's own search syntax. */
+    private String filters = "";
+    /** The next page of topics and posts; one answer feeds both lists. */
+    private int nextPage = 1;
+    private boolean hasMore;
+    private boolean loadingMore;
+    private boolean moreFailed;
+    /** The site answers no page past this one. */
+    private static final int LAST_PAGE = 10;
+    /** The reader's last searches, shown while nothing is asked. */
+    private final List<String> recent = new ArrayList<>();
     private Runnable pendingSearch;
     private Runnable onScrolled;
     private int requestGeneration;
@@ -259,6 +278,9 @@ public class SearchPanel extends FrameLayout {
         }
         query = text == null ? "" : text.trim();
         requestGeneration++;
+        hasMore = false;
+        loadingMore = false;
+        moreFailed = false;
         if (pendingSearch != null) {
             AndroidUtilities.cancelRunOnUIThread(pendingSearch);
             pendingSearch = null;
@@ -271,14 +293,14 @@ public class SearchPanel extends FrameLayout {
         userPeers.clear();
         for (int page = PAGE_TOPICS; page <= PAGE_USERS; page++) {
             pages.get(page).listView.scrollToPosition(0);
-            if (query.isEmpty()) {
+            if (page == PAGE_USERS ? query.isEmpty() : asked().isEmpty()) {
                 pages.get(page).showIdle();
             } else {
                 pages.get(page).showLoading();
             }
         }
         applySiteLists();
-        if (query.isEmpty()) {
+        if (asked().isEmpty()) {
             return;
         }
         if (!categoriesLoaded) {
@@ -293,6 +315,56 @@ public class SearchPanel extends FrameLayout {
             askTheSite();
         };
         AndroidUtilities.runOnUIThread(pendingSearch, SEARCH_DELAY_MS);
+    }
+
+    /** What the site is asked: the reader's words, then the conditions they picked. */
+    private String asked() {
+        return (query + " " + filters).trim();
+    }
+
+    /** The picked conditions changed; the words in the field are asked again with them. */
+    public void setFilters(String filters) {
+        this.filters = filters;
+        search(query);
+    }
+
+    /** The search opened: the reader's last searches stand where the hits will. */
+    public void loadRecent() {
+        if (container == null) {
+            return;
+        }
+        DiscourseLoader.INSTANCE.recentSearches(container, terms -> {
+            showRecent(terms);
+            return kotlin.Unit.INSTANCE;
+        }, error -> {
+            // A site without a search log, or a device key: there is no history to offer.
+            FileLog.e("recent searches failed", error);
+            showRecent(java.util.Collections.emptyList());
+            return kotlin.Unit.INSTANCE;
+        });
+    }
+
+    private void showRecent(List<String> terms) {
+        if (destroyed) {
+            return;
+        }
+        recent.clear();
+        recent.addAll(terms);
+        if (asked().isEmpty()) {
+            pages.get(PAGE_TOPICS).showIdle();
+        }
+    }
+
+    private void clearRecent() {
+        DiscourseLoader.INSTANCE.clearRecentSearches(container, () -> {
+            showRecent(java.util.Collections.emptyList());
+            return kotlin.Unit.INSTANCE;
+        }, error -> {
+            if (!destroyed) {
+                delegate.clearingHistoryFailed(error);
+            }
+            return kotlin.Unit.INSTANCE;
+        });
     }
 
     /** The search is closing: drop what is pending and put the pages back to their idle state. */
@@ -315,7 +387,7 @@ public class SearchPanel extends FrameLayout {
 
     /** Retries the query in the field, for the empty state's own tap. */
     public void retry() {
-        if (!query.isEmpty()) {
+        if (!asked().isEmpty()) {
             askTheSite();
         }
     }
@@ -354,15 +426,17 @@ public class SearchPanel extends FrameLayout {
     }
 
     private void askTheSite() {
-        if (container == null || destroyed || query.isEmpty()) {
+        final String asked = asked();
+        if (container == null || destroyed || asked.isEmpty()) {
             return;
         }
-        final String asked = query;
         final int generation = ++requestGeneration;
+        hasMore = false;
+        loadingMore = false;
+        moreFailed = false;
         ensureSiteLists();
-        for (int page = PAGE_TOPICS; page <= PAGE_USERS; page++) {
-            pages.get(page).showLoading();
-        }
+        pages.get(PAGE_TOPICS).showLoading();
+        pages.get(PAGE_POSTS).showLoading();
         // The site's own lists are read once; until that read has answered their pages shimmer
         // too, with the row type upstream's own search list uses for its hashtag rows.
         if (!categoriesLoaded) {
@@ -371,7 +445,10 @@ public class SearchPanel extends FrameLayout {
         if (!tagsLoaded) {
             pages.get(PAGE_TAGS).showLoading();
         }
-        DiscourseLoader.INSTANCE.search(container, asked, result -> {
+        if (!query.isEmpty()) {
+            askForPeople(generation);
+        }
+        DiscourseLoader.INSTANCE.search(container, asked, 1, result -> {
             if (!destroyed && generation == requestGeneration) {
                 applyResults(result);
             }
@@ -379,9 +456,35 @@ public class SearchPanel extends FrameLayout {
         }, error -> {
             FileLog.e("search failed", error);
             if (!destroyed && generation == requestGeneration) {
-                for (int page = PAGE_TOPICS; page <= PAGE_USERS; page++) {
-                    pages.get(page).showFailure();
-                }
+                pages.get(PAGE_TOPICS).showFailure();
+                pages.get(PAGE_POSTS).showFailure();
+            }
+            return kotlin.Unit.INSTANCE;
+        });
+    }
+
+    /** People have a route of their own; the search route answers topics and posts only. */
+    private void askForPeople(int generation) {
+        pages.get(PAGE_USERS).showLoading();
+        DiscourseLoader.INSTANCE.searchPeople(container, query, people -> {
+            if (destroyed || generation != requestGeneration) {
+                return kotlin.Unit.INSTANCE;
+            }
+            userHits.clear();
+            userHits.addAll(people);
+            userPeers.clear();
+            for (SearchUserSummary person : userHits) {
+                userPeers.add(DiscourseAvatars.INSTANCE.user(
+                        person.getUsername(), person.getName(), person.getAvatarTemplate(),
+                        container.getBaseUrl(), person.getAnimatedAvatarUrl()));
+            }
+            pages.get(PAGE_USERS).showResults();
+            fetchAvatars();
+            return kotlin.Unit.INSTANCE;
+        }, error -> {
+            FileLog.e("people search failed", error);
+            if (!destroyed && generation == requestGeneration) {
+                pages.get(PAGE_USERS).showFailure();
             }
             return kotlin.Unit.INSTANCE;
         });
@@ -389,30 +492,65 @@ public class SearchPanel extends FrameLayout {
 
     private void applyResults(SearchResult result) {
         topicHits.clear();
-        topicHits.addAll(result.getTopics());
         postHits.clear();
-        postHits.addAll(result.getPosts());
-        userHits.clear();
-        userHits.addAll(result.getUsers());
         topicPeers.clear();
         postPeers.clear();
-        userPeers.clear();
-        String baseUrl = container == null ? "" : container.getBaseUrl();
-        for (TopicSummary topic : topicHits) {
-            topicPeers.add(DiscourseRows.topicAuthor(topic, baseUrl));
+        nextPage = 1;
+        append(result);
+        pages.get(PAGE_TOPICS).showResults();
+        pages.get(PAGE_POSTS).showResults();
+    }
+
+    /** One page behind what is shown; a hit the site moved between two pages is not drawn twice. */
+    private void append(SearchResult result) {
+        final String baseUrl = container.getBaseUrl();
+        for (TopicSummary topic : result.getTopics()) {
+            if (topicHits.stream().noneMatch(hit -> hit.getId() == topic.getId())) {
+                topicHits.add(topic);
+                topicPeers.add(DiscourseRows.topicAuthor(topic, baseUrl));
+            }
         }
-        for (TopicSummary post : postHits) {
-            postPeers.add(DiscourseRows.topicAuthor(post, baseUrl));
+        for (TopicSummary post : result.getPosts()) {
+            if (postHits.stream().noneMatch(hit ->
+                    java.util.Objects.equals(hit.getTargetPostId(), post.getTargetPostId()))) {
+                postHits.add(post);
+                postPeers.add(DiscourseRows.topicAuthor(post, baseUrl));
+            }
         }
-        for (SearchUserSummary person : userHits) {
-            userPeers.add(DiscourseAvatars.INSTANCE.user(
-                    person.getUsername(), person.getName(), person.getAvatarTemplate(), baseUrl,
-                    person.getAnimatedAvatarUrl()));
-        }
-        for (int page = PAGE_TOPICS; page <= PAGE_USERS; page++) {
-            pages.get(page).showResults();
-        }
+        nextPage++;
+        hasMore = result.getHasMore() && nextPage <= LAST_PAGE;
         fetchAvatars();
+    }
+
+    private void loadMore() {
+        if (!hasMore || loadingMore || destroyed) {
+            return;
+        }
+        final int generation = requestGeneration;
+        loadingMore = true;
+        moreFailed = false;
+        notifyHits();
+        DiscourseLoader.INSTANCE.search(container, asked(), nextPage, result -> {
+            if (!destroyed && generation == requestGeneration) {
+                loadingMore = false;
+                append(result);
+                notifyHits();
+            }
+            return kotlin.Unit.INSTANCE;
+        }, error -> {
+            FileLog.e("search page failed", error);
+            if (!destroyed && generation == requestGeneration) {
+                loadingMore = false;
+                moreFailed = true;
+                notifyHits();
+            }
+            return kotlin.Unit.INSTANCE;
+        });
+    }
+
+    private void notifyHits() {
+        pages.get(PAGE_TOPICS).notifyRows();
+        pages.get(PAGE_POSTS).notifyRows();
     }
 
     /**
@@ -442,7 +580,7 @@ public class SearchPanel extends FrameLayout {
                         }
                         categoriesRequested = false;
                         FileLog.e("search categories failed", error);
-                        if (!query.isEmpty() && !categoriesLoaded) {
+                        if (!asked().isEmpty() && !categoriesLoaded) {
                             pages.get(PAGE_CATEGORIES).showFailure();
                         }
                         return kotlin.Unit.INSTANCE;
@@ -467,7 +605,7 @@ public class SearchPanel extends FrameLayout {
                         }
                         tagsRequested = false;
                         FileLog.e("search tags failed", error);
-                        if (!query.isEmpty() && !tagsLoaded) {
+                        if (!asked().isEmpty() && !tagsLoaded) {
                             pages.get(PAGE_TAGS).showFailure();
                         }
                         return kotlin.Unit.INSTANCE;
@@ -644,6 +782,18 @@ public class SearchPanel extends FrameLayout {
                     if (onScrolled != null) {
                         onScrolled.run();
                     }
+                    // The next page is asked for ten rows ahead, as the home list does it.
+                    if ((kind == PAGE_TOPICS || kind == PAGE_POSTS) && !moreFailed
+                            && ((LinearLayoutManager) listView.getLayoutManager()).findLastVisibleItemPosition()
+                            >= adapter.getItemCount() - 10) {
+                        // Posted, because a list cannot change while it scrolls; by then the page
+                        // may have failed, and a failed one waits for a tap.
+                        listView.post(() -> {
+                            if (!moreFailed) {
+                                loadMore();
+                            }
+                        });
+                    }
                 }
             });
             showIdle();
@@ -713,12 +863,45 @@ public class SearchPanel extends FrameLayout {
 
         private final int kind;
 
+        private static final int VIEW_TYPE_HIT = 0;
+        private static final int VIEW_TYPE_MORE = 1;
+        private static final int VIEW_TYPE_RECENT_HEADER = 2;
+        private static final int VIEW_TYPE_RECENT = 3;
+
         PageAdapter(int kind) {
             this.kind = kind;
         }
 
+        /** Nothing is asked, so the first page lists the reader's last searches under a header. */
+        private boolean showsRecent() {
+            return kind == PAGE_TOPICS && asked().isEmpty() && !recent.isEmpty();
+        }
+
+        @Override
+        public int getItemViewType(int position) {
+            if (showsRecent()) {
+                return position == 0 ? VIEW_TYPE_RECENT_HEADER : VIEW_TYPE_RECENT;
+            }
+            return kind == PAGE_TOPICS && position == topicHits.size()
+                    || kind == PAGE_POSTS && position == postHits.size() ? VIEW_TYPE_MORE : VIEW_TYPE_HIT;
+        }
+
+        /** The footer stands under rows only: a page with none has its own loading and empty states. */
+        private int withFooter(int hits) {
+            return hits > 0 && hasMore ? hits + 1 : hits;
+        }
+
         /** The row that was tapped, sent to the screen as the thing it stands for. */
         private void open(int position) {
+            final int type = getItemViewType(position);
+            if (type == VIEW_TYPE_RECENT) {
+                delegate.searchAgain(recent.get(position - 1));
+                return;
+            }
+            if (type == VIEW_TYPE_MORE) {
+                loadMore();
+                return;
+            }
             switch (kind) {
                 case PAGE_TOPICS:
                     if (position < topicHits.size()) {
@@ -754,9 +937,9 @@ public class SearchPanel extends FrameLayout {
         public int getItemCount() {
             switch (kind) {
                 case PAGE_TOPICS:
-                    return topicHits.size();
+                    return showsRecent() ? recent.size() + 1 : withFooter(topicHits.size());
                 case PAGE_POSTS:
-                    return postHits.size();
+                    return withFooter(postHits.size());
                 case PAGE_USERS:
                     return userHits.size();
                 case PAGE_CATEGORIES:
@@ -772,6 +955,14 @@ public class SearchPanel extends FrameLayout {
         @Override
         public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
             Context context = parent.getContext();
+            if (viewType != VIEW_TYPE_HIT) {
+                final View row = viewType == VIEW_TYPE_MORE ? new TextSettingsCell(context, resourcesProvider)
+                        : viewType == VIEW_TYPE_RECENT ? new TextCell(context, resourcesProvider)
+                        : new GraySectionCell(context, resourcesProvider);
+                row.setLayoutParams(new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                        AndroidUtilities.dp(viewType == VIEW_TYPE_RECENT_HEADER ? 32 : 50)));
+                return new RecyclerListView.Holder(row);
+            }
             if (kind == PAGE_USERS) {
                 // The cell upstream draws a person with in its own search results.
                 ProfileSearchCell cell = new ProfileSearchCell(context, resourcesProvider);
@@ -796,6 +987,21 @@ public class SearchPanel extends FrameLayout {
 
         @Override
         public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
+            switch (holder.getItemViewType()) {
+                case VIEW_TYPE_MORE:
+                    ((TextSettingsCell) holder.itemView).setText(
+                            moreFailed ? "加载失败，点击重试" : "正在加载…", false);
+                    return;
+                case VIEW_TYPE_RECENT_HEADER:
+                    ((GraySectionCell) holder.itemView).setText("最近搜索", "清除", view -> clearRecent());
+                    return;
+                case VIEW_TYPE_RECENT:
+                    ((TextCell) holder.itemView).setTextAndIcon(recent.get(position - 1),
+                            org.telegram.messenger.R.drawable.msg_recent, position < recent.size());
+                    return;
+                default:
+                    break;
+            }
             if (kind == PAGE_USERS) {
                 ProfileSearchCell cell = (ProfileSearchCell) holder.itemView;
                 SearchUserSummary person = userHits.get(position);
@@ -861,7 +1067,7 @@ public class SearchPanel extends FrameLayout {
 
         @Override
         public boolean isEnabled(RecyclerView.ViewHolder holder) {
-            return true;
+            return holder.getItemViewType() != VIEW_TYPE_RECENT_HEADER;
         }
     }
 }

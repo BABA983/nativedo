@@ -6,6 +6,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
+import io.github.baba983.nativedo.harness.clickMenuItem
 import io.github.baba983.nativedo.harness.latestItemOptionsMenu
 import io.github.baba983.nativedo.harness.menuItemLabels
 import io.github.baba983.nativedo.harness.shadows.ShadowAnimatedFileNative
@@ -19,6 +20,7 @@ import io.github.baba983.nativedo.harness.shadows.ShadowSQLiteCursor
 import io.github.baba983.nativedo.harness.shadows.ShadowSQLiteDatabase
 import io.github.baba983.nativedo.harness.shadows.ShadowSQLitePreparedStatement
 import io.github.baba983.nativedo.harness.shadows.ShadowUtilities
+import io.github.baba983.nativedo.topic.SearchPickerSheet
 import io.github.baba983.nativedo.topic.TopicFragment
 import org.json.JSONArray
 import org.json.JSONObject
@@ -75,6 +77,8 @@ internal class SearchTest {
     fun setUp() {
         site.start()
         site.serveFixture("search.json", "search.json")
+        site.serveJson("u/search/users", PEOPLE)
+        site.serveJson("u/recent-searches.json", """{"success":"OK","recent_searches":[]}""")
         site.serveFixture("categories.json", "categories.json")
         site.serveFixture("tags.json", "tags.json")
         site.serveFixture("u/baba.json", "user-profile.json")
@@ -133,10 +137,10 @@ internal class SearchTest {
     @Test
     fun aPersonHitOpensTheirSiteProfile() {
         // Search must retain the site's animated avatar, not just its sized still template.
-        val response = JSONObject(harness.fixture("search.json"))
-        response.getJSONArray("users").getJSONObject(0)
+        val people = JSONObject(PEOPLE)
+        people.getJSONArray("users").getJSONObject(0)
             .put("animated_avatar", "/uploads/search-avatar.gif")
-        site.serveJson("search.json", response.toString())
+        site.serveJson("u/search/users", people.toString())
         site.serveImage("uploads/search-avatar.gif", java.util.Base64.getDecoder().decode(
             "R0lGODlhCAAIAPAAAP8AAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQAAAAAACwAAAAACAAIAAAC" +
                 "B4SPqcvtXQAAIfkEABQAAAAsAAAAAAgACACAAAD/AAAAAgeEj6nL7V0AADs="), "image/gif")
@@ -179,6 +183,10 @@ internal class SearchTest {
     fun theSearchPagesShimmerWhileTheSiteIsAsked() {
         // Hold the answer, so the shimmer is looked at while the search really is pending.
         val answer = java.util.concurrent.CountDownLatch(1)
+        site.serveResponse("u/search/users") {
+            answer.await(10, java.util.concurrent.TimeUnit.SECONDS)
+            MockResponse().setHeader("Content-Type", "application/json").setBody(PEOPLE)
+        }
         site.serveResponse("search.json") {
             answer.await(10, java.util.concurrent.TimeUnit.SECONDS)
             MockResponse()
@@ -338,7 +346,7 @@ internal class SearchTest {
         val topics = many.getJSONArray("topics")
         val template = topics.getJSONObject(0)
         for (index in 2..16) {
-            topics.put(JSONObject(template.toString()).put("id", 200 + index).put("title", "Topic $index"))
+            topics.put(JSONObject(template.toString()).put("id", 300 + index).put("title", "Topic $index"))
         }
         site.serveJson("search.json", many.toString())
 
@@ -576,7 +584,7 @@ internal class SearchTest {
             it is android.widget.TextView && it.text.toString().contains("点击重试") } != null }
         harness.renderApp("topic-search-error")
         site.serveResponse("search.json") { MockResponse().setHeader("Content-Type", "application/json")
-            .setBody(harness.fixture("search.json")) }
+            .setBody(moreHits()) }
         val state = firstView(android.R.id.content) { it is org.telegram.ui.Components.EmptyTextProgressView && it.isShown }!!
         state.performClick()
         harness.await("retry hits") { rowCount() == 2 }
@@ -584,7 +592,8 @@ internal class SearchTest {
         val list = firstView(android.R.id.content) { it is RecyclerListView && it.isShown } as RecyclerListView
         harness.layoutApp()
         list.clickItem(list.findViewHolderForAdapterPosition(1)!!.itemView, 1)
-        harness.await("page 1") { site.queriesFor("search.json").any { it.contains("page=1") } }
+        // The site counts pages from 1, so the second is 2: 1 would only repeat the first.
+        harness.await("page 2") { site.queriesFor("search.json").any { it.contains("page=2") } }
         harness.await("no duplicate result") { rowCount() == 2 }
         assertEquals(3, site.queriesFor("search.json").size)
         field.setText("")
@@ -592,6 +601,180 @@ internal class SearchTest {
         harness.renderApp("topic-search-empty")
         harness.assertNoTelegramSideEffects()
     }
+
+    /**
+     * The next page of a site search. The failure modes: page 1 asked twice (the site answers 0 and
+     * 1 alike), a page without its conditions, a hit drawn twice, and a failed page that either
+     * retries for ever or cannot be asked again.
+     */
+    @Test
+    fun aSearchReadsOnToItsNextPageWithItsConditionsAndRetriesAFailedOne() {
+        val failing = java.util.concurrent.atomic.AtomicBoolean(true)
+        site.serveResponseByQuery("search.json") { line ->
+            val page = Regex("page=([0-9]+)").find(line)!!.groupValues[1].toInt()
+            if (page == 2 && failing.get()) return@serveResponseByQuery MockResponse().setResponseCode(503)
+            MockResponse().setHeader("Content-Type", "application/json").setBody(hitsPage(page))
+        }
+        harness.bootApp()
+        harness.await("feed") { rowCount() == 2 }
+        openSearch()
+        pickAge("最近一周")
+        type(QUERY)
+        val panel = searchPanel()!!
+        val list = panel.pageList(SearchPanel.PAGE_TOPICS)
+        harness.await("the first page and the failed footer") { list.adapter!!.itemCount == 13 && footerText(list) == "加载失败，点击重试" }
+        harness.idleClock(500)
+        assertEquals("a failed page waits for the reader", 1, asked().count { "page=2" in it })
+
+        failing.set(false)
+        list.scrollToPosition(12)
+        harness.layoutApp()
+        list.clickItem(list.findViewHolderForAdapterPosition(12)!!.itemView, 12)
+        harness.await("the second page, without the hit it repeats") { list.adapter!!.itemCount == 23 }
+        assertTrue("every page carries the condition: ${asked()}",
+            asked().filter { QUERY in it }.all { "q=$QUERY after:7" in it })
+        assertTrue("and no page is asked as page 0", asked().none { "page=0" in it })
+        harness.renderApp("search-filtered")
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /** A condition alone is a search, and taking its chip off asks again without it. */
+    @Test
+    fun conditionsAreChipsInTheFieldAndSearchOnTheirOwn() {
+        site.serveJson("u/search/users", """{"users":[{"id":7,"username":"baba","name":null,"avatar_template":""}],"groups":[]}""")
+        harness.bootApp()
+        harness.await("feed") { rowCount() == 2 }
+        openSearch()
+        harness.renderApp("search-idle")
+        clickFilter("标签")
+        val tag = JSONObject(harness.fixture("tags.json")).getJSONArray("tags").getJSONObject(0)
+        harness.await("the tags") { harness.visibleFragment()!!.visibleDialog is SearchPickerSheet }
+        pickInSheet(1)
+        harness.await("a search for the tag alone") { asked().any { "q=tags:${tag.getString("name")}&" in it } }
+
+        clickFilter("作者")
+        val sheet = harness.visibleFragment()!!.visibleDialog as SearchPickerSheet
+        (walk(sheet.window!!.decorView) { it is android.widget.EditText } as android.widget.EditText).setText("ba")
+        harness.await("the site's people") { site.queriesFor("u/search/users").any { "term=ba&" in it } }
+        harness.await("the person in the sheet") {
+            harness.layoutApp()
+            walk(sheet.window!!.decorView) { it is RecyclerListView }.let { (it as RecyclerListView).adapter!!.itemCount == 4 }
+        }
+        pickInSheet(1)
+        harness.await("both conditions") { asked().any { "q=tags:${tag.getString("name")} @baba&" in it } }
+        harness.layoutApp()
+        harness.renderApp("search-two-conditions")
+
+        val chips = chips()
+        assertEquals(2, chips.size)
+        chips[1].performClick()
+        chips[1].performClick()
+        harness.await("the author taken off") { asked().last().contains("q=tags:${tag.getString("name")}&") }
+        assertEquals(1, chips().size)
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /** The site's own history: a tap searches again, and clearing it is the site's to accept. */
+    @Test
+    fun theLastSearchesStandWhereTheHitsWillAndCanBeCleared() {
+        site.serveJson("u/recent-searches.json", """{"success":"OK","recent_searches":["旧的搜索","android"]}""")
+        harness.bootApp()
+        harness.await("feed") { rowCount() == 2 }
+        openSearch()
+        val list = searchPanel()!!.pageList(SearchPanel.PAGE_TOPICS)
+        harness.await("the history") { list.adapter!!.itemCount == 3 }
+        harness.layoutApp()
+        harness.renderApp("search-recent")
+        list.clickItem(list.findViewHolderForAdapterPosition(1)!!.itemView, 1)
+        harness.idleClock(2 * SEARCH_DELAY_MS)
+        harness.await("the old search asked again") { asked().any { "q=旧的搜索&" in it } }
+
+        type("")
+        harness.await("the history back") { list.adapter!!.itemCount == 3 }
+        harness.layoutApp()
+        site.serveFor("u/recent-searches.json") { method ->
+            if (method == "DELETE") MockResponse().setResponseCode(503) else MockResponse().setResponseCode(200).setBody("{}")
+        }
+        clearHistory(list)
+        harness.await("the refused clear") { "DELETE /u/recent-searches.json" in site.recordedRequests }
+        harness.idle()
+        assertEquals("a refusal keeps the history", 3, list.adapter!!.itemCount)
+        site.serveFor("u/recent-searches.json") { MockResponse().setBody("""{"success":"OK"}""") }
+        clearHistory(list)
+        harness.await("the cleared history") { list.adapter!!.itemCount == 0 }
+    }
+
+    private fun asked(): List<String> =
+        site.queriesFor("search.json").map { java.net.URLDecoder.decode(it, "UTF-8") }
+
+    private fun clearHistory(list: RecyclerListView) {
+        val header = list.findViewHolderForAdapterPosition(0)!!.itemView
+        (walk(header) { it is org.telegram.ui.Components.AnimatedTextView })!!.performClick()
+        harness.idle()
+    }
+
+    private fun footerText(list: RecyclerListView): String? {
+        list.scrollToPosition(list.adapter!!.itemCount - 1)
+        harness.layoutApp()
+        val row = list.findViewHolderForAdapterPosition(list.adapter!!.itemCount - 1)?.itemView
+        return (row as? org.telegram.ui.Cells.TextSettingsCell)?.textView?.text?.toString()
+    }
+
+    private fun clickFilter(kind: String) {
+        harness.layoutApp()
+        firstView(android.R.id.content) { it.contentDescription == "筛选" && it.isShown }!!.performClick()
+        harness.idle()
+        clickMenuItem(latestItemOptionsMenu(harness.activity), kind)
+        harness.idle()
+    }
+
+    private fun pickAge(label: String) {
+        clickFilter("时间")
+        val dialog = harness.visibleFragment()!!.visibleDialog!!
+        val row = walk(dialog.window!!.decorView) {
+            it is org.telegram.ui.Cells.RadioColorCell && textOf(it) == label
+        } ?: throw AssertionError("the dialog has no $label")
+        row.performClick()
+        harness.idle()
+    }
+
+    private fun textOf(view: View): String? =
+        (walk(view) { it is android.widget.TextView } as android.widget.TextView?)?.text?.toString()
+
+    /** Position 0 is the sheet's header row and 1 its space; [row] counts the options from 1. */
+    private fun pickInSheet(row: Int) {
+        val sheet = harness.visibleFragment()!!.visibleDialog as SearchPickerSheet
+        val list = walk(sheet.window!!.decorView) { it is RecyclerListView } as RecyclerListView
+        harness.idleClock(400)
+        val position = row + 1
+        list.onItemClickListener!!.onItemClick(list.findViewHolderForAdapterPosition(position)?.itemView ?: list, position)
+        harness.idleClock(400)
+    }
+
+    private fun chips(): List<View> {
+        val found = mutableListOf<View>()
+        walk(searchField()!!) {
+            if (it is org.telegram.ui.ActionBar.ActionBarMenuItem.SearchFilterView) found += it
+            false
+        }
+        return found
+    }
+
+    /** Twelve hits a page; the second page repeats the first page's last one. */
+    private fun hitsPage(page: Int): String {
+        val base = JSONObject(harness.fixture("search.json"))
+        val topic = base.getJSONArray("topics").getJSONObject(0)
+        val first = if (page == 1) 1 else 12
+        base.put("topics", JSONArray((first until first + 12).map {
+            JSONObject(topic.toString()).put("id", 500 + it).put("title", "Topic $it")
+        }))
+        base.put("posts", JSONArray())
+        base.getJSONObject("grouped_search_result").put("more_full_page_results", if (page == 1) true else JSONObject.NULL)
+        return base.toString()
+    }
+
+    private fun moreHits(): String = JSONObject(harness.fixture("search.json"))
+        .apply { getJSONObject("grouped_search_result").put("more_full_page_results", true) }.toString()
 
     /** Search changes windows, not screens; closing it restores the reader's context and draft. */
     @Test
@@ -984,6 +1167,9 @@ internal class SearchTest {
     }
 
     private companion object {
+        /** `u/search/users`: the route the people page asks; one account has no name set. */
+        const val PEOPLE = """{"users":[{"username":"baba","name":null,
+            "avatar_template":"/user_avatar/linux.do/baba/{size}/1.png"}]}"""
         const val QUERY = "NativeDo"
         const val TOPIC_ID = 101L
         const val FLOOR = 4

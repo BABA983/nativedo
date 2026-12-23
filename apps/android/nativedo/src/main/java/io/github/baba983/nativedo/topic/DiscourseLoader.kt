@@ -313,15 +313,47 @@ object DiscourseLoader {
         }
     }
 
-    /** The site's answer to a search: its topics, the posts, and the people it matched. */
+    /** The people a search matched. */
+    fun searchPeople(
+        container: AppContainer,
+        term: String,
+        onLoaded: (List<io.github.baba983.nativedo.core.model.SearchUserSummary>) -> Unit,
+        onFailed: (Throwable) -> Unit,
+    ) {
+        scope.launch {
+            runCatching { container.discourseApiClient.searchPeople(term) }
+                .onSuccess(onLoaded)
+                .onFailure(onFailed)
+        }
+    }
+
+    /** The reader's last searches, as the site keeps them. */
+    fun recentSearches(container: AppContainer, onLoaded: (List<String>) -> Unit, onFailed: (Throwable) -> Unit) {
+        scope.launch {
+            runCatching { container.discourseApiClient.recentSearches() }
+                .onSuccess(onLoaded)
+                .onFailure(onFailed)
+        }
+    }
+
+    fun clearRecentSearches(container: AppContainer, onDone: () -> Unit, onFailed: (Throwable) -> Unit) {
+        scope.launch {
+            runCatching { container.discourseApiClient.clearRecentSearches() }
+                .onSuccess { onDone() }
+                .onFailure(onFailed)
+        }
+    }
+
+    /** One page (from 1) of the site's answer to a search: topics and the posts that matched in them. */
     fun search(
         container: AppContainer,
         query: String,
+        page: Int,
         onLoaded: (io.github.baba983.nativedo.core.model.SearchResult) -> Unit,
         onFailed: (Throwable) -> Unit,
     ) {
         scope.launch {
-            runCatching { container.discourseApiClient.search(query) }
+            runCatching { container.discourseApiClient.search(query, page) }
                 .onSuccess(onLoaded)
                 .onFailure(onFailed)
         }
