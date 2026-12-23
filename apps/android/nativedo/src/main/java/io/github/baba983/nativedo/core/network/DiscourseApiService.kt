@@ -390,6 +390,27 @@ interface DiscourseApiService {
         @Header("X-CSRF-Token") csrfToken: String,
     ): ResponseBody
 
+    /** Reports a post for one of the site's reasons; answers the post, bare, as this reader now sees it. */
+    @FormUrlEncoded
+    @POST("post_actions.json")
+    suspend fun reportPost(
+        @Field("id") postId: Long,
+        @Field("post_action_type_id") reasonId: Int,
+        @Field("message") message: String?,
+        @Header("X-CSRF-Token") csrfToken: String,
+    ): PostDto
+
+    /** Reports a chat message; the site allows four a minute. */
+    @FormUrlEncoded
+    @POST("chat/api/channels/{channel}/messages/{message}/flags")
+    suspend fun reportChatMessage(
+        @Path("channel") channelId: Long,
+        @Path("message") messageId: Long,
+        @Field("flag_type_id") reasonId: Int,
+        @Field("message") message: String?,
+        @Header("X-CSRF-Token") csrfToken: String,
+    ): ResponseBody
+
     @FormUrlEncoded
     @POST("discourse-boosts/posts/{id}/boosts")
     suspend fun createBoost(
@@ -946,6 +967,32 @@ data class SiteResponseDto(
     val categories: List<SiteCategoryDto> = emptyList(),
     @SerialName("category_list")
     val categoryList: SiteCategoryListDto? = null,
+    @SerialName("post_action_types")
+    val postActionTypes: List<PostActionTypeDto> = emptyList(),
+)
+
+/** One entry of `site.json`'s `post_action_types`: the like, or a reason to report. */
+@Serializable
+data class PostActionTypeDto(
+    val id: Int,
+    @SerialName("name_key")
+    val nameKey: String? = null,
+    val name: String? = null,
+    val description: String? = null,
+    @SerialName("is_flag")
+    val isFlag: Boolean = false,
+    val enabled: Boolean = true,
+    @SerialName("require_message")
+    val requireMessage: Boolean = false,
+    val position: Int? = null,
+)
+
+/** What the reader did, or may do, to a post with one of the site's post action types. */
+@Serializable
+data class PostActionSummaryDto(
+    val id: Int,
+    @SerialName("can_act")
+    val canAct: Boolean = false,
 )
 
 /**
@@ -1238,6 +1285,8 @@ data class PostDto(
     val canDelete: Boolean? = null,
     @SerialName("can_recover")
     val canRecover: Boolean? = null,
+    @SerialName("actions_summary")
+    val actionsSummary: List<PostActionSummaryDto> = emptyList(),
     @SerialName("deleted_at")
     val deletedAt: String? = null,
     /** The markdown the site stores; present on a post's own read, absent in a topic window. */
@@ -2041,6 +2090,9 @@ internal fun UserBadgesResponseDto.toModel(): List<UserBadge> {
     }
 }
 
+/** Discourse's fixed id for the like, the one post action type that is not a report. */
+private const val LIKE_ACTION_ID = 2
+
 internal fun PostDto.toModel(
     emojiCatalog: Map<String, String> = emptyMap(),
 ): Post {
@@ -2078,6 +2130,7 @@ internal fun PostDto.toModel(
         canEdit = canEdit == true,
         canDelete = canDelete == true,
         canRecover = canRecover == true,
+        reportReasonIds = actionsSummary.filter { it.canAct && it.id != LIKE_ACTION_ID }.map { it.id },
         isDeleted = deletedAt != null,
         deletedAt = deletedAt.orEmpty(),
         raw = raw.orEmpty(),
@@ -2620,6 +2673,8 @@ data class ChatChannelMetaDto(
     val canDeleteOthers: Boolean = false,
     @SerialName("user_silenced")
     val userSilenced: Boolean = false,
+    @SerialName("can_flag")
+    val canFlag: Boolean = false,
 )
 
 @Serializable
@@ -2725,6 +2780,8 @@ data class ChatMessageDto(
     val reactions: List<ChatReactionDto> = emptyList(),
     /** `MessageSerializer#edited`: the message was revised after it was sent. */
     val edited: Boolean = false,
+    @SerialName("available_flags")
+    val availableFlags: List<String> = emptyList(),
 )
 
 @Serializable
@@ -2792,6 +2849,7 @@ private fun ChatChannelDto.toModel(): ChatChannel = ChatChannel(
     canDeleteSelf = meta?.canDeleteSelf == true,
     canDeleteOthers = meta?.canDeleteOthers == true,
     userSilenced = meta?.userSilenced == true,
+    canFlag = meta?.canFlag == true,
     channelMessageBusLastId = meta?.messageBusLastIds?.channelMessageBusLastId,
     newMessagesBusLastId = meta?.messageBusLastIds?.newMessages,
     isDirectMessage = chatableType == "DirectMessage",
@@ -2865,6 +2923,7 @@ internal fun ChatMessageDto.toModel(): ChatMessage = ChatMessage(
     uploads = uploads.map(UploadResponseDto::toModel),
     reactions = reactions.map { io.github.baba983.nativedo.core.model.PostReaction(id = it.emoji, count = it.count, reacted = it.reacted) },
     edited = edited,
+    reportKeys = availableFlags,
 )
 
 private fun ChatInReplyToDto.toModel(): ChatReplyTarget = ChatReplyTarget(

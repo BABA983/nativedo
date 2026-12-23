@@ -1,5 +1,6 @@
 package io.github.baba983.nativedo.core.network
 
+import io.github.baba983.nativedo.core.model.ReportReason
 import io.github.baba983.nativedo.core.model.Post
 import io.github.baba983.nativedo.core.model.PostBoost
 import io.github.baba983.nativedo.core.model.PostPoll
@@ -1007,6 +1008,40 @@ class DiscourseApiClient(
         runWithSessionBoundary(requiresAuthentication = true) {
             val answer = service.deleteBoost(boostId = boostId, csrfToken = csrfToken())
             if (!answer.isSuccessful) throw retrofit2.HttpException(answer)
+        }
+
+    @Volatile
+    private var reportReasons: List<ReportReason> = emptyList()
+
+    /** The site's reasons for reporting, in its order; read once, since `site.json` is large. */
+    suspend fun fetchReportReasons(): List<ReportReason> = reportReasons.ifEmpty {
+        runWithSessionBoundary(requiresAuthentication = true) {
+            service.site().postActionTypes
+                .filter { it.isFlag && it.enabled }
+                .sortedBy { it.position ?: Int.MAX_VALUE }
+                .map { type ->
+                    ReportReason(
+                        id = type.id,
+                        key = type.nameKey.orEmpty(),
+                        name = type.name.orEmpty(),
+                        description = type.description.orEmpty(),
+                        needsMessage = type.requireMessage,
+                    )
+                }
+        }.also { reportReasons = it }
+    }
+
+    /** Reports a post and answers what the reader may still report it for. */
+    suspend fun reportPost(postId: Long, reasonId: Int, message: String?): List<Int> =
+        runWithSessionBoundary(requiresAuthentication = true) {
+            val csrfToken = csrfToken()
+            readableRefusal { service.reportPost(postId, reasonId, message, csrfToken) }.toModel().reportReasonIds
+        }
+
+    suspend fun reportChatMessage(channelId: Long, messageId: Long, reasonId: Int, message: String?) =
+        runWithSessionBoundary(requiresAuthentication = true) {
+            val csrfToken = chatCsrfToken()
+            readableRefusal { service.reportChatMessage(channelId, messageId, reasonId, message, csrfToken) }.close()
         }
 
     /** Drops one row of the reader's bookmark list; its id is the bookmark's, not the post's. */

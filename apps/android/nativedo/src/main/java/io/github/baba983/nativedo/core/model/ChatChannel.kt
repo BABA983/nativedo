@@ -38,6 +38,8 @@ data class ChatChannel(
     val canDeleteSelf: Boolean = false,
     val canDeleteOthers: Boolean = false,
     val userSilenced: Boolean = false,
+    /** `meta.can_flag`: whether messages here may be reported at all. */
+    val canFlag: Boolean = false,
 ) {
     /** Whether the reader is a member; the site's own membership is the only source of this. */
     val isJoined: Boolean get() = currentUserMembership != null
@@ -105,7 +107,7 @@ data class ChatChannelPage(
  * rendered HTML - the client never cooks [message] itself - and [inReplyTo] carries the target's
  * excerpt and author when the message answers another one.
  */
-data class ChatMessage(
+data class ChatMessage @JvmOverloads constructor(
     val id: Long,
     val message: String = "",
     val cooked: String = "",
@@ -123,6 +125,11 @@ data class ChatMessage(
     /** The site's own reaction groups, with whether the reader is among them. */
     val reactions: List<PostReaction> = emptyList(),
     val edited: Boolean = false,
+    /**
+     * `available_flags`: the [ReportReason.key]s this reader may report it for. Only a read of the
+     * messages route knows them; a live push is serialized for nobody and leaves them empty.
+     */
+    val reportKeys: List<String> = emptyList(),
 )
 
 /**

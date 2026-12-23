@@ -1,0 +1,226 @@
+{
+  "post_action_types": [
+    {
+      "id": 6,
+      "name": "Send @%{username} a message",
+      "name_key": "notify_user",
+      "description": "I want to talk to this person directly and personally about their post.",
+      "short_description": "I want to talk to this person directly and personally about their post.",
+      "applies_to": [
+        "Post",
+        "Chat::Message"
+      ],
+      "position": 1,
+      "require_message": true,
+      "enabled": true,
+      "is_flag": true,
+      "is_used": true,
+      "auto_action_type": false,
+      "system": true
+    },
+    {
+      "id": 3,
+      "name": "Off-Topic",
+      "name_key": "off_topic",
+      "description": "This post is not relevant to the current discussion as defined by the title and first post, and should probably be moved elsewhere.",
+      "short_description": "Not relevant to the discussion",
+      "applies_to": [
+        "Post",
+        "Chat::Message",
+        "DiscourseBoosts::Boost",
+        "DiscourseMiniApp::App"
+      ],
+      "position": 2,
+      "require_message": false,
+      "enabled": true,
+      "is_flag": true,
+      "is_used": true,
+      "auto_action_type": true,
+      "system": true
+    },
+    {
+      "id": 4,
+      "name": "Inappropriate",
+      "name_key": "inappropriate",
+      "description": "This post contains content that a reasonable person would consider offensive, abusive, to be hateful conduct or a violation of <a href=\"/guidelines\">our community guidelines</a>.",
+      "short_description": "A violation of <a href=\"/guidelines\">our community guidelines</a>",
+      "applies_to": [
+        "Post",
+        "Topic",
+        "Chat::Message",
+        "UserProfile",
+        "DiscourseBoosts::Boost",
+        "DiscourseMiniApp::App"
+      ],
+      "position": 3,
+      "require_message": false,
+      "enabled": true,
+      "is_flag": true,
+      "is_used": true,
+      "auto_action_type": true,
+      "system": true
+    },
+    {
+      "id": 8,
+      "name": "Spam",
+      "name_key": "spam",
+      "description": "This post is an advertisement, or vandalism. It is not useful or relevant to the current topic.",
+      "short_description": "This is an advertisement or vandalism",
+      "applies_to": [
+        "Post",
+        "Topic",
+        "Chat::Message",
+        "UserProfile",
+        "DiscourseBoosts::Boost",
+        "DiscourseMiniApp::App"
+      ],
+      "position": 4,
+      "require_message": false,
+      "enabled": true,
+      "is_flag": true,
+      "is_used": true,
+      "auto_action_type": true,
+      "system": true
+    },
+    {
+      "id": 1003,
+      "name": "凑字数",
+      "name_key": "custom_",
+      "description": "该帖通过凑字数来规避帖子最少字数要求。",
+      "short_description": "",
+      "applies_to": [
+        "Post",
+        "Topic",
+        "DiscourseBoosts::Boost",
+        "DiscourseMiniApp::App"
+      ],
+      "position": 5,
+      "require_message": false,
+      "enabled": true,
+      "is_flag": true,
+      "is_used": true,
+      "auto_action_type": true,
+      "system": false
+    },
+    {
+      "id": 1002,
+      "name": "AIGC未截图",
+      "name_key": "custom_aigc",
+      "description": "社区要求AIGC内容必须截图发出，被举报内容未按照要求发出。",
+      "short_description": "",
+      "applies_to": [
+        "Post",
+        "Topic",
+        "Chat::Message",
+        "DiscourseBoosts::Boost",
+        "DiscourseMiniApp::App"
+      ],
+      "position": 6,
+      "require_message": false,
+      "enabled": true,
+      "is_flag": true,
+      "is_used": true,
+      "auto_action_type": true,
+      "system": false
+    },
+    {
+      "id": 1004,
+      "name": "自动回复",
+      "name_key": "custom_flag",
+      "description": "该账号可能已被智能体或脚本接管，存在自动回复违规。",
+      "short_description": "",
+      "applies_to": [
+        "UserProfile"
+      ],
+      "position": 7,
+      "require_message": false,
+      "enabled": true,
+      "is_flag": true,
+      "is_used": true,
+      "auto_action_type": false,
+      "system": false
+    },
+    {
+      "id": 2,
+      "name": "Like",
+      "name_key": "like",
+      "description": "Like this post",
+      "short_description": "Like this post",
+      "applies_to": [
+        "Post"
+      ],
+      "position": 8,
+      "require_message": false,
+      "enabled": true,
+      "is_flag": false,
+      "is_used": true,
+      "auto_action_type": false,
+      "system": true
+    },
+    {
+      "id": 1001,
+      "name": "违规推广",
+      "name_key": "custom_promotion",
+      "description": "此帖子系用户未遵守社区<a href='/faq' target='_blank'>推广规则</a>，进行违规推广。",
+      "short_description": "",
+      "applies_to": [
+        "Topic",
+        "Post",
+        "Chat::Message",
+        "DiscourseBoosts::Boost",
+        "DiscourseMiniApp::App"
+      ],
+      "position": 8,
+      "require_message": false,
+      "enabled": true,
+      "is_flag": true,
+      "is_used": true,
+      "auto_action_type": true,
+      "system": false
+    },
+    {
+      "id": 10,
+      "name": "Illegal",
+      "name_key": "illegal",
+      "description": "This post requires staff attention because I believe it contains content that is illegal.",
+      "short_description": "This is illegal",
+      "applies_to": [
+        "Post",
+        "Topic",
+        "Chat::Message",
+        "UserProfile",
+        "DiscourseBoosts::Boost",
+        "DiscourseMiniApp::App"
+      ],
+      "position": 9,
+      "require_message": true,
+      "enabled": true,
+      "is_flag": true,
+      "is_used": true,
+      "auto_action_type": false,
+      "system": true
+    },
+    {
+      "id": 7,
+      "name": "Something Else",
+      "name_key": "notify_moderators",
+      "description": "This post requires staff attention for another reason not listed above.",
+      "short_description": "Requires staff attention for another reason",
+      "applies_to": [
+        "Post",
+        "Topic",
+        "Chat::Message",
+        "UserProfile",
+        "DiscourseBoosts::Boost",
+        "DiscourseMiniApp::App"
+      ],
+      "position": 10,
+      "require_message": true,
+      "enabled": true,
+      "is_flag": true,
+      "is_used": true,
+      "auto_action_type": false,
+      "system": true
+    }
+  ]
+}

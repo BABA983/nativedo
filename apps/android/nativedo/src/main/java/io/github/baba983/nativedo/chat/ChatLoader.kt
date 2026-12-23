@@ -152,6 +152,22 @@ object ChatLoader {
         }
     }
 
+    fun report(
+        container: AppContainer,
+        channelId: Long,
+        messageId: Long,
+        reasonId: Int,
+        message: String?,
+        onDone: () -> Unit,
+        onFailed: (Throwable) -> Unit,
+    ) {
+        scope.launch {
+            container.chatRepository.report(channelId, messageId, reasonId, message)
+                .onSuccess { onDone() }
+                .onFailure(onFailed)
+        }
+    }
+
     fun send(
         container: AppContainer,
         channelId: Long,
