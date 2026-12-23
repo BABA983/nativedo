@@ -25,4 +25,6 @@ data class TopicSummary(
     val unreadCount: Int = 0,
     val isUnseen: Boolean = false,
     val isMuted: Boolean = false,
+    /** Closed or archived: the topic takes no more replies. */
+    val isClosed: Boolean = false,
 )

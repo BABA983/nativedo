@@ -1282,7 +1282,7 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
         super.onFragmentDestroy();
     }
 
-    /** The home tab's list, from the site's three; the tab host applies it on next launch. */
+    /** The home tab's list, from the site's own; the tab host applies it on next launch. */
     private void chooseHomeFeed() {
         if (getParentActivity() == null) {
             return;

@@ -94,8 +94,21 @@ interface DiscourseApiService {
     @GET("unread.json")
     suspend fun unread(@Query("page") page: Int): TopicListResponseDto
 
+    /** The site's most popular topics of one [period] (`daily` ... `yearly`, `all`). */
     @GET("top.json")
-    suspend fun topTopics(@Query("page") page: Int): TopicListResponseDto
+    suspend fun topTopics(@Query("period") period: String, @Query("page") page: Int): TopicListResponseDto
+
+    /** The site's hot list; the same envelope `latest.json` answers with. */
+    @GET("hot.json")
+    suspend fun hotTopics(@Query("page") page: Int): TopicListResponseDto
+
+    /** Dismisses the reader's new topics. A site with the unified new list needs the flag named. */
+    @FormUrlEncoded
+    @PUT("topics/reset-new")
+    suspend fun resetNew(
+        @Field("dismiss_topics") dismissTopics: Boolean,
+        @Header("X-CSRF-Token") csrfToken: String,
+    ): ResponseBody
 
     /**
      * `GET /topics/private-messages/{username}.json`: the reader's private-message inbox, carried in
@@ -838,6 +851,8 @@ data class TopicDto(
     val unseen: Boolean = false,
     @SerialName("notification_level")
     val notificationLevel: Int? = null,
+    val closed: Boolean = false,
+    val archived: Boolean = false,
 )
 
 /**
@@ -2271,6 +2286,7 @@ private fun TopicDto.toTopicSummary(
         unreadCount = if (notificationLevel != null && notificationLevel >= 2) unreadPosts else 0,
         isUnseen = unseen,
         isMuted = notificationLevel == 0,
+        isClosed = closed || archived,
     )
 }
 

@@ -79,8 +79,21 @@ public final class DiscourseRows {
         );
     }
 
-    /** The excerpt Discourse already computed, falling back to the reply count. */
+    /** How many of a topic's tags its row names; the rest would push the excerpt off the line. */
+    private static final int ROW_TAGS = 2;
+
+    /** Whether the topic is closed and its first tags, then what the topic says. */
     private static String summaryLine(TopicSummary topic) {
+        StringBuilder line = new StringBuilder(topic.isClosed() ? "已关闭 · " : "");
+        final int tags = Math.min(ROW_TAGS, topic.getTags().size());
+        for (int index = 0; index < tags; index++) {
+            line.append('#').append(topic.getTags().get(index)).append(index == tags - 1 ? " · " : " ");
+        }
+        return line.append(preview(topic)).toString();
+    }
+
+    /** The excerpt Discourse already computed, falling back to the reply count. */
+    private static String preview(TopicSummary topic) {
         String excerpt = topic.getExcerpt();
         if (excerpt != null && !excerpt.isEmpty()) {
             return excerpt;
