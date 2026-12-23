@@ -82,6 +82,12 @@ class Flow:
         left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
         adb("shell", "input", "tap", str((left + right) // 2), str((top + bottom) // 2))
 
+    def tap_send(self, node) -> None:
+        """Upstream's send button takes touches only on the round part at its right end."""
+        _, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
+        half = (bottom - top) // 2
+        adb("shell", "input", "tap", str(right - half), str(top + half))
+
     def pid(self) -> str:
         return adb("shell", "pidof", PACKAGE, check=False).strip()
 
@@ -128,7 +134,7 @@ class Flow:
         self.shot("3-typed")
 
         before = self.pid()
-        self.tap(send)
+        self.tap_send(send)
         wait_for("the reply to reach the site", self.site.reply_waiting.is_set, 20, 0.02)
         self.tap(back)
         # The reply is only in flight for a few seconds, so the topic has to be gone by then.

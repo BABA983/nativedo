@@ -60,7 +60,10 @@ class FakeSite:
 
             def handle_any(self) -> None:
                 length = int(self.headers.get("Content-Length") or 0)
-                site.answer(self, self.rfile.read(length).decode("utf-8", "replace"))
+                try:
+                    site.answer(self, self.rfile.read(length).decode("utf-8", "replace"))
+                except ConnectionError:
+                    print("  the app hung up before the answer", flush=True)
 
             do_GET = do_POST = do_PUT = do_DELETE = do_HEAD = handle_any
 
