@@ -22,7 +22,9 @@ from fake_site import BASE, PORT, TOPIC_ID, FakeSite
 
 PACKAGE = "io.github.baba983.nativedo.debug"
 ACTIVITY = f"{PACKAGE}/io.github.baba983.nativedo.app.NativeDoActivity"
-REPLY = "ReplyInFlight"
+# Short, because the emulator's keyboard needs seconds for a key at first and Android drops the
+# keys that have waited ten.
+REPLY = "Hi"
 # The words are upstream's, in English on builds older than the Chinese interface.
 SEND = ("发送", "Send")
 BACK = ("返回", "Go back", "Back")
