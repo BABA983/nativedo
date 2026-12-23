@@ -94,6 +94,11 @@ internal class FakeDiscourseSite {
         requestBodyLog.toList().filter { it.first == path.trimStart('/') }.map { it.second }
     }
 
+    /** Every live poll's form, which names the channels it follows and from where. */
+    fun pollBodies(): List<String> = synchronized(this) {
+        requestBodyLog.toList().filter { it.first.startsWith("message-bus/") }.map { it.second }
+    }
+
     /** The CSRF token a write carried on [path]. */
     fun csrfHeaderFor(path: String): String? = synchronized(this) {
         csrfHeaders[path.trimStart('/')]

@@ -42,6 +42,8 @@ data class TopicDetail(
      * the site carried none; never reordered or guessed.
      */
     val suggestedTopics: List<TopicSummary> = emptyList(),
+    /** The position of the topic's live channel when the site answered; null when it named none. */
+    val messageBusLastId: Long? = null,
     /**
      * Whether this topic was answered from the persisted offline cache rather than the site. A live
      * answer leaves it false; the UI suppresses writes and says so while it is true.

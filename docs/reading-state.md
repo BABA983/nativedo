@@ -180,6 +180,14 @@ checks forward/backward reading, the fully-read arrow, deleted floors and jump
 loading/retry. Discussion-page counts remain the root's remaining replies, not
 the ordinary topic's unread badge.
 
+A reply written while the topic is open joins the end of the stream, through the topic's own
+live channel ([TopicRepliesStateHolder](../apps/android/nativedo/src/main/java/io/github/baba983/nativedo/core/messagebus/TopicRepliesStateHolder.kt)).
+The list never moves by itself: the arrow appears or its number grows, and says "有 N 条新回复"
+when those are all that is unread. Only a reader near the end has the new floor loaded for
+them. Edits, reactions and deletions of floors already on screen still need a reload. The
+[new-reply flow](../apps/android/nativedo/src/test/java/io/github/baba983/nativedo/topic/TopicNewRepliesTest.kt)
+covers a window answer older than the reply, ignored people and the poster filter.
+
 A topic keeps at most about 200 floors loaded. When a page lands beyond that, the floors
 at the other end and more than three pages from the viewport are let go, and paging back
 reads them again; the row being read does not move. Nothing is released while posts are

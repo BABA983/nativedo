@@ -112,9 +112,9 @@ class TopicReadReporter(
      * floors it missed, which is what makes its unread counts agree with the reader's own memory.
      */
     fun start(detail: TopicDetail): Int {
+        extendTo(detail.highestPostNumber)
         if (!started) {
             started = true
-            highestFloor = detail.highestPostNumber
             reportedFloor = detail.lastReadPostNumber.coerceAtLeast(0)
             reachedFloor = maxOf(reportedFloor, key?.let(store::load) ?: 0)
                 .coerceAtMost(highestFloor.takeIf { it > 0 } ?: Int.MAX_VALUE)
@@ -123,6 +123,11 @@ class TopicReadReporter(
             }
         }
         return reachedFloor
+    }
+
+    /** The topic now reaches [floor]: a later answer, or its live channel, named a newer post. */
+    fun extendTo(floor: Int) {
+        highestFloor = maxOf(highestFloor, floor)
     }
 
     /**
@@ -408,6 +413,6 @@ class TopicReadReporter(
      */
     val reachedFloorMark: Int get() = reachedFloor
 
-    /** The topic's last floor, as the site first answered it; 0 when no read named one. */
+    /** The newest floor any answer or live event named; 0 when none did. */
     val highestFloorMark: Int get() = highestFloor
 }

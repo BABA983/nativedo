@@ -43,6 +43,8 @@ import java.util.Set;
 
 import io.github.baba983.nativedo.app.NativeDo;
 import io.github.baba983.nativedo.app.NativeDoActivity;
+import io.github.baba983.nativedo.core.messagebus.TopicRepliesStateHolder;
+import io.github.baba983.nativedo.core.network.TopicPostEvent;
 import io.github.baba983.nativedo.core.di.AppContainer;
 import io.github.baba983.nativedo.core.model.ChatUser;
 import io.github.baba983.nativedo.core.model.Post;
@@ -602,6 +604,9 @@ public class TopicFragment extends BaseFragment
     /** Floor numbers whose reply target is being read from the site, so each is asked for once. */
     private final java.util.HashSet<Integer> replyRequestsInFlight = new java.util.HashSet<>();
     private List<Long> streamPostIds = new ArrayList<>();
+    /** The topic's live channel, and every reply it named while this screen was open, by post id. */
+    private TopicRepliesStateHolder newReplies;
+    private final Map<Long, TopicPostEvent> arrivedReplies = new java.util.LinkedHashMap<>();
     /**
      * Where the loaded window sits in that stream, the pages on their way and the reading mode the
      * rows on screen were read in. The screen renders what it reports; the state, its races and
@@ -2468,6 +2473,9 @@ public class TopicFragment extends BaseFragment
         if (returnsToQuote()) {
             return "回到刚才的 #" + returnFloor;
         }
+        if (remaining > 0 && remaining == unreadArrivedReplies()) {
+            return "有 " + remaining + " 条新回复，点按查看";
+        }
         if (remaining > 0) {
             return "还有 " + remaining + " 条未读帖子，点按查看";
         }
@@ -3008,6 +3016,8 @@ public class TopicFragment extends BaseFragment
         if (reporter != null) {
             reporter.start(detail);
         }
+        followNewReplies(detail);
+        takeArrivedReplies(detail.getHighestPostNumber());
         picks.clear();
         bind(detail);
         if (scrollTo > 0) {
@@ -3023,6 +3033,74 @@ public class TopicFragment extends BaseFragment
         // scroll to report them from.
         listView.post(this::reportViewport);
         return kotlin.Unit.INSTANCE;
+    }
+
+    /** Follows the topic's live channel from the first live answer on, until the screen is destroyed. */
+    private void followNewReplies(TopicDetail detail) {
+        if (newReplies != null || threadMode || detail.getFromCache() || detail.getMessageBusLastId() == null) {
+            return;
+        }
+        newReplies = new TopicRepliesStateHolder(container.getMessageBusSession(), detail.getId(),
+                detail.getMessageBusLastId(), new TopicRepliesStateHolder.Listener() {
+                    @Override
+                    public void onReply(TopicPostEvent event) {
+                        arrivedReplies.put(event.getId(), event);
+                        if (topicSearch != null || topicDetail == null) {
+                            return;
+                        }
+                        takeArrivedReplies(0);
+                        updateTopicPageDown();
+                        maybeLoadNextPage(0);
+                    }
+
+                    @Override
+                    public void onReplyGone(long postId) {
+                        if (reading.hasPageInFlight()) {
+                            // The page on its way leaves it out by itself.
+                            return;
+                        }
+                        arrivedReplies.remove(postId);
+                        // A floor already loaded stays where the reader may be reading it; only one
+                        // still below the window stops being counted.
+                        int index = streamPostIds.indexOf(postId);
+                        if (topicSearch == null && index >= reading.getNextPageStart()) {
+                            streamPostIds = new ArrayList<>(streamPostIds);
+                            streamPostIds.remove(index);
+                            updateTopicPageDown();
+                        }
+                    }
+                });
+    }
+
+    /**
+     * Adds the replies the live channel named to the end of the stream. A window read answered
+     * before a reply was written replaces the stream without it, so every arrival is kept and
+     * offered again; one at or below [knownFloor] that the answer leaves out was deleted since.
+     * Reading only the poster's floors, the stream takes only the poster's.
+     */
+    private void takeArrivedReplies(int knownFloor) {
+        List<Long> stream = new ArrayList<>(streamPostIds);
+        for (TopicPostEvent reply : arrivedReplies.values()) {
+            if (reporter != null) {
+                reporter.extendTo(reply.getPostNumber());
+            }
+            if (reply.getPostNumber() > knownFloor && !stream.contains(reply.getId())
+                    && (!reading.isOnlyOp() || java.util.Objects.equals(reply.getUsername(), opUsername()))) {
+                stream.add(reply.getId());
+            }
+        }
+        streamPostIds = stream;
+    }
+
+    /** How many of the replies that arrived while the topic was open are still unread. */
+    private int unreadArrivedReplies() {
+        int count = 0;
+        for (TopicPostEvent reply : arrivedReplies.values()) {
+            if (reporter != null && reply.getPostNumber() > reporter.getReachedFloorMark()) {
+                count++;
+            }
+        }
+        return count;
     }
 
     /**
@@ -4071,6 +4149,9 @@ public class TopicFragment extends BaseFragment
                     host, org.telegram.messenger.R.raw.info, "修改还没有提交，再次编辑这一楼时会接着写"));
         }
         stopReplyPresence(true);
+        if (newReplies != null) {
+            newReplies.close();
+        }
         if (composerTools != null) {
             composerTools.onDestroy();
             composerTools = null;
@@ -4368,6 +4449,7 @@ public class TopicFragment extends BaseFragment
         }
         topicDetail = searchReadingDetail;
         streamPostIds = topicDetail.getStreamPostIds();
+        takeArrivedReplies(topicDetail.getHighestPostNumber());
         noteServedFromCache(topicDetail.getFromCache());
         reading.bindWindow(streamPostIds, searchReadingPosts);
         bindPosts(searchReadingPosts);
@@ -5220,7 +5302,19 @@ public class TopicFragment extends BaseFragment
             }
             List<Post> loaded = pagePayload.getPosts();
             noteServedFromCache(showingCachedContent || pagePayload.getFromCache() || anyPostFromCache(loaded));
-            reading.finishForwardPage(generation, end);
+            // The site leaves out a post it no longer shows; one the live channel had named must not
+            // stay counted below the last row.
+            List<Long> left = new ArrayList<>(page);
+            left.retainAll(arrivedReplies.keySet());
+            for (Post post : loaded) {
+                left.remove(post.getId());
+            }
+            if (!left.isEmpty()) {
+                streamPostIds = new ArrayList<>(streamPostIds);
+                streamPostIds.removeAll(left);
+                arrivedReplies.keySet().removeAll(left);
+            }
+            reading.finishForwardPage(generation, end - left.size());
             int firstNew = bubbles.size();
             int floorsBefore = floors.size();
             // The page's floors are known before its bubbles are built, so a reply among them that
@@ -5276,6 +5370,10 @@ public class TopicFragment extends BaseFragment
                 bindNextTopicCandidate(pagePayload.getSuggestedTopics(), topicId);
             }
             releaseDistantFloors(true);
+            if (lastStreamPage && !reading.isAtStreamEnd(streamPostIds.size())) {
+                // Another reply arrived while this page was on its way.
+                listView.post(() -> maybeLoadNextPage(0));
+            }
             return kotlin.Unit.INSTANCE;
         }, error -> {
             if (!reading.isCurrent(generation)) {
