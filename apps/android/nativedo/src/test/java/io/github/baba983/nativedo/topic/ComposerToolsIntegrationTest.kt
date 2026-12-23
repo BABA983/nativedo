@@ -122,6 +122,50 @@ internal class ComposerToolsIntegrationTest {
     @Test fun replyMentionsFollowTheCapsuleAndPauseSilencesDraftWrites() = checkMentions(false)
     @Test fun newTopicMentionsHaveNoInventedTopicContext() = checkMentions(true)
 
+    /**
+     * `#` offers boards and tags the way `@` offers people. The failure modes: a pick that inserts
+     * the shown name instead of the reference the site resolves, a pick that eats the Chinese text
+     * after the caret (it has no spaces to stop at), a heading or a link's anchor that opens the
+     * list, and a slow answer for `#` shown over an `@`.
+     */
+    @Test fun aHashOffersBoardsAndTagsAndInsertsWhatTheSiteResolves() {
+        site.serveJson("hashtags/search.json", harness.fixture("hashtags-search.json"))
+        val fragment = open(false)
+        val field = composer(fragment).editField!!
+        fun type(text: String, caret: Int = text.length) {
+            field.setText(text)
+            field.setSelection(caret)
+            harness.idleClock(400)
+        }
+        val panel = descendants(fragment.fragmentView).filterIsInstance<DiscourseMentionsPanel>().single()
+        fun count() = (panel.adapter as DiscourseMentionsAdapter).candidateCount()
+
+        type("请看，#开发这个版块", caret = 6)
+        harness.await("the boards and tags") { count() == 2 && panel.isShowing }
+        assertEquals(
+            "term=开发&order[]=category&order[]=tag&order[]=channel",
+            java.net.URLDecoder.decode(site.queriesFor("hashtags/search.json").last(), "UTF-8"),
+        )
+        assertTrue("people are not asked for", site.queriesFor("u/search/users").isEmpty())
+        harness.idleClock(600)
+        retain("reply-hashtags")
+        val list = panel.listView
+        list.onItemClickListener.onItemClick(null, 1)
+        assertEquals("请看，#develop 这个版块", field.text.toString())
+        assertEquals("the caret stands after the reference", "请看，#develop ".length, field.selectionStart)
+
+        type("#dev")
+        harness.await("the list again") { panel.isShowing }
+        list.onItemClickListener.onItemClick(null, 2)
+        assertEquals("a name shared by both kinds keeps its kind", "#develop::tag ", field.text.toString())
+
+        val asked = site.queriesFor("hashtags/search.json").size
+        for (text in listOf("## ", "https://linux.do/t/1#reply", "a#b", "# 标题")) type(text)
+        assertEquals("none of these names a board", asked, site.queriesFor("hashtags/search.json").size)
+        assertFalse(panel.isShowing)
+        harness.assertNoTelegramSideEffects()
+    }
+
     private fun checkEmoji(newTopic: Boolean) {
         val fragment = open(newTopic)
         val composer = composer(fragment)

@@ -113,6 +113,9 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
     private static final int ROW_DEVICES = 29;
     private static final int ROW_SYSTEM_NOTIFICATIONS = 30;
     private static final int ROW_DEFAULT_LINKS = 31;
+    private static final int ROW_LEADERBOARD = 32;
+    private static final int ROW_CONNECT = 33;
+    private static final int ROW_INVITE = 34;
 
     /** Upstream's header block: a 120dp avatar container and the two titles, 200dp minus the 12dp
      * the list adds above it ({@code SettingsActivity.fillItems}'s {@code asCustomShadow(topView,
@@ -885,6 +888,18 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
         }
         items.add(UItem.asShadow(null));
 
+        items.add(UItem.asHeader("站点页面"));
+        items.add(SettingCell.Factory.of(ROW_LEADERBOARD,
+                IconBackgroundColors.ORANGE.top, IconBackgroundColors.ORANGE.bottom,
+                org.telegram.messenger.R.drawable.msg_stats, "排行榜"));
+        items.add(SettingCell.Factory.of(ROW_CONNECT,
+                IconBackgroundColors.CYAN.top, IconBackgroundColors.CYAN.bottom,
+                org.telegram.messenger.R.drawable.msg_openprofile, "Connect", "信任等级进度与授权应用"));
+        items.add(SettingCell.Factory.of(ROW_INVITE,
+                IconBackgroundColors.GREEN.top, IconBackgroundColors.GREEN.bottom,
+                org.telegram.messenger.R.drawable.msg_invited, "邀请"));
+        items.add(UItem.asShadow("这些页面在网页里打开，第一次可能需要在那里登录。"));
+
         items.add(UItem.asHeader("帮助"));
         items.add(SettingCell.Factory.of(ROW_DIAGNOSTICS,
                 IconBackgroundColors.BLUE_LIGHT.top, IconBackgroundColors.BLUE_LIGHT.bottom,
@@ -1052,6 +1067,12 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
                     .startBrowserAuthorization(getParentActivity());
         } else if (item.id == ROW_SIGN_OUT) {
             confirmSignOut();
+        } else if (item.id == ROW_LEADERBOARD) {
+            openSitePage("/leaderboard");
+        } else if (item.id == ROW_CONNECT) {
+            Browser.openUrl(getParentActivity(), "https://connect.linux.do/");
+        } else if (item.id == ROW_INVITE) {
+            openSitePage("/new-invite");
         } else if (item.id == ROW_HELP_ABOUT) {
             openSitePage("/about");
         } else if (item.id == ROW_HELP_FAQ) {

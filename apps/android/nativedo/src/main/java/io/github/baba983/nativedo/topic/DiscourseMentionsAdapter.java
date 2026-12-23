@@ -57,7 +57,7 @@ public class DiscourseMentionsAdapter extends MentionsAdapter {
     private final DiscourseMentionsPanel panel;
 
     private final List<MentionCandidate> items = new ArrayList<>();
-    /** Per row, the peer upstream's cell binds; exactly one of these is non-null. */
+    /** Per row, the peer upstream's cell binds; exactly one is non-null, and neither for a hashtag. */
     private final List<TLRPC.User> users = new ArrayList<>();
     private final List<TLRPC.Chat> chats = new ArrayList<>();
 
@@ -109,7 +109,10 @@ public class DiscourseMentionsAdapter extends MentionsAdapter {
         chats.clear();
         String baseUrl = panel.mentionBaseUrl();
         for (MentionCandidate candidate : next) {
-            if (candidate.isGroup()) {
+            if (!candidate.getHashtagKind().isEmpty()) {
+                users.add(null);
+                chats.add(null);
+            } else if (candidate.isGroup()) {
                 users.add(null);
                 chats.add(groupChat(candidate));
             } else {
@@ -213,6 +216,11 @@ public class DiscourseMentionsAdapter extends MentionsAdapter {
         TLRPC.Chat chat = position >= 0 && position < chats.size() ? chats.get(position) : null;
         if (chat != null) {
             cell.setChat(chat);
+            return;
+        }
+        MentionCandidate hashtag = itemAt(position);
+        if (hashtag != null) {
+            cell.setBotCommand("#" + hashtag.getDisplayName(), hashtag.getHashtagKind(), null, false);
         } else {
             cell.setText("");
         }

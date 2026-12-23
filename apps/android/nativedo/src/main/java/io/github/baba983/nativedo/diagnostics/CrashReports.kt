@@ -139,7 +139,7 @@ object CrashReports {
         Regex("(?i)\\b([a-z][a-z0-9+.-]*)://([^/\\s\"'<>?#]*)[^\\s\"'<>]*")
             to { m -> "${m.groupValues[1]}://${m.groupValues[2].substringAfterLast('@')}/<redacted>" },
         Regex("[\\w.+-]+@[\\w-]+(\\.[\\w-]+)+") to { _ -> "<email>" },
-        Regex("(?i)(/u/|/users/|private-messages(?:-sent|-unread)?/|/user_avatar/[^/\\s]+/)[^/\\s.?]+")
+        Regex("(?i)(/u/|/users/|private-messages(?:-sent|-unread|-archive)?/|/user_avatar/[^/\\s]+/)[^/\\s.?]+")
             to { m -> m.groupValues[1] + "<user>" },
         Regex("(?<![\\w.])@[\\w.-]{2,}") to { _ -> "@<user>" },
         Regex("\\b(\\d{1,3}\\.){3}\\d{1,3}\\b") to { _ -> "<ip>" },

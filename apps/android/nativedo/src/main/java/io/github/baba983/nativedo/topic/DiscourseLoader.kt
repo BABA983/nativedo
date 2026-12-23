@@ -162,6 +162,50 @@ object DiscourseLoader {
         }
     }
 
+    fun setCategoryNotificationLevel(
+        container: AppContainer,
+        categoryId: Int,
+        level: Int,
+        onDone: () -> Unit,
+        onFailed: (Throwable) -> Unit,
+    ) {
+        scope.launch {
+            runCatching { container.discourseApiClient.setCategoryNotificationLevel(categoryId, level) }
+                .onSuccess {
+                    container.categoryStore.setNotificationLevel(categoryId, level)
+                    onDone()
+                }
+                .onFailure(onFailed)
+        }
+    }
+
+    fun tagNotificationLevel(
+        container: AppContainer,
+        tagId: Long,
+        onLoaded: (Int) -> Unit,
+        onFailed: (Throwable) -> Unit,
+    ) {
+        scope.launch {
+            runCatching { container.discourseApiClient.tagNotificationLevel(tagId) }
+                .onSuccess(onLoaded)
+                .onFailure(onFailed)
+        }
+    }
+
+    fun setTagNotificationLevel(
+        container: AppContainer,
+        tagId: Long,
+        level: Int,
+        onDone: () -> Unit,
+        onFailed: (Throwable) -> Unit,
+    ) {
+        scope.launch {
+            runCatching { container.discourseApiClient.setTagNotificationLevel(tagId, level) }
+                .onSuccess { onDone() }
+                .onFailure(onFailed)
+        }
+    }
+
     /**
      * The name of one of the site's categories, from the shared category store the topic list
      * already fills. A category the site did not name (or a store that could not load) answers

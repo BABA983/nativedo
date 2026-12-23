@@ -35,6 +35,21 @@ object PrivateMessagesLoader {
         }
     }
 
+    /** Puts a message away, or back into the inbox. */
+    fun archive(
+        container: AppContainer,
+        topicId: Long,
+        archive: Boolean,
+        onDone: () -> Unit,
+        onFailed: (Throwable) -> Unit,
+    ) {
+        scope.launch {
+            runCatching { container.discourseApiClient.archivePrivateMessage(topicId, archive) }
+                .onSuccess { onDone() }
+                .onFailure(onFailed)
+        }
+    }
+
     /**
      * Starts a private message and reports the topic the site created. The site owns the permission
      * checks: a recipient the reader may not message comes back as a refusal the caller shows.
