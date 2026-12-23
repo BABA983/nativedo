@@ -42,6 +42,7 @@ import io.github.baba983.nativedo.core.model.NotificationCursor;
 import io.github.baba983.nativedo.core.model.NotificationItem;
 import io.github.baba983.nativedo.core.model.NotificationPage;
 import io.github.baba983.nativedo.core.session.AppSessionState;
+import io.github.baba983.nativedo.core.ui.RowsAdapter;
 import io.github.baba983.nativedo.feature.notifications.data.NotificationRepository;
 import io.github.baba983.nativedo.messagecenter.MessageCenterChild;
 import io.github.baba983.nativedo.sessionui.SessionUi;
@@ -103,6 +104,7 @@ public class NotificationsFragment extends BaseFragment
     private static final int LOAD_MORE_THRESHOLD = 3;
 
     private RecyclerListView listView;
+    private NotificationAdapter adapter;
     /** Upstream's own pull-to-refresh around the list, as the topic list has it. */
     private FeedRefreshLayout refreshLayout;
     /** Whether the reader pulled for the read in hand, so its drop has to be put away. */
@@ -187,7 +189,7 @@ public class NotificationsFragment extends BaseFragment
      */
     private final org.telegram.messenger.NotificationCenter.NotificationCenterDelegate themeObserver =
             (id, account, args) -> AndroidUtilities.runOnUIThread(() -> {
-                notifyRowsChanged();
+                adapter.notifyDataSetChanged();
                 if (progressView != null) {
                     // The shimmer reads the theme colours at draw time; a redraw is its recolour.
                     progressView.invalidate();
@@ -240,7 +242,8 @@ public class NotificationsFragment extends BaseFragment
 
         listView = new RecyclerListView(context);
         listView.setLayoutManager(new LinearLayoutManager(context));
-        listView.setAdapter(new NotificationAdapter());
+        adapter = new NotificationAdapter();
+        listView.setAdapter(adapter);
         refreshLayout = new FeedRefreshLayout(context, listView, resourceProvider, () -> {
             pulling = true;
             refresh();
@@ -551,7 +554,7 @@ public class NotificationsFragment extends BaseFragment
     @Override
     public void onParentScrollToTop() {
         if (listView != null) {
-            listView.smoothScrollToPosition(0);
+            adapter.scrollToTop();
         }
     }
 
@@ -902,7 +905,8 @@ public class NotificationsFragment extends BaseFragment
                 actors.add(actor(item));
             }
             empty = items.isEmpty();
-            notifyRowsChanged();
+            adapter.rowsChanged(true);
+            updateStateView();
         });
         fetchAvatars();
     }
@@ -1024,8 +1028,9 @@ public class NotificationsFragment extends BaseFragment
             if (url == null || DiscourseAvatars.INSTANCE.isCached(actor)) {
                 continue;
             }
+            final long id = items.get(index).getId();
             DiscourseLoader.INSTANCE.cacheAvatar(container, url, actor, () -> {
-                notifyRowsChanged();
+                adapter.redrawRow(id);
                 return kotlin.Unit.INSTANCE;
             });
         }
@@ -1054,13 +1059,24 @@ public class NotificationsFragment extends BaseFragment
     }
 
     private void notifyRowsChanged() {
-        if (listView != null && listView.getAdapter() != null) {
-            listView.getAdapter().notifyDataSetChanged();
+        if (adapter != null) {
+            adapter.rowsChanged(false);
         }
         updateStateView();
     }
 
-    private class NotificationAdapter extends RecyclerListView.SelectionAdapter {
+    private class NotificationAdapter extends RowsAdapter {
+
+        @Override
+        public long getItemId(int position) {
+            int type = getItemViewType(position);
+            return type == TYPE_NOTIFICATION ? items.get(position - rowsAbove()).getId() : -1 - type;
+        }
+
+        @Override
+        protected Object content(int position) {
+            return getItemViewType(position) == TYPE_NOTIFICATION ? items.get(position - rowsAbove()) : kind;
+        }
 
         @NonNull
         @Override

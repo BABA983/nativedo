@@ -46,6 +46,7 @@ import org.telegram.ui.DialogsActivity;
 import org.telegram.ui.RecyclerListViewScroller;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import io.github.baba983.nativedo.R;
@@ -61,6 +62,7 @@ import io.github.baba983.nativedo.core.model.CategorySummary;
 import io.github.baba983.nativedo.core.model.Tag;
 import io.github.baba983.nativedo.core.model.TopicSummary;
 import io.github.baba983.nativedo.core.session.AppSessionState;
+import io.github.baba983.nativedo.core.ui.RowsAdapter;
 import io.github.baba983.nativedo.feature.topic.data.TopicReadMarks;
 import io.github.baba983.nativedo.sessionui.SessionUi;
 import io.github.baba983.nativedo.sessionui.SessionUiAction;
@@ -1190,7 +1192,7 @@ public class TopicListFragment extends BaseFragment
                         feed.authors.add(DiscourseRows.topicAuthor(topic, container.getBaseUrl()));
                     }
                     if (page.feed == feed) {
-                        page.adapter.notifyDataSetChanged();
+                        page.adapter.rowsChanged(true);
                         updatePageState(page);
                         if (page.refreshLayout != null) {
                             page.refreshLayout.setRefreshing(false);
@@ -1242,7 +1244,7 @@ public class TopicListFragment extends BaseFragment
         final int pageNumber = feed.nextPage;
         feed.loadingMore = true;
         feed.moreFailed = false;
-        page.adapter.notifyDataSetChanged();
+        page.adapter.rowsChanged(false);
         loadFeed(container, feed.tabId, pageNumber,
                 loadedPage -> {
                     if (feed.generation != generation) {
@@ -1264,7 +1266,7 @@ public class TopicListFragment extends BaseFragment
                         feed.authors.add(DiscourseRows.topicAuthor(topic, container.getBaseUrl()));
                     }
                     if (page.feed == feed) {
-                        page.adapter.notifyDataSetChanged();
+                        page.adapter.rowsChanged(false);
                     }
                     updateOfflineMarker();
                     fetchAvatars(feed);
@@ -1279,7 +1281,7 @@ public class TopicListFragment extends BaseFragment
                     feed.moreFailure = TopicLoadFailure.of(error);
                     FileLog.e("topic list page failed", error);
                     if (page.feed == feed) {
-                        page.adapter.notifyDataSetChanged();
+                        page.adapter.rowsChanged(false);
                     }
                     return kotlin.Unit.INSTANCE;
                 });
@@ -1544,7 +1546,7 @@ public class TopicListFragment extends BaseFragment
     private void fetchAvatars(CategoryFeed feed) {
         for (int index = 0; index < feed.authors.size(); index++) {
             final TLRPC.User author = feed.authors.get(index);
-            final int row = index;
+            final long topicId = feed.topics.get(index).getId();
             String template = index < feed.topics.size() ? feed.topics.get(index).getAuthorAvatarTemplate() : null;
             String url = template == null ? null : DiscourseAvatars.INSTANCE.url(
                     template, container.getBaseUrl(), DiscourseAvatars.DEFAULT_SIZE);
@@ -1557,8 +1559,8 @@ public class TopicListFragment extends BaseFragment
                 // identity must not re-bind a row of the reader it no longer belongs to.
                 if (feed.generation == generation && viewPages != null) {
                     for (ViewPage bound : viewPages) {
-                        if (bound.feed == feed && bound.adapter != null && row < bound.feed.topics.size()) {
-                            bound.adapter.notifyItemChanged(row);
+                        if (bound.feed == feed && bound.adapter != null) {
+                            bound.adapter.redrawRow(topicId);
                         }
                     }
                 }
@@ -3014,8 +3016,8 @@ public class TopicListFragment extends BaseFragment
     /** A second tap on the reader's tab: the list goes back to its top. */
     @Override
     public void onParentScrollToTop() {
-        if (listView != null) {
-            listView.smoothScrollToPosition(0);
+        if (currentPage() != null) {
+            currentPage().adapter.scrollToTop();
         }
     }
 
@@ -3645,7 +3647,7 @@ public class TopicListFragment extends BaseFragment
         return -1;
     }
 
-    private class TopicListAdapter extends RecyclerListView.SelectionAdapter {
+    private class TopicListAdapter extends RowsAdapter {
 
         /** One topic row. */
         private static final int VIEW_TYPE_TOPIC = 0;
@@ -3657,6 +3659,29 @@ public class TopicListFragment extends BaseFragment
 
         TopicListAdapter(ViewPage page) {
             this.page = page;
+        }
+
+        @Override
+        public long getItemId(int position) {
+            return getItemViewType(position) == VIEW_TYPE_MORE ? -1 : page.feed.topics.get(position).getId();
+        }
+
+        @Override
+        protected Object content(int position) {
+            if (getItemViewType(position) == VIEW_TYPE_MORE) {
+                return Arrays.asList(page.feed.moreFailed, page.feed.moreFailure);
+            }
+            final TopicSummary topic = page.feed.topics.get(position);
+            return Arrays.asList(topic, TopicReadMarks.INSTANCE.isReadInFull(topic.getId()));
+        }
+
+        /** The header's offset is read from the list's own position (DialogsActivity's scroll listener). */
+        @Override
+        protected void onTopScroll() {
+            invalidateScrollY = true;
+            if (fragmentView != null) {
+                fragmentView.invalidate();
+            }
         }
 
         @NonNull
@@ -3765,8 +3790,6 @@ public class TopicListFragment extends BaseFragment
                 openRecovery(feed.moreFailure == TopicLoadFailure.Challenge);
                 return;
             }
-            feed.moreFailed = false;
-            page.adapter.notifyDataSetChanged();
             requestMore(page, feed);
         } : null);
     }
@@ -3792,8 +3815,8 @@ public class TopicListFragment extends BaseFragment
         /** A second tap on the tab in front of the reader: the list goes back to its top. */
         @Override
         public void onSamePageSelected() {
-            if (listView != null) {
-                listView.smoothScrollToPosition(0);
+            if (currentPage() != null) {
+                currentPage().adapter.scrollToTop();
             }
         }
 
