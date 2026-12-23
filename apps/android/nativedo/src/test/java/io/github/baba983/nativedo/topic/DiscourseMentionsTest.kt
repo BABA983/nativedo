@@ -72,7 +72,7 @@ import java.util.concurrent.TimeUnit
 )
 internal class DiscourseMentionsTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
     private var mentions: DiscourseMentions? = null
     private var owner: BaseFragment? = null

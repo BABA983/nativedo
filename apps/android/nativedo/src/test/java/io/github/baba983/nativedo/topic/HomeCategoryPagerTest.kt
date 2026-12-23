@@ -72,7 +72,7 @@ import okhttp3.mockwebserver.MockResponse
 )
 internal class HomeCategoryPagerTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     @Before
@@ -238,7 +238,7 @@ internal class HomeCategoryPagerTest {
         // standing behind its shimmer (the page has no feed yet), which is DialogsActivity's own
         // empty-view behaviour, so the pair is counted by its frames.
         assertEquals("the pair is on screen mid-slide", 2, visiblePages())
-        harness.idle(2)
+        harness.frame(2)
         harness.renderAppFrame("home-category-slide-mid")
         harness.idleClock(400)
         harness.layoutApp()
@@ -307,7 +307,7 @@ internal class HomeCategoryPagerTest {
         val frame = harness.visibleFragment()!!.fragmentView
 
         drag(frame, fromX = harness.width * 0.6f, toX = harness.width * 0.15f)
-        harness.idleClock(400)
+        harness.idleClock(700)
         harness.layoutApp()
 
         assertEquals("the drag lands on the next category", tabIds()[1], strip.currentTabId)
@@ -316,7 +316,7 @@ internal class HomeCategoryPagerTest {
         assertEquals("with that category's own feed", 20, rowCount())
 
         drag(frame, fromX = harness.width * 0.4f, toX = harness.width * 0.85f)
-        harness.idleClock(400)
+        harness.idleClock(700)
         harness.layoutApp()
 
         assertEquals("a drag back returns to the all-topics tab", 0, strip.currentTabId)
@@ -393,6 +393,7 @@ internal class HomeCategoryPagerTest {
         val frame = fragment.fragmentView
         val list = shownList() ?: throw AssertionError("no topic list on screen")
         list.scrollBy(0, AndroidUtilities.dp(600f))
+        harness.idleClock(400)
         harness.drawApp()
         val field = fragmentField("searchField") as View
         val collapsed = offset()
@@ -606,7 +607,7 @@ internal class HomeCategoryPagerTest {
         val progresses = ArrayList<Float>()
         var i = 0
         while (i++ < 400 && strip.isAnimatingIndicator) {
-            harness.idle(1)
+            harness.frame()
             progresses += indicatorProgress()
             assertFalse("the drag settle stays out of the tap's animation", tabsAnimationInProgress())
         }
@@ -629,8 +630,7 @@ internal class HomeCategoryPagerTest {
     /**
      * Paints the release settle's own frames - the point the finger lifts, a middle frame, and the
      * landing - plus a cancelled release's middle and its return, so the strip's travel can be
-     * reviewed without re-running the gesture. Rendering is done with a zero task budget so the
-     * draw pass does not itself advance the animation being sampled.
+     * reviewed without re-running the gesture.
      */
     @Test
     fun theReleaseSettleFramesArePaintedForReview() {
@@ -836,15 +836,13 @@ internal class HomeCategoryPagerTest {
     }
 
     /**
-     * Steps the settle one queued task at a time, recording (page, indicator) after each, until it
-     * ends. Robolectric's `runOneTask` advances the clock to the task it runs, so each loop is one
-     * animation frame; the whole settle is never drained in a single step.
+     * Steps the settle frame by frame, recording (page, indicator) after each, until it ends.
      */
     private fun sampleSettle(limit: Int = 800): List<SettleFrame> {
         val frames = ArrayList<SettleFrame>()
         var i = 0
         while (i++ < limit) {
-            harness.idle(1)
+            harness.frame()
             val running = tabsAnimationInProgress()
             frames += SettleFrame(running, frontTranslation(), indicatorProgress())
             if (!running) break
@@ -859,7 +857,7 @@ internal class HomeCategoryPagerTest {
         val frames = ArrayList<SettleFrame>()
         var i = 0
         while (i++ < limit) {
-            harness.idle(1)
+            harness.frame()
             val running = tabsAnimationInProgress()
             val progress = indicatorProgress()
             frames += SettleFrame(running, frontTranslation(), progress)
@@ -873,7 +871,7 @@ internal class HomeCategoryPagerTest {
         val frames = ArrayList<SettleFrame>()
         var i = 0
         while (i++ < limit) {
-            harness.idle(1)
+            harness.frame()
             val running = tabsAnimationInProgress()
             val progress = indicatorProgress()
             frames += SettleFrame(running, frontTranslation(), progress)

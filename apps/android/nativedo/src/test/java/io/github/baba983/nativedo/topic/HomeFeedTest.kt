@@ -66,7 +66,7 @@ import org.telegram.ui.Components.RecyclerListView
 )
 internal class HomeFeedTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     @Before
@@ -99,7 +99,8 @@ internal class HomeFeedTest {
         // off right then - the mark is the reader's own signal, and the list listens to it - and
         // no request follows.
         io.github.baba983.nativedo.feature.topic.data.TopicReadMarks.markReadInFull(101L)
-        harness.idle()
+        harness.frame() // the list takes a changed row on its next frame
+        harness.layoutApp()
         assertEquals("the finished topic's badge left the row", 0, rowUnread(0))
 
         val reads = site.queriesFor("latest.json").count { it.contains("page=0") }

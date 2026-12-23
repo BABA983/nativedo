@@ -60,7 +60,7 @@ import org.telegram.ui.Components.RecyclerListView
 )
 internal class ReplyFooterFidelityTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     @Before
@@ -148,7 +148,7 @@ internal class ReplyFooterFidelityTest {
                 View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.AT_MOST),
             )
             contentView.layout(0, 0, contentView.measuredWidth, contentView.measuredHeight)
-            harness.idle(120)
+            harness.idle()
         }
         save(draw(contentView), name)
     }

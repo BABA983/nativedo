@@ -105,7 +105,7 @@ import java.util.concurrent.TimeUnit
 )
 internal class DiscourseEmojiPickerTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     /** Every screen a test presented, so teardown can run its destroy path (and its picker's). */
@@ -1082,10 +1082,11 @@ internal class DiscourseEmojiPickerTest {
 
     private fun clickEmoji(screen: Screen, position: Int) {
         val list = grid(screen) ?: throw AssertionError("no grid to click")
-        harness.layoutApp()
-        val view = (0 until list.childCount).map { list.getChildAt(it) }
+        fun tile() = (0 until list.childCount).map { list.getChildAt(it) }
             .filter { it.contentDescription?.startsWith(":") == true }
-            .getOrNull(position) ?: throw AssertionError("no emoji tile $position to click")
+            .getOrNull(position)
+        harness.await("emoji tile $position to click") { tile() != null }
+        val view = tile()!!
         list.onItemClickListener?.onItemClick(view, list.getChildAdapterPosition(view))
         harness.idle()
     }

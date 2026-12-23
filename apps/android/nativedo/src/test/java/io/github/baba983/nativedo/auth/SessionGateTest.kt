@@ -66,7 +66,7 @@ import org.telegram.ui.Components.RecyclerListView
 )
 internal class SessionGateTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
     private lateinit var baseUrl: String
 
@@ -319,7 +319,7 @@ internal class SessionGateTest {
         val client = org.robolectric.Shadows.shadowOf(web).webViewClient
         client.onPageStarted(web, url, null)
         client.onPageFinished(web, url)
-        harness.idle()
+        harness.idleClock(1_000)
     }
 
     private fun mainFrame(url: String) = object : android.webkit.WebResourceRequest {

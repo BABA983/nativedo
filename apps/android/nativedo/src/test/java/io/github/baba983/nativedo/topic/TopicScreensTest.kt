@@ -63,7 +63,7 @@ import okhttp3.mockwebserver.MockResponse
 )
 internal class TopicScreensTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     @Before

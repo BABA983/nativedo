@@ -61,7 +61,7 @@ import org.telegram.ui.Cells.ChatMessageCell
 )
 internal class TopicRecordsTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     @Before

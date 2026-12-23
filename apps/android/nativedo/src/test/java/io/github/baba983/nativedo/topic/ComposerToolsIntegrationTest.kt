@@ -47,7 +47,7 @@ import java.io.File
     ],
 )
 internal class ComposerToolsIntegrationTest {
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     @Before
@@ -134,7 +134,7 @@ internal class ComposerToolsIntegrationTest {
         composer.emojiButton.performClick()
         val picker = descendants(fragment.fragmentView).filterIsInstance<DiscourseEmojiPicker>().single()
         harness.await("the production emoji grid") { grid(picker).adapter!!.itemCount == 3 }
-        harness.layoutApp()
+        harness.idleClock(400)
         assertTrue("the smile button opens the site picker", picker.isOpen())
         assertTrue("the in-app panel lifts the capsule", input.inputBubbleBottom < input.height - AndroidUtilities.dp(200f))
         val grid = grid(picker)

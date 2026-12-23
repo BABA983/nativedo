@@ -71,7 +71,7 @@ import org.telegram.ui.Components.RecyclerListView
     ],
 )
 internal class PostUserTitleTest {
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     @Before
@@ -240,14 +240,14 @@ internal class PostUserTitleTest {
 
     private fun listView(): RecyclerListView? = contentListOf(harness.activity)
 
-    private fun field(target: Any, name: String): Any {
-        val f = target.javaClass.getDeclaredField(name)
+    private fun field(target: ChatMessageCell, name: String): Any {
+        val f = ChatMessageCell::class.java.getDeclaredField(name)
         f.isAccessible = true
         return f.get(target) as Any
     }
 
-    private fun fieldOrNull(target: Any, name: String): Any? {
-        val f = target.javaClass.getDeclaredField(name)
+    private fun fieldOrNull(target: ChatMessageCell, name: String): Any? {
+        val f = ChatMessageCell::class.java.getDeclaredField(name)
         f.isAccessible = true
         return f.get(target)
     }

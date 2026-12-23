@@ -100,7 +100,7 @@ import java.io.FileOutputStream
 )
 internal class AttachSheetTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     @Before
@@ -379,8 +379,7 @@ internal class AttachSheetTest {
 
         // The pane's own scroll-to-top is the expand the reader sees; the alert raises its bar.
         sheet.selectAction(DiscourseAttachSheet.Action.GALLERY)
-        harness.idle()
-        harness.idleClock(SETTLE_MS)
+        settleSheet(sheet)
         captureSheet(sheet, "attachment-navigation/gallery-expanded")
         assertTrue(
             "the gallery pane uses the alert's own top bar",
@@ -486,8 +485,7 @@ internal class AttachSheetTest {
         // The reader's own scroll raises the file pane's top bar; the tab capsule gives way to it.
         list.scrollBy(0, harness.height)
         harness.idle()
-        layoutSheet(sheet)
-        harness.idleClock(SETTLE_MS)
+        settleSheet(sheet)
         captureSheet(sheet, "attachment-navigation/files-expanded")
         assertTrue(
             "the files pane uses the alert's own top bar once raised",
@@ -803,8 +801,7 @@ internal class AttachSheetTest {
         val list = pollList(pollPane(sheet))
         list.scrollBy(0, harness.height)
         harness.idle()
-        layoutSheet(sheet)
-        harness.idleClock(SETTLE_MS)
+        settleSheet(sheet)
 
         assertEquals(
             "scrolling the pane's own list up brings the top bar and its back action",
@@ -832,8 +829,7 @@ internal class AttachSheetTest {
         val sheet = openPollPane()
 
         pollList(pollPane(sheet)).scrollBy(0, harness.height)
-        layoutSheet(sheet)
-        harness.idleClock(SETTLE_MS)
+        settleSheet(sheet)
         sheet.actionBar.getBackButton().performClick()
         harness.idle()
 
@@ -863,8 +859,7 @@ internal class AttachSheetTest {
         harness.idle()
 
         pollList(pollPane(sheet)).scrollBy(0, harness.height)
-        layoutSheet(sheet)
-        harness.idleClock(SETTLE_MS)
+        settleSheet(sheet)
         sheet.actionBar.getBackButton().performClick()
         harness.idle()
 
@@ -1548,7 +1543,7 @@ internal class AttachSheetTest {
                 View.MeasureSpec.makeMeasureSpec(harness.height, View.MeasureSpec.AT_MOST),
             )
             decor.layout(0, 0, decor.measuredWidth, decor.measuredHeight)
-            harness.idle(120)
+            harness.idle()
         }
         captureDecor(decor, name, decor.measuredWidth, decor.measuredHeight)
     }
@@ -1601,6 +1596,12 @@ internal class AttachSheetTest {
      * Two passes: the pane's list measures its rows, binds its form, and only then reports real
      * geometry, so the second pass is the settled one.
      */
+    /** Frames of the sheet's own window, laid out as they pass: its panes raise their bar from there. */
+    private fun settleSheet(sheet: DiscourseAttachSheet) = repeat((SETTLE_MS / 16).toInt()) {
+        layoutSheet(sheet)
+        harness.frame()
+    }
+
     private fun layoutSheet(sheet: DiscourseAttachSheet) {
         val decor = sheet.window!!.decorView
         repeat(2) {
@@ -1609,7 +1610,7 @@ internal class AttachSheetTest {
                 View.MeasureSpec.makeMeasureSpec(harness.height, View.MeasureSpec.EXACTLY),
             )
             decor.layout(0, 0, harness.width, harness.height)
-            harness.idle(120)
+            harness.idle()
         }
     }
 
@@ -1703,7 +1704,7 @@ internal class AttachSheetTest {
         const val GALLERY_CROPPED_VIDEO_ID = 4
 
         /** How long the sheet's open and pane transitions are given to settle before a capture. */
-        const val SETTLE_MS = 400L
+        const val SETTLE_MS = 1_000L
 
         /** The site's own poll raw for the question and two options the reply-field case fills in. */
         const val POLL_RAW =

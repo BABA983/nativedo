@@ -62,7 +62,7 @@ import org.telegram.ui.Cells.ChatMessageCell
 )
 internal class ReadProgressTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     @get:org.junit.Rule

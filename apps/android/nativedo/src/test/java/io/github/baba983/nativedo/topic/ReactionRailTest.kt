@@ -77,7 +77,7 @@ import org.telegram.ui.Components.RecyclerListView
 )
 internal class ReactionRailTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     /**
@@ -123,7 +123,7 @@ internal class ReactionRailTest {
 
         val cell = laidOutCells().firstOrNull() ?: throw AssertionError("the topic drew no cell")
         cell.delegate.didLongPress(cell, 0f, 0f)
-        harness.idle()
+        harness.idleClock(400)
 
         // The rail replaced the extra step: the menu no longer offers a "回应" row.
         val rows = latestItemOptionsMenu(harness.activity)
@@ -220,7 +220,7 @@ internal class ReactionRailTest {
 
         val cell = laidOutCells().firstOrNull() ?: throw AssertionError("the topic drew no cell")
         cell.delegate.didLongPress(cell, 0f, 0f)
-        harness.idle()
+        harness.idleClock(400)
 
         val root = popupRoot(harness.activity) ?: throw AssertionError("the menu hosted no popup")
         val rail = findRail(root) ?: throw AssertionError("the menu hosted no rail")
@@ -275,7 +275,7 @@ internal class ReactionRailTest {
 
         val cell = laidOutCells().firstOrNull() ?: throw AssertionError("the topic drew no cell")
         cell.delegate.didLongPress(cell, 0f, 0f)
-        harness.idle()
+        harness.idleClock(400)
 
         // No await, no clock: this is the frame the reader first sees the menu on.
         val root = popupRoot(harness.activity) ?: throw AssertionError("the menu hosted no popup")
@@ -306,9 +306,8 @@ internal class ReactionRailTest {
 
         val cell = laidOutCells().firstOrNull() ?: throw AssertionError("the topic drew no cell")
         cell.delegate.didLongPress(cell, 0f, 0f)
-        // A bounded drain: the rail's enter frame callback re-posts itself, so a few frames in the
-        // transition is still between nothing and full rather than already finished.
-        harness.idle(8)
+        // A few frames in, the transition is still between nothing and full.
+        harness.frame(8)
         val rail = findRail(popupRoot(harness.activity)!!) ?: throw AssertionError("no rail")
         val mid = transitionProgress(rail)
         println("rail enter: mid progress=$mid")
@@ -344,7 +343,7 @@ internal class ReactionRailTest {
 
         val cell = laidOutCells().firstOrNull() ?: throw AssertionError("the topic drew no cell")
         cell.delegate.didLongPress(cell, 0f, 0f)
-        harness.idle()
+        harness.idleClock(400)
 
         val layer = findDimLayer(harness.activity.window.decorView)
             ?: throw AssertionError(
@@ -407,7 +406,7 @@ internal class ReactionRailTest {
 
         val cell = laidOutCells().firstOrNull() ?: throw AssertionError("the topic drew no cell")
         cell.delegate.didLongPress(cell, 0f, 0f)
-        harness.idle()
+        harness.idleClock(400)
 
         val root = popupRoot(harness.activity) ?: throw AssertionError("the menu hosted no popup")
         val rail = findRail(root) ?: throw AssertionError("the menu hosted no rail")
@@ -668,18 +667,18 @@ internal class ReactionRailTest {
 
         // Settled, light: the popup at rest over the dimmed page with the pressed post lit.
         cell.delegate.didLongPress(cell, 0f, 0f)
-        harness.idle()
+        harness.idleClock(400)
         renderMenuComposite("menu-open-light")
 
-        // Mid-enter, light: a fresh open, a bounded drain leaves the rail's transition part way.
+        // Mid-enter, light: a fresh open, a few frames into the rail's transition.
         cell.delegate.didLongPress(cell, 0f, 0f)
-        harness.idle(3)
-        renderMenuComposite("menu-mid-open-light", 3)
+        harness.frame(3)
+        renderMenuComposite("menu-mid-open-light")
 
         // Settled, dark.
         switchTheme(toDark = true)
         cell.delegate.didLongPress(cell, 0f, 0f)
-        harness.idle()
+        harness.idleClock(400)
         val darkRoot = popupRoot(harness.activity) ?: throw AssertionError("no dark popup")
         val darkRail = findRail(darkRoot) ?: throw AssertionError("no rail")
         renderMenuComposite("menu-open-dark")
@@ -726,12 +725,12 @@ internal class ReactionRailTest {
         // The composite capture's own flow up to the sweep: light open, mid-enter open, then a dark
         // open - the state the blank end-of-rail capture was taken in.
         cell.delegate.didLongPress(cell, 0f, 0f)
-        harness.idle()
+        harness.idleClock(400)
         cell.delegate.didLongPress(cell, 0f, 0f)
-        harness.idle(3)
+        harness.frame(3)
         switchTheme(toDark = true)
         cell.delegate.didLongPress(cell, 0f, 0f)
-        harness.idle()
+        harness.idleClock(400)
 
         val root = popupRoot(harness.activity) ?: throw AssertionError("the menu hosted no popup")
         val rail = findRail(root) ?: throw AssertionError("the menu hosted no rail")
@@ -794,8 +793,8 @@ internal class ReactionRailTest {
     }
 
     /** The whole page - topic, dim, the lit pressed post, and the menu window at its real offset. */
-    private fun renderMenuComposite(name: String, maxTasks: Int = 1_000) {
-        harness.renderComposite(".amp/in/artifacts/menu-v2/$name.png", maxTasks)
+    private fun renderMenuComposite(name: String) {
+        harness.renderComposite(".amp/in/artifacts/menu-v2/$name.png")
     }
 
     /**
@@ -981,7 +980,7 @@ internal class ReactionRailTest {
         // is for the table entry, which the async fetch writes after the bytes land.
         val cell = laidOutCells().firstOrNull() ?: throw AssertionError("the topic drew no cell")
         cell.delegate.didLongPress(cell, 0f, 0f)
-        harness.idle()
+        harness.idleClock(400)
         harness.await("the loaded site icon to reach the catalogue") {
             MediaDataController.getInstance(0).getReactionsMap()[emoticon]
                 ?.center_icon?.localPath == siteIcon.absolutePath
@@ -1096,7 +1095,7 @@ internal class ReactionRailTest {
                 View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.AT_MOST),
             )
             root.layout(0, 0, root.measuredWidth, root.measuredHeight)
-            harness.idle(40)
+            harness.idle()
         }
     }
 

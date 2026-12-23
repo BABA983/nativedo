@@ -43,6 +43,8 @@ import org.telegram.ui.Components.EditTextBoldCursor
 import io.github.baba983.nativedo.core.di.AppContainer
 import io.github.baba983.nativedo.feature.topic.data.NewTopicDraft
 import io.github.baba983.nativedo.feature.topic.data.NewTopicDraftKey
+import io.github.baba983.nativedo.feature.topic.data.PrivateMessageDraft
+import io.github.baba983.nativedo.feature.topic.data.PrivateMessageDraftKey
 import io.github.baba983.nativedo.feature.topic.data.TopicReplyDraft
 import io.github.baba983.nativedo.feature.topic.data.TopicReplyDraftKey
 import java.net.URLDecoder
@@ -75,7 +77,7 @@ import java.net.URLDecoder
 )
 internal class SiteDraftsTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
     private lateinit var container: AppContainer
     private val drafts = JSONObject(harness.fixture("drafts.json")).getJSONArray("drafts")
@@ -178,8 +180,10 @@ internal class SiteDraftsTest {
         assertEquals("手机上改过的私信", composer().fieldText.toString())
         refuse = false
         leave()
-        harness.await("the second try") { site.requestBodiesFor("drafts.json").size == 2 }
-        harness.idleClock(500)
+        harness.await("the second try to be taken") {
+            container.topicReplyDraftStore.loadPrivateMessage(
+                PrivateMessageDraftKey(site.baseUrl, "baba", siteDraft = "new_private_message_1766400000001")) == PrivateMessageDraft()
+        }
         tap(1)
         harness.await("no question this time") { harness.visibleFragmentName() == "NewTopicFragment" }
         assertEquals("the site's copy is the only one now", "私信写了一半", composer().fieldText.toString())

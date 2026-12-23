@@ -84,7 +84,7 @@ import org.telegram.ui.Components.ChatActivityEnterView
 )
 internal class ChatAttachmentTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     @Before

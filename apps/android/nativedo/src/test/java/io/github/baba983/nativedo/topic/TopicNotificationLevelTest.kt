@@ -4,6 +4,8 @@ import android.view.ViewGroup
 import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
+import io.github.baba983.nativedo.harness.textsOf
+import io.github.baba983.nativedo.harness.awaitNote
 import io.github.baba983.nativedo.harness.clickMenuItem
 import io.github.baba983.nativedo.harness.contentListOf
 import io.github.baba983.nativedo.harness.contentRowCount
@@ -62,7 +64,7 @@ import org.telegram.ui.Components.RecyclerListView
 )
 internal class TopicNotificationLevelTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     @Before
@@ -170,7 +172,7 @@ internal class TopicNotificationLevelTest {
         harness.await("the site to be asked") {
             site.recordedRequests.any { it == "POST /t/$TOPIC_ID/notifications.json" }
         }
-        val texts = awaitBulletin("设置失败")
+        val texts = textsOf(harness.awaitNote("设置失败").layout)
         println("notification-level: refusal bulletin = $texts")
 
         // The write was refused, so the level is still tracking - the row says what it said.
@@ -195,6 +197,7 @@ internal class TopicNotificationLevelTest {
 
     /** Opened the way the reader opens it: a tap on the topic bar's own overflow item. */
     private fun openTopicOverflow() {
+        harness.idleClock(300) // the menu before it, if any, has faded out
         harness.topFragment()!!.actionBar.createMenu().getItem(1).performClick()
         harness.idle()
     }
@@ -213,26 +216,6 @@ internal class TopicNotificationLevelTest {
             ?: throw AssertionError("no menu row contains \"$needle\" among " + menuItemLabels(rows))
         row.performClick()
         harness.idle()
-    }
-
-    private fun awaitBulletin(expected: String): List<String> {
-        repeat(5_000) {
-            harness.idle(1)
-            val bulletin = org.telegram.ui.Components.Bulletin.getVisibleBulletin()
-            if (bulletin != null) {
-                val texts = bulkText(bulletin.getLayout())
-                if (texts.any { it.contains(expected) }) return texts
-            }
-            java.util.concurrent.locks.LockSupport.parkNanos(500_000L)
-        }
-        throw AssertionError("the refusal Bulletin never appeared")
-    }
-
-    private fun bulkText(view: android.view.View): List<String> = when (view) {
-        is android.widget.TextView -> listOf(view.text.toString())
-        is org.telegram.ui.ActionBar.SimpleTextView -> listOf(view.text.toString())
-        is ViewGroup -> (0 until view.childCount).flatMap { bulkText(view.getChildAt(it)) }
-        else -> emptyList()
     }
 
     private fun rowCount(): Int = contentRowCount(harness)

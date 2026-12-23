@@ -273,8 +273,13 @@ internal class FakeDiscourseSite {
                         .setBody(build(request.path.orEmpty()))
                 }
                 val body = fixtureBodyFor(path)
-                    ?: return MockResponse().setResponseCode(404)
+                if (body == null) {
+                    // Said in the test's output: a screen waiting for this answer times out
+                    // elsewhere, and the missing route is then the first thing to rule out.
+                    println("fake site: no answer set up for ${request.method} /$path")
+                    return MockResponse().setResponseCode(404)
                         .setBody("""{"errors":["no fixture for $path"]}""")
+                }
                 return MockResponse()
                     .setResponseCode(200)
                     .setHeader("Content-Type", "application/json")

@@ -70,7 +70,7 @@ import org.telegram.ui.ActionBar.Theme
 )
 internal class ProfileStatusBarTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     @Before

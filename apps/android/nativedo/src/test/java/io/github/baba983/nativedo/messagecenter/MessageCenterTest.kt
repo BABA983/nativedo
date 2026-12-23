@@ -80,7 +80,7 @@ import java.util.concurrent.CountDownLatch
 )
 internal class MessageCenterTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     @Before
@@ -208,6 +208,30 @@ internal class MessageCenterTest {
         } finally {
             org.telegram.ui.ActionBar.Theme.applyTheme(original, false, false)
             org.telegram.ui.DialogsActivity.switchingTheme = false
+        }
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /**
+     * The highlight follows a tap when the page slide ends before the strip's own animation: with
+     * the system's animations off (or a slow first frame) the pager settles first, and its last
+     * report used to turn the highlight around to the tab just left while the text moved on.
+     */
+    @Test
+    fun theHighlightFollowsATapWhenTheSystemsAnimationsAreOff() {
+        serveNotifications()
+        servePrivateMessages()
+        site.serveJson("chat/api/channels.json", harness.fixture("chat-channels.json"))
+        android.animation.ValueAnimator::class.java.getMethod("setDurationScale", Float::class.java).invoke(null, 0f)
+        try {
+            openTheMessagesTab()
+            val center = messageCenter()
+            for (page in listOf(1, 2, 1, 0)) {
+                tapStripTab(center, page)
+                assertCapsuleHoldsEveryTab(stripOf(center), page)
+            }
+        } finally {
+            android.animation.ValueAnimator::class.java.getMethod("setDurationScale", Float::class.java).invoke(null, 1f)
         }
         harness.assertNoTelegramSideEffects()
     }

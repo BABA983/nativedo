@@ -73,7 +73,7 @@ import kotlin.math.abs
 )
 internal class ProfileTransitionTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     @Before
@@ -220,7 +220,7 @@ internal class ProfileTransitionTest {
             )
             repeat(20) {
                 harness.drawApp()
-                harness.idleClock(17, maxTasks = 2)
+                harness.idleClock(17)
             }
             harness.renderAppFrame("header-profile-open-end", 0)
 
@@ -228,7 +228,7 @@ internal class ProfileTransitionTest {
             val close = field<android.animation.AnimatorSet?>(actionBarLayout(), "currentAnimation")
             assertTrue("the round header has a return transition", close != null)
             var tasks = 0
-            while (!close!!.isStarted && tasks++ < 2000) harness.idle(1)
+            while (!close!!.isStarted && tasks++ < 2000) harness.frame()
             close!!.pause()
 
             // The close is the opening contract backwards: the last frame the flight drew and the
@@ -646,7 +646,7 @@ internal class ProfileTransitionTest {
         val close = field<android.animation.AnimatorSet?>(actionBarLayout(), "currentAnimation")
         assertTrue("the expanded photo has a return transition", close != null)
         var tasks = 0
-        while (!close!!.isStarted && tasks++ < 2000) harness.idle(1)
+        while (!close!!.isStarted && tasks++ < 2000) harness.frame()
         close.pause()
         close.currentPlayTime = 0
         harness.layoutApp()
@@ -1079,14 +1079,13 @@ internal class ProfileTransitionTest {
     }
 
     /**
-     * Taps the capsule and drains only a couple of tasks: the flight is running then (Robolectric's
-     * paused clock makes an unbounded drain run it to its end before the assertions can see it).
+     * Taps the capsule and steps two frames: the flight is running then.
      */
     private fun tapCapsule(): ProfileFragment {
         val capsule = findView(harness.activity.window.decorView, ChatAvatarContainer::class.java)
             ?: throw AssertionError("the topic header has no capsule")
         capsule.performClick()
-        harness.idle(2)
+        harness.frame(2)
         return harness.topFragment() as ProfileFragment
     }
 
@@ -1097,11 +1096,11 @@ internal class ProfileTransitionTest {
     private fun freezeFlight(keepListeners: Boolean = false) {
         val animation = field<android.animation.AnimatorSet>(actionBarLayout(), "currentAnimation")
         var tasks = 0
-        while (!animation.isStarted && tasks++ < 2000) harness.idle(1)
+        while (!animation.isStarted && tasks++ < 2000) harness.frame()
         assertTrue("the delayed start has run before freezing", animation.isStarted)
         if (!keepListeners) animation.removeAllListeners()
         animation.pause()
-        harness.idle(2)
+        harness.frame(2)
     }
 
     private fun avatarView(profile: ProfileFragment): View =

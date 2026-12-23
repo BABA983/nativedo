@@ -62,7 +62,7 @@ import org.telegram.ui.Components.RecyclerListView
 )
 internal class PostReactionsTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     @Before
@@ -330,7 +330,7 @@ internal class PostReactionsTest {
                 android.view.View.MeasureSpec.makeMeasureSpec(height, android.view.View.MeasureSpec.AT_MOST),
             )
             root.layout(0, 0, root.measuredWidth, root.measuredHeight)
-            harness.idle(40)
+            harness.idle()
         }
     }
 
@@ -393,7 +393,7 @@ internal class PostReactionsTest {
             view.measure(android.view.View.MeasureSpec.makeMeasureSpec(width, android.view.View.MeasureSpec.EXACTLY),
                 android.view.View.MeasureSpec.makeMeasureSpec(height, android.view.View.MeasureSpec.EXACTLY))
             view.layout(0, 0, width, height)
-            harness.idle(40)
+            harness.idle()
         }
         val bitmap = android.graphics.Bitmap.createBitmap(width, height, android.graphics.Bitmap.Config.ARGB_8888)
         view.draw(android.graphics.Canvas(bitmap))

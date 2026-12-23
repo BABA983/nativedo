@@ -79,7 +79,7 @@ import java.util.Base64
 )
 internal class GifMediaTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     @Before

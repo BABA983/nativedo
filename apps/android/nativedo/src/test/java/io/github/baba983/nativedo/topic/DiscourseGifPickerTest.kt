@@ -93,7 +93,7 @@ import org.telegram.ui.Components.inset.WindowInsetsStateHolder
 )
 internal class DiscourseGifPickerTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
     private val screens = mutableListOf<Screen>()
 
@@ -138,6 +138,7 @@ internal class DiscourseGifPickerTest {
         openEmoji(screen)
         harness.layoutApp()
         harness.await("the site emoji grid") { emojiGrid(screen)?.adapter?.itemCount == 3 }
+        harness.idleClock(400) // the panel slides up from under the field
         assertFalse(
             "opening the site emoji panel must not fetch GIFs",
             site.requestPaths.contains("gifs/categories.json"),

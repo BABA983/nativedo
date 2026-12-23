@@ -92,7 +92,7 @@ internal class ComposerVoiceHostTest {
         }
     }
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     @Before
@@ -190,7 +190,7 @@ internal class ComposerVoiceHostTest {
         // The release: upstream leaves its recording interface through its own transition and the
         // finished take becomes this screen's review band, played back locally before it is sent.
         micGesture(composer, MotionEvent.ACTION_UP)
-        harness.idleClock(400)
+        harness.idleClock(1_000)
         assertFalse("upstream left its recording interface", composer.isRecordingAudioVideo())
         assertTrue("release keeps upstream's voice editor", composer.hasAudioToSend())
         assertEquals(View.VISIBLE, editor(composer).visibility)
@@ -247,9 +247,8 @@ internal class ComposerVoiceHostTest {
         voice.sendForTest()
         // Do not jump to the banner's auto-hide timer while waiting for the network callback.
         for (attempt in 0 until 4000) {
-            harness.idle(1)
+            harness.frame()
             if (!voice.isUploadingForTest()) break
-            org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(1))
             java.util.concurrent.locks.LockSupport.parkNanos(1_000_000L)
         }
         assertFalse("the refused upload returns control to the editor", voice.isUploadingForTest())

@@ -62,7 +62,7 @@ import org.telegram.ui.Components.RecyclerListView
 )
 internal class IncomingReplyTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     @Before
@@ -115,6 +115,7 @@ internal class IncomingReplyTest {
         harness.layoutApp()
         assertTrue("the list sat away from the target", manager.findFirstVisibleItemPosition() > 2)
         replyCell.delegate.didPressReplyMessage(replyCell, replyCell.messageObject!!.getReplyMsgId(), 0f, 0f, false)
+        harness.idleClock(600)
         harness.layoutApp()
         assertTrue(
             "the tap jumped to floor 2's row, not to a row named by the target's post id",
@@ -298,6 +299,7 @@ internal class IncomingReplyTest {
 
         val manager = listView()!!.layoutManager as LinearLayoutManager
         cell.delegate.didPressReplyMessage(cell, cell.messageObject!!.getReplyMsgId(), 0f, 0f, false)
+        harness.idleClock(600)
         harness.layoutApp()
         assertTrue("the tap jumps back to floor 1", manager.findFirstVisibleItemPosition() <= 1)
         harness.assertNoTelegramSideEffects()

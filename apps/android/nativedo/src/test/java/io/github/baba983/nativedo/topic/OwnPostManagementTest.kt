@@ -9,6 +9,7 @@ import io.github.baba983.nativedo.core.session.SessionExpiredReason
 import io.github.baba983.nativedo.feature.topic.data.TopicReplyDraftKey
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
+import io.github.baba983.nativedo.harness.awaitNote
 import io.github.baba983.nativedo.harness.clickMenuItem
 import io.github.baba983.nativedo.harness.contentListOf
 import io.github.baba983.nativedo.harness.contentRowCount
@@ -102,7 +103,7 @@ import java.util.concurrent.TimeUnit
 )
 internal class OwnPostManagementTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
     private lateinit var container: AppContainer
 
@@ -408,8 +409,7 @@ internal class OwnPostManagementTest {
 
         openMenuItem("编辑")
         harness.await("the editor to open") { composer().getFieldText()?.toString() == "The post's markdown." }
-        harness.layoutApp()
-        assertTrue("the strip says this is an edit", composer().isTopViewVisible())
+        harness.await("the strip to say this is an edit") { composer().isTopViewVisible() }
 
         val close = findCloseButton(composer()) ?: throw AssertionError("the strip has no close button")
         close.performClick()
@@ -439,7 +439,7 @@ internal class OwnPostManagementTest {
         composer().setFieldText("a long rewrite")
         harness.idle()
         leaveTheTopic()
-        assertTrue("the reader is told it is kept", shownTexts().any { "接着写" in it })
+        harness.awaitNote("接着写")
 
         // The post changed on the site while the reader was away.
         servedPost = postJson(raw = "Changed by a moderator.")

@@ -85,7 +85,7 @@ import java.util.concurrent.TimeUnit
 )
 internal class SessionCorrectionTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
     private lateinit var container: AppContainer
 
@@ -692,7 +692,9 @@ internal class SessionCorrectionTest {
         site.seedSharedJarCookie("cf_clearance=clearance; Path=/")
     }
 
-    private fun notificationsRequests(): Int = site.requestPaths.count { it == "notifications.json" }
+    /** Reads of the list from its start; the short fixture page also has the screen ask for older ones. */
+    private fun notificationsRequests(): Int =
+        site.queriesFor("notifications.json").count { "before_id" !in it }
 
     private fun webView(): WebView =
         viewsUnder(harness.activity.findViewById(android.R.id.content))

@@ -10,6 +10,7 @@ import android.view.ViewGroup
 import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
+import io.github.baba983.nativedo.harness.awaitNote
 import io.github.baba983.nativedo.harness.contentListOf
 import io.github.baba983.nativedo.harness.contentRowCount
 import io.github.baba983.nativedo.harness.shadows.ShadowAnimatedFileNative
@@ -75,7 +76,7 @@ import java.net.URLDecoder
 )
 internal class NewTopicTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     @Before
@@ -224,7 +225,7 @@ internal class NewTopicTest {
         harness.topFragment()!!.finishFragment(false)
         harness.idleClock(600)
         gate.countDown()
-        awaitNote("帖子没有发出")
+        harness.awaitNote("帖子没有发出")
 
         startTopic()
         harness.await("the composer again") { composer() != null }
@@ -237,7 +238,7 @@ internal class NewTopicTest {
     @Test
     fun aTopicHeldForReviewClosesTheComposerAndSaysSo() {
         sendATopicThenHold(java.util.concurrent.CountDownLatch(0), 200, harness.fixture("post-enqueued.json"))
-        awaitNote("等待审核")
+        harness.awaitNote("等待审核")
         assertNull("the composer closed itself", composer())
         startTopic()
         harness.await("the composer again") { composer() != null }
@@ -283,6 +284,7 @@ internal class NewTopicTest {
 
         pickRow(tagCells(sheet).first())
         harness.await("the rule to be met") { tagHint(sheet) == "标签" }
+        harness.idleClock(600)
         assertEquals("the chosen one leads and stays checked",
             listOf("#docker" to true, "#纯水" to false), tagRows(sheet))
         harness.idleClock(600)
@@ -358,18 +360,6 @@ internal class NewTopicTest {
         composer()!!.sendMessage()
         harness.idleClock(400)
         harness.await("the topic to be on its way") { site.recordedRequests.contains("POST /posts.json") }
-    }
-
-    /** The passing note with [part] in it, caught before a broad looper drain runs past its life. */
-    private fun awaitNote(part: String): org.telegram.ui.Components.Bulletin {
-        repeat(20_000) {
-            harness.idle(1)
-            val note = org.telegram.ui.Components.Bulletin.getVisibleBulletin()
-            val text = mutableListOf<String>().also { collectText(note?.layout, it) }
-            if (text.any { part in it }) return note
-            java.util.concurrent.locks.LockSupport.parkNanos(500_000L)
-        }
-        throw AssertionError("no note said: $part")
     }
 
     /** Every piece of text the screen shows, dialogs included. */

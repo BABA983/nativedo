@@ -68,7 +68,7 @@ import okio.Buffer
 )
 internal class AvatarRenderTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     /**

@@ -80,7 +80,7 @@ import java.util.concurrent.TimeUnit
 )
 internal class TopicImageTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     @Before
@@ -238,11 +238,11 @@ internal class TopicImageTest {
         harness.await("the topic list to load") { rowCount() == 2 }
         harness.present(TopicFragment.forTopic(TOPIC_ID, "Image post"))
         harness.await("the topic to load") { rowCount() == 1 }
-        harness.await("the image to be fetched") {
-            site.cookieHeaderFor(IMAGE_PATH) != null || site.cookieHeaderFor(ORIGINAL_PATH) != null
+        // The resized copy may be asked for first; the lightbox's own href has to follow.
+        harness.await("the original behind the lightbox to be fetched") {
+            site.cookieHeaderFor(ORIGINAL_PATH) != null
         }
         val cookieHeader = site.cookieHeaderFor(ORIGINAL_PATH)
-        assertNotNull("unwrapping the lightbox must not discard its original href", cookieHeader)
         for (name in listOf("_t=", "_forum_session=", "cf_clearance=")) {
             assertTrue("the original download carries $name", cookieHeader!!.contains(name))
         }
@@ -456,7 +456,7 @@ internal class TopicImageTest {
             // Give the download (on its own thread) real time to finish, and drain the looper so
             // the re-bind it triggers is applied.
             repeat(400) {
-                harness.idle(32)
+                harness.frame()
                 java.util.concurrent.locks.LockSupport.parkNanos(1_000_000L)
             }
             harness.idleUpstreamQueues()
@@ -1207,7 +1207,7 @@ internal class TopicImageTest {
         val window = field(PhotoViewer.getInstance(), "windowView") as View
         val frame = Bitmap.createBitmap(harness.width, harness.height, Bitmap.Config.ARGB_8888)
         repeat(1500) {
-            harness.idle(1)
+            harness.frame()
             // The drawable's first nonzero-alpha draw hides the source, as on a real window.
             window.draw(Canvas(frame))
             if (condition()) {

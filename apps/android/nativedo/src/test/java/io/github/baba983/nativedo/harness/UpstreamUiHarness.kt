@@ -44,8 +44,15 @@ import java.io.FileOutputStream
  *
  * Nothing here touches an upstream file: the environment is built from public statics, the way
  * `ThemePreviewActivity` builds a local message for its preview list.
+ *
+ * Simulated time moves only where a test can see it: [idleClock] by what it is given, [await] by
+ * one frame per look, [idle] not at all. Robolectric's default, a clock that jumps 15 ms with
+ * every posted frame, let one drain run a glass screen's permanent frame clock for seconds: notes
+ * had come and gone and two overlapping animations had both ended before a test could look.
+ *
+ * It is a JUnit rule so that a failing test is cleaned up after like a passing one.
  */
-internal class UpstreamUiHarness {
+internal class UpstreamUiHarness : org.junit.rules.ExternalResource() {
 
     lateinit var activity: Activity
     /** The activity's content view: gives the cells a window and a real width. */
@@ -71,26 +78,18 @@ internal class UpstreamUiHarness {
         resetImageLoader()
         resetPhotoViewer()
         resetReadMarks()
-        // setup().visible() drains without a budget. Glass backgrounds start upstream's permanent
-        // frame clock, so hold VSYNC until that drain ends, then use our bounded idle below.
-        val pausedFrames = org.robolectric.shadows.ShadowChoreographer.isPaused()
-        org.robolectric.shadows.ShadowChoreographer.setPaused(true)
-        val app = try {
-            val controller = if (intent == null) {
-                Robolectric.buildActivity(NativeDoActivity::class.java)
-            } else {
-                Robolectric.buildActivity(NativeDoActivity::class.java, intent)
-            }
-            val controller2 = controller.setup()
-            // 13.2.1's page host creates the tab shell's views after Robolectric's visible() pass,
-            // so the views added later never receive the simulated attach. Ask again now that the
-            // tree is complete: an unattached tree loses View clicks (they are posted until attach)
-            // and reports window coordinates relative to the wrong root.
-            controller2.visible()
-            controller2.get()
-        } finally {
-            org.robolectric.shadows.ShadowChoreographer.setPaused(pausedFrames)
+        val controller = if (intent == null) {
+            Robolectric.buildActivity(NativeDoActivity::class.java)
+        } else {
+            Robolectric.buildActivity(NativeDoActivity::class.java, intent)
         }
+        controller.setup()
+        // 13.2.1's page host creates the tab shell's views after Robolectric's visible() pass,
+        // so the views added later never receive the simulated attach. Ask again now that the
+        // tree is complete: an unattached tree loses View clicks (they are posted until attach)
+        // and reports window coordinates relative to the wrong root.
+        controller.visible()
+        val app = controller.get()
         activity = app
         idle()
         // 13.2.1's shell finishes its first layout on delayed passes: the tab strip and the page
@@ -135,6 +134,9 @@ internal class UpstreamUiHarness {
     }
 
     private fun prepareUpstream() {
+        booted = true
+        org.robolectric.shadows.ShadowChoreographer.setPaused(true)
+        resetTheme()
         // Robolectric instantiates upstream's ApplicationLoader (the manifest's application),
         // so applicationContext / applicationLoaderInstance are already the real ones. Only the
         // GMS-backed location provider is replaced: there is no Play Services on a bare JVM.
@@ -185,6 +187,16 @@ internal class UpstreamUiHarness {
             name = "nativedo-thread-dump"
             start()
         }
+    }
+
+    /**
+     * The theme is a static of the sandbox, which the tests of a class share: one that failed half
+     * way through a switch left the next test in the other theme, mid-switch.
+     */
+    private fun resetTheme() {
+        org.telegram.ui.DialogsActivity.switchingTheme = false
+        val light = Theme.getTheme("Blue") ?: return
+        if (Theme.getCurrentTheme() !== light) Theme.applyTheme(light, false, false)
     }
 
     /**
@@ -255,9 +267,51 @@ internal class UpstreamUiHarness {
         }
     }
 
+    /** Presents [fragment] and lets it arrive, the state in which a reader first acts on it. */
     fun present(fragment: BaseFragment) {
         (activity as NativeDoActivity).present(fragment)
         idle()
+        settleTransition()
+    }
+
+    /**
+     * Runs the frames of a screen that is still sliding in or out. Upstream ignores Back and a
+     * second push until it has landed, and a reader's tap comes after it, so [present] and [await]
+     * end here. A test about the transition itself presents through the activity.
+     */
+    private fun settleTransition() {
+        val layout = shellLayout() ?: return
+        var frames = 0
+        while (layout.isTransitionAnimationInProgress && frames++ < 120) frame()
+    }
+
+    /**
+     * Runs the frames in which a list takes its new rows and moves them into place. Until they are
+     * over a changed row is there twice, or answers to no position at all, and whether a test saw
+     * that depended on which of two answers the site gave last.
+     */
+    private fun settleLists() {
+        frame() // a list with a fixed size takes its new rows on the next frame
+        var frames = 0
+        while (lists().any { it.hasPendingAdapterUpdates() || it.isAnimating } && frames++ < 60) frame()
+    }
+
+    /** The lists on screen; a hidden one is never laid out, so its updates stay pending for good. */
+    private fun lists(): List<androidx.recyclerview.widget.RecyclerView> {
+        if (!::activity.isInitialized) return emptyList()
+        fun under(view: View?): List<androidx.recyclerview.widget.RecyclerView> = when {
+            view == null || view.visibility != View.VISIBLE -> emptyList()
+            view is androidx.recyclerview.widget.RecyclerView -> listOf(view)
+            view is ViewGroup -> (0 until view.childCount).flatMap { under(view.getChildAt(it)) }
+            else -> emptyList()
+        }
+        return under(activity.findViewById(android.R.id.content))
+    }
+
+    private fun shellLayout(): org.telegram.ui.ActionBar.ActionBarLayout? {
+        val shell = (if (::activity.isInitialized) activity else null) as? NativeDoActivity ?: return null
+        val field = NativeDoActivity::class.java.getDeclaredField("actionBarLayout").apply { isAccessible = true }
+        return field.get(shell) as? org.telegram.ui.ActionBar.ActionBarLayout
     }
 
     /**
@@ -272,25 +326,15 @@ internal class UpstreamUiHarness {
     fun visibleFragmentName(): String? = visibleFragment()?.javaClass?.simpleName
 
     /** The fragment on top of the shell's stack, tab host included. */
-    fun topFragment(): BaseFragment? {
-        val layoutField = NativeDoActivity::class.java.getDeclaredField("actionBarLayout").apply { isAccessible = true }
-        val layout = layoutField.get(activity) as org.telegram.ui.ActionBar.ActionBarLayout
-        return layout.fragmentStack.lastOrNull()
-    }
+    fun topFragment(): BaseFragment? = fragmentStack().lastOrNull()
 
-    fun fragmentStack(): List<BaseFragment> {
-        val layoutField = NativeDoActivity::class.java.getDeclaredField("actionBarLayout").apply { isAccessible = true }
-        val layout = layoutField.get(activity) as org.telegram.ui.ActionBar.ActionBarLayout
-        return layout.fragmentStack.toList()
-    }
+    fun fragmentStack(): List<BaseFragment> = shellLayout()!!.fragmentStack.toList()
 
     /**
-     * Drains the main looper, but never for longer than [maxTasks] tasks.
-     *
-     * <p>Upstream animates rich media off `Choreographer.postFrameCallback`, and Robolectric's
-     * paused clock makes the next frame due immediately, so an unbounded drain never returns: the
-     * frame callback that keeps the spinner moving also keeps the queue non-empty forever. A
-     * budget ends the drain with the drawing done.</p>
+     * Runs what is due on the main looper now, without moving the clock: the next frame of an
+     * animation is not due until [idleClock] or [await] reaches it, and as on a device a view that
+     * asked for a layout holds ordinary messages back until that frame. [maxTasks] ends the drain when
+     * a runnable keeps posting itself with no delay.
      */
     fun idle(maxTasks: Int = 1_000) {
         val shadow = shadowOf(Looper.getMainLooper()) as ShadowPausedLooper
@@ -307,31 +351,29 @@ internal class UpstreamUiHarness {
 
     /**
      * Runs the main looper with the clock moving, in slices, so a delayed callback (upstream moves
-     * its composer to the send state 200 ms after a send) is reached without an unbounded drain: a
-     * frame callback that re-posts itself would run forever inside a single long drain.
+     * its composer to the send state 200 ms after a send) and every frame on the way are reached.
      */
-    fun idleClock(millis: Long, slice: Long = 20, maxTasks: Int = 200) {
+    fun idleClock(millis: Long, slice: Long = 20) {
         var elapsed = 0L
         while (elapsed < millis) {
-            idle(maxTasks)
+            idle()
             org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(slice))
             elapsed += slice
         }
-        idle(maxTasks)
+        idle()
     }
 
-    /**
-     * Drains the workers upstream owns (`ImageLoader`, `FileLoader`). They run on private loopers,
-     * which Robolectric pauses like any other, so a cached photo only reaches the cell once they
-     * are given a turn.
-     */
-    fun idleUpstreamQueues(tasks: Int = 400) {
+    /** Steps [count] frames, for looking at an animation on its way. */
+    fun frame(count: Int = 1) = repeat(count) { idleClock(FRAME_MS, slice = FRAME_MS) }
+
+    /** Waits until the workers upstream owns (`ImageLoader`, `FileLoader`) have run what is due. */
+    fun idleUpstreamQueues() {
         for (queue in upstreamQueues()) {
-            idleQueue(queue, tasks)
+            idleQueue(queue)
         }
     }
 
-    private fun idleQueue(queue: Any, tasks: Int) {
+    private fun idleQueue(queue: Any) {
         // Not every worker is looper-backed: a DispatchQueuePriority runs on a plain thread
         // pool, which Robolectric does not pause and which therefore needs no draining here.
         // 13.2.1 moved ImageLoader's queues to DispatchQueue2, which exposes the handler as
@@ -345,13 +387,11 @@ internal class UpstreamUiHarness {
             if (ready) queue.javaClass.getMethod("getHandlerSync").invoke(queue) as? Handler else null
         }.getOrNull() ?: return
         val looper = handler.looper ?: return
-        val shadow = shadowOf(looper) as ShadowPausedLooper
-        shadow.idleFor(50, java.util.concurrent.TimeUnit.MILLISECONDS)
-        var ran = 0
-        while (ran < tasks && !shadow.isIdle()) {
-            shadow.runOneTask()
-            ran++
-        }
+        // Only what is due. The worker's own thread runs its queue too, so stepping it with
+        // runOneTask raced it: when the thread took the due task first, runOneTask took the next
+        // delayed one instead and set the clock everyone shares to that task's time, up to
+        // minutes ahead.
+        (shadowOf(looper) as ShadowPausedLooper).idle()
     }
 
     /**
@@ -414,35 +454,77 @@ internal class UpstreamUiHarness {
     }
 
     private var budgetReported = false
+    private var booted = false
 
+    /** After the test's own @After, and whether or not the test passed. */
+    override fun after() {
+        if (!booted) return
+        quiesceUpstreamThreads()
+        resetNotificationCenters()
+        resetAnimationHandlers()
+        // A note still up would be the first thing the next test's awaitNote() finds.
+        org.telegram.ui.Components.Bulletin::class.java.getDeclaredField("visibleBulletin")
+            .apply { isAccessible = true }.set(null, null)
+    }
+
+    /**
+     * An animation handler asks for a frame only when its first animation joins, and one per thread
+     * outlives the test: an animation the last test left running kept every later one from starting,
+     * so a panel that rides a spring never appeared.
+     */
+    private fun resetAnimationHandlers() {
+        for (name in listOf("android.animation", "androidx.dynamicanimation.animation")) {
+            val handlers = Class.forName("$name.AnimationHandler").getDeclaredField("sAnimatorHandler")
+            (handlers.apply { isAccessible = true }.get(null) as ThreadLocal<*>).remove()
+        }
+    }
+
+    /**
+     * Upstream's notification centres hold posts back while a screen is sliding, and they outlive
+     * the test: one that ended mid-slide left the next with a centre that delivers nothing. The
+     * slides are ended rather than the centres replaced, because upstream's other singletons
+     * (`DownloadController`) registered with these instances once and would hear nothing from new
+     * ones.
+     */
+    private fun resetNotificationCenters() {
+        val type = org.telegram.messenger.NotificationCenter::class.java
+        fun field(name: String) = type.getDeclaredField(name).apply { isAccessible = true }
+        val accounts = field("Instance").get(null) as Array<*>
+        for (center in listOf(field("globalInstance").get(null), *accounts).filterNotNull()) {
+            (field("delayedPosts").get(center) as MutableList<*>).clear()
+            (field("delayedRunnables").get(center) as MutableList<*>).clear()
+            val sliding = field("allowedNotifications").get(center) as android.util.SparseArray<*>
+            while (sliding.size() > 0) {
+                (center as org.telegram.messenger.NotificationCenter).onAnimationFinish(sliding.keyAt(0))
+            }
+        }
+    }
 
     /**
      * Waits for work that finishes off the main thread (the API client runs on OkHttp's pool)
      * while draining the main looper, which is where the callbacks land.
      *
-     * <p>Bounded by iterations rather than by a clock: Robolectric simulates the clock, so a
-     * deadline would never be reached when there is no work left to idle.</p>
+     * <p>Each look is one frame of simulated time, so a wait ages the screen by about what the
+     * reader would have waited, and an answer that is already there costs none. It ends on a
+     * screen that has arrived and is laid out, which is what a reader acts on; a running animation
+     * other than the screen's own arrival is not waited for.</p>
      */
     fun await(what: String, iterations: Int = 4_000, condition: () -> Boolean) {
-        var frameAdvances = 0
         repeat(iterations) { iteration ->
             idle()
             idleUpstreamQueues()
             if (condition()) {
                 idle()
+                settleTransition()
+                settleLists()
+                layoutApp()
                 return
             }
-            // A device lays the screen out and draws the next frame while it waits; Robolectric's
-            // paused clock never reaches that frame on its own. 13.2.1 adds the page host and a
+            // A device lays the screen out while it waits. 13.2.1 adds the page host and a
             // presented screen's list on those passes, so without one a screen that was just
-            // presented never binds a row, however long the wait. The budget is one delayed open
-            // animation's worth of frames: a reader's dwell is measured on the same clock, and a
-            // wait must not hand it minutes the test never spent in front.
-            if (frameAdvances < 16 && iteration % 4 == 3) {
-                frameAdvances++
-                layoutApp()
-                org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(16))
-            }
+            // presented never binds a row, however long the wait.
+            if (iteration % 4 == 3) layoutApp()
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(FRAME_MS))
             // Real time, not simulated: the fetch finishes on OkHttp's own thread, and the
             // sandbox shadows Thread.sleep onto Robolectric's paused clock, which would never
             // elapse here. LockSupport lives in java.base and is not instrumented.
@@ -478,9 +560,7 @@ internal class UpstreamUiHarness {
     }
 
     /**
-     * The same draw with a bounded drain. A queued frame callback keeps re-posting itself, so
-     * [renderApp]'s unbounded drain runs an animation to its end before drawing; a frame in the
-     * middle of one needs the drain to stop after [maxTasks].
+     * The same draw, running at most [maxTasks] tasks first: with 0, the tree exactly as it stands.
      */
     fun renderAppFrame(name: String, maxTasks: Int = 6): File {
         val contentView = activity.findViewById<ViewGroup>(android.R.id.content)
@@ -492,12 +572,20 @@ internal class UpstreamUiHarness {
      * binds its rows during a layout pass, so waiting for a row to change means laying it out.
      */
     fun layoutApp() {
+        if (!::activity.isInitialized) return
         val contentView = activity.findViewById<ViewGroup>(android.R.id.content) ?: return
         val widthSpec = View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY)
         val heightSpec = View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.AT_MOST)
-        contentView.measure(widthSpec, heightSpec)
-        contentView.layout(0, 0, contentView.measuredWidth, contentView.measuredHeight)
+        fun pass() {
+            contentView.measure(widthSpec, heightSpec)
+            contentView.layout(0, 0, contentView.measuredWidth, contentView.measuredHeight)
+        }
+        pass()
         idle()
+        // What ran may have handed a list new rows, which it answers no question about until it is
+        // laid out again. A list of a fixed size waits for a frame instead of asking for a layout.
+        lists().filter { it.hasPendingAdapterUpdates() }.forEach { it.requestLayout() }
+        if (contentView.isLayoutRequested) pass()
     }
 
     /**
@@ -528,14 +616,14 @@ internal class UpstreamUiHarness {
      * capture of the popup alone misses the page it dims and the post it leaves lit. Only the two
      * composited show whether the menu is aligned, dimmed and anchored the way it is on a device.</p>
      */
-    fun renderComposite(relativePath: String, maxTasks: Int = 1_000): File {
+    fun renderComposite(relativePath: String): File {
         val decor = activity.window.decorView
         val w = width
         val h = height
         val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         try {
             val canvas = Canvas(bitmap)
-            measureAndLayout(decor, w, h, maxTasks)
+            measureAndLayout(decor, w, h)
             decor.draw(canvas)
             val windowManager = org.robolectric.shadow.api.Shadow.extract(activity.windowManager)
                 as org.robolectric.shadows.ShadowWindowManagerImpl
@@ -556,7 +644,7 @@ internal class UpstreamUiHarness {
                 repeat(2) {
                     view.measure(spec(params?.width, w), spec(params?.height, h))
                     view.layout(0, 0, view.measuredWidth, view.measuredHeight)
-                    idle(maxTasks)
+                    idle()
                 }
                 // The window manager's own placement: the params' gravity applied in the display,
                 // with x/y as offsets from that edge (or from the centre). A window that names no
@@ -586,14 +674,14 @@ internal class UpstreamUiHarness {
         }
     }
 
-    private fun measureAndLayout(view: View, w: Int, h: Int, maxTasks: Int) {
+    private fun measureAndLayout(view: View, w: Int, h: Int) {
         repeat(2) {
             view.measure(
                 View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.AT_MOST),
             )
             view.layout(0, 0, view.measuredWidth, view.measuredHeight)
-            idle(maxTasks)
+            idle()
         }
     }
 
@@ -668,8 +756,6 @@ internal class UpstreamUiHarness {
      * reaching SQLite.</p>
      */
     fun assertNoTelegramSideEffects() {
-        // The last harness call of a test: let upstream's real workers finish before Robolectric
-        // closes the sandbox, so none of them reaches native code with a dead class loader.
         quiesceUpstreamThreads()
         println(
             "harness: request_attempts=${ShadowConnectionsManager.REQUEST_ATTEMPTS} " +
@@ -703,6 +789,7 @@ internal class UpstreamUiHarness {
     }
 
     private companion object {
+        const val FRAME_MS = 16L
         private val threadDumperStarted = java.util.concurrent.atomic.AtomicBoolean()
     }
 }

@@ -7,6 +7,8 @@ import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.core.model.Post
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
+import io.github.baba983.nativedo.harness.textsOf
+import io.github.baba983.nativedo.harness.awaitNote
 import io.github.baba983.nativedo.harness.contentListOf
 import io.github.baba983.nativedo.harness.contentRowCount
 import io.github.baba983.nativedo.harness.shadows.ShadowAnimatedFileNative
@@ -77,7 +79,7 @@ import java.util.concurrent.atomic.AtomicBoolean
     ],
 )
 internal class TopicPageDownTest {
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
     private val artifacts: java.io.File = java.io.File(repoRoot(), ".amp/in/artifacts/topic-pagedown")
     private val polishArtifacts: java.io.File =
@@ -225,7 +227,7 @@ internal class TopicPageDownTest {
         val sampled = ArrayList<android.graphics.Bitmap>()
         repeat(8) {
             // A full harness drain also runs future frame tasks and would skip the whole flight.
-            harness.idleClock(20, maxTasks = 1)
+            harness.idleClock(20)
             drawCounter(fragment)?.let { sampled += it }
         }
         harness.idleClock(800)
@@ -564,13 +566,12 @@ internal class TopicPageDownTest {
 
         pageDownButton(fragment)!!.performClick()
         // The failure is said in passing, and its copy names the retry the reader really has - a tap
-        // on the arrow - rather than the paging copy's promise to scroll. Watch one task at a time:
-        // an await's full looper drain can advance past the entire transient banner before looking.
-        val hint = awaitPageDownFailureBulletin()
+        // on the arrow - rather than the paging copy's promise to scroll.
+        val hint = textsOf(harness.awaitNote("没能读出来").layout)
         assertTrue("the failed jump names the arrow retry, not a scroll: $hint", hint.any { it.contains("箭头") })
         assertTrue("the failed window was asked for", site.requestPaths.contains("t/$TOPIC_ID/$target.json"))
         assertTrue("the retry button is usable again", pageDownButton(fragment)!!.isEnabled)
-        harness.idleClock(350, maxTasks = 1)
+        harness.idleClock(350)
 
         assertEquals("the rows already on screen are kept", rowsBefore, floorsOf(fragment).size)
         assertEquals("the reader's place is kept", lastBefore, lastVisibleFloor(fragment))
@@ -583,6 +584,10 @@ internal class TopicPageDownTest {
         val bannerRect = android.graphics.Rect()
         val buttonRect = android.graphics.Rect()
         assertTrue("the retry hint is on screen", banner.getLayout().getGlobalVisibleRect(bannerRect))
+        // The note's box is wider than the pill it draws, by its own padding.
+        val note = banner.getLayout()
+        bannerRect.top += note.paddingTop
+        bannerRect.bottom -= note.paddingBottom
         assertTrue("the retry arrow is on screen", pageDownButton(fragment)!!.getGlobalVisibleRect(buttonRect))
         assertTrue(
             "the hint must not cover the arrow it asks the reader to tap: $bannerRect / $buttonRect",
@@ -881,32 +886,6 @@ internal class TopicPageDownTest {
         val view = viewField.get(buttonView) as? View ?: return false
         return view.visibility == View.VISIBLE && view.alpha > 0f
     }
-
-    /** Watches the stock Bulletin one task at a time for a page-down failure hint, before it hides. */
-    private fun awaitPageDownFailureBulletin(): List<String> {
-        repeat(5_000) {
-            harness.idle(1)
-            val bulletin =
-                org.telegram.ui.Components.Bulletin
-                    .getVisibleBulletin()
-            if (bulletin != null) {
-                val texts = bulkText(bulletin.getLayout())
-                if (texts.any { it.contains("没能读出来") }) return texts
-            }
-            java.util.concurrent.locks.LockSupport
-                .parkNanos(500_000L)
-        }
-        throw AssertionError("the page-down failure Bulletin never appeared")
-    }
-
-    /** Every text a view tree draws, for reading a Bulletin the screen showed in passing. */
-    private fun bulkText(view: View): List<String> =
-        when (view) {
-            is android.widget.TextView -> listOf(view.text.toString())
-            is org.telegram.ui.ActionBar.SimpleTextView -> listOf(view.text.toString())
-            is ViewGroup -> (0 until view.childCount).flatMap { bulkText(view.getChildAt(it)) }
-            else -> emptyList()
-        }
 
     private fun pageDownVisible(fragment: TopicFragment): Boolean = fragment.threadStatusView()?.visibility == View.VISIBLE
 

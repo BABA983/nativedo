@@ -72,7 +72,7 @@ import org.telegram.messenger.ApplicationLoader
 )
 internal class SystemNotificationsTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
     private lateinit var container: AppContainer
     private val manager get() = harness.context.getSystemService(NotificationManager::class.java)

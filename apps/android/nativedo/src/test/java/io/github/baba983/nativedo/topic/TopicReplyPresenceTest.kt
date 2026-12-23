@@ -72,7 +72,7 @@ import org.telegram.ui.Components.RecyclerListView
 )
 internal class TopicReplyPresenceTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     @Before

@@ -77,7 +77,7 @@ import java.util.concurrent.TimeUnit
         ShadowSQLiteDatabase::class, ShadowSQLiteCursor::class, ShadowSQLitePreparedStatement::class],
 )
 internal class DiscourseEmojiRenderTest {
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     @After

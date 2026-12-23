@@ -3,6 +3,7 @@ package io.github.baba983.nativedo.topic
 import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
+import io.github.baba983.nativedo.harness.awaitNote
 import io.github.baba983.nativedo.harness.contentListOf
 import io.github.baba983.nativedo.harness.shadows.ShadowAnimatedFileNative
 import io.github.baba983.nativedo.harness.shadows.ShadowConnectionsManager
@@ -74,7 +75,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 )
 internal class TopicHistoryPagingTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
     private val artifacts: java.io.File = java.io.File(repoRoot(), ".amp/in/artifacts/topic-history")
 
@@ -514,7 +515,7 @@ internal class TopicHistoryPagingTest {
         val floorsBefore = floorsOf(fragment).map { it.postNumber }
         list.scrollBy(0, 1)
         harness.await("the failing page to be asked for") { site.requestPaths.contains("t/$TOPIC_ID/posts.json") }
-        val bulletin = awaitBulletin()
+        val bulletin = harness.awaitNote()
         println("history-failure: rows=${rowCount()} first=${floorsOf(fragment).first().postNumber}")
         assertEquals("a failed page keeps the rows already on screen", WINDOW_PAGE, rowCount())
         assertEquals("a failed page does not move the reader", floorsBefore, floorsOf(fragment).map { it.postNumber })
@@ -550,7 +551,7 @@ internal class TopicHistoryPagingTest {
         scrollToTop(list)
         list.scrollBy(0, 1)
         harness.await("the failing page to be asked for") { site.requestPaths.contains("t/$TOPIC_ID/posts.json") }
-        awaitBulletin()
+        harness.awaitNote()
         assertEquals("the failed page was asked for once", 1, site.queriesFor("t/$TOPIC_ID/posts.json").size)
 
         // Each nudge is given real time to land, so a re-ask cannot hide in flight.
@@ -590,7 +591,7 @@ internal class TopicHistoryPagingTest {
         scrollToTop(list)
         list.scrollBy(0, 1)
         harness.await("the failing page to be asked for") { site.requestPaths.contains("t/$TOPIC_ID/posts.json") }
-        val bulletin = awaitBulletin()
+        val bulletin = harness.awaitNote()
         val before = site.queriesFor("t/$TOPIC_ID/posts.json").size
         assertEquals("the failed page was asked for once", 1, before)
 
@@ -629,7 +630,7 @@ internal class TopicHistoryPagingTest {
         scrollToTop(list)
         list.scrollBy(0, 1)
         release.countDown()
-        val button = retryButtonOf(awaitBulletin())!!
+        val button = retryButtonOf(harness.awaitNote())!!
         // Capture the real button action to exercise a queued tap independently of Bulletin's
         // detach cleanup. Clicking an already detached button would only test upstream's no-op.
         val actionField = org.telegram.ui.Components.Bulletin.UndoButton::class.java
@@ -664,7 +665,7 @@ internal class TopicHistoryPagingTest {
         val list = listView()!!
         scrollToTop(list)
         list.scrollBy(0, 1)
-        val button = retryButtonOf(awaitBulletin())!!
+        val button = retryButtonOf(harness.awaitNote())!!
 
         failing.set(false)
         list.scrollToPosition(10)
@@ -710,7 +711,7 @@ internal class TopicHistoryPagingTest {
         // Down to the bottom: the next page is asked for and fails.
         list.scrollBy(0, list.height * 10)
         harness.await("the forward page to be asked for") { site.requestPaths.contains("t/$TOPIC_ID/posts.json") }
-        awaitBulletin()
+        harness.awaitNote()
         assertEquals("the forward page failed once", 1, site.queriesFor("t/$TOPIC_ID/posts.json").size)
         assertEquals("the failed forward page keeps the window", WINDOW_PAGE, rowCount())
 
@@ -721,20 +722,6 @@ internal class TopicHistoryPagingTest {
         println("history-direction: rows=" + rowCount() + " first=" + firstFloor(fragment))
         assertTrue("a backward page above the window was read", firstFloor(fragment)!! < WINDOW_FLOOR_FIRST)
         harness.assertNoTelegramSideEffects()
-    }
-
-    /** Waits for the failure Bulletin one main-looper task at a time; a full drain slides past it. */
-    private fun awaitBulletin(): org.telegram.ui.Components.Bulletin {
-        var bulletin: org.telegram.ui.Components.Bulletin? = null
-        repeat(3_000) {
-            if (bulletin == null) {
-                harness.idle(1)
-                bulletin = org.telegram.ui.Components.Bulletin.getVisibleBulletin()
-                java.util.concurrent.locks.LockSupport.parkNanos(500_000L)
-            }
-        }
-        assertNotNull("the page failure is said in passing, not silently", bulletin)
-        return bulletin!!
     }
 
     /** The hint's own explicit action, when the Bulletin carries a button. */

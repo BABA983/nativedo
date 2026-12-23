@@ -11,7 +11,7 @@ import org.telegram.ui.ActionBar.ActionBarMenuSubItem
  *
  * The popup is its own window, so it is not under the activity's content view: Robolectric records
  * the views the window manager was handed, and the newest one that carries menu rows is the menu
- * on screen.
+ * on screen. A row the menu keeps but hides is not one the reader can tap, so it is left out.
  */
 fun latestItemOptionsMenu(activity: Activity): List<ActionBarMenuSubItem> {
     val windowManager = org.robolectric.shadow.api.Shadow.extract(activity.windowManager)
@@ -42,6 +42,7 @@ fun clickMenuItem(rows: List<ActionBarMenuSubItem>, label: String) {
 }
 
 private fun collectMenuRows(view: View?, out: MutableList<ActionBarMenuSubItem>) {
+    if (view?.visibility != View.VISIBLE) return
     when (view) {
         is ActionBarMenuSubItem -> out += view
         is ViewGroup -> for (index in 0 until view.childCount) collectMenuRows(view.getChildAt(index), out)

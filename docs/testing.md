@@ -30,6 +30,26 @@ For asynchronous work, wait for the named request/state transition; arbitrary sl
 or one looper drain can hide a race. Failed full runs stay failed even if focused
 reruns pass. Separate unmodified-baseline evidence from a suspected regression.
 
+### Simulated time
+
+The harness pauses the frame clock, so an animation is where a test left it and nothing
+ends behind its back. `idle()` runs what is due and never moves the clock;
+`idleClock(ms)` moves it by exactly that; `frame(n)` steps frames. `await` costs one
+frame per look and ends on a screen that has arrived and is laid out, but it does not
+wait for other animations: give a sheet, a pane change or a fade its time before
+asserting on where it ends. A view that asked for a layout holds ordinary messages
+back until the next frame, and a list takes changed rows on that frame too, as on a
+device. Look at a passing note with `awaitNote` while it is up.
+
+The harness is a JUnit rule and cleans up after a failing test as well: it ends slides
+left running, puts the theme back and lets the workers finish. A static of ours or of
+upstream's that a test changes belongs in that cleanup, not at the end of the test,
+which a failure never reaches. Reset such an object's state instead of replacing the
+object, because other singletons keep their registrations with it.
+
+The fake site logs each request it has no answer for. A test that waits in vain usually
+names its cause there.
+
 ## Device and live-site acceptance
 
 Select affected states rather than repeat a universal checklist: light/dark and

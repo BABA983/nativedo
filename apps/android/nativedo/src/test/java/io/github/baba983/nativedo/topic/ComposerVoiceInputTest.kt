@@ -80,7 +80,7 @@ import org.telegram.ui.Components.SizeNotifierFrameLayout
 )
 internal class ComposerVoiceInputTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
 
     private lateinit var composer: ChatActivityEnterView
     private lateinit var delegate: TestDelegate

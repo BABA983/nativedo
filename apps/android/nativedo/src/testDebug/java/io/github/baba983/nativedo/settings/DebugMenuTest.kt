@@ -66,7 +66,7 @@ import org.telegram.ui.MainTabsLayout
 )
 internal class DebugMenuTest {
 
-    private val harness = UpstreamUiHarness()
+    @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
 
     @Before
@@ -119,7 +119,7 @@ internal class DebugMenuTest {
         val fixture = DebugTopicFixtures.entries().first()
 
         clickNamedRow("渲染测试帖")
-        harness.idle()
+        harness.idleClock(500)
         val list = sheetList()
 
         assertEquals(
