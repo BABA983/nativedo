@@ -96,7 +96,7 @@ internal class PostMenuTest {
         val rows = latestItemOptionsMenu(harness.activity)
         val items = menuItemLabels(rows)
         println("menu: items = $items")
-        assertEquals("the menu offers the things a reader does", 6, items.size)
+        assertEquals("the menu offers the things a reader does", 7, items.size)
         assertTrue("with copy", items.any { it.contains("复制") })
         assertTrue("a link", items.any { it.contains("链接") })
         assertTrue("sharing", items.any { it.contains("分享") })
@@ -113,6 +113,63 @@ internal class PostMenuTest {
         println("menu: clipboard after copy = $copied")
         assertEquals("the post keeps lines and indentation", "Hello world\none\n  two", copied)
         assertTrue(clipboard.primaryClip!!.getItemAt(0).htmlText.orEmpty().contains("<pre"))
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /**
+     * Several posts are picked and copied together. The failure modes: the copy in the order they
+     * were picked; a tap on a second post opening something instead of picking it; and Back leaving
+     * the topic instead of the selection.
+     */
+    @Test
+    fun severalPostsArePickedAndCopiedInTheTopicsOrder() {
+        val base = org.json.JSONObject(harness.fixture("topic-detail.json"))
+        val stream = base.getJSONObject("post_stream")
+        val first = stream.getJSONArray("posts").getJSONObject(0)
+        val posts = (1..3).map { floor ->
+            org.json.JSONObject(first.toString()).put("id", 500 + floor).put("post_number", floor)
+                .put("username", "user$floor").put("cooked", "<p>第 $floor 楼说的话</p>")
+        }
+        stream.put("stream", org.json.JSONArray(posts.map { it.getInt("id") })).put("posts", org.json.JSONArray(posts))
+        site.serveJson("t/$TOPIC_ID.json", base.put("id", TOPIC_ID).put("posts_count", 3).toString())
+        harness.bootApp()
+        harness.await("the topic list to load") { rowCount() == 2 }
+        val topic = TopicFragment.forTopic(TOPIC_ID, "Pick")
+        harness.present(topic)
+        harness.await("the topic to load") { laidOutCells().count { it.messageObject != null } >= 3 }
+        harness.drawApp()
+        fun cell(id: Int) = laidOutCells().first { it.messageObject?.messageOwner?.id == id }
+
+        cell(503).delegate.didLongPress(cell(503), 0f, 0f)
+        clickMenuItem(latestItemOptionsMenu(harness.activity), "选择")
+        harness.idleClock(400)
+        assertTrue("the bar shows the count", topic.actionBar.isActionModeShowed)
+        val list = cell(501).parent as android.view.View
+        val at = cell(501)
+        for (action in listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP)) {
+            val event = android.view.MotionEvent.obtain(0, 0, action, at.left + at.width / 2f, at.top + at.height / 2f, 0)
+            list.dispatchTouchEvent(event)
+            event.recycle()
+        }
+        harness.idleClock(600); harness.drawApp(); harness.idleClock(200); harness.drawApp()
+        assertEquals("a tap picks the second one", listOf(true, false, true),
+            listOf(501, 502, 503).map {
+                (org.telegram.ui.Cells.ChatMessageCell::class.java.getDeclaredField("checkBox")
+                    .apply { isAccessible = true }.get(cell(it)) as org.telegram.ui.Components.CheckBoxBase).isChecked
+            })
+        harness.renderApp("topic-posts-picked")
+        topic.actionBar.actionBarMenuOnItemClick.onItemClick(MessageSelection.MENU_ITEM_COPY)
+        harness.idle()
+        val clipboard = harness.activity.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        assertEquals("user1:\n第 1 楼说的话\n\nuser3:\n第 3 楼说的话",
+            clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+        assertTrue("the copy ends it", !topic.actionBar.isActionModeShowed)
+
+        cell(502).delegate.didLongPress(cell(502), 0f, 0f)
+        clickMenuItem(latestItemOptionsMenu(harness.activity), "选择")
+        harness.idle()
+        assertTrue("Back is the selection's first", !topic.onBackPressed(true))
+        assertTrue(!topic.actionBar.isActionModeShowed)
         harness.assertNoTelegramSideEffects()
     }
 

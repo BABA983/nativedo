@@ -118,8 +118,10 @@ public abstract class RowsAdapter extends RecyclerListView.SelectionAdapter {
             return;
         }
         list.stopScroll();
+        // The helper gives up while rows are still sliding to their new places.
+        animator.endAnimations();
         topScroll.setScrollDirection(RecyclerAnimationScrollHelper.SCROLL_DIRECTION_UP);
-        topScroll.scrollToPosition(0, 0, false, true, true);
+        topScroll.scrollToPosition(0, 0, false, true);
     }
 
     private void remember() {

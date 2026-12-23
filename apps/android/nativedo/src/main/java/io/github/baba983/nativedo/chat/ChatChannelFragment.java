@@ -81,6 +81,7 @@ import io.github.baba983.nativedo.sessionui.SessionUiAction;
 import io.github.baba983.nativedo.sessionui.SessionUiState;
 import io.github.baba983.nativedo.topic.DiscourseAttachSheet;
 import io.github.baba983.nativedo.topic.ArticlePhotoViewer;
+import io.github.baba983.nativedo.topic.PostAttachment;
 import io.github.baba983.nativedo.topic.RichCellDelegate;
 import io.github.baba983.nativedo.topic.DiscourseReplyPanel;
 import io.github.baba983.nativedo.topic.DiscoursePostBody;
@@ -95,7 +96,6 @@ import io.github.baba983.nativedo.topic.ComposerVoicePanel;
 import io.github.baba983.nativedo.topic.DiscourseImageBridge;
 import io.github.baba983.nativedo.topic.DiscourseLoader;
 import io.github.baba983.nativedo.topic.DiscourseRows;
-import io.github.baba983.nativedo.topic.PostAttachment;
 import io.github.baba983.nativedo.topic.PostImage;
 import io.github.baba983.nativedo.topic.PostListView;
 import io.github.baba983.nativedo.topic.PostMediaCell;
@@ -144,12 +144,8 @@ public class ChatChannelFragment extends BaseFragment {
     private static final int MENU_ITEM_MORE = 1;
     /** The overflow's reload row: read the newest window again. */
     private static final int MENU_ITEM_REFRESH = 2;
-    /** The selection action mode's rows, as ChatActivity's copy and forward. */
-    private static final int MENU_ITEM_COPY_SELECTED = 3;
-    private static final int MENU_ITEM_SHARE_SELECTED = 4;
-    /** Messages picked in the action mode, in the order the reader picked them. */
-    private final java.util.LinkedHashSet<Long> selectedIds = new java.util.LinkedHashSet<>();
-    private org.telegram.ui.Components.NumberTextView selectedCount;
+    private final io.github.baba983.nativedo.topic.MessageSelection picks =
+            new io.github.baba983.nativedo.topic.MessageSelection(this, this::pickableId, this::textOfPicked);
     /** The day a date-pill tap is still paging back to, or 0. */
     private int pendingJumpDay;
 
@@ -370,16 +366,9 @@ public class ChatChannelFragment extends BaseFragment {
             @Override
             public void onItemClick(int id) {
                 if (id == -1) {
-                    if (!selectedIds.isEmpty()) clearMessageSelection();
+                    if (picks.isActive()) picks.clear();
                     else finishFragment();
-                } else if (id == MENU_ITEM_COPY_SELECTED) {
-                    AndroidUtilities.addToClipboard(selectedText());
-                    clearMessageSelection();
-                    BulletinFactory.of(ChatChannelFragment.this).createCopyBulletin("已复制").show();
-                } else if (id == MENU_ITEM_SHARE_SELECTED) {
-                    shareText(selectedText().toString());
-                    clearMessageSelection();
-                } else if (id == MENU_ITEM_REFRESH) {
+                } else if (!picks.onItemClick(id) && id == MENU_ITEM_REFRESH) {
                     if (!sending && !joining) loadMessages(null, null, true);
                 }
             }
@@ -490,7 +479,7 @@ public class ChatChannelFragment extends BaseFragment {
         // ChatActivity's quick reaction; the site's default is the heart.
         listView.setDoubleTapListener(cell -> {
             int index = bubbles.indexOf(cell.getMessageObject());
-            if (!selectedIds.isEmpty() || index < 0 || isOwn(chatMessages.get(index))) return;
+            if (picks.isActive() || index < 0 || isOwn(chatMessages.get(index))) return;
             cell.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
             toggleReaction(cell.getMessageObject(), "heart");
         });
@@ -574,7 +563,7 @@ public class ChatChannelFragment extends BaseFragment {
         };
         // ChatActivity:7260-7273: the pill jumps to the first message of the day it names.
         floatingDateView.setOnActionClickListener(v -> {
-            if (floatingDateView.getAlpha() == 0 || !selectedIds.isEmpty()) return;
+            if (floatingDateView.getAlpha() == 0 || picks.isActive()) return;
             java.util.Calendar day = java.util.Calendar.getInstance();
             day.setTimeInMillis((long) floatingDateView.getCustomDate() * 1000);
             day.set(java.util.Calendar.HOUR_OF_DAY, 0);
@@ -663,6 +652,7 @@ public class ChatChannelFragment extends BaseFragment {
         // glass capsules for the back button and the overflow, floating over the conversation.
         avatarContainer = new org.telegram.ui.Components.ChatAvatarContainer(
                 context, this, false, resourceProvider);
+        picks.attach(listView, avatarContainer);
         avatarContainer.setGlassMode();
         avatarContainer.setClipChildren(false);
         avatarContainer.setActionBar(actionBar);
@@ -1153,8 +1143,8 @@ public class ChatChannelFragment extends BaseFragment {
      */
     @Override
     public boolean onBackPressed(boolean invoked) {
-        if (!selectedIds.isEmpty()) {
-            if (invoked) clearMessageSelection();
+        if (picks.isActive()) {
+            if (invoked) picks.clear();
             return false;
         }
         if (editingMessageId != null) {
@@ -1651,7 +1641,7 @@ public class ChatChannelFragment extends BaseFragment {
             pendingJumpDay = 0;
             if (!replace) jumpToDay(day);
         }
-        if (replace) clearMessageSelection();
+        if (replace) picks.clear();
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -2795,7 +2785,7 @@ public class ChatChannelFragment extends BaseFragment {
     private boolean showFailedMenu(ChatMessageCell cell, float x, float y) {
         MessageObject object = cell.getMessageObject();
         int index = bubbles.indexOf(object);
-        if (isFinished || index < 0 || !object.isSendError() || !selectedIds.isEmpty()) return false;
+        if (isFinished || index < 0 || !object.isSendError() || picks.isActive()) return false;
         ChatOutgoing item = null;
         for (ChatOutgoing kept : container.getChatOutbox().list(draftOwner)) {
             if (kept.getId() == chatMessages.get(index).getId()) item = kept;
@@ -3139,7 +3129,7 @@ public class ChatChannelFragment extends BaseFragment {
      * ChatActivity's multi-message copy: each picked message, in channel order, as its author and
      * its rendered text, separated by a blank line.
      */
-    private CharSequence selectedText() {
+    private CharSequence textOfPicked(java.util.Set<Long> selectedIds) {
         StringBuilder out = new StringBuilder();
         for (int i = 0; i < chatMessages.size(); i++) {
             ChatMessage message = chatMessages.get(i);
@@ -3156,63 +3146,10 @@ public class ChatChannelFragment extends BaseFragment {
         return out;
     }
 
-    /** Enters, updates or leaves the action mode as ChatActivity's addToSelectedMessages does. */
-    private void toggleMessageSelection(MessageObject object) {
+    /** What the action mode knows a bubble by; a message still on its way out cannot be picked. */
+    private long pickableId(MessageObject object) {
         int index = bubbles.indexOf(object);
-        if (index < 0 || isPending(object) || isFinished) return;
-        boolean wasEmpty = selectedIds.isEmpty();
-        long id = chatMessages.get(index).getId();
-        if (!selectedIds.remove(id)) selectedIds.add(id);
-        if (selectedIds.isEmpty()) {
-            clearMessageSelection();
-            return;
-        }
-        if (wasEmpty) {
-            if (!actionBar.actionModeIsExist(null)) {
-                org.telegram.ui.ActionBar.ActionBarMenu mode = actionBar.createActionMode();
-                selectedCount = new org.telegram.ui.Components.NumberTextView(mode.getContext());
-                selectedCount.setTextSize(18);
-                selectedCount.setTypeface(AndroidUtilities.bold());
-                selectedCount.setTextColor(getThemedColor(Theme.key_actionBarActionModeDefaultIcon));
-                mode.addView(selectedCount, LayoutHelper.createLinear(0, LayoutHelper.MATCH_PARENT, 1.0f, 65, 0, 0, 0));
-                mode.addItemWithWidth(MENU_ITEM_COPY_SELECTED, org.telegram.messenger.R.drawable.msg_copy,
-                        AndroidUtilities.dp(54), "复制");
-                mode.addItemWithWidth(MENU_ITEM_SHARE_SELECTED, org.telegram.messenger.R.drawable.msg_share,
-                        AndroidUtilities.dp(54), "分享");
-            }
-            actionBar.showActionMode();
-            if (avatarContainer != null) avatarContainer.animate().alpha(0f).setDuration(150).withEndAction(() -> {
-                if (!selectedIds.isEmpty() && avatarContainer != null) avatarContainer.setVisibility(View.INVISIBLE);
-            }).start();
-            listView.setPickListener(cell -> toggleMessageSelection(cell.getMessageObject()));
-            if (selection.isInSelectionMode()) selection.clear();
-        }
-        selectedCount.setNumber(selectedIds.size(), !wasEmpty);
-        updateSelectionChecks(wasEmpty);
-    }
-
-    private void clearMessageSelection() {
-        if (selectedIds.isEmpty()) return;
-        selectedIds.clear();
-        if (actionBar != null) actionBar.hideActionMode();
-        if (avatarContainer != null) {
-            avatarContainer.setVisibility(View.VISIBLE);
-            avatarContainer.animate().alpha(1f).setDuration(150).start();
-        }
-        if (listView != null) listView.setPickListener(null);
-        updateSelectionChecks(true);
-    }
-
-    private void updateSelectionChecks(boolean visibility) {
-        if (listView == null) return;
-        for (int i = 0; i < listView.getChildCount(); i++) {
-            if (!(listView.getChildAt(i) instanceof ChatMessageCell cell)) continue;
-            int index = bubbles.indexOf(cell.getMessageObject());
-            if (index < 0) continue;
-            boolean picked = selectedIds.contains(chatMessages.get(index).getId());
-            if (visibility) cell.setCheckBoxVisible(!selectedIds.isEmpty(), true);
-            cell.setChecked(picked, picked, true);
-        }
+        return index < 0 || isPending(object) || isFinished ? 0 : chatMessages.get(index).getId();
     }
 
     /**
@@ -3925,9 +3862,7 @@ public class ChatChannelFragment extends BaseFragment {
             if (message.richLayout != null) {
                 message.richLayout.attach(cell);
             }
-            boolean picked = selectedIds.contains(chatMessages.get(index).getId());
-            cell.setCheckBoxVisible(!selectedIds.isEmpty(), false);
-            cell.setChecked(picked, picked, false);
+            picks.bind(cell);
         }
 
         @Override
@@ -4068,7 +4003,10 @@ public class ChatChannelFragment extends BaseFragment {
             if (own && channel != null && !channel.getUserSilenced() && isComposerShown() && !sending) {
                 actions.add(action(org.telegram.messenger.R.drawable.msg_edit, "编辑", () -> startEdit(object)));
             }
-            actions.add(action(org.telegram.messenger.R.drawable.msg_select, "选择", () -> toggleMessageSelection(object)));
+            actions.add(action(org.telegram.messenger.R.drawable.msg_select, "选择", () -> {
+                if (selection.isInSelectionMode()) selection.clear();
+                picks.toggle(object);
+            }));
             if (channel != null && channel.getCanFlag() && !own) {
                 actions.add(action(org.telegram.messenger.R.drawable.msg_report, "举报", () -> report(message)));
             }
