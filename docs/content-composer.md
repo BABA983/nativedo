@@ -213,6 +213,10 @@ the picked messages in channel order. Long-pressing an avatar offers profile and
 where the composer is writable, an @mention at the caret. In topics a double tap
 toggles the topic's first allowed reaction on another author's post.
 
+A post's reaction is drawn when it is tapped and corrected by the site's answer; a refusal
+takes it back and shows the site's reason, with how long a limit lasts. The site's route
+toggles, so one post's writes never overlap: a tap made meanwhile is sent after the answer.
+
 Channel messages carry the site's reaction groups (`reactions`, with the reader's
 `reacted`) as Telegram reaction chips; a chip press or a double tap on another
 author's message adds or removes through `PUT /chat/{channel}/react/{message}`.

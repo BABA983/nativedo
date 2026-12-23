@@ -1070,11 +1070,9 @@ class DiscourseApiClient(
     suspend fun toggleReaction(postId: Long, reactionId: String): Post =
         runWithSessionBoundary(requiresAuthentication = true) {
             val csrfToken = csrfToken()
-            service.toggleReaction(
-                postId = postId,
-                reactionId = reactionId,
-                csrfToken = csrfToken,
-            ).toModel(emojiCatalog = emojiGroupsForDecoration().toEmojiCatalog())
+            readableRefusal {
+                service.toggleReaction(postId = postId, reactionId = reactionId, csrfToken = csrfToken)
+            }.toModel(emojiCatalog = emojiGroupsForDecoration().toEmojiCatalog())
         }
 
     /** discourse-boosts' create: the site's own cook of the boost is what the post then shows. */
@@ -1620,10 +1618,23 @@ class DiscourseApiClient(
                 } else handleLoggedOutResponse(requestContext, requiresAuthentication, error)
                 SessionResponseEvidence.Csrf -> throw DiscourseRefusalException(403, "请求验证已过期，请重试；无需重新登录", error)
                 SessionResponseEvidence.Forbidden -> throw DiscourseRefusalException(403, "请求被拒绝（403），尚不能确认是权限限制还是站点验证", error)
-                SessionResponseEvidence.RateLimited -> throw DiscourseRefusalException(429, "请求过于频繁，请稍后重试", error)
+                SessionResponseEvidence.RateLimited -> throw DiscourseRefusalException(
+                    429, rateLimitMessage(error.response()?.headers()?.get("Retry-After")), error)
                 SessionResponseEvidence.Other -> throw error
             }
         }
+    }
+
+    /** The site's own limits say how long in words; the web server's say it only in this header. */
+    private fun rateLimitMessage(retryAfter: String?): String {
+        val seconds = retryAfter?.trim()?.toLongOrNull()?.takeIf { it > 0 } ?: return "请求过于频繁，请稍后重试"
+        fun up(unit: Long) = (seconds + unit - 1) / unit
+        val wait = when {
+            seconds <= 60 -> "$seconds 秒"
+            seconds <= 3_600 -> "${up(60)} 分钟"
+            else -> "${up(3_600)} 小时"
+        }
+        return "请求过于频繁，请等待 ${wait}后再试"
     }
 
     /**

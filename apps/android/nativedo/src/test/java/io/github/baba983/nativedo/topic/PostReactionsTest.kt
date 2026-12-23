@@ -3,6 +3,7 @@ package io.github.baba983.nativedo.topic
 import android.view.ViewGroup
 import androidx.recyclerview.widget.RecyclerView
 import io.github.baba983.nativedo.app.NativeDo
+import io.github.baba983.nativedo.harness.awaitNote
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
 import io.github.baba983.nativedo.harness.contentListOf
@@ -189,6 +190,106 @@ internal class PostReactionsTest {
             .get(fragment) as List<*>
         assertTrue("the answer did not drop the bookmark", floors
             .map { it as io.github.baba983.nativedo.core.model.Post }.first { it.id == 1016L }.isBookmarked)
+        harness.assertNoTelegramSideEffects()
+    }
+
+    private fun chips(): List<Triple<String, Int, Boolean>> =
+        laidOutCells().first().messageObject.messageOwner.reactions.results.map {
+            Triple(DiscourseReactions.idOf((it.reaction as TLRPC.TL_reactionEmoji).emoticon), it.count, it.chosen)
+        }
+
+    private fun tapChip(id: String) {
+        val cell = laidOutCells().first()
+        cell.delegate.didPressReaction(cell, cell.messageObject.messageOwner.reactions.results.first {
+            DiscourseReactions.idOf((it.reaction as TLRPC.TL_reactionEmoji).emoticon) == id
+        }, false, 0f, 0f)
+        harness.idle()
+    }
+
+    private fun openReactions() {
+        harness.bootApp()
+        harness.await("the topic list to load") { rowCount() == 2 }
+        harness.present(TopicFragment.forTopic(TOPIC_ID, "Reactions"))
+        harness.await("the topic to load") { rowCount() == 1 }
+    }
+
+    private fun toggles() = site.recordedRequests.filter { it.startsWith("PUT /discourse-reactions/") }
+        .map { it.substringAfter("custom-reactions/").substringBefore('/') }
+
+    /**
+     * A tap is drawn before the site answers. The failure modes: a count that waits for the
+     * answer, one that stays after a refusal, and a like limit that does not say how long it lasts.
+     */
+    @Test
+    fun aReactionShowsAtOnceAndARefusalTakesItBackAndSaysHowLongToWait() {
+        val answer = java.util.concurrent.CountDownLatch(1)
+        var sitesOwnWords = true
+        site.serveFor("discourse-reactions/posts/1001/custom-reactions/heart/toggle.json") {
+            answer.await(20, java.util.concurrent.TimeUnit.SECONDS)
+            if (sitesOwnWords) {
+                okhttp3.mockwebserver.MockResponse().setResponseCode(429).setHeader("Retry-After", "10800").setBody(
+                    """{"errors":["您执行此操作的次数过多。请等待 3 小时后再试。"],"error_type":"rate_limit","extras":{"wait_seconds":10800}}""")
+            } else {
+                okhttp3.mockwebserver.MockResponse().setResponseCode(429).setHeader("Retry-After", "75")
+                    .setBody("Slow down, too many requests from this IP address")
+            }
+        }
+        openReactions()
+        val before = listOf(Triple("heart", 3, false), Triple("tieba_087", 1, false))
+        assertEquals(before, chips())
+        tapChip("heart")
+        assertEquals("drawn while the site has not answered",
+            listOf(Triple("heart", 4, true), Triple("tieba_087", 1, false)), chips())
+
+        answer.countDown()
+        harness.awaitNote("请等待 3 小时后再试")
+        assertEquals("the refusal takes it back", before, chips())
+        harness.idleClock(500)
+        harness.renderApp("reaction-refused")
+        harness.idleClock(5_000)
+
+        sitesOwnWords = false
+        tapChip("heart")
+        harness.awaitNote("请等待 2 分钟后再试")
+        assertEquals(before, chips())
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /**
+     * The site toggles, so two writes of one post must not cross. The failure modes: a second tap
+     * that is lost, one sent before the first is answered, and the first answer drawn over it.
+     */
+    @Test
+    fun aSecondTapWaitsForTheFirstAnswerAndWins() {
+        val answer = java.util.concurrent.CountDownLatch(1)
+        fun post(chosen: String, hearts: Int, tieba: Int) = org.json.JSONObject(harness.fixture("topic-detail.json"))
+            .getJSONObject("post_stream").getJSONArray("posts").getJSONObject(0)
+            .put("reaction_users_count", 5)
+            .put("current_user_reaction", JSONObject().put("id", chosen))
+            .put("reactions", JSONArray()
+                .put(JSONObject().put("id", "heart").put("count", hearts))
+                .put(JSONObject().put("id", "tieba_087").put("count", tieba)))
+            .toString()
+        site.serveFor("discourse-reactions/posts/1001/custom-reactions/heart/toggle.json") {
+            answer.await(20, java.util.concurrent.TimeUnit.SECONDS)
+            okhttp3.mockwebserver.MockResponse().setHeader("Content-Type", "application/json").setBody(post("heart", 4, 1))
+        }
+        site.serveJson("discourse-reactions/posts/1001/custom-reactions/tieba_087/toggle.json", post("tieba_087", 3, 7))
+        openReactions()
+        tapChip("heart")
+        harness.await("the first write") { toggles() == listOf("heart") }
+        tapChip("tieba_087")
+        val wanted = listOf(Triple("heart", 3, false), Triple("tieba_087", 2, true))
+        assertEquals(wanted, chips())
+        harness.idleClock(500)
+        assertEquals("the second write waits", listOf("heart"), toggles())
+
+        answer.countDown()
+        harness.await("the second write") {
+            assertTrue("the first answer is not drawn over the second tap", chips()[1].third)
+            toggles() == listOf("heart", "tieba_087")
+        }
+        harness.await("the site's own count") { chips() == listOf(Triple("heart", 3, false), Triple("tieba_087", 7, true)) }
         harness.assertNoTelegramSideEffects()
     }
 
