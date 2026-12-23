@@ -38,6 +38,7 @@ import org.telegram.ui.Components.ViewPagerFixed;
 import org.telegram.ui.DialogsActivity;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -48,6 +49,7 @@ import io.github.baba983.nativedo.core.di.AppContainer;
 import io.github.baba983.nativedo.core.model.TopicSummary;
 import io.github.baba983.nativedo.core.session.AppSessionState;
 import io.github.baba983.nativedo.feature.messages.data.PrivateMessageBox;
+import io.github.baba983.nativedo.core.ui.RowsAdapter;
 import io.github.baba983.nativedo.feature.topic.data.TopicReadMarks;
 import io.github.baba983.nativedo.messagecenter.MessageCenterChild;
 import io.github.baba983.nativedo.sessionui.SessionUi;
@@ -843,7 +845,9 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
                 page.authors.add(author(topic));
             }
             page.empty = page.items.isEmpty();
-            notifyRowsChanged(page);
+            if (page.adapter != null) {
+                page.adapter.rowsChanged(true);
+            }
         });
         fetchAvatars(page);
     }
@@ -1094,7 +1098,7 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
     /** Each row's author picture is fetched once, then the list is bound again. */
     private void fetchAvatars(BoxPage page) {
         for (int index = 0; index < page.authors.size(); index++) {
-            final int row = index;
+            final long topicId = page.items.get(index).getId();
             String template = index < page.items.size() ? page.items.get(index).getAuthorAvatarTemplate() : "";
             String url = DiscourseAvatars.INSTANCE.url(
                     template, container.getBaseUrl(), DiscourseAvatars.DEFAULT_SIZE);
@@ -1102,8 +1106,8 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
                 continue;
             }
             DiscourseLoader.INSTANCE.cacheAvatar(container, url, page.authors.get(index), () -> {
-                if (page.listView != null && page.listView.getAdapter() != null) {
-                    page.listView.getAdapter().notifyItemChanged(row);
+                if (page.adapter != null) {
+                    page.adapter.redrawRow(topicId);
                 }
                 return kotlin.Unit.INSTANCE;
             });
@@ -1111,8 +1115,8 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
     }
 
     private void notifyRowsChanged(BoxPage page) {
-        if (page != null && page.listView != null && page.listView.getAdapter() != null) {
-            page.listView.getAdapter().notifyDataSetChanged();
+        if (page != null && page.adapter != null) {
+            page.adapter.rowsChanged(false);
         }
     }
 
@@ -1195,8 +1199,10 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
             if (page.progressView != null) {
                 page.progressView.invalidate();
             }
+            if (page.adapter != null) {
+                page.adapter.notifyDataSetChanged();
+            }
         }
-        notifyRowsChanged();
         if (actionBar != null) {
             actionBar.setBackgroundColor(getThemedColor(Theme.key_actionBarDefault));
             actionBar.setTitleColor(getThemedColor(Theme.key_actionBarDefaultTitle));
@@ -1293,7 +1299,9 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
                     authors.remove(index);
                     seenIds.remove(topicId);
                     empty = items.isEmpty();
-                    notifyRowsChanged(this);
+                    if (adapter != null) {
+                        adapter.rowsChanged(true);
+                    }
                     return;
                 }
             }
@@ -1352,8 +1360,8 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
         @Override
         public void onSamePageSelected() {
             BoxPage page = pages[currentTab];
-            if (page != null && page.listView != null) {
-                page.listView.smoothScrollToPosition(0);
+            if (page != null && page.adapter != null) {
+                page.adapter.scrollToTop();
             }
         }
 
@@ -1364,12 +1372,30 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
         }
     }
 
-    private class MessageAdapter extends RecyclerListView.SelectionAdapter {
+    private class MessageAdapter extends RowsAdapter {
 
         private final BoxPage page;
 
         MessageAdapter(BoxPage page) {
             this.page = page;
+        }
+
+        @Override
+        public long getItemId(int position) {
+            int type = getItemViewType(position);
+            return type == TYPE_MESSAGE ? page.items.get(position).getId() : -1 - type;
+        }
+
+        @Override
+        protected Object content(int position) {
+            if (page.stateUi != null) {
+                return page.stateUi;
+            }
+            if (page.empty) {
+                return page.box;
+            }
+            TopicSummary topic = page.items.get(position);
+            return Arrays.asList(topic, TopicReadMarks.INSTANCE.isReadInFull(topic.getId()));
         }
 
         @NonNull

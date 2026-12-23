@@ -251,7 +251,137 @@ internal class HomeFeedTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    /**
+     * A list read again changes only where the site's answer differs. The failure modes: every row
+     * redrawn, so pictures and titles blink; a topic that arrived on top sitting above the fold of a
+     * reader who is at the top; and a row whose count moved keeping the old one.
+     */
+    @Test
+    fun aListReadAgainChangesOnlyTheRowsThatDiffer() {
+        var again = false
+        site.serveJsonFor("latest.json") {
+            val page = org.json.JSONObject(topicsPage(count = 8, startId = 900000, more = null))
+            if (again) {
+                val topics = page.getJSONObject("topic_list").getJSONArray("topics")
+                val rows = (0 until topics.length()).map { topics.getJSONObject(it) }
+                rows[2].put("unread_posts", 9)
+                val first = org.json.JSONObject(rows[0].toString()).put("id", 900500).put("title", "刚发的话题")
+                page.getJSONObject("topic_list").put("topics", org.json.JSONArray(listOf(first) + rows))
+            }
+            page.toString()
+        }
+        harness.bootApp()
+        harness.await("the first page") { rowCount() == 8 }
+        harness.drawApp()
+        val list = shownList()!!
+        val before = rowUnread(2)
+        val top = list.getChildAt(0).top
+        val heard = changesHeard(list)
+
+        again = true
+        refresh()
+        harness.await("the topic that arrived") { rowCount() == 9 }
+        harness.idleClock(600)
+        harness.drawApp()
+
+        assertTrue("the whole list was redrawn: $heard", "all" !in heard)
+        assertTrue("the topic that arrived: $heard", "+1@0" in heard)
+        assertTrue("one row changed: $heard", heard.filter { it.startsWith("~") }.sumOf { it.substring(1, 2).toInt() } == 1)
+        val first = list.findViewHolderForAdapterPosition(0)?.itemView
+            ?: throw AssertionError("the topic that arrived is above the fold")
+        assertEquals("and stands where the first row stood", top, first.top)
+        assertEquals("nothing is still moving", 0f, first.translationY)
+        assertTrue("the changed count is drawn", rowUnread(3) != before)
+        harness.renderApp("home-refresh-new-topic")
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /** Rows added at the end leave the ones on screen alone, in place and undrawn. */
+    @Test
+    fun aFurtherPageLeavesTheRowsOnScreenAlone() {
+        site.serveJsonFor("latest.json") { query ->
+            if (query.contains("page=1")) topicsPage(count = 30, startId = 900100, more = null)
+            else topicsPage(count = 30, startId = 900000, more = "/latest.json?page=1")
+        }
+        harness.bootApp()
+        harness.await("the first page") { rowCount() == 30 }
+        harness.drawApp()
+        val list = shownList()!!
+        val heard = changesHeard(list)
+        list.scrollBy(0, AndroidUtilities.dp(1500f))
+        val anchor = list.getChildAt(0)
+        val position = list.getChildAdapterPosition(anchor)
+        val top = anchor.top
+        harness.await("the appended page") { rowCount() == 60 }
+        harness.layoutApp()
+        assertTrue("the whole list was redrawn: $heard", "all" !in heard)
+        assertEquals("the same view still draws the row", anchor, list.findViewHolderForAdapterPosition(position)?.itemView)
+        assertEquals("where it was", top, anchor.top)
+    }
+
+    /**
+     * The second tap on the tab brings a reader deep in the list back in one short slide. The failure
+     * modes: a scroll that runs past every row on the way; rows left shifted or missing after it; and
+     * an answer that arrives during the slide breaking the list.
+     */
+    @Test
+    fun backToTheTopIsOneShortSlideFromAnywhere() {
+        var count = 200
+        site.serveJsonFor("latest.json") { topicsPage(count = count, startId = 900000, more = null) }
+        harness.bootApp()
+        harness.await("the first page") { rowCount() == 200 }
+        harness.drawApp()
+        val list = shownList()!!
+        val top = list.getChildAt(0).top
+        fun toTheTop() {
+            list.scrollBy(0, AndroidUtilities.dp(72f * 180))
+            harness.idleClock(300)
+            assertTrue("deep in the list", list.getChildAdapterPosition(list.getChildAt(0)) > 150)
+            (harness.visibleFragment() as NativeDoMainTabsActivity.TabPage).onParentScrollToTop()
+        }
+        fun assertAtTheTop(what: String) {
+            harness.layoutApp()
+            val rows = (0 until list.childCount).map { list.getChildAt(it) }
+            assertEquals("$what: the first row is back", top, list.findViewHolderForAdapterPosition(0)?.itemView?.top)
+            assertTrue("$what: no row is left shifted", rows.all { it.translationY == 0f })
+            assertEquals("$what: each row once", rows.size, rows.map { list.getChildAdapterPosition(it) }.distinct().size)
+        }
+
+        toTheTop()
+        harness.idleClock(160)
+        harness.renderAppFrame("home-back-to-top")
+        harness.idleClock(1400)
+        assertAtTheTop("after the slide")
+
+        count = 40
+        toTheTop()
+        harness.idleClock(60)
+        refresh()
+        harness.await("the shorter answer") { rowCount() == 40 }
+        harness.idleClock(1500)
+        assertAtTheTop("with an answer during the slide")
+        harness.assertNoTelegramSideEffects()
+    }
+
     // ------------------------------------------------------------------ helpers
+
+    /** What the list is told from now on: `all`, `+n@position`, `-n@position`, `~n@position`. */
+    private fun changesHeard(list: RecyclerListView): List<String> {
+        val heard = mutableListOf<String>()
+        list.adapter!!.registerAdapterDataObserver(object : androidx.recyclerview.widget.RecyclerView.AdapterDataObserver() {
+            override fun onChanged() { heard += "all" }
+            override fun onItemRangeInserted(start: Int, count: Int) { heard += "+$count@$start" }
+            override fun onItemRangeRemoved(start: Int, count: Int) { heard += "-$count@$start" }
+            override fun onItemRangeChanged(start: Int, count: Int) { heard += "~$count@$start" }
+        })
+        return heard
+    }
+
+    /** What a pull past the top asks for. */
+    private fun refresh() {
+        val method = TopicListFragment::class.java.getDeclaredMethod("refreshCurrentFeed").apply { isAccessible = true }
+        method.invoke(fragment())
+    }
 
     /**
      * One answer of `latest-topics.json` with its own ids: page 0 starts at 900000, and a later
