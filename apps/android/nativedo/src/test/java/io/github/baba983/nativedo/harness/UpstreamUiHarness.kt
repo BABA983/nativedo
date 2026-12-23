@@ -626,7 +626,8 @@ internal class UpstreamUiHarness : org.junit.rules.ExternalResource() {
         } finally {
             bitmap.recycle()
         }
-        idle()
+        // The draw itself, or an answer that came meanwhile, may have changed rows: see layoutApp.
+        layoutApp()
     }
 
     /**
