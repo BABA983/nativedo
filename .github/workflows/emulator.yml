@@ -24,20 +24,33 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    strategy:
+      matrix:
+        build: [broken, fixed]
+    name: build (${{ matrix.build }})
     steps:
       - uses: actions/checkout@v4
         with:
           # The subtree pin and its dependency gitlinks need the history.
           fetch-depth: 0
-      - name: Name the pair of APKs
-        id: apks
-        run: echo "key=emulator-apks-v1-$BROKEN_COMMIT-$(git rev-parse HEAD:apps)" >> "$GITHUB_OUTPUT"
-      # A push that changes only the flow or the site reuses the APKs.
+      # A push that changes only the flows or the site reuses both APKs, and one that changes the
+      # app builds only its own.
+      - name: Take the build's sources and name its APK
+        id: apk
+        run: |
+          app=apps/android/nativedo
+          if [ "${{ matrix.build }}" = broken ]; then
+            rm -rf $app/src
+            git checkout "$BROKEN_COMMIT" -- apps
+            echo "key=emulator-apk-v2-$BROKEN_COMMIT" >> "$GITHUB_OUTPUT"
+          else
+            echo "key=emulator-apk-v2-$(git rev-parse HEAD:apps)" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/cache@v4
         id: cache
         with:
           path: apks
-          key: ${{ steps.apks.outputs.key }}
+          key: ${{ steps.apk.outputs.key }}
 
       - name: Free disk space
         if: steps.cache.outputs.cache-hit != 'true'
@@ -63,7 +76,7 @@ jobs:
       - name: Materialize pinned Telegram dependency trees
         if: steps.cache.outputs.cache-hit != 'true'
         run: scripts/telegram-deps.sh
-      - name: Build both APKs against the fake site
+      - name: Build the APK against the fake site
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
@@ -76,24 +89,16 @@ jobs:
           EOF
           app=apps/android/nativedo
           src=$app/src/main/java/io/github/baba983/nativedo
-          build() {
-            sed -i 's#SITE_URL = "https://linux.do/"#SITE_URL = "http://127.0.0.1:18607/"#' $src/app/NativeDo.java
-            sed -i 's#val baseUrl: String = "https://linux.do/"#val baseUrl: String = "http://127.0.0.1:18607/"#' $src/core/di/AppContainer.kt
-            grep -q 18607 $src/app/NativeDo.java
-            grep -q 18607 $src/core/di/AppContainer.kt
-            rm -rf $app/build/outputs/apk
-            ./apps/android/telegram/gradlew -p apps/android/telegram :nativedo:assembleDebug -PabiFilter=x86_64 --quiet
-            cp "$(find $app/build/outputs/apk/debug -name '*.apk' -print -quit)" "apks/$1.apk"
-          }
-          build fixed
-          # Same native code in both commits, so the second build compiles only our module.
-          rm -rf $app/src
-          git checkout "$BROKEN_COMMIT" -- $app
-          build broken
+          sed -i 's#SITE_URL = "https://linux.do/"#SITE_URL = "http://127.0.0.1:18607/"#' $src/app/NativeDo.java
+          sed -i 's#val baseUrl: String = "https://linux.do/"#val baseUrl: String = "http://127.0.0.1:18607/"#' $src/core/di/AppContainer.kt
+          grep -q 18607 $src/app/NativeDo.java
+          grep -q 18607 $src/core/di/AppContainer.kt
+          ./apps/android/telegram/gradlew -p apps/android/telegram :nativedo:assembleDebug -PabiFilter=x86_64 --quiet
+          cp "$(find $app/build/outputs/apk/debug -name '*.apk' -print -quit)" "apks/${{ matrix.build }}.apk"
           ls -l apks
       - uses: actions/upload-artifact@v4
         with:
-          name: apks
+          name: apk-${{ matrix.build }}
           path: apks
           if-no-files-found: error
           retention-days: 7
@@ -116,7 +121,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: apks
+          name: apk-${{ matrix.build }}
           path: apks
       - name: Allow hardware acceleration
         run: |
