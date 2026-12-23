@@ -338,6 +338,13 @@ public class ChatChannelFragment extends BaseFragment {
         super(args);
     }
 
+    /** The conversation at one of its messages, or at its end for id 0. */
+    public static ChatChannelFragment forMessage(long channelId, String title, long messageId) {
+        ChatChannelFragment opened = forChannel(channelId, title);
+        opened.arguments.putLong(ARG_MESSAGE_ID, messageId);
+        return opened;
+    }
+
     /** One public channel's conversation, opened from the channel list. */
     public static ChatChannelFragment forChannel(long channelId, String title) {
         Bundle args = new Bundle();
@@ -3979,9 +3986,7 @@ public class ChatChannelFragment extends BaseFragment {
             if (host instanceof ChatChannelFragment && ((ChatChannelFragment) host).channelId == channelId) {
                 if (messageId > 0) ((ChatChannelFragment) host).jumpToMessage(messageId);
             } else {
-                ChatChannelFragment opened = forChannel(channelId, title);
-                opened.arguments.putLong(ARG_MESSAGE_ID, messageId);
-                host.presentFragment(opened);
+                host.presentFragment(forMessage(channelId, title, messageId));
             }
             return kotlin.Unit.INSTANCE;
         });

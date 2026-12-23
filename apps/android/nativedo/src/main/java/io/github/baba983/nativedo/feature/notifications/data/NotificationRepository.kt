@@ -20,6 +20,7 @@ open class NotificationRepository protected constructor() {
         username: String,
         beforeCreatedAt: String? = null,
         beforeId: Long? = null,
+        types: String? = null,
     ): Result<NotificationPage> =
         runCatching {
             client.fetchNotifications(
@@ -27,6 +28,7 @@ open class NotificationRepository protected constructor() {
                 beforeCreatedAt = beforeCreatedAt,
                 beforeId = beforeId,
                 limit = PAGE_SIZE,
+                types = types,
             )
         }
 

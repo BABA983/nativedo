@@ -161,6 +161,137 @@ internal class NotificationsActionsTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    /**
+     * What each type says and opens. The failure modes: a type said to be another (a followed
+     * category's new post called a new topic), a person left out of a row without a topic, the
+     * reader named as who did it, the number of posts read as a number of people, and a row the web
+     * opens that goes nowhere here.
+     */
+    @Test
+    fun eachTypeSaysWhatHappenedAndOpensWhatItIsAbout() {
+        site.serveJson("chat/api/channels/71.json", harness.fixture("chat-channel.json"))
+        site.serveJson("chat/api/channels/71/messages.json", harness.fixture("chat-messages.json"))
+        site.serveJson("chat/api/channels/71/read.json", harness.fixture("chat-read.json"))
+        site.serveFixture("u/searcher.json", "user-profile.json")
+        val rows = listOf(
+            topicRow(17) to ("话题甲" to "searcher · 发了新话题"),
+            topicRow(36) to ("话题甲" to "searcher · 发了新帖子"),
+            topicRow(6) to ("话题甲" to "searcher · 发来了私信"),
+            topicRow(9) to ("话题甲" to "searcher · 发了新回复"),
+            topicRow(26) to ("话题甲" to "你在这个话题投的票已退回"),
+            row(19, """{"display_username":"searcher","username":"searcher","count":5}""") to
+                ("searcher" to "赞了你的 5 个帖子"),
+            row(12, """{"badge_id":12,"badge_name":"热心肠","badge_slug":"warm","username":"baba"}""") to
+                ("获得了徽章「热心肠」" to ""),
+            row(29, """{"chat_message_id":9002,"chat_channel_id":71,"mentioned_by_username":"searcher","chat_channel_title":"站点反馈"}""") to
+                ("站点反馈" to "searcher · 在聊天里提到了你"),
+            row(800, """{"display_username":"searcher"}""") to ("searcher" to "关注了你"),
+        )
+        val items = rows.mapIndexed { index, (row, _) -> row.replace("ID", (9000 - index).toString()) }
+        site.serveJson("notifications.json", """{"notifications":[${items.joinToString(",")}]}""")
+        harness.bootApp()
+        harness.await("the topic list to load") { rowCount() == 2 }
+        harness.present(NotificationsFragment())
+        harness.await("the notifications to arrive") { rowCount() == rows.size }
+        harness.layoutApp()
+        harness.renderApp("notification-kinds-of-row")
+        assertEquals(rows.map { it.second }, notificationCells().map(::texts))
+
+        tapRow(7)
+        harness.await("the channel, at the message") {
+            harness.visibleFragmentName() == "ChatChannelFragment" &&
+                site.queriesFor("chat/api/channels/71/messages.json").any { "target_message_id=9002" in it }
+        }
+        harness.visibleFragment()!!.finishFragment(false)
+        harness.await("the list again") { rowCount() == rows.size }
+        harness.layoutApp()
+
+        tapRow(8)
+        harness.await("the person") { harness.visibleFragmentName() == "ProfileFragment" }
+        harness.visibleFragment()!!.finishFragment(false)
+        harness.await("the list again") { rowCount() == rows.size }
+        harness.layoutApp()
+
+        val opened = mutableListOf<String>()
+        tapRow(6)
+        harness.idle()
+        org.robolectric.Shadows.shadowOf(harness.activity).let { shadow ->
+            generateSequence { shadow.nextStartedActivity }.mapNotNullTo(opened) { it.dataString }
+        }
+        assertTrue("the badge's own page: $opened", opened.any { it.endsWith("/badges/12/warm?username=baba") })
+    }
+
+    /**
+     * One kind of notification. The failure modes: older pages asked without the kind, so others
+     * slip in; rows and taps one off because of the kind's own row; a late answer for the list
+     * before; and no way to see that the list is not everything.
+     */
+    @Test
+    fun aKindNarrowsEveryPageAndSaysSo() {
+        site.serveResponseByQuery("notifications.json") { line ->
+            val body = when {
+                "liked" !in line -> notificationsJson()
+                "before_id" in line -> """{"notifications":[${topicRow(5).replace("ID", "7001")}]}"""
+                else -> """{"notifications":[${topicRow(25).replace("ID", "7002")}],
+                    "load_more_notifications":"/notifications?username=baba&before_created_at=2024-06-01T21%3A05%3A00.000Z&before_id=7002&limit=30&filter_by_types=x"}"""
+            }
+            okResponse().setHeader("Content-Type", "application/json").setBody(body)
+        }
+        harness.bootApp()
+        harness.await("the topic list to load") { rowCount() == 2 }
+        presentNotifications()
+        pickKind("赞")
+        harness.await("two pages of likes under the kind's row") { rowCount() == 3 || run { listView()?.scrollBy(0, 1); false } }
+        harness.layoutApp()
+        harness.renderApp("notifications-likes")
+        assertEquals(listOf("话题甲" to "searcher · 回应了你的帖子", "话题甲" to "searcher · 赞了你的帖子"),
+            notificationCells().map(::texts))
+        val asked = site.queriesFor("notifications.json").map { java.net.URLDecoder.decode(it, "UTF-8") }
+        assertEquals("both pages name the kind: $asked", 2,
+            asked.count { "filter_by_types=liked,liked_consolidated,reaction" in it })
+
+        tapRow(1)
+        harness.await("the row under the kind's own is the one opened") {
+            site.requestBodyFor("notifications/mark-read.json").orEmpty().contains("id=7002")
+        }
+        harness.await("its topic") { harness.visibleFragmentName() == "TopicFragment" }
+        harness.visibleFragment()!!.finishFragment(false)
+        harness.await("the list again") { rowCount() == 3 }
+        harness.layoutApp()
+        views(listView()!!.findViewHolderForAdapterPosition(0)!!.itemView)
+            .first { it is org.telegram.ui.Components.AnimatedTextView }.performClick()
+        harness.await("everything again") { rowCount() == 2 }
+        harness.assertNoTelegramSideEffects()
+    }
+
+    private fun topicRow(type: Int): String = row(type, """{"display_username":"searcher"}""", topic = true)
+
+    private fun row(type: Int, data: String, topic: Boolean = false): String =
+        """{"id":ID,"user_id":7,"notification_type":$type,"read":false,"created_at":"2024-06-03T09:20:00.000Z",""" +
+            (if (topic) """"topic_id":$TOPIC_ID,"post_number":$FLOOR,"slug":"a","fancy_title":"话题甲",""" else "") +
+            """"data":$data}"""
+
+    /** The two lines the row was given to draw. */
+    private fun texts(cell: DialogCell): Pair<String, String> {
+        val row = DialogCell::class.java.getDeclaredField("customDialog").apply { isAccessible = true }.get(cell)
+            as DialogCell.CustomDialog
+        return row.name to row.message
+    }
+
+    private fun tapRow(position: Int) {
+        val list = listView()!!
+        list.clickItem(list.findViewHolderForAdapterPosition(position)!!.itemView, position)
+    }
+
+    private fun pickKind(label: String) {
+        val bar = harness.visibleFragment()!!.actionBar
+        views(bar).first { it.contentDescription == "更多" }.performClick()
+        harness.idle()
+        io.github.baba983.nativedo.harness.clickMenuItem(
+            io.github.baba983.nativedo.harness.latestItemOptionsMenu(harness.activity), label)
+        harness.idle()
+    }
+
     @Test
     fun theAllReadActionClearsTheInboxAndFollowsTheSiteCount() {
         harness.bootApp()

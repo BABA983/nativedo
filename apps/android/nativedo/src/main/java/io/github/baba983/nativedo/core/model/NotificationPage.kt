@@ -41,4 +41,17 @@ data class NotificationItem(
     /** A boost notification's own text (discourse-boosts' `data.boost_raw`). */
     val boostRaw: String = "",
     val consolidatedCount: Int = 0,
+    /** A plugin's own word for what happened, for the site's `custom` type. */
+    val message: String = "",
+    val groupName: String = "",
+    val badgeId: Long = 0,
+    val badgeSlug: String = "",
+    /** The bookmarked thing's own page, for a reminder that is not about a topic. */
+    val url: String = "",
+    val chatChannelId: Long = 0,
+    val chatMessageId: Long = 0,
+    /** Set when the chat message is inside a thread, which its channel does not list. */
+    val chatThreadId: Long = 0,
+    /** Empty for a direct message, which the site names by its people instead. */
+    val chatTitle: String = "",
 )

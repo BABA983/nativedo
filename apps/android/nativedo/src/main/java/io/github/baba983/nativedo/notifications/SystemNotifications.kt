@@ -240,7 +240,7 @@ object SystemNotifications {
     /** The post it is about, by the app's own link, or the app when it is about none. */
     private fun open(context: Context, item: NotificationItem?): PendingIntent {
         val intent = Intent(context, NativeDoActivity::class.java)
-        if (item != null && DiscourseNotifications.hasDestination(item)) {
+        if (item != null && item.topicId > 0) {
             intent.action = Intent.ACTION_VIEW
             intent.data = Uri.parse("nativedo://topic/${item.topicId}/${item.postNumber ?: 1}")
         } else {

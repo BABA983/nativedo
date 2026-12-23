@@ -75,9 +75,29 @@ public class NotificationsFragment extends BaseFragment
     private static final int TYPE_NOTE = 1;
     /** The row a session state draws in place of the list: the state and the tap that acts on it. */
     private static final int TYPE_STATE = 2;
+    /** Names the kind the list is narrowed to, over its rows, with the way back to all of them. */
+    private static final int TYPE_KIND = 3;
+
+    /** The kinds the web's own menu narrows to, and the site's type names behind each. */
+    private static final String[] KIND_LABELS = {"全部", "回复和提及", "赞", "私信", "关注的话题"};
+    private static final String[] KIND_TYPES = {
+            null,
+            "replied,posted,quoted,mentioned,group_mentioned",
+            "liked,liked_consolidated,reaction",
+            "private_message,invited_to_private_message,group_message_summary",
+            "watching_first_post,watching_category_or_tag",
+    };
+    private static final int[] KIND_ICONS = {
+            org.telegram.messenger.R.drawable.msg_notifications,
+            org.telegram.messenger.R.drawable.menu_reply,
+            org.telegram.messenger.R.drawable.msg_reactions,
+            org.telegram.messenger.R.drawable.msg_message,
+            org.telegram.messenger.R.drawable.msg_discussion,
+    };
 
     /** The action bar's own "mark everything read" item. */
     private static final int MENU_ITEM_MARK_ALL_READ = 1;
+    private static final int MENU_ITEM_KIND = 2;
 
     /** How close to the end the list comes before the next page is asked for. */
     private static final int LOAD_MORE_THRESHOLD = 3;
@@ -109,6 +129,8 @@ public class NotificationsFragment extends BaseFragment
     private final List<TLRPC.User> actors = new ArrayList<>();
     private AppContainer container;
     private boolean loading;
+    /** Which of the kinds the list is narrowed to; 0 is all of them. */
+    private int kind;
     /** Whether the reader has no notifications at all, which is its own row. */
     private boolean empty;
     /**
@@ -200,12 +222,16 @@ public class NotificationsFragment extends BaseFragment
             // The page carries its own bar: inside the tab host the bar belongs to the page's screen,
             // and the strip (a sibling of the pager) draws over the pages, never under them.
             actionBar.setAddToContainer(false);
-            // The bar owns one action: mark the whole inbox read. It is the site's own mark-read
-            // route with no id, and the only place the reader clears everything at once.
+            // Mark the whole inbox read: the site's own mark-read route with no id, and the only
+            // place the reader clears everything at once.
             org.telegram.ui.ActionBar.ActionBarMenuItem markAllReadItem = actionBar.createMenu().addItem(
                     MENU_ITEM_MARK_ALL_READ, org.telegram.messenger.R.drawable.msg_markread);
             markAllReadItem.setContentDescription("全部已读");
             markAllReadItem.setOnClickListener(v -> markAllRead());
+            org.telegram.ui.ActionBar.ActionBarMenuItem kindItem = actionBar.createMenu().addItem(
+                    MENU_ITEM_KIND, org.telegram.messenger.R.drawable.ic_ab_other);
+            kindItem.setContentDescription("更多");
+            kindItem.setOnClickListener(v -> showMessageCenterOptions(kindItem));
         } else {
             // The message center's bar is the page's bar: keeping this one out of the host stops it
             // sitting as an empty band above the list. Mark-all-read moves to the center's menu.
@@ -240,15 +266,15 @@ public class NotificationsFragment extends BaseFragment
         listView.setOnItemClickListener((view, position) -> {
             if (stateUi != null) {
                 onStateAction();
-            } else if (position >= 0 && position < items.size()) {
-                open(items.get(position));
+            } else if (position >= rowsAbove() && position - rowsAbove() < items.size()) {
+                open(items.get(position - rowsAbove()));
             }
         });
         listView.setOnItemLongClickListener((view, position) -> {
-            if (stateUi != null || position < 0 || position >= items.size()) {
+            if (stateUi != null || position < rowsAbove() || position - rowsAbove() >= items.size()) {
                 return false;
             }
-            NotificationItem item = items.get(position);
+            NotificationItem item = items.get(position - rowsAbove());
             boolean opens = DiscourseNotifications.INSTANCE.hasDestination(item);
             if (item.isRead() && !opens) {
                 return false;
@@ -542,25 +568,64 @@ public class NotificationsFragment extends BaseFragment
 
     /**
      * A tap opens the post at once and marks the notification read behind it: the reader does not
-     * wait on a write. A topic-less one - a badge, consolidated likes - has nothing to open and is
-     * only marked read. A row the site has already read is not written again.
+     * wait on a write. One the site links nowhere is only marked read. A row the site has already
+     * read is not written again.
      */
     private void open(NotificationItem item) {
         boolean opens = DiscourseNotifications.INSTANCE.hasDestination(item);
         if (opens) {
-            openFloor(item);
+            openDestination(item);
         }
         if (!item.isRead()) {
             markRead(item, !opens);
         }
     }
 
-    /** Opens the post a notification is about, on the reader's own stack. */
-    private void openFloor(NotificationItem item) {
+    /** Opens the post, the chat message, the person or the site's page a notification is about. */
+    private void openDestination(NotificationItem item) {
         if (getParentActivity() == null) {
             return;
         }
-        presentFragment(TopicFragment.forFloor(item.getTopicId(), item.getTitle(), item.getPostNumber()));
+        if (item.getTopicId() > 0) {
+            presentFragment(TopicFragment.forFloor(item.getTopicId(), item.getTitle(), item.getPostNumber()));
+            return;
+        }
+        if (DiscourseNotifications.INSTANCE.opensChannel(item)) {
+            presentFragment(io.github.baba983.nativedo.chat.ChatChannelFragment.forMessage(item.getChatChannelId(),
+                    item.getChatTitle().isEmpty() ? item.getActorUsername() : item.getChatTitle(),
+                    item.getChatMessageId()));
+            return;
+        }
+        String reader = lastSessionState instanceof AppSessionState.Authenticated
+                ? ((AppSessionState.Authenticated) lastSessionState).getUsername() : "";
+        String path = DiscourseNotifications.INSTANCE.sitePath(item, reader);
+        String url = path.startsWith("http") ? path : container.getBaseUrl() + path;
+        String person = io.github.baba983.nativedo.core.web.DiscourseLinks.profileUsername(url, container.getBaseUrl());
+        if (person != null) {
+            presentFragment(io.github.baba983.nativedo.profile.ProfileFragment.forUser(person, item.getActorName()));
+        } else {
+            org.telegram.messenger.browser.Browser.openUrl(getParentActivity(), url);
+        }
+    }
+
+    /** Narrows the list to one kind, or back to all: another list, read from its start. */
+    private void showKind(int next) {
+        if (kind == next) {
+            return;
+        }
+        kind = next;
+        loadEpoch++;
+        resetForReload();
+        if (lastSessionState instanceof AppSessionState.Authenticated) {
+            stateUi = null;
+        }
+        notifyRowsChanged();
+        loadPage();
+    }
+
+    /** The kind's own row; while the first page is out the list is empty, so its shimmer shows. */
+    private int rowsAbove() {
+        return kind != 0 && stateUi == null && (empty || !items.isEmpty()) ? 1 : 0;
     }
 
     /**
@@ -636,9 +701,8 @@ public class NotificationsFragment extends BaseFragment
     }
 
     /**
-     * The message center's own bar menu, hung from the view its title bar hands over: the one action
-     * this page keeps - mark the whole inbox read - reached from the center since the page draws no
-     * bar of its own.
+     * The message center's own bar menu, hung from the view its title bar hands over: mark the whole
+     * inbox read, and the kind the list shows.
      */
     @Override
     public void showMessageCenterOptions(View anchor) {
@@ -648,7 +712,14 @@ public class NotificationsFragment extends BaseFragment
         ItemOptions io = ItemOptions.makeOptions(this, anchor);
         io.setColors(getThemedColor(Theme.key_actionBarDefaultTitle), getThemedColor(Theme.key_actionBarDefaultTitle));
         io.setDimAlpha(0x08);
-        io.add(org.telegram.messenger.R.drawable.msg_markread, "全部已读", () -> markAllRead());
+        for (int index = 0; index < KIND_LABELS.length; index++) {
+            final int choice = index;
+            io.addChecked(kind == index, KIND_ICONS[index], KIND_LABELS[index], () -> showKind(choice));
+        }
+        if (messageCenter) {
+            io.addGap();
+            io.add(org.telegram.messenger.R.drawable.msg_markread, "全部已读", () -> markAllRead());
+        }
         io.show();
     }
 
@@ -774,7 +845,7 @@ public class NotificationsFragment extends BaseFragment
         loading = true;
         final int epoch = loadEpoch;
         NotificationsLoader.INSTANCE.page(container,
-                ((AppSessionState.Authenticated) lastSessionState).getUsername(), null, null, page -> {
+                ((AppSessionState.Authenticated) lastSessionState).getUsername(), KIND_TYPES[kind], null, null, page -> {
             if (epoch != loadEpoch) {
                 return kotlin.Unit.INSTANCE;
             }
@@ -825,7 +896,7 @@ public class NotificationsFragment extends BaseFragment
         } else {
             next.addAll(items.subList(older, items.size()));
         }
-        MessageCenterChild.replaceRows(listView, items, next, NotificationItem::getId, () -> {
+        MessageCenterChild.replaceRows(listView, rowsAbove(), items, next, NotificationItem::getId, () -> {
             actors.clear();
             for (NotificationItem item : items) {
                 actors.add(actor(item));
@@ -868,7 +939,7 @@ public class NotificationsFragment extends BaseFragment
         final long askedBeforeId = nextBeforeId;
         // The account this read is for; if it changes before the page lands, the page is dropped.
         final int epoch = loadEpoch;
-        NotificationsLoader.INSTANCE.page(container, username, askedBeforeCreatedAt,
+        NotificationsLoader.INSTANCE.page(container, username, KIND_TYPES[kind], askedBeforeCreatedAt,
                 askedBeforeId == 0 ? null : askedBeforeId, page -> {
             if (epoch != loadEpoch) {
                 return kotlin.Unit.INSTANCE;
@@ -991,6 +1062,13 @@ public class NotificationsFragment extends BaseFragment
         @Override
         public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
             Context context = parent.getContext();
+            if (viewType == TYPE_KIND) {
+                org.telegram.ui.Cells.GraySectionCell cell =
+                        new org.telegram.ui.Cells.GraySectionCell(context, resourceProvider);
+                cell.setLayoutParams(new RecyclerView.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, AndroidUtilities.dp(32)));
+                return new RecyclerListView.Holder(cell);
+            }
             if (viewType == TYPE_NOTE || viewType == TYPE_STATE) {
                 TextInfoPrivacyCell cell = new TextInfoPrivacyCell(context, resourceProvider);
                 cell.setLayoutParams(new RecyclerView.LayoutParams(
@@ -1005,16 +1083,22 @@ public class NotificationsFragment extends BaseFragment
 
         @Override
         public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
+            if (holder.getItemViewType() == TYPE_KIND) {
+                ((org.telegram.ui.Cells.GraySectionCell) holder.itemView).setText(
+                        KIND_LABELS[kind], "显示全部", view -> showKind(0));
+                return;
+            }
             if (holder.itemView instanceof TextInfoPrivacyCell) {
                 String text;
                 if (stateUi != null) {
                     text = SessionUi.text(holder.itemView.getContext(), stateUi).toString();
                 } else {
-                    text = "还没有通知";
+                    text = kind == 0 ? "还没有通知" : "还没有这类通知";
                 }
                 ((TextInfoPrivacyCell) holder.itemView).setText(text);
                 return;
             }
+            position -= rowsAbove();
             NotificationItem item = items.get(position);
             DialogCell cell = (DialogCell) holder.itemView;
             cell.setDialog(DiscourseNotifications.INSTANCE.row(item));
@@ -1032,6 +1116,9 @@ public class NotificationsFragment extends BaseFragment
             if (stateUi != null) {
                 return TYPE_STATE;
             }
+            if (position < rowsAbove()) {
+                return TYPE_KIND;
+            }
             return empty ? TYPE_NOTE : TYPE_NOTIFICATION;
         }
 
@@ -1041,7 +1128,7 @@ public class NotificationsFragment extends BaseFragment
                 // The whole-page state view stands in for the list; no list row is drawn for it.
                 return 0;
             }
-            return empty ? 1 : items.size();
+            return rowsAbove() + (empty ? 1 : items.size());
         }
 
         @Override
@@ -1049,11 +1136,11 @@ public class NotificationsFragment extends BaseFragment
             if (stateUi != null) {
                 return SessionUi.hasAction(stateUi);
             }
-            if (empty || holder.itemView instanceof TextInfoPrivacyCell) {
+            if (empty || !(holder.itemView instanceof DialogCell)) {
                 return false;
             }
-            // Every notification is tappable: a tap marks it read, and one the site gave a post to
-            // also opens it. A topic-less notification marks read without pretending to open.
+            // Every notification is tappable: a tap marks it read, and opens what it is about when
+            // the site links it anywhere.
             return true;
         }
     }
