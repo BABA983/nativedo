@@ -68,29 +68,13 @@ class DeviceLoginController(
         data class Failed(val reason: String) : State
     }
 
-    /** One scope set's verdict in the scope audit: the status and the server's own naming. */
-    data class ScopeAuditResult(
-        val scopes: String,
-        val status: Int,
-        val userCode: String?,
-        val errorType: String?,
-        val message: String?,
-    )
-
     private val _state = MutableStateFlow<State>(State.Idle)
     val state: StateFlow<State> = _state.asStateFlow()
-
-    private val _scopeAudit = MutableStateFlow<List<ScopeAuditResult>>(emptyList())
-    val scopeAudit: StateFlow<List<ScopeAuditResult>> = _scopeAudit.asStateFlow()
-
-    private val _auditRunning = MutableStateFlow(false)
-    val auditRunning: StateFlow<Boolean> = _auditRunning.asStateFlow()
 
     private val _hasStoredKey = MutableStateFlow(keyStore.hasKey())
     val hasStoredKey: StateFlow<Boolean> = _hasStoredKey.asStateFlow()
 
     private var loginJob: Job? = null
-    private var auditJob: Job? = null
 
     fun startLogin(scopes: List<String> = DEFAULT_LOGIN_SCOPES) {
         if (loginJob?.isActive == true) return
@@ -165,68 +149,6 @@ class DeviceLoginController(
                 expiresAtMillis = now() + created.expiresInSeconds * 1000L,
             )
             pollLoop(created, nonce, scopesParam)
-        }
-    }
-
-    /**
-     * One audit create, retried once after a 429: the create rate limit is per minute, and a
-     * login followed immediately by an audit otherwise reads every later verdict as a false
-     * refusal. The retry waits out the server's own Retry-After (capped), not a guess.
-     */
-    private suspend fun probeScopeSet(scopesParam: String): ScopeAuditResult {
-        var retried = false
-        while (true) {
-            try {
-                val created = api.create(
-                    DeviceCreateRequest(
-                        nonce = newNonce(),
-                        scopes = scopesParam,
-                        clientId = clientId,
-                        applicationName = applicationName,
-                        publicKey = publicKeyPem(loginKey.publicKey),
-                    ),
-                )
-                return ScopeAuditResult(scopesParam, 200, created.userCode, null, null)
-            } catch (error: DeviceAuthHttpException) {
-                if (error.status == 429 && !retried) {
-                    retried = true
-                    delay(((error.retryAfterSeconds ?: 10).coerceIn(1, 30)) * 1000L)
-                    continue
-                }
-                return ScopeAuditResult(scopesParam, error.status, null, error.errorType, error.serverMessage)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Throwable) {
-                return ScopeAuditResult(scopesParam, 0, null, error.javaClass.simpleName, null)
-            }
-        }
-    }
-
-    /**
-     * Runs one create request per candidate scope set and records the server's answer. This is the
-     * probe for linux.do's `allow_user_api_key_scopes`: a 200 means the scope passed the allow
-     * list, anything else carries the server's own error naming. The grants are left unapproved,
-     * so they expire without creating a key.
-     */
-    fun probeScopes() {
-        if (auditJob?.isActive == true) return
-        auditJob = scope.launch {
-            _auditRunning.value = true
-            _scopeAudit.value = emptyList()
-            for (scopes in SCOPE_AUDIT_SETS) {
-                val scopesParam = scopes.joinToString(",")
-                val result = probeScopeSet(scopesParam)
-                _scopeAudit.value = _scopeAudit.value + result
-                DeviceLoginDiagnostics.record(
-                    "scope_audit",
-                    "scopes" to result.scopes,
-                    "status" to result.status,
-                    "error_type" to result.errorType,
-                    "user_code" to result.userCode,
-                )
-                delay(AUDIT_GAP_MILLIS)
-            }
-            _auditRunning.value = false
         }
     }
 
@@ -448,17 +370,7 @@ class DeviceLoginController(
             listOf("session_info"),
         )
 
-        /** The scope sets the audit asks for, in order; none is approved. */
-        val SCOPE_AUDIT_SETS: List<List<String>> = listOf(
-            listOf("read"),
-            listOf("read", "write"),
-            listOf("notifications"),
-            listOf("session_info"),
-            listOf("one_time_password"),
-        )
-
         private const val MAX_BACKOFF_MILLIS = 30_000L
-        private const val AUDIT_GAP_MILLIS = 3_000L
         private val WHITESPACE = Regex("\\s+")
 
         private fun newNonce(): String {

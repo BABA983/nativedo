@@ -8,6 +8,8 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.ColorFilter
 import android.graphics.PixelFormat
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
 import android.graphics.RectF
 import android.graphics.drawable.Drawable
 import android.text.SpannableString
@@ -43,6 +45,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import org.telegram.messenger.AndroidUtilities
 import org.telegram.messenger.ImageLoader
+import org.telegram.messenger.LocaleController
 import org.telegram.messenger.ImageLocation
 import org.telegram.messenger.Utilities
 import org.telegram.messenger.ImageReceiver
@@ -563,13 +566,17 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
                 },
             )
         }
-        categories = built
+        val known = built.flatMap { it.emojis }.associateBy { it.name }
+        val recent = recentNames().mapNotNull(known::get)
+        categories = if (recent.isEmpty()) built else {
+            listOf(DiscourseEmojiCategory(RECENT_ID, LocaleController.getString(R.string.RecentlyUsed), recent)) + built
+        }
         state = if (built.isEmpty()) State.EMPTY else State.LOADED
         if (built.isEmpty()) {
             showEmptyCatalog()
             return
         }
-        rebuildTabs(built)
+        rebuildTabs(categories)
         tabs.visibility = VISIBLE
         search.getSearchEditText()?.setText("")
         adapter.showCatalog()
@@ -612,11 +619,20 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
      * text instead of an empty tab.
      */
     private fun categoryTabLabel(category: DiscourseEmojiCategory): CharSequence {
-        val icon = category.emojis.firstOrNull()
-        if (icon == null || icon.url.isEmpty()) {
-            return category.title
+        val drawable: Drawable
+        if (category.id == RECENT_ID) {
+            val size = AndroidUtilities.dp(CATEGORY_ICON_DP.toFloat())
+            drawable = context.getDrawable(R.drawable.msg_emoji_recent)!!.mutate()
+            drawable.setBounds(0, 0, size, size)
+            drawable.colorFilter = PorterDuffColorFilter(
+                Theme.getColor(Theme.key_chat_emojiPanelIcon, resourcesProvider), PorterDuff.Mode.SRC_IN)
+        } else {
+            val icon = category.emojis.firstOrNull()
+            if (icon == null || icon.url.isEmpty()) {
+                return category.title
+            }
+            drawable = CategoryIconDrawable(icon.url)
         }
-        val drawable = CategoryIconDrawable(icon.url)
         return SpannableString(TAB_ICON_PLACEHOLDER).apply {
             setSpan(
                 ImageSpan(drawable, DynamicDrawableSpan.ALIGN_CENTER),
@@ -761,8 +777,17 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
     private fun selectAt(position: Int) {
         val emoji = adapter.items.getOrNull(position) ?: return
         insertShortcode(emoji.name)
+        // Kept for the next opening: reordering now would move the tile under the finger.
+        val used = (listOf(emoji.name) + recentNames()).distinct().take(RECENT_LIMIT)
+        preferences().edit().putString(KEY_RECENT, used.joinToString(" ")).apply()
         onEmojiSelected?.onEmojiSelected(emoji.name)
     }
+
+    private fun preferences() = context.getSharedPreferences("nativedo_emoji", Context.MODE_PRIVATE)
+
+    /** The names of the emoji chosen on this device, the last one first. */
+    private fun recentNames(): List<String> =
+        preferences().getString(KEY_RECENT, "").orEmpty().split(' ').filter(String::isNotEmpty)
 
     /**
      * Inserts the site's own shortcode (`:name:`) at the caret, replacing a selection and leaving the
@@ -983,6 +1008,11 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
 
     private companion object {
         const val COLUMNS = 8
+
+        /** The section of emoji used last: three rows of the narrowest grid. */
+        const val RECENT_ID = "recent"
+        const val RECENT_LIMIT = 24
+        const val KEY_RECENT = "recent"
         const val CELL_HEIGHT_DP = 48
         const val HEADER_HEIGHT_DP = 50
         const val TABS_HEIGHT_DP = 36

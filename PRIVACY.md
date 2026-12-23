@@ -5,7 +5,7 @@ notice describes what the app stores and sends. It is about the app, not about t
 linux.do service; the forum's own privacy policy governs the data your account has
 on the server.
 
-_Last updated: 2026-12-22._
+_Last updated: 2026-12-23._
 
 ## What stays on your device
 
@@ -15,7 +15,8 @@ _Last updated: 2026-12-22._
   own requests to the forum and does not copy them anywhere else.
 - **App preferences and caches.** SharedPreferences hold the signed-in user's
   username, display name and avatar template, the reader's Discourse preferences,
-  theme, link-opening and notification choices, drafts, topic read positions, and caches for
+  theme, link-opening and notification choices, drafts, topic read positions,
+  recently used emoji, and caches for
   categories, emoji, SVG sprites and read content.
 - **Diagnostics.** The optional session diagnostics and the app's log lines are
   local. Session diagnostics include fixed events, status codes, resolver choice,
