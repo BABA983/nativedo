@@ -4,10 +4,10 @@ import android.content.Context;
 import android.net.Uri;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 
+import io.github.baba983.nativedo.chat.ChatLoader;
 import io.github.baba983.nativedo.core.di.AppContainer;
-import io.github.baba983.nativedo.core.media.PickedMedia;
-import io.github.baba983.nativedo.core.media.PickedMediaResolver;
 
 /**
  * The one real URI-to-markup upload path, shared by every composer that can attach a file.
@@ -18,9 +18,10 @@ import io.github.baba983.nativedo.core.media.PickedMediaResolver;
  * with no screen attached, so a host can hand it any URI - the system picker's result, or a
  * FileProvider URI a recorder wrote itself - without going through an Activity result.</p>
  *
- * <p>The upload runs on {@link DiscourseLoader#uploadReplyMedia}, which resolves the file, asks the
- * session-aware client to upload it, and builds the markup from the site's answer; a site that
- * refuses the upload reports the failure here rather than pretending it landed.</p>
+ * <p>{@link ChatLoader#stageAttachment} copies the file off the screen's thread, as it does for a
+ * chat message, and {@link DiscourseLoader#uploadReplyMedia} uploads the copy and builds the markup
+ * from the site's answer; a site that refuses the upload reports the failure here rather than
+ * pretending it landed.</p>
  */
 public final class DiscourseAttachmentUpload {
 
@@ -39,9 +40,12 @@ public final class DiscourseAttachmentUpload {
     private DiscourseAttachmentUpload() {
     }
 
-    /** Preserve selection order; a rejected file stops the batch without losing earlier inserts. */
+    /**
+     * Preserve selection order; a rejected file stops the batch without losing earlier inserts.
+     * [releasePermission] returns a keyboard's read grant once the first file, its only one, is copied.
+     */
     public static void upload(@NonNull Context context, @NonNull AppContainer container,
-            java.util.List<Uri> uris, @NonNull Sink sink) {
+            java.util.List<Uri> uris, @Nullable Runnable releasePermission, @NonNull Sink sink) {
         final int generation = container.getSessionCoordinator().currentRequestContext().getGeneration();
         final var owner = container.getSessionStore().snapshot();
         java.util.Iterator<Uri> remaining = new java.util.ArrayList<>(uris).iterator();
@@ -61,7 +65,7 @@ public final class DiscourseAttachmentUpload {
                     return;
                 }
                 sink.onUploaded(markup);
-                if (remaining.hasNext()) upload(context, container, remaining.next(), this);
+                if (remaining.hasNext()) upload(context, container, remaining.next(), null, this);
             }
 
             @Override
@@ -69,32 +73,29 @@ public final class DiscourseAttachmentUpload {
                 sink.onUploadFailed(error);
             }
         };
-        if (remaining.hasNext()) upload(context, container, remaining.next(), sequential);
+        if (remaining.hasNext()) upload(context, container, remaining.next(), releasePermission, sequential);
     }
 
     /**
      * Uploads [uri] for [container]'s session and reports the result to [sink]. A URI whose bytes
-     * cannot be read fails at once, before any request, so a missing file never reaches the site.
+     * cannot be read fails before any request, so a missing file never reaches the site.
      */
-    public static void upload(@NonNull Context context, @NonNull AppContainer container,
-            Uri uri, @NonNull Sink sink) {
-        if (uri == null) {
-            sink.onUploadFailed(new java.io.IOException("无法读取所选文件"));
-            return;
-        }
-        PickedMedia picked = PickedMediaResolver.INSTANCE.resolve(context, uri);
-        if (picked == null) {
-            sink.onUploadFailed(new java.io.IOException("无法读取所选文件"));
-            return;
-        }
+    private static void upload(Context context, AppContainer container, Uri uri,
+            Runnable releasePermission, Sink sink) {
         sink.onUploadStarted();
-        // The copy exists only for this request; a retry picks the file again.
-        DiscourseLoader.INSTANCE.uploadReplyMedia(container, picked, markup -> {
-            picked.getFile().delete();
-            sink.onUploaded(markup);
+        ChatLoader.INSTANCE.stageAttachment(container, context, uri, releasePermission, picked -> {
+            // The copy exists only for this request; a retry picks the file again.
+            DiscourseLoader.INSTANCE.uploadReplyMedia(container, picked, markup -> {
+                picked.getFile().delete();
+                sink.onUploaded(markup);
+                return kotlin.Unit.INSTANCE;
+            }, error -> {
+                picked.getFile().delete();
+                sink.onUploadFailed(error);
+                return kotlin.Unit.INSTANCE;
+            });
             return kotlin.Unit.INSTANCE;
         }, error -> {
-            picked.getFile().delete();
             sink.onUploadFailed(error);
             return kotlin.Unit.INSTANCE;
         });

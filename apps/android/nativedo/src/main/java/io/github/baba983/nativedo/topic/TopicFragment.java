@@ -761,29 +761,27 @@ public class TopicFragment extends BaseFragment
      * refuses, leaves the field exactly as it was and reports the failure.
      */
     public void attachMediaUri(android.net.Uri uri) {
-        if (uri != null) attachMediaUris(java.util.Collections.singletonList(uri));
+        attachMediaUri(uri, null);
     }
 
     /**
      * The same path for a URI the reader's keyboard committed or pasted. The upload owner copies
-     * the URI into the app's cache before it returns, so the IME's read grant -
+     * the URI into the app's cache in the background, and the IME's read grant -
      * {@code releasePermission}, a no-op for a paste - is released once those bytes are ours. A
      * screen that can no longer take the file (closed, or already uploading) releases it without
      * inserting anything, so the grant never outlives its commit.
      */
     public void attachMediaUri(android.net.Uri uri, Runnable releasePermission) {
-        try {
-            attachMediaUri(uri);
-        } finally {
-            if (releasePermission != null) releasePermission.run();
-        }
+        attachMediaUris(uri == null ? java.util.Collections.emptyList()
+                : java.util.Collections.singletonList(uri), releasePermission);
     }
 
-    private void attachMediaUris(java.util.List<android.net.Uri> uris) {
-        if (getParentActivity() == null || container == null || uploadingAttachment) {
+    private void attachMediaUris(java.util.List<android.net.Uri> uris, Runnable releasePermission) {
+        if (uris.isEmpty() || getParentActivity() == null || container == null || uploadingAttachment) {
+            if (releasePermission != null) releasePermission.run();
             return;
         }
-        DiscourseAttachmentUpload.upload(getParentActivity(), container, uris,
+        DiscourseAttachmentUpload.upload(getParentActivity(), container, uris, releasePermission,
                 new DiscourseAttachmentUpload.Sink() {
                     @Override
                     public void onUploadStarted() {
@@ -1625,7 +1623,7 @@ public class TopicFragment extends BaseFragment
 
                     @Override
                     public void onAttachUris(java.util.List<android.net.Uri> uris) {
-                        attachMediaUris(uris);
+                        attachMediaUris(uris, null);
                     }
 
                     @Override
