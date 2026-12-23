@@ -33,6 +33,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.telegram.messenger.AndroidUtilities
 import org.telegram.messenger.ApplicationLoader
 import org.telegram.messenger.NotificationCenter
 import org.telegram.ui.ActionBar.SimpleTextView
@@ -1003,6 +1004,84 @@ internal class ChatChannelTest {
     }
 
     /**
+     * The keyboard takes the bottom of the screen, and the conversation ends above the composer that
+     * rides on it. Failure modes: the reader's own message drawn behind the keyboard; a reader at the
+     * newest left looking at older messages once the keyboard is up; the space kept after it closes.
+     */
+    @Test
+    fun aMessageSentWithTheKeyboardOpenStaysAboveTheComposer() {
+        serveJoinedChannel()
+        site.serveJson("chat/api/channels/71/messages.json", messagesFixture(25))
+        val write = java.util.concurrent.CountDownLatch(1)
+        site.serveJsonFor("chat/71.json") {
+            write.await(20, java.util.concurrent.TimeUnit.SECONDS)
+            harness.fixture("chat-message-sent.json")
+        }
+        val fragment = openChannel(71L, "站点反馈")
+        harness.await("the messages") { fragment.messageCount() == 25 }
+        harness.idleClock(300)
+        showKeyboard(fragment, 0)
+        val restingTop = composerTop(fragment)
+
+        showKeyboard(fragment, 289)
+        assertTrue("the composer rides on the keyboard", composerTop(fragment) < restingTop - AndroidUtilities.dp(200f))
+        assertAboveComposer(fragment, 24)
+
+        fragment.setComposerTextForTest("键盘开着发的")
+        fragment.sendForTest("键盘开着发的")
+        harness.idleClock(500)
+        harness.layoutApp()
+        assertEquals(26, fragment.messageCount())
+        assertAboveComposer(fragment, 25)
+        harness.renderApp("chat-send-keyboard")
+
+        showKeyboard(fragment, 0)
+        assertAboveComposer(fragment, 25)
+        val gap = composerTop(fragment) - bottomOf(fragment, 25)
+        assertTrue("the keyboard's space goes with it; gap=$gap", gap < AndroidUtilities.dp(40f))
+        write.countDown()
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /**
+     * A reader in the history keeps the message above the composer above it while the keyboard is up,
+     * and is back at the same place once it closes, near the newest message too. Failure modes: the
+     * messages being read covered; a place that drifts; the page-down button behind the keyboard.
+     */
+    @Test
+    fun theKeyboardCarriesTheHistoryUpAndBack() {
+        serveJoinedChannel()
+        site.serveJson("chat/api/channels/71/messages.json", messagesFixture(25))
+        val fragment = openChannel(71L, "站点反馈")
+        harness.await("the messages") { fragment.messageCount() == 25 }
+        harness.idleClock(300)
+        showKeyboard(fragment, 0)
+        for (up in listOf(-300, -500)) {
+            scrollList(fragment, up)
+            harness.idleClock(700)
+            val index = (0 until 25).last {
+                cellOf(fragment, fragment.chatMessageForTest(it)!!.id) != null && bottomOf(fragment, it) <= composerTop(fragment)
+            }
+            assertTrue("the reader is in the history", index < 24)
+            val gap = composerTop(fragment) - bottomOf(fragment, index)
+            val place = bottomOf(fragment, index)
+            val button = pageDownButton(fragment)
+            val lift = composerTop(fragment) - yOnScreen(button)
+
+            showKeyboard(fragment, 289)
+            assertEquals("the same message above the composer", gap, composerTop(fragment) - bottomOf(fragment, index))
+            assertEquals("no date capsule for a move the reader did not make", 0f, pill(fragment).alpha, 0.01f)
+            assertTrue(fragment.isPendingShownForTest())
+            assertEquals("the button rides with the composer", lift, composerTop(fragment) - yOnScreen(button))
+            if (up == -500) harness.renderApp("chat-history-keyboard")
+
+            showKeyboard(fragment, 0)
+            assertEquals("the reader's place", place, bottomOf(fragment, index))
+        }
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /**
      * A channel with more unread messages than a screen opens on Telegram's unread bar, above the
      * first one, as ChatActivity does. Failure modes: opening at the newest and skipping what the
      * reader came for; the bar above the reader's own message; landing on the bar crediting the
@@ -1394,6 +1473,44 @@ internal class ChatChannelTest {
         if (view is android.view.ViewGroup) {
             for (index in 0 until view.childCount) addAll(descendants(view.getChildAt(index)))
         }
+    }
+
+    /** Dispatches the system's insets with a keyboard [heightDp] tall; 0 closes it. */
+    private fun showKeyboard(fragment: ChatChannelFragment, heightDp: Int) {
+        val bars = androidx.core.graphics.Insets.of(0, 0, 0, AndroidUtilities.dp(23f))
+        val navigation = androidx.core.view.WindowInsetsCompat.Type.navigationBars()
+        val insets = androidx.core.view.WindowInsetsCompat.Builder()
+            .setInsets(navigation, bars)
+            .setInsetsIgnoringVisibility(navigation, bars)
+            .setInsets(
+                androidx.core.view.WindowInsetsCompat.Type.ime(),
+                androidx.core.graphics.Insets.of(0, 0, 0, AndroidUtilities.dp(heightDp.toFloat())),
+            )
+            .build()
+        androidx.core.view.ViewCompat.dispatchApplyWindowInsets(fragment.fragmentView, insets)
+        harness.idleClock(500)
+        harness.layoutApp()
+    }
+
+    private fun yOnScreen(view: View): Int = IntArray(2).also(view::getLocationInWindow)[1]
+
+    /** Where the composer's island begins, in the window. */
+    private fun composerTop(fragment: ChatChannelFragment): Int {
+        val input = descendants(fragment.fragmentView)
+            .filterIsInstance<org.telegram.ui.Components.chat.ChatInputViewsContainer>().single()
+        return yOnScreen(input) + input.inputBubbleTop.toInt()
+    }
+
+    private fun bottomOf(fragment: ChatChannelFragment, index: Int): Int {
+        val cell = cellOf(fragment, fragment.chatMessageForTest(index)!!.id)
+            ?: throw AssertionError("message $index is not on screen")
+        return yOnScreen(cell) + cell.height
+    }
+
+    private fun assertAboveComposer(fragment: ChatChannelFragment, index: Int) {
+        val bottom = bottomOf(fragment, index)
+        assertTrue("message $index ends at $bottom, the composer starts at ${composerTop(fragment)}",
+            bottom <= composerTop(fragment))
     }
 
     /** The first row the channel's list is showing, for a reader whose place must not move. */

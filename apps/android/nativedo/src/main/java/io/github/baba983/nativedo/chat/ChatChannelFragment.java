@@ -204,6 +204,8 @@ public class ChatChannelFragment extends BaseFragment {
     private boolean joining;
     private int loadEpoch;
     private int navigationBarHeight;
+    /** The list is moving with the composer, not under the reader's finger. */
+    private boolean followingComposer;
     private int composerHeight;
 
     /** The site's own emoji / @mention tools over the composer; null until the screen is built. */
@@ -522,7 +524,7 @@ public class ChatChannelFragment extends BaseFragment {
                     markNewestRead();
                 }
                 updatePendingVisibility();
-                if (dy != 0) {
+                if (dy != 0 && !followingComposer) {
                     // ChatActivity:6876-6881: while the reader scrolls, the floating capsule carries
                     // the chat date of the message now at the top of the viewport.
                     updateFloatingDate();
@@ -867,7 +869,7 @@ public class ChatChannelFragment extends BaseFragment {
         android.widget.FrameLayout.LayoutParams params =
                 (android.widget.FrameLayout.LayoutParams) voicePanel.getLayoutParams();
         boolean composerShown = inputViews != null && inputViews.getVisibility() == View.VISIBLE;
-        int bottom = (composerShown ? composerHeight : 0) + navigationBarHeight;
+        int bottom = (composerShown ? composerHeight : 0) + bottomInset();
         if (params.bottomMargin != bottom) {
             params.bottomMargin = bottom;
             voicePanel.setLayoutParams(params);
@@ -888,7 +890,7 @@ public class ChatChannelFragment extends BaseFragment {
         android.widget.FrameLayout.LayoutParams params =
                 (android.widget.FrameLayout.LayoutParams) attachmentStrip.getLayoutParams();
         boolean composerShown = inputViews != null && inputViews.getVisibility() == View.VISIBLE;
-        int bottom = (composerShown ? composerHeight : 0) + navigationBarHeight;
+        int bottom = (composerShown ? composerHeight : 0) + bottomInset();
         if (composerShown && inputViews.getHeight() > 0) {
             bottom = Math.round(contentView.getHeight() - inputViews.getY() - inputViews.getInputBubbleTop());
         }
@@ -2072,7 +2074,7 @@ public class ChatChannelFragment extends BaseFragment {
         }
         boolean composerShown = inputViews != null && inputViews.getVisibility() == View.VISIBLE;
         int bottom = (composerShown ? composerHeight + AndroidUtilities.dp(8) : AndroidUtilities.dp(8))
-                + navigationBarHeight;
+                + bottomInset();
         ViewGroup.LayoutParams params = pendingButtons.getLayoutParams();
         if (params instanceof android.widget.FrameLayout.LayoutParams) {
             android.widget.FrameLayout.LayoutParams frame = (android.widget.FrameLayout.LayoutParams) params;
@@ -3455,7 +3457,7 @@ public class ChatChannelFragment extends BaseFragment {
             header += audioBar.occupiedHeight();
         }
         int top = AndroidUtilities.dp(4) + header;
-        listView.setPadding(0, top, 0, bottom + navigationBarHeight + AndroidUtilities.dp(4));
+        padListBottom(top, bottom + bottomInset() + AndroidUtilities.dp(4));
         if (fadeView != null) {
             fadeView.setFadeZoneTop(header + AndroidUtilities.dp(7 - 6));
             fadeView.setFadeZoneBottom(listView.getPaddingBottom());
@@ -3467,6 +3469,26 @@ public class ChatChannelFragment extends BaseFragment {
         }
         placePending();
         positionAttachmentStrip();
+    }
+
+    /** What takes the bottom of the screen under the composer: the keyboard, or the navigation bar. */
+    private int bottomInset() {
+        return inputInsets == null ? navigationBarHeight
+                : Math.max(navigationBarHeight, Math.round(inputInsets.getAnimatedMaxBottomInset()));
+    }
+
+    /**
+     * The rows move with the composer, so the message above it stays above it. Upstream's list is
+     * laid out from the bottom and does this by itself; this one is laid out from the top. The rows
+     * go down before the space closes, or the layout would close it a second time.
+     */
+    private void padListBottom(int top, int bottom) {
+        int grown = bottom - listView.getPaddingBottom();
+        followingComposer = true;
+        if (grown < 0) listView.scrollBy(0, grown);
+        listView.setPadding(0, top, 0, bottom);
+        if (grown > 0) listView.scrollBy(0, grown);
+        followingComposer = false;
     }
 
     /** The bar's measured height; before the first layout its resting one, as upstream reads it. */
@@ -3610,9 +3632,9 @@ public class ChatChannelFragment extends BaseFragment {
         return inputViews != null && inputViews.getVisibility() == View.VISIBLE;
     }
 
-    /** What the message menu must stay above: the composer island and the navigation bar. */
+    /** What the message menu must stay above: the composer island and what it rides on. */
     private int bottomInputHeight() {
-        return (isComposerShown() ? composerHeight : 0) + navigationBarHeight;
+        return (isComposerShown() ? composerHeight : 0) + bottomInset();
     }
 
     SessionUiState stateForTest() {

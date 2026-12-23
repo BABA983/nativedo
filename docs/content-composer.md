@@ -263,7 +263,9 @@ including custom groups; category names remain available to screen readers.
 The panel retains the upstream tab strip's selection and uses the same image cache
 as its tiles, rather than Telegram's account-backed `EmojiView` catalog.
 Pause/destroy prevents late results from reopening a panel.
-System keyboard, emoji panel and composer height share inset ownership.
+System keyboard, emoji panel and composer height share inset ownership. In a chat channel the
+messages move with the composer, as upstream's bottom-anchored list does: the message above it
+stays above it when the keyboard opens and returns to its place when it closes.
 
 ### Site emoji panel
 
