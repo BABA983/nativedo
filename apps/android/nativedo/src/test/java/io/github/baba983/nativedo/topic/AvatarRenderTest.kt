@@ -177,6 +177,8 @@ internal class AvatarRenderTest {
                 .getOrNull(1)?.avatarImage?.bitmap != null
         }
 
+        // A photo fades in over the initials, one step per drawn frame.
+        repeat(20) { harness.frame(); harness.drawApp() }
         val green = greenPixels(harness.renderApp("topic-list-avatars"))
         println("avatar: green pixels across the list = $green")
         assertTrue("a row drew the avatar it downloaded", green > 1_000)
