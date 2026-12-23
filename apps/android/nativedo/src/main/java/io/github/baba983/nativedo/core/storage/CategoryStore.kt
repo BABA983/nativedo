@@ -42,6 +42,15 @@ class CategoryStore(
                 persistence.save(loaded)
             }
 
+    /** The site took a new level for the reader; the next [refresh] says the same. */
+    fun setNotificationLevel(id: Int, level: Int) {
+        val changed = _categories.value.mapValues { (key, category) ->
+            if (key == id) category.copy(notificationLevel = level) else category
+        }
+        _categories.value = changed
+        persistence.save(changed.values.toList())
+    }
+
     suspend fun loadIfNeeded(): Result<Map<Int, CategorySummary>> {
         categories.value
             .takeIf { it.isNotEmpty() }

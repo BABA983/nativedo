@@ -424,7 +424,7 @@ Horizontal drags switch message categories, while the bottom main tabs remain
 reachable by tap. This avoids two pagers competing for the same gesture.
 
 One title bar owns the current page's actions: mark all notifications read or narrow them,
-choose the private-message inbox/sent/unread box, or refresh the chat list (the
+choose the private-message inbox/sent/unread/archive box, or refresh the chat list (the
 reader's direct messages above the public channels).
 Private-message boxes retain independent lists and scroll positions but do not add
 a second row of tabs. Settings' private-message shortcut opens the same center on

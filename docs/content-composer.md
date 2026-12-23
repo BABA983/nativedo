@@ -247,7 +247,9 @@ already bypasses the other readers of that config.
 
 [DiscourseComposerTools](../apps/android/nativedo/src/main/java/io/github/baba983/nativedo/topic/DiscourseComposerTools.kt)
 owns mention/emoji lifecycle. Mentions merge local authors and server-ranked site
-candidates, replacing only the caret token; emoji inserts site shortcodes rather
+candidates, replacing only the caret token. `#` offers boards, tags and channels in the
+same panel and inserts the site's reference, not the name shown; Chinese after the caret
+is the reader's sentence, so a pick never replaces it. Emoji inserts site shortcodes rather
 than Telegram packs. Category tabs show each site's group-first emoji image, the
 [Discourse picker rule](https://github.com/discourse/discourse/blob/main/frontend/discourse/app/components/emoji-picker/content.gjs),
 including custom groups; category names remain available to screen readers.

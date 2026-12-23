@@ -3,6 +3,7 @@ package io.github.baba983.nativedo.topic
 import android.view.View
 import android.view.ViewGroup
 import io.github.baba983.nativedo.app.NativeDo
+import io.github.baba983.nativedo.harness.awaitNote
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
 import io.github.baba983.nativedo.harness.contentListOf
@@ -212,7 +213,7 @@ internal class TopicTagsTest {
         val menu = io.github.baba983.nativedo.harness.latestItemOptionsMenu(harness.activity)
         val labels = io.github.baba983.nativedo.harness.menuItemLabels(menu)
         println("tags: the category menu offers $labels")
-        assertEquals("the parent first, then its child", 2, labels.size)
+        assertEquals("the parent, its child, then the reader's own level", 3, labels.size)
         assertEquals("全部 国内吹水", labels[0])
         harness.renderComposite(".amp/in/artifacts/nativedo/topic-subcategory-menu.png")
         io.github.baba983.nativedo.harness.clickMenuItem(menu, labels[1])
@@ -222,6 +223,105 @@ internal class TopicTagsTest {
         harness.idleClock(400)
         assertEquals("the title names the subcategory", "一号水区", title())
         harness.assertNoTelegramSideEffects()
+    }
+
+    /**
+     * Following and muting a board or a tag. The failure modes: a board without children that
+     * offers nothing, a level shown as changed though the site refused it, a mute that leaves the
+     * board's topics in the list being read, and a tag written before its present level is known.
+     */
+    @Test
+    fun aBoardAndATagTakeTheReadersOwnLevel() {
+        var refuse = true
+        site.serveFor("category/4/notifications.json") { method ->
+            assertEquals("POST", method)
+            if (refuse) {
+                okhttp3.mockwebserver.MockResponse().setResponseCode(422).setBody("""{"errors":["稍后再试"]}""")
+            } else {
+                okhttp3.mockwebserver.MockResponse().setBody("""{"success":"OK","indirectly_muted_category_ids":[]}""")
+            }
+        }
+        site.serveFor("tag/13/notifications.json") { method ->
+            okhttp3.mockwebserver.MockResponse().setHeader("Content-Type", "application/json").setBody(
+                if (method == "GET") """{"tag_notification":{"id":13,"name":"docker","notification_level":2}}"""
+                else """{"watched_tags":[],"watching_first_post_tags":[],"tracked_tags":[],"muted_tags":[],"regular_tags":[]}""",
+            )
+        }
+        site.serveFixture("tag/docker/13/l/latest.json", "tag-latest.json")
+        harness.bootApp()
+        harness.await("the topic list to load") { rowCount() == 2 }
+        harness.await("the site's categories to arrive") { site.requestPaths.contains("categories.json") }
+        harness.layoutApp()
+
+        assertEquals(listOf("通知级别 · 常规"), longPressBoard(CATEGORY))
+        harness.idleClock(500)
+        harness.renderComposite(".amp/in/artifacts/nativedo/board-menu.png")
+        pick("通知级别 · 常规")
+        assertEquals(listOf("静音", "常规", "关注第一个帖子", "跟踪", "关注"), menuLabels())
+        harness.idleClock(500)
+        harness.renderComposite(".amp/in/artifacts/nativedo/board-levels.png")
+        pick("静音")
+        harness.awaitNote("设置失败")
+        assertEquals("a refusal changes nothing", listOf("通知级别 · 常规"), longPressBoard(CATEGORY))
+
+        refuse = false
+        val reads = site.queriesFor("latest.json").count { it.contains("page=0") }
+        pick("通知级别 · 常规")
+        pick("静音")
+        harness.await("the list without the muted board") {
+            site.queriesFor("latest.json").count { it.contains("page=0") } == reads + 1
+        }
+        assertEquals("notification_level=0", site.requestBodiesFor("category/4/notifications.json").last())
+        assertEquals(listOf("通知级别 · 静音"), longPressBoard(CATEGORY))
+        pick("通知级别 · 静音")
+        pick("静音") // the level in force is not written again
+        assertEquals(2, site.requestBodiesFor("category/4/notifications.json").size)
+
+        harness.await("the site's tags to arrive") { site.requestPaths.contains("tags.json") }
+        pickTag("#docker")
+        harness.await("the tag's feed") { site.requestPaths.contains("tag/docker/13/l/latest.json") && rowCount() == 1 }
+        (ShadowDialog.getLatestDialog() as? SearchPickerSheet)?.dismiss()
+        harness.idleClock(400)
+        viewsUnder(harness.activity.window.decorView).first { it.contentDescription == "更多" && it.isShown }.performClick()
+        harness.idle()
+        pick("#docker 的通知级别")
+        harness.await("the tag's present level") { "关注" in menuLabels() }
+        pick("关注")
+        harness.await("the tag's new level") {
+            site.recordedRequests.any { it.startsWith("PUT /tag/13/notifications.json") }
+        }
+        assertEquals(
+            "tag_notification[notification_level]=3",
+            java.net.URLDecoder.decode(site.requestBodiesFor("tag/13/notifications.json").last(), "UTF-8"),
+        )
+        harness.awaitNote("#docker")
+        harness.assertNoTelegramSideEffects()
+    }
+
+    private fun menuLabels() = io.github.baba983.nativedo.harness.menuItemLabels(
+        io.github.baba983.nativedo.harness.latestItemOptionsMenu(harness.activity),
+    )
+
+    private fun pick(label: String) {
+        io.github.baba983.nativedo.harness.clickMenuItem(
+            io.github.baba983.nativedo.harness.latestItemOptionsMenu(harness.activity), label,
+        )
+        harness.idle()
+        harness.layoutApp()
+    }
+
+    /** Holds a board's tab and answers what its menu offers. */
+    private fun longPressBoard(name: String): List<String> {
+        harness.idleClock(500)
+        harness.layoutApp()
+        val strip = viewsUnder(harness.activity.window.decorView)
+            .filterIsInstance<org.telegram.ui.Components.FilterTabsView>().first()
+        val position = (0 until strip.tabsCount).first { strip.getTab(it)!!.title.toString().contains(name) }
+        val list = strip.tabsContainer
+        val tab = (0 until list.childCount).map { list.getChildAt(it) }.first { it.id == strip.getTab(position)!!.id }
+        assertEquals("the long press is taken", true, list.longClickItem(tab, position))
+        harness.layoutApp()
+        return menuLabels()
     }
 
     /** The sheet the bar's tag item opens, with the site's own tags in it: one row tapped. */

@@ -10,6 +10,8 @@ data class MentionCandidate(
     val flairUrl: String = "",
     val userCount: Int? = null,
     val postCount: Int? = null,
+    /** What a `#` names (版块, 标签, 频道), with [username] its reference; empty for people. */
+    val hashtagKind: String = "",
 )
 
 data class MentionSearchResult(

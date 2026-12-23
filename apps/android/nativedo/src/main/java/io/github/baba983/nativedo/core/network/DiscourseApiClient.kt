@@ -19,6 +19,7 @@ import io.github.baba983.nativedo.core.model.Tag
 import io.github.baba983.nativedo.core.model.TagChoices
 import io.github.baba983.nativedo.core.model.SearchResult
 import io.github.baba983.nativedo.core.model.SearchUserSummary
+import io.github.baba983.nativedo.core.model.MentionCandidate
 import io.github.baba983.nativedo.core.model.MentionSearchResult
 import io.github.baba983.nativedo.core.model.NotificationItem
 import io.github.baba983.nativedo.core.model.NotificationPage
@@ -326,6 +327,12 @@ class DiscourseApiClient(
             service.searchMentionUsers(term = term, topicId = topicId).toModel()
         }
 
+    /** The boards, tags and channels a `#` may name, in the order linux.do's topic composer asks. */
+    suspend fun searchHashtags(term: String): List<MentionCandidate> =
+        runWithSessionBoundary(requiresAuthentication = true) {
+            service.searchHashtags(term, listOf("category", "tag", "channel")).toModel()
+        }
+
     /**
      * The reader's own bookmarks, one page at a time. The list is the reader's own by the site's
      * rule, so the username is the session's - a bookmark list is not something to look up.
@@ -357,6 +364,21 @@ class DiscourseApiClient(
     suspend fun fetchPrivateMessagesUnread(username: String, page: Int = 0): TopicListPage =
         runWithSessionBoundary(requiresAuthentication = true) {
             service.privateMessagesUnread(username = username, page = page).toModel()
+        }
+
+    suspend fun fetchPrivateMessagesArchive(username: String, page: Int = 0): TopicListPage =
+        runWithSessionBoundary(requiresAuthentication = true) {
+            service.privateMessagesArchive(username = username, page = page).toModel()
+        }
+
+    /** Puts a private message away, or back into the inbox. */
+    suspend fun archivePrivateMessage(topicId: Long, archive: Boolean) =
+        runWithSessionBoundary(requiresAuthentication = true) {
+            val csrfToken = csrfToken()
+            readableRefusal {
+                if (archive) service.archivePrivateMessage(topicId, csrfToken).close()
+                else service.movePrivateMessageToInbox(topicId, csrfToken).close()
+            }
         }
 
     // -----------------------------------------------------------------------------------------
@@ -1405,6 +1427,23 @@ class DiscourseApiClient(
             readableRefusal {
                 service.setTopicNotificationLevel(topicId = topicId, level = level, csrfToken = csrfToken).close()
             }
+        }
+
+    suspend fun setCategoryNotificationLevel(categoryId: Int, level: Int) =
+        runWithSessionBoundary(requiresAuthentication = true) {
+            val csrfToken = csrfToken()
+            readableRefusal { service.setCategoryNotificationLevel(categoryId, level, csrfToken).close() }
+        }
+
+    suspend fun tagNotificationLevel(tagId: Long): Int =
+        runWithSessionBoundary(requiresAuthentication = true) {
+            service.tagNotificationLevel(tagId).tagNotification.notificationLevel
+        }
+
+    suspend fun setTagNotificationLevel(tagId: Long, level: Int) =
+        runWithSessionBoundary(requiresAuthentication = true) {
+            val csrfToken = csrfToken()
+            readableRefusal { service.setTagNotificationLevel(tagId, level, csrfToken).close() }
         }
 
     /**

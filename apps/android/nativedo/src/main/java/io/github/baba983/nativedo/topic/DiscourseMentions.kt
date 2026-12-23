@@ -26,10 +26,11 @@ import org.telegram.ui.Components.ChatActivityEnterView
 import org.telegram.ui.Components.EditTextCaption
 
 /**
- * The `@mention` token under the cursor: where it starts, where the cursor is inside it, where the
- * run of username characters ends, and the prefix typed so far.
+ * The `@mention` or `#hashtag` token under the cursor: where it starts, where the cursor is inside
+ * it, where the run a pick replaces ends, and the prefix typed so far.
  */
 internal data class MentionToken(
+    val trigger: Char,
     val start: Int,
     val cursor: Int,
     val end: Int,
@@ -48,8 +49,25 @@ private fun isMentionChar(ch: Char): Boolean =
 private fun isMentionBoundary(ch: Char): Boolean =
     ch.isWhitespace() || ch == '(' || ch == '[' || ch == '{' || ch == '"' || ch == '\'' || ch == '>'
 
+/** What may follow a `#`: the site's slugs hold any letters, and `:` joins a parent to its child. */
+private fun isHashtagChar(ch: Char): Boolean = isMentionChar(ch) || ch == ':' || ch.isLetterOrDigit()
+
 /**
- * The mention token [cursor] sits in, or null when the cursor is not inside one. Only the cursor's
+ * The site resolves a `#` after white space or punctuation, but not after a slash (a link's anchor);
+ * a second `#` is a heading.
+ */
+private fun isHashtagBoundary(ch: Char): Boolean =
+    ch != '/' && ch != '#' && !ch.isLetterOrDigit() && ch != '_'
+
+/**
+ * Whether [ch] after the cursor still belongs to the token a pick replaces. Chinese runs on without
+ * spaces, so what follows a `#` in it is the reader's sentence, never the rest of a slug.
+ */
+private fun isTokenTail(trigger: Char, ch: Char): Boolean =
+    isMentionChar(ch) || trigger == '#' && ch == ':'
+
+/**
+ * The token [cursor] sits in, or null when the cursor is not inside one. Only the cursor's
  * own run is considered, so a caret placed in the middle of `@alice` reports `ali`.
  */
 internal fun mentionTokenAt(text: CharSequence, cursor: Int): MentionToken? {
@@ -57,21 +75,29 @@ internal fun mentionTokenAt(text: CharSequence, cursor: Int): MentionToken? {
     var start = cursor - 1
     while (start >= 0) {
         val ch = text[start]
-        if (ch == '@') break
-        if (!isMentionChar(ch)) return null
+        if (ch == '@' || ch == '#') break
+        if (!isHashtagChar(ch)) return null
         start--
     }
-    if (start < 0 || text[start] != '@') return null
-    if (start > 0 && !isMentionBoundary(text[start - 1])) return null
+    if (start < 0) return null
+    val trigger = text[start]
+    val query = text.subSequence(start + 1, cursor)
+    if (trigger == '@') {
+        if (!query.all(::isMentionChar)) return null
+        if (start > 0 && !isMentionBoundary(text[start - 1])) return null
+    } else if (start > 0 && !isHashtagBoundary(text[start - 1])) {
+        return null
+    }
     var end = cursor
-    while (end < text.length && isMentionChar(text[end])) {
+    while (end < text.length && isTokenTail(trigger, text[end])) {
         end++
     }
     return MentionToken(
+        trigger = trigger,
         start = start,
         cursor = cursor,
         end = end,
-        query = text.subSequence(start + 1, cursor).toString(),
+        query = query.toString(),
     )
 }
 
@@ -83,12 +109,12 @@ internal fun mentionTokenAt(text: CharSequence, cursor: Int): MentionToken? {
 internal fun mentionInsertion(text: CharSequence, token: MentionToken, username: String): String? {
     if (token.start !in 0..text.length || token.end !in token.start..text.length) return null
     if (token.cursor !in (token.start + 1)..token.end) return null
-    if (text.subSequence(token.start, token.cursor).toString() != "@${token.query}") return null
-    if (text.subSequence(token.cursor, token.end).any { !isMentionChar(it) }) return null
-    val cleaned = username.trim().removePrefix("@")
+    if (text.subSequence(token.start, token.cursor).toString() != "${token.trigger}${token.query}") return null
+    if (text.subSequence(token.cursor, token.end).any { !isTokenTail(token.trigger, it) }) return null
+    val cleaned = username.trim().removePrefix(token.trigger.toString())
     if (cleaned.isEmpty()) return null
     val needsSpace = token.end >= text.length || !text[token.end].isWhitespace()
-    return "@$cleaned" + if (needsSpace) " " else ""
+    return "${token.trigger}$cleaned" + if (needsSpace) " " else ""
 }
 
 /** The topic's loaded post authors, first appearance first, deduped case-insensitively. */
@@ -162,7 +188,7 @@ private const val MAX_MENTION_RESULTS = 20
 private const val MENTION_DEBOUNCE_MS = 200L
 
 /**
- * The composer's `@mention` autocomplete: what upstream's own mention panel shows over a chat, held
+ * The composer's `@mention` and `#hashtag` autocomplete: what upstream's own mention panel shows over a chat, held
  * against the site's candidates.
  *
  * <p>It attaches to the composer's own field (no delegate plumbing through the screen), reads the
@@ -288,6 +314,7 @@ class DiscourseMentions internal constructor(
     private fun process(cursor: Int) {
         val editable = field.text ?: return
         val next = mentionTokenAt(editable, cursor)
+        val previous = token
         token = next
         generation++
         queryJob?.cancel()
@@ -298,8 +325,12 @@ class DiscourseMentions internal constructor(
             return
         }
 
-        val localMatches = mentionMerge(local, emptyList(), next.query)
-        if (localMatches.isEmpty() && next.query.isNotEmpty()) {
+        val hashtag = next.trigger == '#'
+        val localMatches = if (hashtag) emptyList() else mentionMerge(local, emptyList(), next.query)
+        if (hashtag) {
+            // Nothing is known before the site answers; the last answer stands while a word is typed.
+            if (previous?.trigger != '#') panel.hide()
+        } else if (localMatches.isEmpty() && next.query.isNotEmpty()) {
             panel.hide()
         } else {
             showPanel(localMatches)
@@ -309,9 +340,14 @@ class DiscourseMentions internal constructor(
         val requested = next
         queryJob = scope.launch {
             delay(MENTION_DEBOUNCE_MS)
-            val remote = repository.search(requested.query, topicId).getOrNull()?.candidates.orEmpty()
+            val found = if (hashtag) {
+                repository.searchHashtags(requested.query).getOrNull().orEmpty()
+            } else {
+                val remote = repository.search(requested.query, topicId).getOrNull()?.candidates.orEmpty()
+                mentionMerge(local, remote, requested.query)
+            }
             if (generationAt != generation || token != requested) return@launch
-            showPanel(mentionMerge(local, remote, requested.query))
+            showPanel(found)
         }
     }
 
@@ -324,6 +360,8 @@ class DiscourseMentions internal constructor(
     private fun apply(candidate: MentionCandidate) {
         val editable = field.text ?: return
         val current = mentionTokenAt(editable, field.selectionStart) ?: token ?: return
+        // A row still on its way out belongs to the token it was offered for, not to a new one.
+        if ((current.trigger == '#') != candidate.hashtagKind.isNotEmpty()) return
         val insertion = mentionInsertion(editable, current, candidate.username) ?: return
         generation++
         queryJob?.cancel()

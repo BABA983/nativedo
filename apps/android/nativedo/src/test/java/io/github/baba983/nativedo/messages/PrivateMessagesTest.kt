@@ -7,6 +7,7 @@ import android.view.ViewGroup
 import android.widget.TextView
 import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.feature.messages.data.PrivateMessageBox
+import io.github.baba983.nativedo.harness.awaitNote
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
 import io.github.baba983.nativedo.harness.clickMenuItem
@@ -172,7 +173,7 @@ internal class PrivateMessagesTest {
 
         val fragment = fragment()
         val strip = fragment.tabsView() ?: throw AssertionError("no box strip")
-        assertEquals("the strip carries the three boxes", setOf("收件箱", "已发送", "未读"), tabLabels(strip))
+        assertEquals("the strip carries the boxes", setOf("收件箱", "已发送", "未读", "归档"), tabLabels(strip))
         assertEquals("the inbox is the box under the indicator", 0, strip.currentTabId)
         harness.renderApp("pm-telegram-inbox")
 
@@ -817,6 +818,81 @@ internal class PrivateMessagesTest {
             list.paddingBottom,
         )
         assertFalse("with its rows allowed to draw through that padding", list.clipToPadding)
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /**
+     * Archiving. The failure modes: a refused write that drops the row anyway, a row that stays in
+     * the inbox after the site archived it, an archive that never shows what was just put there,
+     * and a message that cannot come back.
+     */
+    @Test
+    fun aMessageGoesToTheArchiveAndComesBack() {
+        var archived = false
+        var refuse = true
+        fun box(inArchive: Boolean): String {
+            val json = org.json.JSONObject(harness.fixture("private-messages.json"))
+            val list = json.getJSONObject("topic_list")
+            list.put("more_topics_url", org.json.JSONObject.NULL)
+            val rows = list.getJSONArray("topics")
+            val kept = org.json.JSONArray()
+            for (index in 0 until rows.length()) {
+                val row = rows.getJSONObject(index)
+                if ((row.getLong("id") == INBOX_TOPIC_ID && archived) == inArchive) kept.put(row)
+            }
+            list.put("topics", kept)
+            return json.toString()
+        }
+        site.serveJsonFor("topics/private-messages/baba.json") { box(false) }
+        site.serveJsonFor("topics/private-messages-archive/baba.json") { box(true) }
+        site.serveFor("t/$INBOX_TOPIC_ID/archive-message.json") { method ->
+            assertEquals("PUT", method)
+            if (refuse) return@serveFor okhttp3.mockwebserver.MockResponse().setResponseCode(422)
+                .setBody("""{"errors":["稍后再试"]}""")
+            archived = true
+            okhttp3.mockwebserver.MockResponse()
+        }
+        site.serveFor("t/$INBOX_TOPIC_ID/move-to-inbox.json") {
+            archived = false
+            okhttp3.mockwebserver.MockResponse()
+        }
+        harness.bootApp()
+        harness.await("the topic list to load") { listRowCount() == 2 }
+        harness.present(PrivateMessagesFragment.create())
+        harness.await("the inbox rows") { listRowCount() == 2 }
+        val fragment = fragment()
+        fun hold(row: Int) {
+            harness.layoutApp()
+            val list = fragment.listView()!!
+            list.longClickItem(list.getChildAt(row), row)
+            harness.layoutApp()
+        }
+        hold(0)
+        harness.idleClock(500)
+        harness.renderComposite(".amp/in/artifacts/nativedo/pm-archive-menu.png")
+        clickMenuItem(latestItemOptionsMenu(harness.activity), "归档")
+        harness.awaitNote("归档失败")
+        assertEquals("a refusal keeps the row", 2, listRowCount())
+
+        refuse = false
+        hold(0)
+        clickMenuItem(latestItemOptionsMenu(harness.activity), "归档")
+        harness.await("the row to leave the inbox") { listRowCount() == 1 }
+
+        tapTab(fragment.tabsView()!!, "归档")
+        harness.await("the archive") {
+            fragment.currentBox() == PrivateMessageBox.Archive &&
+                (fragment.listView()!!.getChildAt(0) as? DialogCell)?.nameLayout?.text?.toString() == "关于构建脚本的私信"
+        }
+        harness.layoutApp()
+        harness.renderApp("pm-archive")
+        hold(0)
+        assertFalse("归档" in menuItemLabels(latestItemOptionsMenu(harness.activity)))
+        clickMenuItem(latestItemOptionsMenu(harness.activity), "移回收件箱")
+        harness.await("the empty archive to say so") { "没有归档的私信" in shownText() }
+
+        tapTab(fragment.tabsView()!!, "收件箱")
+        harness.await("the message back in the inbox") { fragment.listView()!!.adapter!!.itemCount == 2 }
         harness.assertNoTelegramSideEffects()
     }
 

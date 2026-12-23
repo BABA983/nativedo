@@ -74,7 +74,7 @@ import io.github.baba983.nativedo.topic.TopicFragment;
  * topics use - because a private message <em>is</em> a topic. Starting one is the compose button
  * (a {@link FragmentFloatingButton}), in the composer's private-message mode.</p>
  *
- * <p>The three boxes are Telegram's own horizontal tab strip ({@link ScrollSlidingTextTabStrip},
+ * <p>The boxes are Telegram's own horizontal tab strip ({@link ScrollSlidingTextTabStrip},
  * the component the profile's media pages put under their bar) over upstream's own
  * {@link ViewPagerFixed}, the pager the profile's media pages and DialogsActivity's search use. A
  * tap slides the pager onto that box, a finger swipe slides the two pages under the strip and
@@ -109,6 +109,7 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
     private static final int TAB_INBOX = 0;
     private static final int TAB_SENT = 1;
     private static final int TAB_UNREAD = 2;
+    private static final int TAB_ARCHIVE = 3;
 
     /** The strip's own band under the bar: the height Telegram's tab strips reserve. */
     private static final int TAB_STRIP_HEIGHT_DP = 48;
@@ -126,10 +127,10 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
 
     /** The boxes, in the order the strip shows them: a tab id is its index here. */
     private static final PrivateMessageBox[] BOXES = {
-            PrivateMessageBox.Inbox, PrivateMessageBox.Sent, PrivateMessageBox.Unread,
+            PrivateMessageBox.Inbox, PrivateMessageBox.Sent, PrivateMessageBox.Unread, PrivateMessageBox.Archive,
     };
 
-    /** The pager that slides the three boxes: upstream's own, the profile's media pages' pager. */
+    /** The pager that slides the boxes: upstream's own, the profile's media pages' pager. */
     private ViewPagerFixed pager;
     /** The box strip (the profile's media tabs, SharedMediaLayout): a tap reads that box. */
     private ScrollSlidingTextTabStrip tabsView;
@@ -138,7 +139,7 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
     private ActionBarMenuItem optionsItem;
 
     /**
-     * The three boxes, each with its own rows, scroll and read state. They outlive the views: a
+     * The boxes, each with its own rows, scroll and read state. They outlive the views: a
      * screen whose views are dropped and built again (the tab host does that) keeps the rows it has
      * already read, so nothing re-reads and no page loses its place.
      */
@@ -146,6 +147,7 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
             new BoxPage(PrivateMessageBox.Inbox, TAB_INBOX),
             new BoxPage(PrivateMessageBox.Sent, TAB_SENT),
             new BoxPage(PrivateMessageBox.Unread, TAB_UNREAD),
+            new BoxPage(PrivateMessageBox.Archive, TAB_ARCHIVE),
     };
     /** The box on screen, as its index in {@link #BOXES}. */
     private int currentTab;
@@ -172,6 +174,38 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
                     }
                     return kotlin.Unit.INSTANCE;
                 });
+    }
+
+    /**
+     * The site keeps an archived message out of the other three boxes until someone answers it. The
+     * row leaves once the site has agreed, and every box is read again for where it went.
+     */
+    private void setArchived(TopicSummary topic, boolean archive) {
+        final int epoch = loadEpoch;
+        PrivateMessagesLoader.INSTANCE.archive(container, topic.getId(), archive, () -> {
+            if (epoch != loadEpoch) {
+                return kotlin.Unit.INSTANCE;
+            }
+            for (BoxPage page : pages) {
+                if ((page.box == PrivateMessageBox.Archive) != archive) {
+                    page.remove(topic.getId());
+                }
+            }
+            refreshMessageCenterPage();
+            if (getParentActivity() != null) {
+                org.telegram.ui.Components.BulletinFactory.of(this).createSimpleBulletin(
+                        archive ? org.telegram.messenger.R.raw.chats_archived : org.telegram.messenger.R.raw.chats_infotip,
+                        archive ? "已归档，有新回复时会回到收件箱" : "已移回收件箱").show();
+            }
+            return kotlin.Unit.INSTANCE;
+        }, error -> {
+            org.telegram.messenger.FileLog.e("private message archive failed", error);
+            if (getParentActivity() != null) {
+                org.telegram.ui.Components.BulletinFactory.of(this)
+                        .createErrorBulletin(archive ? "归档失败，请重试" : "没能移回收件箱，请重试").show();
+            }
+            return kotlin.Unit.INSTANCE;
+        });
     }
 
     /** The session value the screen last acted on, so a change can be told from a repeat. */
@@ -587,8 +621,8 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
 
     /**
      * The message center's own bar menu, hung from the view its title bar hands over. The boxes are
-     * the same three entries the standalone overflow offers, so the center keeps the way to reach
-     * 收件箱/已发送/未读 and marks the box on screen - but the center already carries the chats (the
+     * the same entries the standalone overflow offers, so the center keeps the way to reach
+     * 收件箱/已发送/未读/归档 and marks the box on screen - but the center already carries the chats (the
      * public channels) as a page of its own, so that entry is not repeated here.
      */
     @Override
@@ -601,7 +635,7 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
         io.show();
     }
 
-    /** The box choice both menus offer: the three entries, the box on screen checked. */
+    /** The box choice both menus offer: the entries, the box on screen checked. */
     private void buildBoxMenu(ItemOptions io) {
         PrivateMessageBox box = BOXES[currentTab];
         io.setColors(getThemedColor(Theme.key_actionBarDefaultTitle), getThemedColor(Theme.key_actionBarDefaultTitle));
@@ -617,6 +651,9 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
         io.addChecked(box == PrivateMessageBox.Unread,
                 org.telegram.messenger.R.drawable.settings_sounds, boxLabel(PrivateMessageBox.Unread),
                 () -> selectBox(PrivateMessageBox.Unread));
+        io.addChecked(box == PrivateMessageBox.Archive,
+                org.telegram.messenger.R.drawable.msg_archive, boxLabel(PrivateMessageBox.Archive),
+                () -> selectBox(PrivateMessageBox.Archive));
     }
 
     /**
@@ -642,6 +679,8 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
                 return "已发送";
             case Unread:
                 return "未读";
+            case Archive:
+                return "归档";
             case Inbox:
             default:
                 return "收件箱";
@@ -655,13 +694,15 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
                 return TAB_SENT;
             case Unread:
                 return TAB_UNREAD;
+            case Archive:
+                return TAB_ARCHIVE;
             case Inbox:
             default:
                 return TAB_INBOX;
         }
     }
 
-    /** Builds the three box tabs once, with the box on screen selected and the rest themed. */
+    /** Builds the box tabs once, with the box on screen selected and the rest themed. */
     private void buildTabs() {
         if (tabsView == null) {
             return;
@@ -669,6 +710,7 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
         tabsView.addTextTab(TAB_INBOX, boxLabel(PrivateMessageBox.Inbox));
         tabsView.addTextTab(TAB_SENT, boxLabel(PrivateMessageBox.Sent));
         tabsView.addTextTab(TAB_UNREAD, boxLabel(PrivateMessageBox.Unread));
+        tabsView.addTextTab(TAB_ARCHIVE, boxLabel(PrivateMessageBox.Archive));
         tabsView.setInitialTabId(currentTab);
         tabsView.finishAddingTabs();
     }
@@ -888,6 +930,10 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
                     .setScrimViewBackground(list.getClipBackground(view))
                     .add(mute ? org.telegram.messenger.R.drawable.msg_mute : org.telegram.messenger.R.drawable.msg_unmute,
                             mute ? "静音私信" : "取消静音", () -> setMuted(topic, mute))
+                    .add(page.box == PrivateMessageBox.Archive ? org.telegram.messenger.R.drawable.msg_unarchive
+                                    : org.telegram.messenger.R.drawable.msg_archive,
+                            page.box == PrivateMessageBox.Archive ? "移回收件箱" : "归档",
+                            () -> setArchived(topic, page.box != PrivateMessageBox.Archive))
                     .add(org.telegram.messenger.R.drawable.msg_link, "复制链接", () -> {
                         AndroidUtilities.addToClipboard(container.getBaseUrl() + "t/" + topic.getId());
                         org.telegram.ui.Components.BulletinFactory.of(this).createCopyLinkBulletin().show();
@@ -1240,6 +1286,19 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
             this.tab = tab;
         }
 
+        void remove(long topicId) {
+            for (int index = 0; index < items.size(); index++) {
+                if (items.get(index).getId() == topicId) {
+                    items.remove(index);
+                    authors.remove(index);
+                    seenIds.remove(topicId);
+                    empty = items.isEmpty();
+                    notifyRowsChanged(this);
+                    return;
+                }
+            }
+        }
+
         /** Drops every row and restarts the paging bookkeeping, so nothing of the old account stays. */
         void reset() {
             items.clear();
@@ -1334,7 +1393,7 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
             if (holder.itemView instanceof TextInfoPrivacyCell) {
                 String text = page.stateUi != null
                         ? SessionUi.text(holder.itemView.getContext(), page.stateUi).toString()
-                        : "还没有私信";
+                        : page.box == PrivateMessageBox.Archive ? "没有归档的私信" : "还没有私信";
                 ((TextInfoPrivacyCell) holder.itemView).setText(text);
                 return;
             }

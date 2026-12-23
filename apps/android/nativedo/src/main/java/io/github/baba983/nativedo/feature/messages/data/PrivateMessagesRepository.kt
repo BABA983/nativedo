@@ -4,7 +4,7 @@ import io.github.baba983.nativedo.core.model.TopicListPage
 import io.github.baba983.nativedo.core.network.DiscourseApiClient
 
 /**
- * The reader's private messages, one box at a time, from the three `topics/private-messages*`
+ * The reader's private messages, one box at a time, from the `topics/private-messages*`
  * routes; see contracts/discourse/endpoints.md. Each box is a standard topic-list envelope, so a
  * page is a [TopicListPage] and paging follows the same `more_topics_url` rule a feed does.
  *
@@ -20,6 +20,7 @@ class PrivateMessagesRepository(
                 PrivateMessageBox.Inbox -> client.fetchPrivateMessages(username = username, page = page)
                 PrivateMessageBox.Sent -> client.fetchPrivateMessagesSent(username = username, page = page)
                 PrivateMessageBox.Unread -> client.fetchPrivateMessagesUnread(username = username, page = page)
+                PrivateMessageBox.Archive -> client.fetchPrivateMessagesArchive(username = username, page = page)
             }
         }
 }

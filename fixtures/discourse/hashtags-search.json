@@ -1,0 +1,33 @@
+{
+  "success": "OK",
+  "results": [
+    {
+      "id": 4,
+      "text": "开发调优",
+      "description": "程序开发、部署运维与性能调优",
+      "icon": "folder",
+      "colors": ["32C3C3"],
+      "emoji": null,
+      "style_type": "square",
+      "type": "category",
+      "ref": "develop",
+      "slug": "develop",
+      "relative_url": "/c/develop/4",
+      "secondary_text": null
+    },
+    {
+      "id": 13,
+      "text": "develop",
+      "description": null,
+      "icon": "tag",
+      "colors": null,
+      "emoji": null,
+      "style_type": "icon",
+      "type": "tag",
+      "ref": "develop::tag",
+      "slug": "develop",
+      "relative_url": "/tag/develop/13",
+      "secondary_text": "x233"
+    }
+  ]
+}

@@ -137,6 +137,26 @@ interface DiscourseApiService {
         @Query("page") page: Int,
     ): TopicListResponseDto
 
+    /** `GET /topics/private-messages-archive/{username}.json`: the messages the reader put away. */
+    @GET("topics/private-messages-archive/{username}.json")
+    suspend fun privateMessagesArchive(
+        @Path("username") username: String,
+        @Query("page") page: Int,
+    ): TopicListResponseDto
+
+    /** Puts a private message away; the site answers with no body, or the group it was filed for. */
+    @PUT("t/{id}/archive-message.json")
+    suspend fun archivePrivateMessage(
+        @Path("id") topicId: Long,
+        @Header("X-CSRF-Token") csrfToken: String,
+    ): ResponseBody
+
+    @PUT("t/{id}/move-to-inbox.json")
+    suspend fun movePrivateMessageToInbox(
+        @Path("id") topicId: Long,
+        @Header("X-CSRF-Token") csrfToken: String,
+    ): ResponseBody
+
     /** The reader's last five searches, on any device; refused by a site that keeps no search log. */
     @GET("u/recent-searches.json")
     suspend fun recentSearches(): RecentSearchesDto
@@ -188,6 +208,13 @@ interface DiscourseApiService {
         @Query("include_groups") includeGroups: Boolean = true,
         @Query("limit") limit: Int = 6,
     ): MentionSearchResponseDto
+
+    /** What a `#` in a composer offers, best first in the [order] of kinds asked for. */
+    @GET("hashtags/search.json")
+    suspend fun searchHashtags(
+        @Query("term") term: String,
+        @Query("order[]") order: List<String>,
+    ): HashtagSearchResponseDto
 
     /**
      * `GET /u/{username}/bookmarks.json`: the reader's own bookmarks, a page of twenty at a time.
@@ -548,6 +575,27 @@ interface DiscourseApiService {
     suspend fun setTopicNotificationLevel(
         @Path("id") topicId: Long,
         @Field("notification_level") level: Int,
+        @Header("X-CSRF-Token") csrfToken: String,
+    ): ResponseBody
+
+    /** The reader's own level for one category; the levels a topic has, and 4 for first posts only. */
+    @FormUrlEncoded
+    @POST("category/{id}/notifications.json")
+    suspend fun setCategoryNotificationLevel(
+        @Path("id") categoryId: Int,
+        @Field("notification_level") level: Int,
+        @Header("X-CSRF-Token") csrfToken: String,
+    ): ResponseBody
+
+    /** The reader's own level for one tag, which no tag list carries. */
+    @GET("tag/{id}/notifications.json")
+    suspend fun tagNotificationLevel(@Path("id") tagId: Long): TagNotificationResponseDto
+
+    @FormUrlEncoded
+    @PUT("tag/{id}/notifications.json")
+    suspend fun setTagNotificationLevel(
+        @Path("id") tagId: Long,
+        @Field("tag_notification[notification_level]") level: Int,
         @Header("X-CSRF-Token") csrfToken: String,
     ): ResponseBody
 
@@ -1087,6 +1135,24 @@ data class SearchUserDto(
 )
 
 @Serializable
+data class HashtagSearchResponseDto(val results: List<HashtagDto> = emptyList())
+
+@Serializable
+data class HashtagDto(val text: String = "", val ref: String = "", val type: String = "")
+
+@Serializable
+data class TagNotificationResponseDto(
+    @SerialName("tag_notification")
+    val tagNotification: TagNotificationDto,
+)
+
+@Serializable
+data class TagNotificationDto(
+    @SerialName("notification_level")
+    val notificationLevel: Int,
+)
+
+@Serializable
 data class MentionSearchResponseDto(
     val users: List<MentionUserDto> = emptyList(),
     val groups: List<MentionGroupDto> = emptyList(),
@@ -1294,6 +1360,9 @@ data class SiteCategoryDto(
     val textColor: String = "",
     @SerialName("parent_category_id")
     val parentCategoryId: Int? = null,
+    /** Null for a reader the site does not know. */
+    @SerialName("notification_level")
+    val notificationLevel: Int? = null,
     @SerialName("subcategory_list")
     val subcategoryList: List<SiteCategoryDto> = emptyList(),
 )
@@ -2085,6 +2154,19 @@ internal fun SearchResponseDto.toModel(): SearchResult {
     )
 }
 
+internal fun HashtagSearchResponseDto.toModel(): List<MentionCandidate> =
+    results.filter { it.ref.isNotBlank() }.map { hashtag ->
+        MentionCandidate(
+            username = hashtag.ref,
+            displayName = hashtag.text,
+            hashtagKind = when (hashtag.type) {
+                "category" -> "版块"
+                "tag" -> "标签"
+                else -> "频道"
+            },
+        )
+    }
+
 internal fun MentionSearchResponseDto.toModel(): MentionSearchResult = MentionSearchResult(
     candidates = users.mapNotNull { user ->
         user.username.takeIf(String::isNotBlank)?.let { username ->
@@ -2776,6 +2858,7 @@ private fun SiteCategoryDto.toModel(): CategorySummary = CategorySummary(
     colorHex = color,
     textColorHex = textColor,
     parentCategoryId = parentCategoryId,
+    notificationLevel = notificationLevel ?: 1,
 )
 
 private data class PosterUser(

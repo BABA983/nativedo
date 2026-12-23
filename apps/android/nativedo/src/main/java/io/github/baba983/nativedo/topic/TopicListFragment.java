@@ -2612,10 +2612,104 @@ public class TopicListFragment extends BaseFragment
             io.addGap();
             io.add(org.telegram.messenger.R.drawable.msg_markread, "清除全部新话题", this::confirmDismissNew);
         }
+        final CategorySummary board = page == null ? null : categoryOf(page.selectedType);
+        final Tag tag = selectedTag;
+        if (sessionReady && (board != null || tag != null && tag.getId() > 0)) {
+            io.addGap();
+            if (board != null) {
+                io.add(org.telegram.messenger.R.drawable.msg_notifications, board.getName() + " 的通知级别",
+                        () -> chooseBoardLevel(optionsItem, board));
+            }
+            if (tag != null && tag.getId() > 0) {
+                io.add(org.telegram.messenger.R.drawable.msg_notifications, "#" + tag.getName() + " 的通知级别",
+                        () -> chooseTagLevel(tag));
+            }
+        }
         io.show();
         // Upstream raises its own chat-list menu by this constant; the popup otherwise hangs lower
         // than the icon it belongs to.
         io.setTranslationY(-AndroidUtilities.dp(64));
+    }
+
+    /** The site's levels for a board or a tag, from least to most, each with what it brings. */
+    private static final int[] LEVELS = {0, 1, 4, 2, 3};
+    private static final String[] LEVEL_LABELS = {"静音", "常规", "跟踪", "关注", "关注第一个帖子"};
+    private static final String[] LEVEL_NOTES = {
+            "不再通知，也不出现在「最新」里",
+            "有人提到你或回复你时通知",
+            "显示未读数，有人提到你或回复你时通知",
+            "每个新话题和新回复都通知",
+            "只在有新话题时通知",
+    };
+
+    /** The reader's own level for a board, as the store last heard it; the tab's copy may be older. */
+    private int boardLevel(CategorySummary board) {
+        CategorySummary known = container.getCategoryStore().getCategories().getValue().get(board.getId());
+        return (known == null ? board : known).getNotificationLevel();
+    }
+
+    private static String levelLabel(int level) {
+        return level >= 0 && level < LEVEL_LABELS.length ? LEVEL_LABELS[level] : LEVEL_LABELS[1];
+    }
+
+    private void showLevels(View anchor, int current, java.util.function.IntConsumer onPicked) {
+        if (getParentActivity() == null || anchor == null) {
+            return;
+        }
+        org.telegram.ui.Components.ItemOptions options =
+                org.telegram.ui.Components.ItemOptions.makeOptions(this, anchor);
+        for (int level : LEVELS) {
+            options.addChecked(level == current, LEVEL_LABELS[level], () -> {
+                if (level != current && !denyWriteWhileOffline()) {
+                    onPicked.accept(level);
+                }
+            });
+        }
+        options.show();
+    }
+
+    private void chooseBoardLevel(View anchor, CategorySummary board) {
+        final int before = boardLevel(board);
+        showLevels(anchor, before, level -> DiscourseLoader.INSTANCE.setCategoryNotificationLevel(
+                container, board.getId(), level, () -> {
+                    levelChanged(board.getName(), before, level);
+                    return kotlin.Unit.INSTANCE;
+                }, error -> {
+                    showRowWriteFailure("设置失败，请重试", error);
+                    return kotlin.Unit.INSTANCE;
+                }));
+    }
+
+    /** No list carries a tag's level, so it is asked for before there is one to check. */
+    private void chooseTagLevel(Tag tag) {
+        DiscourseLoader.INSTANCE.tagNotificationLevel(container, tag.getId(), before -> {
+            showLevels(optionsItem, before, level -> DiscourseLoader.INSTANCE.setTagNotificationLevel(
+                    container, tag.getId(), level, () -> {
+                        levelChanged("#" + tag.getName(), before, level);
+                        return kotlin.Unit.INSTANCE;
+                    }, error -> {
+                        showRowWriteFailure("设置失败，请重试", error);
+                        return kotlin.Unit.INSTANCE;
+                    }));
+            return kotlin.Unit.INSTANCE;
+        }, error -> {
+            showRowWriteFailure("没能读取通知级别，请重试", error);
+            return kotlin.Unit.INSTANCE;
+        });
+    }
+
+    /** Says what the new level brings; a mute put on or lifted is a different list from the site. */
+    private void levelChanged(String name, int before, int level) {
+        final ViewPage page = currentPage();
+        if ((before == 0) != (level == 0) && page != null) {
+            invalidateFeeds();
+            preparePage(page, page.selectedType, false);
+        }
+        if (getParentActivity() != null) {
+            org.telegram.ui.Components.BulletinFactory.of(this).createSimpleBulletin(
+                    level == 0 ? org.telegram.messenger.R.raw.ic_mute : org.telegram.messenger.R.raw.ic_unmute,
+                    name + " · " + levelLabel(level), LEVEL_NOTES[level]).show();
+        }
     }
 
     /**
@@ -3714,9 +3808,10 @@ public class TopicListFragment extends BaseFragment
         }
 
         /**
-         * A long press on a category with subcategories offers them, the way DialogsActivity's
-         * long press on a folder tab offers that folder's actions (3622-3710): the category itself
-         * first, then each child with its colour, the one in front checked.
+         * A long press on a category offers what DialogsActivity's long press on a folder tab offers
+         * for that folder (3622-3710): its subcategories, when it has any - the category itself
+         * first, then each child with its colour, the one in front checked - and the reader's own
+         * notification level.
          */
         @Override
         public boolean didSelectTab(FilterTabsView.TabView tabView, boolean selected) {
@@ -3731,7 +3826,7 @@ public class TopicListFragment extends BaseFragment
                     children.add(category);
                 }
             }
-            if (children.isEmpty()) {
+            if (children.isEmpty() && !sessionReady) {
                 return false;
             }
             // The menu lines up with the tab's edge, so a tab cut off at the strip's edge is
@@ -3747,10 +3842,19 @@ public class TopicListFragment extends BaseFragment
             int shown = viewPages[0].selectedType;
             org.telegram.ui.Components.ItemOptions options =
                     org.telegram.ui.Components.ItemOptions.makeOptions(TopicListFragment.this, tabView);
-            options.addChecked(shown == parent.getId(), "全部 " + parent.getName(), () -> openCategory(parent));
-            options.addGap();
+            if (!children.isEmpty()) {
+                options.addChecked(shown == parent.getId(), "全部 " + parent.getName(), () -> openCategory(parent));
+                options.addGap();
+            }
             for (CategorySummary child : children) {
                 options.addChecked(shown == child.getId(), CategoryLabels.of(child), () -> openCategory(child));
+            }
+            if (sessionReady) {
+                if (!children.isEmpty()) {
+                    options.addGap();
+                }
+                options.add(org.telegram.messenger.R.drawable.msg_notifications,
+                        "通知级别 · " + levelLabel(boardLevel(parent)), () -> chooseBoardLevel(tabView, parent));
             }
             options.setMaxHeight(AndroidUtilities.dp(360));
             options.show();
