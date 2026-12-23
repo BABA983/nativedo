@@ -28,6 +28,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -265,6 +266,51 @@ internal class SettingsTabTest {
                 io.github.baba983.nativedo.update.AppUpdates.DEFAULT_FEED
         }
         harness.assertNoTelegramSideEffects()
+    }
+
+    /** Failure modes: no way out of a slow download; a cancelled one still installs, or reports a failure. */
+    @Test
+    fun aRunningUpdateDownloadCanBeCancelled() {
+        site.serveResponse("update.json") {
+            okhttp3.mockwebserver.MockResponse().setHeader("Content-Type", "application/json").setBody(
+                """{"versionCode":999999,"versionName":"9.9.9","notes":"慢","apks":{"universal":""" +
+                    """{"url":"${site.url("slow.apk")}","sha256":"00"}}}""",
+            )
+        }
+        site.serveResponse("slow.apk") {
+            okhttp3.mockwebserver.MockResponse().setBody(okio.Buffer().write(ByteArray(400_000)))
+                .throttleBody(20_000, 200, java.util.concurrent.TimeUnit.MILLISECONDS)
+        }
+        val shell = harness.bootApp()
+        harness.await("the topic list") { currentFragmentName(shell) == "TopicListFragment" }
+        tapTab(2)
+        harness.await("settings") { currentFragmentName(shell) == "SettingsFragment" }
+        io.github.baba983.nativedo.update.AppUpdates.feedUrl = site.url("update.json")
+        io.github.baba983.nativedo.update.AppUpdates.enabled = true
+        try {
+            clickNamedRow("检查更新")
+            harness.await("the update offer") {
+                val dialog = ShadowDialog.getLatestDialog() as? AlertDialog
+                dialog != null && dialog.isShowing && "发现新版本 9.9.9" in dialogTexts(dialog)
+            }
+            confirmButton(ShadowDialog.getLatestDialog() as AlertDialog, "更新")
+            harness.await("the download") { site.requestPaths.any { it == "slow.apk" } }
+            val downloading = ShadowDialog.getLatestDialog() as AlertDialog
+            harness.renderComposite(".amp/in/artifacts/nativedo/update-downloading.png")
+            confirmButton(downloading, "取消")
+            harness.await("the dialog closed") { !downloading.isShowing }
+            Thread.sleep(1_500)
+            harness.idleClock(500)
+            assertSame("nothing is said about a download the reader stopped",
+                downloading, ShadowDialog.getLatestDialog())
+            assertNull(org.robolectric.Shadows.shadowOf(harness.activity).nextStartedActivity)
+            assertFalse("the partial file is not kept",
+                java.io.File(harness.context.cacheDir, "updates/nativedo-9.9.9.apk").exists())
+        } finally {
+            io.github.baba983.nativedo.update.AppUpdates.enabled = false
+            io.github.baba983.nativedo.update.AppUpdates.feedUrl =
+                io.github.baba983.nativedo.update.AppUpdates.DEFAULT_FEED
+        }
     }
 
     @Test

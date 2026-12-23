@@ -12,6 +12,7 @@ import java.security.MessageDigest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -121,21 +122,22 @@ object AppUpdates {
 
     /**
      * Downloads this device's APK into the cache and checks its SHA-256 while writing it. A file
-     * that does not match is deleted and answered as [ChecksumMismatchException].
+     * that does not match is deleted and answered as [ChecksumMismatchException]. The returned
+     * function stops it: the partial file is dropped and neither callback is called again.
      */
-    @JvmStatic
-    fun download(context: Context, client: OkHttpClient, info: UpdateInfo, progress: Progress, onDone: Downloaded) {
-        val apk = info.apkFor(Build.SUPPORTED_ABIS)
-            ?: return onDone.done(null, IOException("no APK for this device"))
+    fun download(context: Context, client: OkHttpClient, info: UpdateInfo, progress: Progress, onDone: Downloaded): () -> Unit {
         val dir = File(context.cacheDir, "updates")
-        scope.launch {
+        val apk = info.apkFor(Build.SUPPORTED_ABIS)
+        val call = apk?.let { client.newCall(Request.Builder().url(it.url).build()) }
+        val job = scope.launch {
+            if (apk == null || call == null) return@launch onDone.done(null, IOException("no APK for this device"))
             val result = runCatching {
                 withContext(Dispatchers.IO) {
                     dir.deleteRecursively()
                     dir.mkdirs()
                     val target = File(dir, "nativedo-${info.versionName}.apk")
                     val digest = MessageDigest.getInstance("SHA-256")
-                    client.newCall(Request.Builder().url(apk.url).build()).execute().use { response ->
+                    call.execute().use { response ->
                         if (!response.isSuccessful) throw IOException("download answered ${response.code}")
                         val body = response.body!!
                         val total = body.contentLength().takeIf { it > 0 } ?: apk.size
@@ -153,7 +155,7 @@ object AppUpdates {
                                     val percent = if (total > 0) (read * 100 / total).toInt().coerceAtMost(100) else 0
                                     if (percent != shown) {
                                         shown = percent
-                                        scope.launch { progress.percent(percent) }
+                                        launch(Dispatchers.Main) { progress.percent(percent) }
                                     }
                                 }
                             }
@@ -167,10 +169,19 @@ object AppUpdates {
                     target
                 }
             }
+            if (!isActive) {
+                File(dir, "nativedo-${info.versionName}.apk").delete()
+                return@launch
+            }
             result.fold(
                 { file -> onDone.done(file, null) },
                 { error -> onDone.done(null, error as? Exception ?: IOException(error)) },
             )
+        }
+        return {
+            job.cancel()
+            // The read on the way does not notice the job; closing its connection ends it.
+            call?.cancel()
         }
     }
 

@@ -273,7 +273,8 @@ grid, where every category is a full-width header above its tiles. Columns
 adapt to the panel's width by dividing it by 45dp (60dp on a tablet), the
 pinned view's own span formula. Tapping a tab smooth-scrolls to its section;
 scrolling the grid instead selects the tab of the section at the viewport, and
-clearing the search restores the selected category. The bottom bar holds search
+clearing the search restores the selected category. The emoji used last on this
+device come first, as 最近使用, from the next time the panel opens. The bottom bar holds search
 and backspace: backspace removes a whole `:name:` shortcode at the caret before
 deleting a single character, and holding it repeats. The panel rides the
 existing inset lifecycle rather than standing up a second keyboard host, and it

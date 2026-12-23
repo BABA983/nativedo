@@ -63,8 +63,11 @@ object UpdateDialogs {
         val progress = AlertDialog(activity, AlertDialog.ALERT_TYPE_LOADING)
         progress.setMessage("正在下载 ${info.versionName}…")
         progress.setCanCancel(false)
+        var stop: () -> Unit = {}
+        progress.setNegativeButton("取消", null)
+        progress.setOnDismissListener { stop() }
         progress.show()
-        AppUpdates.download(activity, client, info, { progress.setProgress(it) }) { apk, error ->
+        stop = AppUpdates.download(activity, client, info, { progress.setProgress(it) }) { apk, error ->
             progress.dismiss()
             if (apk != null) {
                 activity.startActivity(AppUpdates.installIntent(activity, apk))

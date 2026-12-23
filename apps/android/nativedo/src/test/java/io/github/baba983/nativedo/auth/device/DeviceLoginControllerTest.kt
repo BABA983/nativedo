@@ -28,15 +28,11 @@ class DeviceLoginControllerTest {
         var lastCreateNonce: String? = null
         val createdScopes = mutableListOf<String>()
         var createRejectionsRemaining = 0
-        val rateLimitedOnce = mutableSetOf<String>()
         val probeUsernames = mutableListOf<String?>()
 
         override suspend fun create(request: DeviceCreateRequest): DeviceCreateResponse {
             assertEquals("nativedo-test", request.clientId)
             createdScopes += request.scopes
-            if (rateLimitedOnce.remove(request.scopes)) {
-                throw DeviceAuthHttpException(429, "rate_limited", "too many requests", 7)
-            }
             if (createRejectionsRemaining > 0) {
                 createRejectionsRemaining--
                 throw DeviceAuthHttpException(403, "invalid_access", "scope not allowed", null)
@@ -186,37 +182,6 @@ class DeviceLoginControllerTest {
         assertEquals("/user_avatar/example_user/{size}.png", authorized.avatarTemplate)
         assertEquals(DeviceLoginController.LOGIN_SCOPE_FALLBACKS.first(), authorized.scopes)
         assertTrue(store.hasKey())
-    }
-
-    @Test
-    fun `the scope audit retries a rate-limited create instead of recording it as refused`() = runTest {
-        val keyPair = newKeyPair()
-        val api = FakeApi()
-        api.rateLimitedOnce += "notifications"
-        val controller = DeviceLoginController(
-            api = api,
-            keyStore = DeviceKeyStore(),
-            loginKey = DeviceLoginKeys.softwareForTest(keyPair),
-            clientId = "nativedo-test",
-            now = { testScheduler.currentTime },
-            scope = backgroundScope,
-        )
-
-        controller.probeScopes()
-        advanceTimeBy(180_000)
-        runCurrent()
-
-        val results = controller.scopeAudit.value
-        assertEquals(
-            DeviceLoginController.SCOPE_AUDIT_SETS.size,
-            results.size,
-        )
-        val notifications = results.first { it.scopes == "notifications" }
-        assertEquals(
-            "a 429 waited out its Retry-After and then answered",
-            200,
-            notifications.status,
-        )
     }
 
     @Test

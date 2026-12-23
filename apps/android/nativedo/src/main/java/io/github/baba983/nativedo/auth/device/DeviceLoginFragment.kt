@@ -11,7 +11,6 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import io.github.baba983.nativedo.BuildConfig
 import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.app.NativeDoActivity
 import io.github.baba983.nativedo.core.di.AppContainer
@@ -49,8 +48,6 @@ class DeviceLoginFragment : BaseFragment() {
     private lateinit var copyCodeButton: Button
     private lateinit var enterButton: Button
     private lateinit var retryButton: Button
-    private lateinit var auditButton: Button
-    private lateinit var auditView: TextView
     private lateinit var revokeButton: Button
 
     override fun createView(context: Context): View {
@@ -143,33 +140,6 @@ class DeviceLoginFragment : BaseFragment() {
             matchWidthWithTop(dp(18)),
         )
 
-        val debugOnly = if (BuildConfig.DEBUG) View.VISIBLE else View.GONE
-        column.addView(
-            TextView(context).apply {
-                visibility = debugOnly
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText))
-                text = "调试：逐项探测 linux.do 接受的 scope（会创建多个未批准的授权码，10 分钟后自行失效）。"
-                setLineSpacing(dp(3).toFloat(), 1f)
-            },
-            matchWidthWithTop(dp(18)),
-        )
-
-        auditButton = themedButton(context, "探测可用 scope（调试）").apply {
-            visibility = debugOnly
-            setOnClickListener { controller.probeScopes() }
-        }
-        column.addView(auditButton, matchWidthWithTop(dp(6)))
-
-        auditView = TextView(context).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setTypeface(Typeface.MONOSPACE)
-            setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText))
-            setLineSpacing(dp(2).toFloat(), 1f)
-            visibility = View.GONE
-        }
-        column.addView(auditView, matchWidthWithTop(dp(8)))
-
         revokeButton = themedButton(context, "撤销本机保存的设备密钥").apply {
             visibility = View.GONE
             setOnClickListener { controller.revokeStoredKey() }
@@ -183,12 +153,6 @@ class DeviceLoginFragment : BaseFragment() {
                 state = newState
                 render(newState)
             }
-        }
-        fragmentScope.launch {
-            controller.scopeAudit.collect { renderAudit() }
-        }
-        fragmentScope.launch {
-            controller.auditRunning.collect { auditButton.isEnabled = !it }
         }
         fragmentScope.launch {
             controller.hasStoredKey.collect { hasKey ->
@@ -240,28 +204,6 @@ class DeviceLoginFragment : BaseFragment() {
             is DeviceLoginController.State.Failed -> {
                 statusView.text = newState.reason
                 retryButton.visibility = View.VISIBLE
-            }
-        }
-    }
-
-    private fun renderAudit() {
-        val results = controller.scopeAudit.value
-        if (results.isEmpty()) {
-            auditView.visibility = View.GONE
-            return
-        }
-        auditView.visibility = View.VISIBLE
-        auditView.text = results.joinToString("\n") { result ->
-            buildString {
-                append(result.scopes)
-                append(" → ")
-                if (result.status == 200) {
-                    append("200 通过（user_code ").append(result.userCode).append("）")
-                } else {
-                    append(result.status)
-                    result.errorType?.let { append(" ").append(it) }
-                    result.message?.takeIf(String::isNotBlank)?.let { append("：").append(it.take(80)) }
-                }
             }
         }
     }

@@ -50,6 +50,7 @@ import org.robolectric.annotation.GraphicsMode
 import org.telegram.messenger.AndroidUtilities
 import org.telegram.messenger.ApplicationLoader
 import org.telegram.ui.ActionBar.BaseFragment
+import org.telegram.ui.ActionBar.Theme
 import org.telegram.ui.Components.BackupImageView
 import org.telegram.ui.Components.ChatActivityEnterView
 import org.telegram.ui.Components.EditTextBoldCursor
@@ -182,6 +183,52 @@ internal class DiscourseEmojiPickerTest {
 
         retain(harness.renderApp("emoji-picker-insert"), "emoji-picker-insert.png")
         harness.assertNoTelegramSideEffects()
+    }
+
+    /**
+     * Failure modes: the emoji used last are not offered first; the grid shifts under the finger while
+     * the panel is open; one the site has since removed is still offered; a fresh install shows an
+     * empty section.
+     */
+    @Test
+    fun theEmojiUsedLastComeFirstTheNextTimeThePanelOpens() {
+        val screen = openScreen()
+        site.serveJson("emojis.json", catalog("smileys" to listOf(
+            "smile" to imageUrl("smile"), "joy" to imageUrl("joy"), "tada" to imageUrl("tada"))))
+        listOf("smile" to 0xFFFFC107, "joy" to 0xFF4CAF50, "tada" to 0xFFE91E63).forEach { (name, color) ->
+            site.serveImage("emoji/$name.png", solidPng(color.toInt(), 64))
+        }
+        openPicker(screen)
+        harness.await("the catalog") { harness.layoutApp(); boundEmojiNames(screen).size == 3 }
+        assertEquals("no empty section before anything was used", 1, tabs(screen)!!.tabsCount)
+
+        clickEmoji(screen, 2)
+        clickEmoji(screen, 1)
+        clickEmoji(screen, 2)
+        harness.layoutApp()
+        assertEquals("the open grid stays put", listOf(":smile:", ":joy:", ":tada:"), boundEmojiNames(screen))
+
+        screen.picker.dismiss()
+        harness.idle()
+        screen.picker.show()
+        harness.layoutApp()
+        assertEquals("the last used first, each once, above the site's own groups",
+            listOf(":tada:", ":joy:", ":smile:", ":joy:", ":tada:"), boundEmojiNames(screen))
+        assertEquals("最近使用", tabView(screen, 0)!!.contentDescription)
+        harness.await("the pictures") { harness.layoutApp(); imageLoaded(screen, ":tada:") }
+        harness.await("the section's own icon and the next group's", iterations = 400) {
+            harness.frame()
+            harness.layoutApp()
+            stripShows(screen, 0, Theme.getColor(Theme.key_chat_emojiPanelIcon)) && stripShows(screen, 1, 0xFFFFC107.toInt())
+        }
+        retain(harness.renderApp("emoji-picker-recent"), "emoji-picker-recent.png")
+
+        screen.container.emojiCatalogStore.save(
+            mapOf("smileys" to listOf(io.github.baba983.nativedo.core.network.EmojiDto(name = "joy", url = imageUrl("joy")))))
+        screen.picker.dismiss()
+        screen.picker.show()
+        harness.layoutApp()
+        assertEquals("one the site removed is gone", listOf(":joy:", ":joy:"), boundEmojiNames(screen))
     }
 
     // ------------------------------------------------------------------ category + search
