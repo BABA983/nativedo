@@ -337,8 +337,10 @@ def chat(device: Device, site: FakeSite) -> None:
     if refused is not None:
         device.tap(refused)
 
+    # A page still closing refuses the next one, and on slow frames that takes seconds. The screen
+    # can only be read once it stands still.
     device.tap(device.wait_words(*BACK))
-    time.sleep(2)
+    wait_for("the channels after going back", lambda: at_home(device), 30)
     device.tap_at(560, 800)
     device.wait_part("Chat ")
     scroll_down_to(device, "Chat 30")
