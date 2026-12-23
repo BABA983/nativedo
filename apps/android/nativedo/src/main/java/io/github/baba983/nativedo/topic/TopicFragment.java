@@ -5436,31 +5436,73 @@ public class TopicFragment extends BaseFragment
         }
     }
 
+    /**
+     * What the reader last chose on each post whose write is still out, "" for none. The site's
+     * route toggles, so a post's writes go one at a time and a later choice follows the answer.
+     */
+    private final Map<Long, String> chosenReactions = new java.util.HashMap<>();
+
+    /** Draws the reader's choice at once; the site's answer, or its refusal, has the last word. */
     private void toggleReaction(long postId, String reactionId) {
-        if (container == null) {
+        int floor = floorOfPost(postId);
+        if (container == null || floor < 0 || denyWriteWhileOffline()) {
             return;
         }
-        if (denyWriteWhileOffline()) {
-            return;
+        Post before = floors.get(floor);
+        Post chosen = io.github.baba983.nativedo.core.model.PostKt.toggledReaction(before, reactionId,
+                topicDetail == null ? Collections.emptyMap() : topicDetail.getEmojiCatalog());
+        drawReactions(postId, chosen);
+        if (chosenReactions.put(postId, reactionOf(chosen)) == null) {
+            sendReaction(postId, reactionId, before);
         }
+    }
+
+    private static String reactionOf(Post post) {
+        return post.getCurrentUserReaction() == null ? "" : post.getCurrentUserReaction();
+    }
+
+    private void sendReaction(long postId, String reactionId, Post before) {
+        final String wanted = chosenReactions.get(postId);
         DiscourseLoader.INSTANCE.toggleReaction(container, postId, reactionId, answered -> {
-            // The answer is the post with the site's own new counts, so only its floor changes: the
-            // reader's place, a selection and an open spoiler all stay. A floor that has left the
-            // window since has nothing to draw.
-            int floor = floorOfPost(postId);
-            if (floor >= 0) {
-                Post post = floors.get(floor).withReactionsOf(answered);
-                floors.set(floor, post);
-                if (post.getPostNumber() != null) {
-                    postByNumber.put(post.getPostNumber(), post);
-                }
-                refreshReactionsInPlace(floor);
+            String latest = chosenReactions.get(postId);
+            String onSite = reactionOf(answered);
+            if (!wanted.equals(latest) && !onSite.equals(latest)) {
+                sendReaction(postId, latest.isEmpty() ? onSite : latest, answered);
+                return kotlin.Unit.INSTANCE;
             }
+            chosenReactions.remove(postId);
+            drawReactions(postId, answered);
             return kotlin.Unit.INSTANCE;
         }, error -> {
-            showError("回应失败", error);
+            chosenReactions.remove(postId);
+            drawReactions(postId, before);
+            TopicLoadFailure reason = TopicLoadFailure.of(error);
+            if (reason == TopicLoadFailure.Challenge || reason == TopicLoadFailure.LoginRequired
+                    || error.getMessage() == null) {
+                showError("回应失败", error);
+            } else if (getParentActivity() != null) {
+                org.telegram.messenger.FileLog.e("reaction failed", error);
+                org.telegram.ui.Components.BulletinFactory.of(this).createErrorBulletin(error.getMessage()).show();
+            }
             return kotlin.Unit.INSTANCE;
         });
+    }
+
+    /**
+     * Only the post's own floor changes: the reader's place, a selection and an open spoiler all
+     * stay. A floor that has left the window since has nothing to draw.
+     */
+    private void drawReactions(long postId, Post source) {
+        int floor = floorOfPost(postId);
+        if (floor < 0) {
+            return;
+        }
+        Post post = floors.get(floor).withReactionsOf(source);
+        floors.set(floor, post);
+        if (post.getPostNumber() != null) {
+            postByNumber.put(post.getPostNumber(), post);
+        }
+        refreshReactionsInPlace(floor);
     }
 
     /**

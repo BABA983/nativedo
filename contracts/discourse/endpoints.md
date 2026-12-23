@@ -97,6 +97,10 @@ Accepted topic paths are `/t/<id>`, `/t/<id>/<floor>`, `/t/<slug>/<id>` and
 port must match the configured origin; userinfo and extra path components are rejected. A VIEW
 intent received while anonymous or signed out stays pending until login completes, preserving its floor.
 
+A rate limit answers `429` with `Retry-After` in seconds. Discourse's own limits also send
+`{errors: ["…请等待 3 小时后再试。"], error_type: "rate_limit", extras: {wait_seconds, time_left}}`, whose
+message already names the wait; a limit from the web server is plain text, so only the header does.
+
 Reaction toggles use `PUT /discourse-reactions/posts/{postId}/custom-reactions/{reactionId}/toggle.json`
 with `X-CSRF-Token`. The picker offers only the topic's `valid_reactions`. The answer is the bare post
 with its new `reactions`, `reaction_users_count` and `current_user_reaction`, serialized without its
