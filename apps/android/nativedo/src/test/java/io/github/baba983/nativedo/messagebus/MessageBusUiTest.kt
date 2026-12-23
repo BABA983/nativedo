@@ -163,7 +163,8 @@ internal class MessageBusUiTest {
         harness.await("the bus to count a new topic") { pillText() == "1 个新话题" }
         harness.drawApp()
 
-        val feedReads = site.requestPaths.count { it == "latest.json" }
+        // The list's head only: a list this short goes on reading its further pages by itself.
+        val feedReads = site.queriesFor("latest.json").count { "page=0" in it }
         val page = harness.visibleFragment() as NativeDoMainTabsActivity.TabPage
         page.onParentBecameVisible()
         harness.idleClock(200)
@@ -172,7 +173,7 @@ internal class MessageBusUiTest {
         assertEquals(
             "the return reads nothing",
             feedReads,
-            site.requestPaths.count { it == "latest.json" },
+            site.queriesFor("latest.json").count { "page=0" in it },
         )
         assertEquals("and the count is still the reader's", "1 个新话题", pillText())
         assertTrue(

@@ -144,8 +144,10 @@ internal class PublicChannelsTest {
         // Two direct messages, then the public page's two channels: 71 is in both answers once.
         harness.await("the direct messages and the channels") { listRowCount() == 4 }
         harness.idleClock(1_000) // the rows that were there before slide to their new places, or fade out
+        harness.layoutApp()
         val list = contentListOf(harness.activity)!!
-        val cells = (0 until list.childCount).map { list.getChildAt(it) as DialogCell }
+        // By position: a picture that lands meanwhile leaves the row it replaced fading out among the children.
+        val cells = (0 until 4).map { list.findViewHolderForAdapterPosition(it)!!.itemView as DialogCell }
         assertEquals(
             "newest conversation first, each named after its other person, then the public channels",
             listOf("Carol", "bob", "站点反馈", "闲聊"),
