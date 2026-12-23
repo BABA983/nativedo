@@ -135,6 +135,7 @@ internal class UpstreamUiHarness : org.junit.rules.ExternalResource() {
 
     private fun prepareUpstream() {
         booted = true
+        catchUncaught()
         org.robolectric.shadows.ShadowChoreographer.setPaused(true)
         resetTheme()
         // Robolectric instantiates upstream's ApplicationLoader (the manifest's application),
@@ -187,6 +188,23 @@ internal class UpstreamUiHarness : org.junit.rules.ExternalResource() {
             name = "nativedo-thread-dump"
             start()
         }
+    }
+
+    /**
+     * Upstream answers an exception no thread caught by ending the process, which took the rest of
+     * the suite with it and named nothing. The test that caused it fails with it instead.
+     */
+    private fun catchUncaught() {
+        org.telegram.messenger.BuildVars.LOGS_ENABLED // its class installs upstream's handler
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            println("harness: uncaught on ${thread.name}")
+            error.printStackTrace()
+            uncaught.compareAndSet(null, error)
+        }
+    }
+
+    private fun failOnUncaught() {
+        uncaught.getAndSet(null)?.let { throw AssertionError("nothing caught: $it", it) }
     }
 
     /**
@@ -455,6 +473,7 @@ internal class UpstreamUiHarness : org.junit.rules.ExternalResource() {
 
     private var budgetReported = false
     private var booted = false
+    private val uncaught = java.util.concurrent.atomic.AtomicReference<Throwable>()
 
     /** After the test's own @After, and whether or not the test passed. */
     override fun after() {
@@ -465,6 +484,7 @@ internal class UpstreamUiHarness : org.junit.rules.ExternalResource() {
         // A note still up would be the first thing the next test's awaitNote() finds.
         org.telegram.ui.Components.Bulletin::class.java.getDeclaredField("visibleBulletin")
             .apply { isAccessible = true }.set(null, null)
+        failOnUncaught()
     }
 
     /**
@@ -513,6 +533,7 @@ internal class UpstreamUiHarness : org.junit.rules.ExternalResource() {
         repeat(iterations) { iteration ->
             idle()
             idleUpstreamQueues()
+            failOnUncaught()
             if (condition()) {
                 idle()
                 settleTransition()
