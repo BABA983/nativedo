@@ -1143,8 +1143,7 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
             return;
         }
         actionBarLayout.removeAllFragments();
-        actionBarLayout.presentFragment(
-                NativeDoMainTabsActivity.forTab(restoredTabPosition), false);
+        presentForCertain(NativeDoMainTabsActivity.forTab(restoredTabPosition));
         // Consumed: a later root (after a sign-out and sign-in) starts on the first tab.
         restoredTabPosition = 0;
     }
@@ -1324,13 +1323,19 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
                 completeExternalLoginIfGated();
             }
         });
-        boolean presented = actionBarLayout.presentFragment(login, false);
-        if (!presented) {
-            // A transition in flight refuses the animated present silently; the gate must
-            // never leave an empty stack behind it, so fall back to the unanimated add.
-            FileLog.e("session gate: presentLogin refused, retrying with addFragmentToStack, top=" + gateTopName());
-            boolean added = actionBarLayout.addFragmentToStack(login);
-            FileLog.e("session gate: presentLogin fallback added=" + added + " top=" + gateTopName());
+        presentForCertain(login);
+    }
+
+    /**
+     * Opens a screen nobody can ask for a second time: a root, or the screen a link held. The
+     * layout refuses a screen while another is still opening or closing - a login can finish while
+     * its own page slides in - so a refused one is put on the stack without its animation.
+     */
+    private void presentForCertain(BaseFragment fragment) {
+        if (!actionBarLayout.presentFragment(fragment, false)) {
+            FileLog.e("present refused, adding without animation: " + fragment.getClass().getSimpleName()
+                    + " over " + gateTopName());
+            actionBarLayout.addFragmentToStack(fragment);
         }
     }
 
@@ -1384,7 +1389,7 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
             BaseFragment screen = SiteLinks.screenFor(pendingLink, NativeDo.container(this).getBaseUrl());
             pendingLink = null;
             if (screen != null) {
-                present(screen);
+                presentForCertain(screen);
             }
             return;
         }
@@ -1402,7 +1407,7 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
         if (isTopicOnTop(topicId, floor)) {
             return;
         }
-        present(io.github.baba983.nativedo.topic.TopicFragment.forFloor(topicId, null, floor));
+        presentForCertain(io.github.baba983.nativedo.topic.TopicFragment.forFloor(topicId, null, floor));
     }
 
     /** Whether the screen on top is the given topic at the same floor (no floor means the topic's). */

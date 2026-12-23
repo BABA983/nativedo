@@ -179,6 +179,48 @@ internal class SessionGateTest {
     }
 
     /**
+     * A login can finish while its page is still sliding in, and the layout refuses a new screen
+     * for that long. The failures: nothing at all on the screen, for good; the held link lost.
+     */
+    @Test
+    fun aLoginThatFinishesWhileItsPageIsStillOpeningShowsTheApp() {
+        containerWithSession()
+        val app = harness.bootApp()
+        harness.await("the topic list to load") { rowCount() == 2 }
+        fun signInDuringTheAnimation() {
+            app.signedOut()
+            assertTrue("the login page is still opening",
+                harness.topFragment()!!.parentLayout.isTransitionAnimationInProgress)
+            assertTrue(app.completeExternalLoginIfGated())
+            harness.idleClock(2_000)
+            harness.layoutApp()
+        }
+
+        signInDuringTheAnimation()
+        harness.await("the home list") { currentFragmentName() == "TopicListFragment" && rowCount() == 2 }
+        val list = contentListOf(app)!!
+        assertTrue("the list is on the screen", list.isShown && list.width > 0)
+        var view: Any? = list
+        while (view is android.view.View) {
+            assertEquals("nothing above the list stays faded: $view", 1f, view.alpha)
+            assertEquals("or moved aside: $view", 0f, view.translationX)
+            view = view.parent
+        }
+        harness.renderApp("login-during-its-animation")
+
+        app.signedOut()
+        android.app.Activity::class.java.getDeclaredMethod("onNewIntent", android.content.Intent::class.java)
+            .apply { isAccessible = true }.invoke(app, android.content.Intent(
+                android.content.Intent.ACTION_VIEW, android.net.Uri.parse("nativedo://topic/$TOPIC_ID/1")))
+        assertTrue(app.completeExternalLoginIfGated())
+        harness.await("the held topic over the home") {
+            harness.fragmentStack().map { it.javaClass.simpleName } ==
+                listOf("NativeDoMainTabsActivity", "TopicFragment")
+        }
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /**
      * Key mode cold start: no cookies in the jar at all, but a stored device key whose probe
      * answers the reader. The gate must still put the root up — the pre-presented root used
      * to key off cookie presence alone, leaving an empty stack (permanent blank screen)
