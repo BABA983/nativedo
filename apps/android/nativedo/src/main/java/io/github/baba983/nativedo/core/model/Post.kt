@@ -52,7 +52,16 @@ data class Post(
      * leaves it false; a page of cached posts is recognised by any row carrying it.
      */
     val fromCache: Boolean = false,
+    /** What a record in the topic says happened (`closed.enabled`), blank for a post someone wrote. */
+    val actionCode: String = "",
+    /** The person or group the record is about, when it is about one (`invited_user`). */
+    val actionWho: String = "",
+    /** The site hid the post behind its own sentence and lets this reader ask for what it says. */
+    val canRevealHidden: Boolean = false,
 ) {
+    /** The same post with the body the site had hidden. */
+    fun revealed(cooked: String): Post = copy(cookedHtml = cooked, canRevealHidden = false)
+
     /**
      * The same post with the reader's bookmark on it (or off it). What the site answered is what the
      * screen keeps, so the menu that offered to add a bookmark offers to take it back next time.

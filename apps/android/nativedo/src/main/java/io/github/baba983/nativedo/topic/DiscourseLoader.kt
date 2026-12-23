@@ -584,6 +584,19 @@ object DiscourseLoader {
     }
 
     /** Recovers (undeletes) the reader's own post and reports the site's post, or the failure. */
+    fun hiddenPost(
+        container: AppContainer,
+        postId: Long,
+        onLoaded: (String) -> Unit,
+        onFailed: (Throwable) -> Unit,
+    ) {
+        scope.launch {
+            runCatching { container.discourseApiClient.fetchHiddenPost(postId) }
+                .onSuccess(onLoaded)
+                .onFailure(onFailed)
+        }
+    }
+
     fun recoverPost(
         container: AppContainer,
         postId: Long,

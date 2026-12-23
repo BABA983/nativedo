@@ -116,6 +116,52 @@ public final class DiscourseRows {
         );
     }
 
+    /**
+     * What a record in the topic says, as a chat's service line says it, or null for a post someone
+     * wrote. The words are the web client's own {@code action_codes}, with the actor named instead
+     * of the time: the date row above already gives the day.
+     */
+    static String actionLine(Post post) {
+        final String code = post.getActionCode();
+        if (code.isEmpty()) {
+            return null;
+        }
+        final String actor = post.getAuthorDisplayName().isEmpty()
+                ? post.getAuthorUsername() : post.getAuthorDisplayName();
+        final String who = "@" + post.getActionWho();
+        switch (code) {
+            case "autoclosed.enabled": return "话题已自动关闭";
+            case "autoclosed.disabled": return "话题已自动打开";
+            case "autobumped": return "话题已自动顶起";
+            case "user_left": return who + " 离开了私信";
+            case "closed.enabled": return actor + " 关闭了话题";
+            case "closed.disabled": return actor + " 重新打开了话题";
+            case "archived.enabled": return actor + " 归档了话题";
+            case "archived.disabled": return actor + " 取消了归档";
+            case "pinned.enabled": return actor + " 置顶了话题";
+            case "pinned.disabled":
+            case "pinned_globally.disabled": return actor + " 取消了置顶";
+            case "pinned_globally.enabled": return actor + " 全站置顶了话题";
+            case "visible.enabled": return actor + " 公开了话题";
+            case "visible.disabled": return actor + " 取消了公开";
+            case "banner.enabled": return actor + " 将话题设为横幅";
+            case "banner.disabled": return actor + " 移除了横幅";
+            case "split_topic": return actor + " 拆分了话题";
+            case "invited_user":
+            case "invited_group": return actor + " 邀请了 " + who;
+            case "removed_user":
+            case "removed_group": return actor + " 移除了 " + who;
+            case "public_topic": return actor + " 将话题设为公开";
+            case "open_topic": return actor + " 将私信转换为话题";
+            case "private_topic": return actor + " 将话题转换为私信";
+            case "tags_changed": return actor + " 更新了标签";
+            case "category_changed": return actor + " 更新了类别";
+            case "topic_created": return actor + " 创建了话题";
+            // A plugin's own record: that something changed is all this client can say about it.
+            default: return actor + " 更新了话题";
+        }
+    }
+
     public static long userId(String username) {
         if (username == null || username.isEmpty()) {
             return USER_ID_BASE;

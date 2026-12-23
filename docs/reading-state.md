@@ -311,6 +311,14 @@ Non-goals: no tap-to-jump, because the site has no date-jump endpoint, so the pi
 stays a label rather than a control. The channel keeps its overlay pill (below): a
 channel has no per-day rows to hand over to.
 
+### The topic's own records
+
+A record (closed, pinned, split, invited) is drawn as a chat's service line, by the same
+`ChatActionCell` as the date row. It is a floor, though: it has a number, so it is
+reported read and is where a jump to that number lands. Words the record carries follow
+it as an ordinary bubble. A code this client does not know, such as a plugin's, says only
+that the topic was updated.
+
 ### The chat channel's floating date
 
 The active chat channel

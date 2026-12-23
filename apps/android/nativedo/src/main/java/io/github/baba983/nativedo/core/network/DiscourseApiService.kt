@@ -293,6 +293,10 @@ interface DiscourseApiService {
     @GET("posts/{id}.json")
     suspend fun post(@Path("id") id: Long): PostDto
 
+    /** The body of a post the site hid, for a reader it lets see it. */
+    @GET("posts/{id}/cooked.json")
+    suspend fun postCooked(@Path("id") id: Long): PostCookedDto
+
     /**
      * `PUT /posts/{id}.json`: the edit route. Discourse's `posts#update` requires `post` and reads
      * `post[raw]` (and optional `post[edit_reason]`; `post[original_text]` makes it refuse with 409 an
@@ -1320,10 +1324,23 @@ data class PostDto(
     val canBoost: Boolean? = null,
     @SerialName("cooked")
     val cookedHtml: String,
+    /** True when `cooked` is the site's sentence about a hidden post rather than the post. */
+    @SerialName("cooked_hidden")
+    val cookedHidden: Boolean = false,
+    @SerialName("can_see_hidden_post")
+    val canSeeHiddenPost: Boolean = false,
+    @SerialName("action_code")
+    val actionCode: String? = null,
+    @SerialName("action_code_who")
+    val actionCodeWho: String? = null,
     val polls: List<DiscoursePollDto> = emptyList(),
     @SerialName("polls_votes")
     val pollsVotes: Map<String, List<PollVoteDto>> = emptyMap(),
 )
+
+/** The answer to `GET /posts/{id}/cooked.json`: the body alone. */
+@Serializable
+data class PostCookedDto(val cooked: String)
 
 /** The answer to `PUT /posts/{id}.json`: Discourse's `posts#update` wraps the post under `post`. */
 @Serializable
@@ -2149,6 +2166,9 @@ internal fun PostDto.toModel(
         isDeleted = deletedAt != null,
         deletedAt = deletedAt.orEmpty(),
         raw = raw.orEmpty(),
+        actionCode = actionCode.orEmpty(),
+        actionWho = actionCodeWho.orEmpty(),
+        canRevealHidden = cookedHidden && canSeeHiddenPost,
         cookedHtml = cookedHtml,
         imageUrls = Regex("<img[^>]+src=\\\"([^\\\"]+)\\\"")
             .findAll(cookedHtml)
