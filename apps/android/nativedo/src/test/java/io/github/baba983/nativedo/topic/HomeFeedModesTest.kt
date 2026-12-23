@@ -32,7 +32,7 @@ import org.telegram.ui.ActionBar.ActionBarMenuSubItem
 import org.telegram.ui.Components.RecyclerListView
 
 /**
- * The home overflow's new/unread entrances, end to end.
+ * The home overflow's entrances to the site's other lists, end to end.
  *
  * <p>The failures this pins: an overflow row that opens nothing; a new/unread entrance that reads
  * the wrong route (the latest feed) or the reader's own route with a stale bundle; and a feed that
@@ -72,6 +72,7 @@ internal class HomeFeedModesTest {
         site.serveFixture("c/develop/4/l/latest.json", "category-latest.json")
         site.serveFixture("new.json", "latest-topics.json")
         site.serveFixture("unread.json", "unread-topics.json")
+        site.serveFixture("hot.json", "latest-topics.json")
         NativeDo.setContainerFactory { context -> site.authenticatedContainer(context) }
     }
 
@@ -162,6 +163,151 @@ internal class HomeFeedModesTest {
             io.github.baba983.nativedo.settings.HomeFeedSettings.setFeed(context, "latest")
         }
     }
+
+    /**
+     * The site's hot and top lists. The failure modes: a period tab that re-reads the period before
+     * it, a second page that forgets the period (the site then picks its own and the list mixes
+     * two), and a strip that offers categories the route was not asked to filter by.
+     */
+    @Test
+    fun hotAndTopAreListsOfTheirOwnAndAPeriodStaysWithItsPages() {
+        site.serveJsonFor("top.json") { query ->
+            val page = Regex("page=([0-9]+)").find(query)!!.groupValues[1].toInt()
+            val period = Regex("period=([a-z]+)").find(query)?.groupValues?.get(1)
+            val json = org.json.JSONObject(harness.fixture("latest-topics.json"))
+            val list = json.getJSONObject("topic_list")
+            val topics = list.getJSONArray("topics")
+            for (index in 0 until topics.length()) {
+                topics.getJSONObject(index).put("title", "$period $page-$index")
+                    .put("id", 7000 + page * 10 + index)
+            }
+            if (page > 0) list.remove("more_topics_url")
+            json.toString()
+        }
+        harness.bootApp()
+        harness.await("the topic list to load") { rowCount() == 2 }
+        harness.layoutApp()
+
+        openHomeMenu()
+        clickPopupRow("热门")
+        harness.await("the hot list") { site.requestPaths.contains("hot.json") && rowCount() == 2 }
+        harness.layoutApp()
+        assertEquals("热门", (harness.visibleFragment() as TopicListFragment).actionBar.title)
+        (harness.visibleFragment() as TopicListFragment).actionBar.backButton!!.performClick()
+        harness.await("back on the home feed") { harness.fragmentStack().size == 1 }
+
+        openHomeMenu()
+        clickPopupRow("排行")
+        harness.await("the top list opens on today") {
+            site.queriesFor("top.json").any { "period=daily" in it && "page=0" in it }
+        }
+        harness.await("both pages of today") { rowTitles().contains("daily 1-1") }
+        harness.layoutApp()
+        assertEquals(listOf("daily 0-0", "daily 0-1", "daily 1-0", "daily 1-1"), rowTitles())
+        val strip = views(harness.visibleFragment()!!.fragmentView)
+            .filterIsInstance<org.telegram.ui.Components.FilterTabsView>().single()
+        assertEquals(
+            listOf("今日", "本周", "本月", "本季", "今年", "全部"),
+            (0 until strip.tabsCount).map { strip.getTab(it)!!.title.toString() },
+        )
+        harness.renderApp("home-top-today")
+
+        val weekly = views(strip.tabsContainer).first { it.id == 2 }
+        strip.tabsContainer.clickItem(weekly, 1)
+        harness.await("this week's own pages") { rowTitles().contains("weekly 1-1") }
+        assertEquals(listOf("weekly 0-0", "weekly 0-1", "weekly 1-0", "weekly 1-1"), rowTitles())
+        assertTrue("no page went out without its period", site.queriesFor("top.json").all { "period=" in it })
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /** A row says that its topic is closed and names its tags, without losing what the topic says. */
+    @Test
+    fun aRowNamesItsTagsAndSaysWhenItsTopicIsClosed() {
+        val json = org.json.JSONObject(harness.fixture("latest-topics.json"))
+        val topics = json.getJSONObject("topic_list").getJSONArray("topics")
+        topics.getJSONObject(0).put("tags", org.json.JSONArray(listOf("公告", "快问快答", "人工智能")))
+        topics.getJSONObject(1).put("closed", true)
+        site.serveJson("latest.json", json.toString())
+        harness.bootApp()
+        harness.await("the topic list to load") { rowCount() == 2 }
+        harness.layoutApp()
+
+        val lines = views(listView()).filterIsInstance<org.telegram.ui.Cells.DialogCell>().map { cell ->
+            val row = org.telegram.ui.Cells.DialogCell::class.java.getDeclaredField("customDialog")
+                .apply { isAccessible = true }.get(cell) as org.telegram.ui.Cells.DialogCell.CustomDialog
+            row.message
+        }
+        assertEquals(
+            listOf("#公告 #快问快答 · 从【520专场】你如何理解我们的社区文化继续讨论", "已关闭 · #ai #llm · searcher · 4"),
+            lines,
+        )
+        harness.renderApp("home-row-tags-closed")
+    }
+
+    /**
+     * Clearing the new list. The failure modes: a tap that writes without asking, rows taken away
+     * although the site refused, and a write the site ignores because it names no kind.
+     */
+    @Test
+    fun clearingAllNewTopicsAsksFirstAndKeepsTheListWhenTheSiteRefuses() {
+        var refuse = true
+        var cleared = false
+        site.serveJsonFor("new.json") {
+            val json = org.json.JSONObject(harness.fixture("latest-topics.json"))
+            json.getJSONObject("topic_list").remove("more_topics_url")
+            if (cleared) json.getJSONObject("topic_list").put("topics", org.json.JSONArray())
+            json.toString()
+        }
+        site.serveResponse("topics/reset-new") {
+            if (refuse) {
+                okhttp3.mockwebserver.MockResponse().setResponseCode(422).setBody("""{"errors":["稍后再试"]}""")
+            } else {
+                cleared = true
+                okhttp3.mockwebserver.MockResponse().setBody("""{"topic_ids":[101,202]}""")
+            }
+        }
+        harness.bootApp()
+        harness.await("the topic list to load") { rowCount() == 2 }
+        harness.layoutApp()
+        openHomeMenu()
+        clickPopupRow("新话题")
+        harness.await("the new list's rows") { site.requestPaths.contains("new.json") && rowCount() == 2 }
+        harness.layoutApp()
+
+        openHomeMenu()
+        clickPopupRow("清除全部新话题")
+        assertTrue("nothing is written before the reader confirms", "topics/reset-new" !in site.requestPaths)
+        pressDialogButton("清除")
+        harness.await("the refused write") { site.requestPaths.count { it == "topics/reset-new" } == 1 }
+        harness.idle()
+        assertEquals("a refusal keeps the rows", 2, rowCount())
+
+        refuse = false
+        openHomeMenu()
+        clickPopupRow("清除全部新话题")
+        pressDialogButton("清除")
+        harness.await("the emptied list") { rowCount() == 0 }
+        assertEquals("dismiss_topics=true", site.requestBodiesFor("topics/reset-new").last())
+        harness.layoutApp()
+        harness.renderApp("home-new-cleared")
+        assertTrue(
+            "the empty list says so",
+            views(harness.visibleFragment()!!.fragmentView).any {
+                it is android.widget.TextView && it.isShown && it.text.toString() == "没有新话题"
+            },
+        )
+    }
+
+    private fun pressDialogButton(label: String) {
+        val dialog = harness.visibleFragment()?.visibleDialog
+            ?: throw AssertionError("no dialog asks before clearing")
+        views(dialog.window!!.decorView).filterIsInstance<android.widget.TextView>()
+            .last { it.text.toString() == label }.performClick()
+        harness.idle()
+    }
+
+    private fun rowTitles(): List<String> =
+        (harness.visibleFragment() as TopicListFragment).rows().map { it.title }
 
     // ------------------------------------------------------------------ the options menu
 

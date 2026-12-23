@@ -30,6 +30,8 @@
         "notification_level": 2,
         "unread_posts": 3,
         "unseen": false,
+        "closed": false,
+        "archived": false,
         "posters": [
           {
             "description": "Original Poster",
@@ -65,6 +67,8 @@
         "notification_level": null,
         "unread_posts": 0,
         "unseen": false,
+        "closed": false,
+        "archived": false,
         "posters": [
           {
             "description": "Original Poster",

@@ -260,8 +260,35 @@ class DiscourseApiClient(
             )
         }
 
-    suspend fun fetchTopPage(page: Int): TopicListPage =
-        runWithSessionBoundary { service.topTopics(page).toModel() }
+    /** One page of the site's top list for [period]; public, so it needs no reader. */
+    suspend fun fetchTopPage(period: String, page: Int): TopicListPage =
+        runWithSessionBoundary {
+            cachedRead(
+                keySuffix = "top|$period|$page",
+                serializer = TopicListResponseDto.serializer(),
+                fetch = { service.topTopics(period, page) },
+                map = { response -> response.toModel() },
+                markFromCache = { cached -> cached.copy(fromCache = true) },
+            )
+        }
+
+    /** One page of the site's hot list; public, so it needs no reader. */
+    suspend fun fetchHotPage(page: Int): TopicListPage =
+        runWithSessionBoundary {
+            cachedRead(
+                keySuffix = "hot|$page",
+                serializer = TopicListResponseDto.serializer(),
+                fetch = { service.hotTopics(page) },
+                map = { response -> response.toModel() },
+                markFromCache = { cached -> cached.copy(fromCache = true) },
+            )
+        }
+
+    /** Dismisses every topic of the reader's new list (`PUT /topics/reset-new`). */
+    suspend fun dismissNewTopics() = runWithSessionBoundary(requiresAuthentication = true) {
+        val csrfToken = csrfToken()
+        readableRefusal { service.resetNew(dismissTopics = true, csrfToken = csrfToken).close() }
+    }
 
     suspend fun search(query: String, page: Int = 0, typeFilter: String? = null): SearchResult =
         runWithSessionBoundary {

@@ -228,6 +228,14 @@ this subtree upgrade brings. Its avatar scrolls out with the header and its
 intentionally has no small avatar; it does not have the profile's header blur,
 and the port does not invent one.
 
+### The home's other lists
+
+最新 is the only list with the category strip and the tag filter. 热门, 排行, 新话题 and 未读
+are the same screen on another route, opened from the overflow or chosen as the default
+home. 排行 puts its periods in the same `FilterTabsView`, opening on 今日. A `CustomDialog`
+has plain strings for its lines and its only lock is the secret chat's green one, so a
+row writes a topic's closed state and tags as words before the excerpt.
+
 ### Homepage search
 
 `DialogsActivity`'s homepage field-to-ActionBar transition is distinct from

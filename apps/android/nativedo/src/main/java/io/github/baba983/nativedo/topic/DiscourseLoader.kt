@@ -275,6 +275,44 @@ object DiscourseLoader {
         }
     }
 
+    /** One page of the site's hot list (`/hot.json`). */
+    fun hotTopics(
+        container: AppContainer,
+        page: Int,
+        onLoaded: (io.github.baba983.nativedo.core.model.TopicListPage) -> Unit,
+        onFailed: (Throwable) -> Unit,
+    ) {
+        scope.launch {
+            runCatching { container.discourseApiClient.fetchHotPage(page) }
+                .onSuccess(onLoaded)
+                .onFailure(onFailed)
+        }
+    }
+
+    /** One page of the site's top list for one period (`/top.json?period=`). */
+    fun topTopics(
+        container: AppContainer,
+        period: String,
+        page: Int,
+        onLoaded: (io.github.baba983.nativedo.core.model.TopicListPage) -> Unit,
+        onFailed: (Throwable) -> Unit,
+    ) {
+        scope.launch {
+            runCatching { container.discourseApiClient.fetchTopPage(period, page) }
+                .onSuccess(onLoaded)
+                .onFailure(onFailed)
+        }
+    }
+
+    /** Dismisses every topic of the reader's new list. */
+    fun dismissNewTopics(container: AppContainer, onDone: () -> Unit, onFailed: (Throwable) -> Unit) {
+        scope.launch {
+            runCatching { container.discourseApiClient.dismissNewTopics() }
+                .onSuccess { onDone() }
+                .onFailure(onFailed)
+        }
+    }
+
     /** The site's answer to a search: its topics, the posts, and the people it matched. */
     fun search(
         container: AppContainer,

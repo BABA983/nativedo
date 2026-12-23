@@ -116,6 +116,19 @@ public class TopicListFragment extends BaseFragment
     private static final String FEED_NEW = "new";
     /** The home overflow's unread entrance: `/unread.json`, no category or tag filter. */
     private static final String FEED_UNREAD = "unread";
+    /** The site's hot list: `/hot.json`, no category or tag filter. */
+    private static final String FEED_HOT = "hot";
+    /** The site's top list: `/top.json`, whose strip holds the periods instead of the categories. */
+    private static final String FEED_TOP = "top";
+
+    /**
+     * The top list's periods, by tab id. `all` is the strip's default tab ({@link #ALL_TAB_ID}),
+     * whose name upstream takes from the same string the category strip's 全部 has.
+     */
+    private static final String[] TOP_PERIODS = {"all", "daily", "weekly", "monthly", "quarterly", "yearly"};
+    private static final String[] TOP_PERIOD_LABELS = {"全部", "今日", "本周", "本月", "本季", "今年"};
+    /** The period the top list opens on, which is also the strip's first tab. */
+    private static final int TOP_FIRST_TAB_ID = 1;
 
     /** The strip's own height, as upstream's chat list gives it (36 + 7 + 7). */
     private static final int TAB_STRIP_HEIGHT_DP = 50;
@@ -317,8 +330,8 @@ public class TopicListFragment extends BaseFragment
     private Tag selectedTag;
     /**
      * The feed this screen is: the site's filterable latest list, or one of the home overflow's
-     * two unfiltered entrances (`/new.json`, `/unread.json`). A mode that is not {@link #FEED_LATEST}
-     * carries no category strip and no tag filter - the site's routes for it are not filterable.
+     * other entrances (hot, top, new, unread). A mode that is not {@link #FEED_LATEST} carries no
+     * category strip and no tag filter; the top list's strip holds its periods.
      */
     private String feedMode = FEED_LATEST;
     private AppContainer container;
@@ -372,7 +385,7 @@ public class TopicListFragment extends BaseFragment
         // (3172): the search fades and shrinks that container while it takes the bar over.
         actionBar.setUseContainerForTitles();
         actionBar.setTitle(HOME_TITLE);
-        // The app's mark before the home list's title; the 未读 and 新话题 lists name only themselves.
+        // The app's mark before the home list's title; the other lists name only themselves.
         if (isFilteredFeed()) {
             actionBar.getTitleTextView().setLeftDrawable(io.github.baba983.nativedo.R.drawable.nativedo_title_mark);
             actionBar.getTitleTextView().setDrawablePadding(AndroidUtilities.dp(8));
@@ -435,6 +448,9 @@ public class TopicListFragment extends BaseFragment
             contentStack.addView(viewPages[index], LayoutHelper.createFrame(
                     LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
             viewPages[index].setVisibility(index == 0 ? View.VISIBLE : View.GONE);
+        }
+        if (FEED_TOP.equals(feedMode)) {
+            viewPages[0].selectedType = TOP_FIRST_TAB_ID;
         }
         selectCurrentPage(viewPages[0]);
         viewPages[1].selectedType = viewPages[0].selectedType;
@@ -699,6 +715,8 @@ public class TopicListFragment extends BaseFragment
         // frame, before the session has answered and before the site has been asked.
         if (filteredFeed) {
             publishCategories(container.getCategoryStore().cachedCategories());
+        } else if (FEED_TOP.equals(feedMode)) {
+            buildTabs();
         }
         // Bind the page in front to its feed without reading it: the page shows its shimmer and
         // holds it until the session answers (the observer below loads it then).
@@ -1044,6 +1062,10 @@ public class TopicListFragment extends BaseFragment
             DiscourseLoader.INSTANCE.newTopics(container, pageNumber, onLoaded, onFailed);
         } else if (FEED_UNREAD.equals(feedMode)) {
             DiscourseLoader.INSTANCE.unreadTopics(container, pageNumber, onLoaded, onFailed);
+        } else if (FEED_HOT.equals(feedMode)) {
+            DiscourseLoader.INSTANCE.hotTopics(container, pageNumber, onLoaded, onFailed);
+        } else if (FEED_TOP.equals(feedMode)) {
+            DiscourseLoader.INSTANCE.topTopics(container, TOP_PERIODS[tabId], pageNumber, onLoaded, onFailed);
         } else {
             DiscourseLoader.INSTANCE.feed(container, categoryOf(tabId), selectedTag, pageNumber, onLoaded, onFailed);
         }
@@ -1378,11 +1400,15 @@ public class TopicListFragment extends BaseFragment
         if (feed.loaded) {
             page.emptyView.setVisibility(View.GONE);
             if (page.adapter.getItemCount() == 0) {
-                // A feed that arrived and held nothing: no shimmer stands for "nothing". A feed
-                // that arrived with rows is left to the list's own empty view, which fades the
-                // shimmer out the way upstream's does.
+                // A feed that arrived and held nothing says so. A feed that arrived with rows is
+                // left to the list's own empty view, which fades the shimmer out the way
+                // upstream's does.
                 page.listView.setEmptyView(null);
                 page.progressView.setVisibility(View.GONE);
+                page.emptyView.setVisibility(View.VISIBLE);
+                page.emptyView.setText(FEED_NEW.equals(feedMode) ? "没有新话题"
+                        : FEED_UNREAD.equals(feedMode) ? "没有未读话题" : "这里还没有话题");
+                page.emptyView.showTextView();
             }
             return;
         }
@@ -2529,11 +2555,22 @@ public class TopicListFragment extends BaseFragment
         if (!isFilteredFeed()) {
             io.add(org.telegram.messenger.R.drawable.msg_list, "最新", () -> presentFeedMode(FEED_LATEST));
         }
+        if (!FEED_HOT.equals(feedMode)) {
+            io.add(org.telegram.messenger.R.drawable.msg_reactions, "热门", () -> presentFeedMode(FEED_HOT));
+        }
+        if (!FEED_TOP.equals(feedMode)) {
+            io.add(org.telegram.messenger.R.drawable.msg_stats, "排行", () -> presentFeedMode(FEED_TOP));
+        }
         if (!FEED_NEW.equals(feedMode)) {
             io.add(org.telegram.messenger.R.drawable.outline_groups_24, "新话题", this::presentNewTopics);
         }
         if (!FEED_UNREAD.equals(feedMode)) {
             io.add(org.telegram.messenger.R.drawable.msg_folders_read, "未读", this::presentUnread);
+        }
+        final ViewPage page = currentPage();
+        if (FEED_NEW.equals(feedMode) && page != null && page.feed != null && !page.feed.topics.isEmpty()) {
+            io.addGap();
+            io.add(org.telegram.messenger.R.drawable.msg_markread, "清除全部新话题", this::confirmDismissNew);
         }
         io.show();
         // Upstream raises its own chat-list menu by this constant; the popup otherwise hangs lower
@@ -2586,6 +2623,32 @@ public class TopicListFragment extends BaseFragment
         presentFeedMode(FEED_NEW);
     }
 
+    private void confirmDismissNew() {
+        if (getParentActivity() == null || !sessionReady || denyWriteWhileOffline()) {
+            return;
+        }
+        org.telegram.ui.ActionBar.AlertDialog.Builder builder =
+                new org.telegram.ui.ActionBar.AlertDialog.Builder(getParentActivity());
+        builder.setTitle("清除全部新话题");
+        builder.setMessage("现有的新话题都不再算作新话题，包括还没加载出来的。话题本身仍在「最新」里。");
+        builder.setPositiveButton("清除", (dialog, which) -> dismissNew());
+        builder.setNegativeButton("取消", null);
+        showDialog(builder.create());
+    }
+
+    /** The site drops them all at once, so the list is read again rather than emptied by hand. */
+    private void dismissNew() {
+        DiscourseLoader.INSTANCE.dismissNewTopics(container, () -> {
+            if (fragmentView != null) {
+                refreshCurrentFeed();
+            }
+            return kotlin.Unit.INSTANCE;
+        }, error -> {
+            showRowWriteFailure("没能清除新话题", error);
+            return kotlin.Unit.INSTANCE;
+        });
+    }
+
     /** The site's own unread list: this screen, opened in its unfiltered unread feed mode. */
     private void presentUnread() {
         presentFeedMode(FEED_UNREAD);
@@ -2594,8 +2657,8 @@ public class TopicListFragment extends BaseFragment
     /**
      * Opens this screen over the current one for one of the site's unfiltered feeds. The mode is
      * carried in the bundle the same way the tab host carries {@code hasMainTabs}, so the pushed
-     * screen builds the same rows, shimmer and paging - just against `/new.json` or `/unread.json`
-     * and with no category strip or tag filter.
+     * screen builds the same rows, shimmer and paging - just against that feed's own route and with
+     * no category strip or tag filter.
      */
     private void presentFeedMode(String mode) {
         if (!sessionReady) {
@@ -3155,6 +3218,11 @@ public class TopicListFragment extends BaseFragment
         // Upstream renames the default tab to its own "All chats" string as it measures, so this
         // screen's name for the folder ("全部") is supplied through that string resource (see
         // nativedo/src/main/res/values/strings.xml).
+        if (FEED_TOP.equals(feedMode)) {
+            for (int id = TOP_FIRST_TAB_ID; id < TOP_PERIODS.length; id++) {
+                tabsView.addTab(id, id, TOP_PERIOD_LABELS[id], false, false, false);
+            }
+        }
         tabsView.addTab(ALL_TAB_ID, 0, "全部", false, true, false);
         for (CategorySummary category : categories) {
             tabsView.addTab(
@@ -3272,7 +3340,7 @@ public class TopicListFragment extends BaseFragment
         }
         // The unfiltered entrances name themselves: their feed is not the site's latest list.
         if (!isFilteredFeed()) {
-            actionBar.setTitle(FEED_UNREAD.equals(feedMode) ? "未读" : "新话题");
+            actionBar.setTitle(io.github.baba983.nativedo.settings.HomeFeedSettings.label(feedMode));
             return;
         }
         // The app's own name while nothing is picked (the search field still names the site);
