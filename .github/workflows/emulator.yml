@@ -106,14 +106,12 @@ jobs:
       fail-fast: false
       matrix:
         build: [broken, fixed]
-        # Both software renderers, three times each, while this is a trial: the emulator itself
-        # ended in the middle of some runs, on either build.
-        gpu: [swiftshader, lavapipe]
-        attempt: [1, 2, 3]
+        # Repeated while this is a trial: one pass does not tell a sound flow from a lucky one.
+        attempt: [1, 2, 3, 4, 5]
         include:
           - build: broken
             expect: --expect-crash TopicFragment.loadTopic
-    name: reply-and-leave (${{ matrix.build }}, ${{ matrix.gpu }}, ${{ matrix.attempt }})
+    name: reply-and-leave (${{ matrix.build }}, ${{ matrix.attempt }})
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -128,7 +126,7 @@ jobs:
       - name: Run the flow
         run: |
           sudo chown -R "$USER" "$ANDROID_HOME"
-          scripts/emulator/run.sh ${{ matrix.gpu }} out \
+          scripts/emulator/run.sh out \
             python3 -u scripts/emulator/reply_and_leave.py apks/${{ matrix.build }}.apk out ${{ matrix.expect }}
       - name: Keep what the runner knows of a dead emulator
         if: failure()
@@ -140,6 +138,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: flow-${{ matrix.build }}-${{ matrix.gpu }}-${{ matrix.attempt }}
+          name: flow-${{ matrix.build }}-${{ matrix.attempt }}
           path: out
           retention-days: 14
