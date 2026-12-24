@@ -126,6 +126,7 @@ internal class SessionCorrectionTest {
             container.cookieJar.hasAuthenticatedCookies(),
         )
 
+        val readsBefore = notificationsRequests()
         clickNotificationState()
         harness.await("the verification WebView") { harness.visibleFragmentName() == "LoginWebViewFragment" }
         val web = webView()
@@ -135,6 +136,14 @@ internal class SessionCorrectionTest {
             site.url("/challenge"),
             shadowOf(web).lastLoadedUrl,
         )
+
+        // Backing out of the verification is not success.
+        harness.activity.onBackPressed()
+        harness.idle()
+        harness.await("cancel back to notifications") { harness.visibleFragmentName() == "NotificationsFragment" }
+        harness.await("the state is still there") { notificationState() != null }
+        assertEquals("cancel does not re-read the private list", readsBefore, notificationsRequests())
+        assertTrue("cancel keeps the session", container.cookieJar.hasAuthenticatedCookies())
         harness.assertNoTelegramSideEffects()
     }
 
@@ -204,32 +213,6 @@ internal class SessionCorrectionTest {
             site.url("/login"),
             shadowOf(web).lastLoadedUrl,
         )
-        harness.assertNoTelegramSideEffects()
-    }
-
-    /** Cancelling the challenge WebView is not a recovery: the state stays and nothing is re-read. */
-    @Test
-    fun cancellingChallengeVerificationIsNotSuccess() {
-        site.serveResponse("notifications.json") {
-            MockResponse()
-                .setResponseCode(403)
-                .setHeader("cf-mitigated", "challenge")
-                .setHeader("Content-Type", "text/html")
-                .setBody("<html>challenge-platform</html>")
-        }
-        bootAndPresent(NotificationsFragment())
-        harness.await("a notifications state view") { notificationState() != null }
-
-        val readsBefore = notificationsRequests()
-        clickNotificationState()
-        harness.await("the verification WebView") { harness.visibleFragmentName() == "LoginWebViewFragment" }
-
-        harness.activity.onBackPressed()
-        harness.idle()
-        harness.await("cancel back to notifications") { harness.visibleFragmentName() == "NotificationsFragment" }
-        harness.await("the state is still there") { notificationState() != null }
-        assertEquals("cancel does not re-read the private list", readsBefore, notificationsRequests())
-        assertTrue("cancel keeps the session", container.cookieJar.hasAuthenticatedCookies())
         harness.assertNoTelegramSideEffects()
     }
 

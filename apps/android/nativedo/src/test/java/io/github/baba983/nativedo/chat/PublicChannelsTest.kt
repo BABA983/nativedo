@@ -21,7 +21,6 @@ import io.github.baba983.nativedo.harness.shadows.ShadowSQLiteCursor
 import io.github.baba983.nativedo.harness.shadows.ShadowSQLiteDatabase
 import io.github.baba983.nativedo.harness.shadows.ShadowSQLitePreparedStatement
 import io.github.baba983.nativedo.harness.shadows.ShadowUtilities
-import java.util.concurrent.atomic.AtomicInteger
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -484,174 +483,66 @@ internal class PublicChannelsTest {
     }
 
     /**
-     * A read that did not arrive is its own state with a tap that reads again; the second read's
-     * rows replace it. A blank list would read as "there are no channels", which is a different
-     * thing from "the site could not be reached".
+     * Every way the channel list can fail is named for what it is, on a row of its own, and a read
+     * that succeeds afterwards brings the channels. Failure modes: a blank list; a missing chat API,
+     * a refusal or an unreadable answer called a network error; a challenge called a logout.
      */
     @Test
-    fun aPageThatDidNotArriveOffersToReadAgain() {
-        val attempts = AtomicInteger(0)
-        site.serveResponse("chat/api/channels.json") {
-            if (attempts.incrementAndGet() == 1) {
-                okhttp3.mockwebserver.MockResponse()
-                    .setResponseCode(500)
-                    .setBody("""{"errors":["boom"]}""")
-            } else {
-                okhttp3.mockwebserver.MockResponse()
-                    .setResponseCode(200)
+    fun eachFailureOfTheChannelListIsNamedForWhatItIs() {
+        harness.bootApp()
+        harness.await("the topic list to load") { harness.visibleFragmentName() == "TopicListFragment" }
+        val failing = java.util.concurrent.atomic.AtomicBoolean()
+        fun failWith(answer: okhttp3.mockwebserver.MockResponse, said: String, vararg notSaid: String) {
+            failing.set(true)
+            site.serveResponse("chat/api/channels.json") {
+                if (failing.get()) answer.clone() else okhttp3.mockwebserver.MockResponse()
                     .setHeader("Content-Type", "application/json")
                     .setBody(harness.fixture("chat-channels.json"))
             }
+            harness.present(PublicChannelsFragment.create())
+            harness.await("the failure to say: $said") { shownText().any { it.contains(said) } }
+            for (wrong in notSaid) {
+                assertTrue("$said is not also called $wrong", shownText().none { it.contains(wrong) })
+            }
+            assertEquals("the failure is not a blank list: $said", 1, listRowCount())
         }
-
-        harness.bootApp()
-        harness.await("the topic list to load") { harness.visibleFragmentName() == "TopicListFragment" }
-        harness.present(PublicChannelsFragment.create())
-
-        harness.await("the failed read to say so rather than show an empty list") {
-            shownText().any { text -> text.contains("点一下重试") }
+        fun leave() {
+            harness.topFragment()!!.finishFragment(false)
+            harness.idleClock(600)
+            assertEquals("TopicListFragment", harness.visibleFragmentName())
         }
-        assertEquals("the failure is not a blank list", 1, listRowCount())
+        fun answer(code: Int, type: String, body: String) = okhttp3.mockwebserver.MockResponse()
+            .setResponseCode(code).setHeader("Content-Type", type).setBody(body)
 
-        val fragment = harness.visibleFragment() as PublicChannelsFragment
-        fragment.refreshForTest()
+        failWith(answer(500, "application/json", """{"errors":["boom"]}"""), "点一下重试")
+        failing.set(false)
+        (harness.visibleFragment() as PublicChannelsFragment).refreshForTest()
         harness.await("the second read to bring the rows") { listRowCount() == 2 }
-        harness.assertNoTelegramSideEffects()
-    }
+        leave()
 
-    /**
-     * A site whose chat API route does not exist (the plugin is off, or the route was removed) is
-     * not a network outage: the reader has nothing to fix by waiting, and the app must not send them
-     * to a WebView to sign in again for it. The failure this pins is the generic "网络错误" the list
-     * showed for a 404 as well as for a timeout, which is why a report of that state cannot be
-     * diagnosed from the screen.
-     */
-    @Test
-    fun aSiteWithoutTheChatApiSaysTheFeatureIsUnavailable() {
-        val attempts = AtomicInteger(0)
-        site.serveResponse("chat/api/channels.json") {
-            if (attempts.incrementAndGet() == 1) {
-                okhttp3.mockwebserver.MockResponse()
-                    .setResponseCode(404)
-                    .setBody("""{"errors":["Not Found"]}""")
-            } else {
-                okhttp3.mockwebserver.MockResponse()
-                    .setResponseCode(200)
-                    .setHeader("Content-Type", "application/json")
-                    .setBody(harness.fixture("chat-channels.json"))
-            }
-        }
-
-        harness.bootApp()
-        harness.await("the topic list to load") { harness.visibleFragmentName() == "TopicListFragment" }
-        harness.present(PublicChannelsFragment.create())
-
-        harness.await("the missing chat route to be named as such") {
-            shownText().any { text -> text.contains("站点没有提供聊天频道") }
-        }
-        assertTrue(
-            "an absent chat API is not reported as a network error",
-            shownText().none { text -> text.contains("网络错误") },
-        )
-        assertEquals("the failure is not a blank list", 1, listRowCount())
-
+        failWith(answer(404, "application/json", """{"errors":["Not Found"]}"""), "站点没有提供聊天频道", "网络错误")
         harness.renderApp("chat-channels-unavailable")
+        failing.set(false)
         val list = contentListOf(harness.activity)!!
         val retryRow = list.getChildAt(0)
         list.clickItem(retryRow, positionOf(retryRow))
-        harness.await("the retry to bring the rows once the route answers") { listRowCount() == 2 }
-        harness.assertNoTelegramSideEffects()
-    }
+        harness.await("the tapped row to bring the channels") { listRowCount() == 2 }
+        leave()
 
-    /**
-     * An answer that is not channel data - an HTML page from a proxy or a site that answered with
-     * something else - is malformed data, not "the network is down". The failure this pins is the
-     * same generic state, which sends the reader to retry a request that can never succeed unchanged
-     * and hides that the site's answer was the problem.
-     */
-    @Test
-    fun anAnswerThatIsNotChannelDataIsNotCalledANetworkError() {
-        site.serveResponse("chat/api/channels.json") {
-            okhttp3.mockwebserver.MockResponse()
-                .setResponseCode(200)
-                .setHeader("Content-Type", "text/html")
-                .setBody("<html><body>maintenance</body></html>")
-        }
-
-        harness.bootApp()
-        harness.await("the topic list to load") { harness.visibleFragmentName() == "TopicListFragment" }
-        harness.present(PublicChannelsFragment.create())
-
-        harness.await("the unreadable answer to be named as such") {
-            shownText().any { text -> text.contains("聊天频道数据无法识别") }
-        }
-        assertTrue(
-            "an unreadable answer is not reported as a network error",
-            shownText().none { text -> text.contains("网络错误") },
-        )
-        assertEquals("the failure is not a blank list", 1, listRowCount())
+        failWith(answer(200, "text/html", "<html><body>maintenance</body></html>"), "聊天频道数据无法识别", "网络错误")
         harness.renderApp("chat-channels-malformed")
-        harness.assertNoTelegramSideEffects()
-    }
+        leave()
 
-    /**
-     * A refusal is a permission state, never a network error and never a logout: the site answered,
-     * and the session is still the one the reader signed in with.
-     */
-    @Test
-    fun aRefusedReadIsAPermissionStateNotANetworkError() {
-        site.serveResponse("chat/api/channels.json") {
-            okhttp3.mockwebserver.MockResponse()
-                .setResponseCode(403)
-                .setHeader("Content-Type", "application/json")
-                .setBody("""{"errors":["您没有权限查看聊天频道"],"error_type":"invalid_access"}""")
-        }
-
-        harness.bootApp()
-        harness.await("the topic list to load") { harness.visibleFragmentName() == "TopicListFragment" }
-        harness.present(PublicChannelsFragment.create())
-
-        harness.await("the refusal to be its own state") {
-            shownText().any { text -> text.contains("站点拒绝了这次请求") }
-        }
-        assertTrue(
-            "a refusal is not reported as a network error",
-            shownText().none { text -> text.contains("网络错误") },
+        failWith(
+            answer(403, "application/json", """{"errors":["您没有权限查看聊天频道"],"error_type":"invalid_access"}"""),
+            "站点拒绝了这次请求", "网络错误",
         )
-        assertEquals("the failure is not a blank list", 1, listRowCount())
-        harness.assertNoTelegramSideEffects()
-    }
+        leave()
 
-    /**
-     * A challenge on the channel list stays the site's verification state: the session is not
-     * logged out, and the list does not pretend the answer was unreadable data or a network error.
-     * The failure this pins is a challenge being classified with the chat-list failures above and
-     * losing the one tap that can actually resolve it.
-     */
-    @Test
-    fun aChallengeOnTheChannelListIsTheVerificationStateNotALogout() {
-        site.serveResponse("chat/api/channels.json") {
-            okhttp3.mockwebserver.MockResponse()
-                .setResponseCode(403)
-                .setHeader("cf-mitigated", "challenge")
-                .setHeader("Content-Type", "text/html")
-                .setBody("<html><head><title>Just a moment...</title></head><body>challenge-platform</body></html>")
-        }
-
-        harness.bootApp()
-        harness.await("the topic list to load") { harness.visibleFragmentName() == "TopicListFragment" }
-        harness.present(PublicChannelsFragment.create())
-
-        harness.await("the challenge to offer its verification page") {
-            shownText().any { text -> text.contains("站点要求完成验证") }
-        }
-        assertTrue(
-            "a challenge is not a logout",
-            shownText().none { text -> text.contains("登录已失效") },
-        )
-        assertTrue(
-            "a challenge is not the malformed-answer state",
-            shownText().none { text -> text.contains("聊天频道数据无法识别") },
+        failWith(
+            answer(403, "text/html", "<html><head><title>Just a moment...</title></head><body>challenge-platform</body></html>")
+                .setHeader("cf-mitigated", "challenge"),
+            "站点要求完成验证", "登录已失效", "聊天频道数据无法识别",
         )
         harness.assertNoTelegramSideEffects()
     }

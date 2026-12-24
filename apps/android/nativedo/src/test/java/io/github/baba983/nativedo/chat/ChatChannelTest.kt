@@ -1263,7 +1263,7 @@ internal class ChatChannelTest {
     @Test
     fun theFloatingDateNamesTheTopMessagesDayAndFadesWhenTheScrollSettles() {
         serveJoinedChannel()
-        val olderDay = isoDaysAgo(9)
+        val olderDay = isoDaysAgo(400)
         val newerDay = isoDaysAgo(2)
         site.serveJson(
             "chat/api/channels/71/messages.json",
@@ -1287,6 +1287,9 @@ internal class ChatChannelTest {
             ChatRows.epochSeconds(fragment.chatMessageForTest(0)!!.createdAt),
             pill.customDate,
         )
+        val olderYear = olderDay.substring(0, 4)
+        val olderLabel = pillText(pill)
+        assertTrue("an older year is named in the capsule ($olderLabel)", olderLabel?.contains(olderYear) == true)
         assertTrue("the capsule is up while the scroll is fresh", pill.alpha > 0.5f)
         assertEquals(View.VISIBLE, pill.visibility)
         harness.renderApp("chat-date-visible")
@@ -1310,46 +1313,9 @@ internal class ChatChannelTest {
             "the day really changed between the two tops",
             pill.customDate != ChatRows.epochSeconds(olderDay),
         )
-        harness.renderApp("chat-date-changed")
-        harness.assertNoTelegramSideEffects()
-    }
-
-    /**
-     * A top message older than a year keeps its year in the capsule, the way a chat's own date
-     * separator does; one inside the year drops it. The failure this pins: a label that is a fixed
-     * format and so cannot tell a year boundary from a day one.
-     */
-    @Test
-    fun theFloatingDateKeepsTheYearWhenTheTopMessageIsBeforeTheYearBoundary() {
-        serveJoinedChannel()
-        val olderIso = isoDaysAgo(400)
-        val newerIso = isoDaysAgo(10)
-        site.serveJson(
-            "chat/api/channels/71/messages.json",
-            datedMessagesFixture(count = 25, olderCount = 6, olderIso = olderIso, newerIso = newerIso),
-        )
-
-        val fragment = openChannel(71L, "站点反馈")
-        harness.await("the window") { fragment.messageCount() == 25 }
-        harness.layoutApp()
-        harness.idleClock(300)
-        val pill = pill(fragment)
-
-        scrollList(fragment, -100_000)
-        val olderLabel = pillText(pill)
-        val olderYear = olderIso.substring(0, 4)
-        assertTrue(
-            "an older year is named in the capsule ($olderLabel)",
-            olderLabel != null && olderLabel.contains(olderYear),
-        )
-
-        scrollList(fragment, 100_000)
         val newerLabel = pillText(pill)
-        assertTrue(
-            "a message inside the year drops the year ($newerLabel)",
-            newerLabel != null && !newerLabel.contains(olderYear),
-        )
-        assertTrue("the two labels differ", olderLabel != newerLabel)
+        assertTrue("a message inside the year drops the year ($newerLabel)", newerLabel?.contains(olderYear) == false)
+        harness.renderApp("chat-date-changed")
         harness.assertNoTelegramSideEffects()
     }
 

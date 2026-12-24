@@ -160,6 +160,18 @@ internal class TopicRepliesThreadTest {
             PARENT_FLOOR.toString(),
             postedField("reply_to_post_number"),
         )
+
+        composerOf(thread).setFieldText("second ordinary answer")
+        harness.idle()
+        composerOf(thread).sendMessage()
+        harness.await("the second answer to reach the site") {
+            site.requestBodiesFor("posts.json").size >= 2
+        }
+        assertEquals(
+            "both ordinary answers answer the root floor, not the whole topic",
+            listOf(PARENT_FLOOR.toString(), PARENT_FLOOR.toString()),
+            postedFields("reply_to_post_number").take(2),
+        )
         harness.assertNoTelegramSideEffects()
     }
 
@@ -443,35 +455,6 @@ internal class TopicRepliesThreadTest {
         )
 
         harness.await("the first page to arrive") { floorsOf(thread).size == 5 }
-        harness.assertNoTelegramSideEffects()
-    }
-
-    /**
-     * An empty replies answer with a positive count must not claim the floor has no replies: it says
-     * none are visible. The authoritative count-zero case is the one that says there are none.
-     */
-    @Test
-    fun anEmptyRepliesAnswerWithAPositiveCountSaysNoneAreVisible() {
-        // The site's own count says there are replies, but the endpoint answers with none.
-        serveParentAtFloor12(replyCount = 4)
-        site.serveJsonFor("posts/$PARENT_ID/replies") { replyArray(emptyList()) }
-        openTopicAtParent()
-
-        val thread = openThreadFromFooter(PARENT_FLOOR)
-        harness.await("the empty answer") {
-            floorsOf(thread).size == 1 && emptyTextOf(thread) != null
-        }
-        harness.layoutApp()
-        harness.idleClock(200)
-        assertEquals(
-            "an empty answer with a positive count says none are visible",
-            "当前没有可见的回复",
-            emptyTextOf(thread),
-        )
-        assertTrue(
-            "the read-on button is gone once nothing is left",
-            thread.threadStatusView()?.visibility != View.VISIBLE,
-        )
         harness.assertNoTelegramSideEffects()
     }
 
@@ -1058,6 +1041,10 @@ internal class TopicRepliesThreadTest {
             "当前没有可见的回复",
             emptyTextOf(unseen),
         )
+        assertTrue(
+            "the read-on button is gone once nothing is left",
+            unseen.threadStatusView()?.visibility != View.VISIBLE,
+        )
         render("comments-thread-empty-unseen-light")
         harness.assertNoTelegramSideEffects()
     }
@@ -1134,49 +1121,6 @@ internal class TopicRepliesThreadTest {
         assertTrue(
             "and carries the site's own count of its replies: $subtitle",
             subtitle.contains("7"),
-        )
-        harness.assertNoTelegramSideEffects()
-    }
-
-    /**
-     * Two ordinary answers in a row must both answer the root floor. The failure this pins: the
-     * first send clears the target, so a page that only ever set the target at load time would let
-     * the second ordinary answer escape to the whole topic.
-     */
-    @Test
-    fun consecutiveOrdinaryAnswersBothAnswerTheRootFloor() {
-        serveParentAtFloor12(replyCount = 4)
-        serveReplies(mapOf(1 to listOf(15, 16)))
-        site.serveJson("posts.json", harness.fixture("new-topic-post.json"))
-        openTopicAtParent()
-
-        val thread = openThreadFromFooter(PARENT_FLOOR)
-        harness.await("the replies to arrive") { floorsOf(thread).size == 3 }
-        val composer = composerOf(thread)
-
-        composer.setFieldText("first ordinary answer")
-        harness.idle()
-        composer.sendMessage()
-        harness.await("the first answer to reach the site") {
-            site.requestBodiesFor("posts.json").size >= 1
-        }
-
-        composer.setFieldText("second ordinary answer")
-        harness.idle()
-        composer.sendMessage()
-        harness.await("the second answer to reach the site") {
-            site.requestBodiesFor("posts.json").size >= 2
-        }
-
-        assertEquals(
-            "the first ordinary answer answers the root floor",
-            PARENT_FLOOR.toString(),
-            postedFields("reply_to_post_number")[0],
-        )
-        assertEquals(
-            "the consecutive ordinary answer answers the root floor too, not the whole topic",
-            PARENT_FLOOR.toString(),
-            postedFields("reply_to_post_number")[1],
         )
         harness.assertNoTelegramSideEffects()
     }

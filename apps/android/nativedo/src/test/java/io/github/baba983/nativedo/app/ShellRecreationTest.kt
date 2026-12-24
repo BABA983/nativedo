@@ -357,6 +357,12 @@ internal class ShellRecreationTest {
         val shell = harness.bootApp()
         harness.await("the topic list") { harness.visibleFragmentName() == "TopicListFragment" }
 
+        deliverViewLink(shell, "https://evil.example.com/t/1/3")
+        assertFalse(
+            "a foreign link is not followed",
+            harness.fragmentStack().any { it.javaClass.simpleName == "TopicFragment" },
+        )
+
         deliverViewLink(shell, site.url("t/1/3"))
 
         harness.await("the linked topic") {
@@ -365,21 +371,6 @@ internal class ShellRecreationTest {
         harness.layoutApp()
         assertEquals("the linked topic", 1L, topicIdOf(harness.topFragment()!!))
         assertEquals("the floor the link named", 3, topicFloorOf(harness.topFragment()!!))
-        harness.assertNoTelegramSideEffects()
-    }
-
-    /** A link that only looks like the site's is not this client's to open. */
-    @Test
-    fun aViewLinkFromAForeignOriginIsRefused() {
-        val shell = harness.bootApp()
-        harness.await("the topic list") { harness.visibleFragmentName() == "TopicListFragment" }
-
-        deliverViewLink(shell, "https://evil.example.com/t/1/3")
-
-        assertFalse(
-            "a foreign link is not followed",
-            harness.fragmentStack().any { it.javaClass.simpleName == "TopicFragment" },
-        )
         harness.assertNoTelegramSideEffects()
     }
 

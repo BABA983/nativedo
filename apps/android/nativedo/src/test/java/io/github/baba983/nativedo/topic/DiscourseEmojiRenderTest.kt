@@ -434,52 +434,6 @@ internal class DiscourseEmojiRenderTest {
     }
 
     /**
-     * The requested size change: an inline emoji must draw inside the body text's line, not at
-     * upstream's `dp(fontSize + 8)` drawn with scale 1.2 (about 1.8x the text), which bulges out of
-     * the line box. The oracle is the artwork's real drawn square, measured off the rendered cell,
-     * against the body text paint's own line height - not a dp constant copied from the
-     * implementation - so a regression that restores the oversized span fails here.
-     */
-    @Test
-    fun inlineEmojiDrawsWithinTheBodyTextLine() {
-        val laugh = "emoji/${runToken()}-laugh.png"
-        openWith({ s ->
-            s.serveImage(laugh, solidPng(Color.rgb(255, 204, 0), 40))
-            "<p>中文 <b>粗体</b> <img class='emoji' alt=':laugh:' src='${s.url(laugh)}' " +
-                "width='20' height='20'> <a href='/x'>链接</a> English</p>"
-        })
-        harness.await("the emoji artwork") {
-            harness.drawApp()
-            emojiHolders().any { it.drawable?.imageReceiver?.bitmap != null }
-        }
-        harness.layoutApp()
-        harness.drawApp()
-        harness.drawApp()
-        renderTo("render-fixes-emoji-light", "nativedo")
-        switchTo(dark = true)
-        rebindPosts()
-        harness.drawApp()
-        harness.drawApp()
-        renderTo("render-fixes-emoji-night", "nativedo")
-        switchTo(dark = false)
-        rebindPosts()
-        harness.drawApp()
-        harness.drawApp()
-
-        val (drawn, line) = emojiSideAndTextLine()
-        assertTrue("the artwork must have been drawn: drawn=$drawn", drawn > 0f)
-        assertTrue(
-            "an inline emoji must not bulge past the body text line: drawn=$drawn line=$line",
-            drawn <= line * 1.1f,
-        )
-        assertTrue(
-            "an inline emoji must stay legible, not shrink away: drawn=$drawn line=$line",
-            drawn >= line * 0.5f,
-        )
-        assertNoSideEffects()
-    }
-
-    /**
      * The emoji tracks the body font: at a larger body size the artwork must grow with the text and
      * still fit the line, so a fixed pixel size - or one left at upstream's constant - cannot pass.
      */
@@ -501,6 +455,15 @@ internal class DiscourseEmojiRenderTest {
             harness.drawApp()
             harness.drawApp()
             val (smallDrawn, smallLine) = emojiSideAndTextLine()
+            assertTrue("the artwork must have been drawn: drawn=$smallDrawn", smallDrawn > 0f)
+            assertTrue(
+                "an inline emoji must not bulge past the body text line: drawn=$smallDrawn line=$smallLine",
+                smallDrawn <= smallLine * 1.1f,
+            )
+            assertTrue(
+                "an inline emoji must stay legible, not shrink away: drawn=$smallDrawn line=$smallLine",
+                smallDrawn >= smallLine * 0.5f,
+            )
 
             SharedConfig.fontSize = defaultFont + 8
             // The body is laid out from SharedConfig.fontSize when the message is built, so a fresh
