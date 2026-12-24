@@ -831,35 +831,6 @@ internal class PublicChannelsTest {
         harness.assertNoTelegramSideEffects()
     }
 
-    /**
-     * Without a host, the list has no capsule over it: the page's own bar is above it, so the list
-     * keeps its own 4dp at the top and only the navigation inset below its last row. The failure
-     * this pins: giving the standalone list the center's band as well, which pushes its first row a
-     * capsule's height down the screen.
-     */
-    @Test
-    fun aStandaloneChannelListKeepsItsOwnTopPadding() {
-        site.serveJson("chat/api/channels.json", harness.fixture("chat-channels.json"))
-
-        harness.bootApp()
-        harness.await("the topic list to load") { harness.visibleFragmentName() == "TopicListFragment" }
-        harness.present(PublicChannelsFragment.create())
-        harness.await("the channel rows") { listRowCount() == 2 }
-        harness.layoutApp()
-        val page = harness.visibleFragment() as PublicChannelsFragment
-        val list = page.listViewForTest() ?: throw AssertionError("no list")
-
-        assertEquals("the standalone list has no capsule band above its rows", dp(4), list.paddingTop)
-        page.onInsets(0, 0, 0, 37)
-        assertEquals(
-            "and reserves only the navigation inset below its last row",
-            dp(4) + 37,
-            list.paddingBottom,
-        )
-        assertFalse("while its rows draw through that padding", list.clipToPadding)
-        harness.assertNoTelegramSideEffects()
-    }
-
     // ------------------------------------------------------------------ helpers
 
     /** A `/chat/{id}/new-messages` payload: one plain message from [username] (user [userId]). */

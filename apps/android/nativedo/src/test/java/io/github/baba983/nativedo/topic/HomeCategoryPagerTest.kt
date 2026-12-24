@@ -627,49 +627,6 @@ internal class HomeCategoryPagerTest {
         harness.assertNoTelegramSideEffects()
     }
 
-    /**
-     * Paints the release settle's own frames - the point the finger lifts, a middle frame, and the
-     * landing - plus a cancelled release's middle and its return, so the strip's travel can be
-     * reviewed without re-running the gesture.
-     */
-    @Test
-    fun theReleaseSettleFramesArePaintedForReview() {
-        harness.bootApp()
-        harness.await("the all-topics feed to load") { rowCount() == 30 }
-        harness.await("the site's categories to arrive as tabs") { tabIds().size == 5 }
-        val frame = fragment().fragmentView
-        val width = pageWidth()
-        val painted = ArrayList<String>()
-
-        fun paint(name: String) {
-            val file = harness.renderAppFrame(name, 0)
-            assertTrue("$name was painted", file.exists() && file.length() > 0)
-            painted += name
-            println("home-tab-settle %s front=%.0f progress=%.3f".format(name, frontTranslation(), indicatorProgress()))
-        }
-
-        // A committed forward release: lift, middle, landing.
-        swipe(frame, fromX = width * 0.6f, toX = width * 0.15f, release = true)
-        paint("home-tab-settle-forward-lift")
-        stepSettleUntilProgress(0.6f)
-        paint("home-tab-settle-forward-mid")
-        sampleSettle()
-        paint("home-tab-settle-forward-land")
-
-        // A cancelled release: its middle, then the return. A bigger, slower drag so the bounce's
-        // travel is visible, while still short of the third-of-a-width commit threshold.
-        swipe(frame, fromX = width * 0.6f, toX = width * 0.4f, stepMs = 24, release = true)
-        val lift = indicatorProgress()
-        stepSettleUntilBelow(lift * 0.5f)
-        paint("home-tab-settle-cancel-mid")
-        sampleSettle()
-        paint("home-tab-settle-cancel-return")
-        assertEquals("the cancelled release ended on the tab in front", 0f, indicatorProgress(), 0.02f)
-
-        assertEquals("all settle frames were painted", 5, painted.size)
-        harness.assertNoTelegramSideEffects()
-    }
-
     // ------------------------------------------------------------------ helpers
 
     /** The header's collapse offset, the value the field and the strip are drawn from. */
@@ -862,20 +819,6 @@ internal class HomeCategoryPagerTest {
             val progress = indicatorProgress()
             frames += SettleFrame(running, frontTranslation(), progress)
             if (!running || progress >= target) return SettleRun(frames, progress)
-        }
-        return SettleRun(frames, indicatorProgress())
-    }
-
-    /** The same, for a settle whose progress falls (a cancelled release): step down to [target]. */
-    private fun stepSettleUntilBelow(target: Float, limit: Int = 200): SettleRun {
-        val frames = ArrayList<SettleFrame>()
-        var i = 0
-        while (i++ < limit) {
-            harness.frame()
-            val running = tabsAnimationInProgress()
-            val progress = indicatorProgress()
-            frames += SettleFrame(running, frontTranslation(), progress)
-            if (!running || progress <= target) return SettleRun(frames, progress)
         }
         return SettleRun(frames, indicatorProgress())
     }

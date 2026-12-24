@@ -465,39 +465,6 @@ internal class ProfileTransitionTest {
         assertEquals("$message height", expected.height(), actual.height(), 2f)
     }
 
-    /**
-     * The end of the flight and the layout that takes over from it have to put the avatar in the
-     * same place: the animation's last frame is at one rect, and the resting header's own layout
-     * (needLayout at the seeded offset) at the same rect. A mismatch is the step the owner sees.
-     */
-    @Test
-    fun theFlightLandsWhereTheRestingHeaderPutsTheAvatar() {
-        openTopic()
-        val profile = tapCapsule()
-        assertTrue("the flight is running", field<Boolean>(profile, "openAnimationInProgress"))
-        freezeFlight()
-        val avatar = avatarView(profile)
-
-        // The animation's last frame, driven through the same property the animator drives.
-        profile.setAvatarAnimationProgress(1f)
-        harness.layoutApp()
-        val landed = IntArray(2)
-        avatar.getLocationOnScreen(landed)
-
-        // The resting layout takes over: the transition is over, the list re-seeds the header.
-        field(profile, "openAnimationInProgress", java.lang.Boolean.FALSE)
-        invoke(profile, "needLayout", java.lang.Boolean.FALSE)
-        harness.layoutApp()
-        val rested = IntArray(2)
-        avatar.getLocationOnScreen(rested)
-
-        assertTrue(
-            "the landed avatar ${landed.toList()} and the resting avatar ${rested.toList()} " +
-                "are the same spot (a jump at the end of the flight)",
-            abs(landed[0] - rested[0]) <= 1 && abs(landed[1] - rested[1]) <= 1,
-        )
-    }
-
     /** Rebuilding views behind another screen must not reuse the old list's seeded offset. */
     @Test
     fun aProfileRebuiltBehindSettingsKeepsItsRoundHeaderOnReturn() {

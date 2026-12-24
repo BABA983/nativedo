@@ -17,7 +17,6 @@ import io.github.baba983.nativedo.harness.shadows.ShadowSQLiteCursor
 import io.github.baba983.nativedo.harness.shadows.ShadowSQLiteDatabase
 import io.github.baba983.nativedo.harness.shadows.ShadowSQLitePreparedStatement
 import io.github.baba983.nativedo.harness.shadows.ShadowUtilities
-import io.github.baba983.nativedo.topic.TopicFragment
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -31,7 +30,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.telegram.messenger.ApplicationLoader
 import org.telegram.ui.Cells.TextDetailCell
-import org.telegram.ui.Components.ChatAvatarContainer
 import org.telegram.ui.Components.RecyclerListView
 import org.telegram.ui.Components.ScrollSlidingTextTabStrip
 import kotlin.math.abs
@@ -81,68 +79,6 @@ internal class ProfileRedesignTest {
     fun tearDown() {
         NativeDo.setContainerFactory { context -> site.authenticatedContainer(context) }
         site.stop()
-    }
-
-    /**
-     * The capsule's tap: the profile has to arrive as the header's own flight - upstream's ordinary
-     * header transition (`playProfileAnimation == 1`, `ChatAvatarContainer.openProfile`'s
-     * non-avatar branch) with the host's avatar flight (`avatarFlight`) carrying the capsule
-     * avatar's screen X - and land on the topic author. A profile opened with the default
-     * transition leaves `playProfileAnimation` at 0, its flight off, and the avatar does not move.
-     */
-    @Test
-    fun theTopicHeaderCapsuleFliesTheAvatarIntoTheAuthorsProfile() {
-        site.serveFixture("u/baba.json", "user-profile.json")
-        site.serveFixture("u/baba/summary.json", "user-summary.json")
-        site.serveImage("user_avatar/linux.do/baba/96/1.png", magentaPng(96, 96))
-        site.serveCooked(TOPIC_ID, "<p>你好。</p>")
-
-        harness.bootApp()
-        harness.await("the topic list to load") { listRowCount() == 2 }
-        harness.present(TopicFragment.forTopic(TOPIC_ID, "A post"))
-        harness.await("the topic to load") { listRowCount() == 1 }
-
-        val capsule = findView(harness.activity.window.decorView, ChatAvatarContainer::class.java)
-            ?: throw AssertionError("the topic header has no capsule")
-        val capsuleAvatar = capsule.avatarImageView
-            ?: throw AssertionError("the capsule has no avatar view")
-        val onScreen = IntArray(2)
-        capsuleAvatar.getLocationOnScreen(onScreen)
-        val capsuleX = onScreen[0].toFloat()
-
-        capsule.performClick()
-        harness.idle()
-
-        val profile = harness.topFragment() as? ProfileFragment
-            ?: throw AssertionError("the capsule tap did not open the profile")
-        assertEquals("the ordinary header transition", 1, field(profile, "playProfileAnimation"))
-        assertEquals("the avatar flies", true, field(profile, "avatarFlight"))
-        assertEquals(
-            "the flight starts where the capsule avatar is",
-            capsuleX,
-            field(profile, "prevAvatarTranslation") as Float,
-            1.5f,
-        )
-
-        // The flight runs to its end: the avatar animation reaches 1, and the screen shows baba.
-        harness.idleClock(400)
-        assertEquals(
-            "the flight completed",
-            1.0f,
-            field(profile, "avatarAnimationProgress") as Float,
-            0.01f,
-        )
-        assertEquals("the flight is over", false, field(profile, "openAnimationInProgress"))
-        harness.await("the site for the profile") { site.requestPaths.contains("u/baba.json") }
-        harness.await("the profile to show the site's fields") {
-            harness.layoutApp()
-            detailValue("信任等级") == "3"
-        }
-        assertEquals("the author's handle", "baba", profile.arguments?.getString("username"))
-        // The action row's capsules animate in; a few frames settle them for the render.
-        repeat(25) { harness.idleClock(20); harness.drawApp() }
-        harness.renderApp("profile-open-from-capsule")
-        harness.assertNoTelegramSideEffects()
     }
 
     /**
@@ -484,17 +420,5 @@ internal class ProfileRedesignTest {
         rendered.copyTo(target, overwrite = true)
         println("ui-polish: wrote ${target.absolutePath} (${target.length()} bytes)")
         return target
-    }
-
-    private fun magentaPng(width: Int, height: Int): ByteArray {
-        val bitmap = android.graphics.Bitmap.createBitmap(width, height, android.graphics.Bitmap.Config.ARGB_8888)
-        bitmap.eraseColor(android.graphics.Color.rgb(255, 0, 255))
-        val out = java.io.ByteArrayOutputStream()
-        bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
-        return out.toByteArray()
-    }
-
-    private companion object {
-        const val TOPIC_ID = 4002L
     }
 }

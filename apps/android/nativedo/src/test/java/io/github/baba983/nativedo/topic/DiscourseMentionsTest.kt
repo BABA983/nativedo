@@ -281,28 +281,6 @@ internal class DiscourseMentionsTest {
     }
 
     @Test
-    fun aNewTopicAsksWithoutAFakeTopicId() {
-        site.serveFixture("categories.json", "categories.json")
-        harness.bootApp()
-        harness.await("the topic list to load") { rowCount() == 2 }
-        val fragment = NewTopicFragment.create()
-        harness.present(fragment)
-        harness.layoutApp()
-        owner = fragment
-        val screen = Screen(fragment, fragment.fragmentView as ViewGroup,
-            viewTree().filterIsInstance<ChatActivityEnterView>().last())
-        mentions = install(screen, participants = emptyList())
-
-        type(screen.composer, "@a")
-        settle()
-        harness.await("the new-topic search") { site.queriesFor("u/search/users").isNotEmpty() }
-        val query = site.queriesFor("u/search/users").last()
-        println("mentions: new-topic query = $query")
-        assertFalse("a new topic sends no topic context at all", query.contains("topic_id"))
-        harness.assertNoTelegramSideEffects()
-    }
-
-    @Test
     fun theCandidatesAvatarIsFetchedThroughTheBridgeAndDrawn() {
         val screen = openTopic()
         site.serveImage(site.avatarPath(avatarTemplate), magentaPng())

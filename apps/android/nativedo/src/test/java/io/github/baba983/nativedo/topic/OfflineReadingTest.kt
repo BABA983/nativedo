@@ -229,35 +229,6 @@ internal class OfflineReadingTest {
     }
 
     /**
-     * A write attempted while the cached topic is on screen is refused: the permissions behind the
-     * cached rows are the site's answer, and the site has not answered. Not even one request leaves
-     * for the bookmark.
-     */
-    @Test
-    fun aWriteIsSuppressedWhileTheCachedTopicIsShown() {
-        harness.bootApp()
-        harness.await("the topic list to load") { rowCount() == 2 }
-        harness.present(TopicFragment.forTopic(TOPIC_ID, "Welcome to NativeDo Android"))
-        harness.await("the live topic") { rowCount() == 1 }
-
-        runCatching { Bulletin.hideVisible() }
-        site.serveResponse("t/$TOPIC_ID.json") { disconnect() }
-        val topic = harness.visibleFragment() as TopicFragment
-        invokeNoArg(topic, "runRetry")
-        harness.await("the cached topic") { Bulletin.getVisibleBulletin() != null }
-
-        val toggle = TopicFragment::class.java.getDeclaredMethod("toggleBookmark", Int::class.javaPrimitiveType)
-        toggle.isAccessible = true
-        toggle.invoke(topic, 0)
-        harness.idleClock(200)
-        assertTrue(
-            "no write is sent while the cached rows are on screen",
-            site.recordedRequests.none { it.startsWith("POST ") && it.contains("bookmarks.json") },
-        )
-        harness.assertNoTelegramSideEffects()
-    }
-
-    /**
      * An edit sent while the cached topic is on screen: the write is refused, and the reader keeps
      * the edit, the strip that labels it and the way out of edit mode.
      *

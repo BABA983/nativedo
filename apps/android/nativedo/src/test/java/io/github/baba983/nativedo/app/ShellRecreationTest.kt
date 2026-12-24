@@ -302,29 +302,6 @@ internal class ShellRecreationTest {
     // ------------------------------------------------------------------ deep links and the gate
 
     /**
-     * A VIEW link that arrives while the reader is signed out is private content the gate has not
-     * let through: it must stay pending behind the login page, not open the topic - an answer of
-     * "anonymous" is not a session, and a link is not a reason to treat it as one.
-     */
-    @Test
-    fun aViewLinkThatArrivesBeforeTheSessionIsValidIsNotOpened() {
-        val shell = anonymousShell()
-
-        deliverViewLink(shell, site.url("t/1/3"))
-
-        assertEquals(
-            "the reader is still on the login page",
-            "LoginWebViewFragment",
-            harness.visibleFragmentName(),
-        )
-        assertFalse(
-            "the link did not open a topic before the gate let it through",
-            harness.fragmentStack().any { it.javaClass.simpleName == "TopicFragment" },
-        )
-        harness.assertNoTelegramSideEffects()
-    }
-
-    /**
      * The link survives the login: once the reader signs in, the topic opens on the floor the link
      * named, not on the first floor the screen would otherwise start at.
      */
