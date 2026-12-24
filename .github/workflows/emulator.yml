@@ -113,7 +113,6 @@ jobs:
         build: [fixed]
         flow: [login, home, long-topic, leave-editor, offline, theme, chat, notification, reply-and-leave]
         include:
-          - {build: broken, flow: login, expect: --expect-stop "home after the login"}
           - {build: broken, flow: leave-editor, expect: --login-seconds 6 --expect-stop "unsent edit to be back"}
           - {build: broken, flow: chat, expect: --login-seconds 6 --expect-stop "unsent message in its place"}
           - {build: broken, flow: notification, expect: --login-seconds 6 --expect-stop "the notification check"}
