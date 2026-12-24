@@ -829,40 +829,6 @@ internal class SearchTest {
     }
 
     /**
-     * The ActionBar field's clear X is the query's own reset, and it must not also close the
-     * session - only Back does that. The failure this pins: a clear that leaves the previous hits
-     * clickable under a blank input, or one that tears the whole search down.
-     */
-    @Test
-    fun topicSearchClearButtonEmptiesTheQueryAndKeepsTheSessionForBack() {
-        site.serveFixture("t/101.json", "topic-detail.json")
-        val response = JSONObject(harness.fixture("search.json"))
-        response.getJSONObject("grouped_search_result").put("more_posts", false)
-        site.serveJson("search.json", response.toString())
-        harness.bootApp()
-        harness.await("feed") { rowCount() == 2 }
-        harness.present(TopicFragment.forTopic(101, "Topic search"))
-        harness.await("topic") { drawnPostIds().isNotEmpty() }
-        openTopicSearch()
-        val field = topicField()!!
-        searchControl("显示为列表").performClick()
-        field.setText("NativeDo")
-        harness.await("scoped result") { rowCount() == 1 }
-
-        topicClearButton().performClick()
-        harness.await("the query is dropped with its hits") { rowCount() == 0 }
-        assertEquals("the field itself is emptied", "", field.text.toString())
-        assertTrue("clearing keeps the search open", field.isShown)
-        assertEquals("and clearing is not another search", 1, site.queriesFor("search.json").size)
-
-        val topic = harness.topFragment()!!
-        assertTrue("Back exits search, not the topic", !topic.onBackPressed(true))
-        harness.await("the session is gone") { topicField()?.isShown != true }
-        assertTrue(harness.topFragment() === topic)
-        harness.assertNoTelegramSideEffects()
-    }
-
-    /**
      * The field's IME search action is wired to the session: it lands the reader on the selected
      * hit without pushing a screen, even from list mode where a keystroke alone does not move the
      * window. The failure this pins: an IME action that does nothing, or one that leaves the topic.
@@ -940,41 +906,6 @@ internal class SearchTest {
         harness.layoutApp()
         harness.renderComposite(".amp/in/artifacts/topic-search-menu/03-expanded.png")
         assertTrue("the row opened the bar's field, not a second icon", !item.isShown)
-
-        // Closing puts the bar back exactly as it was: the overflow, and no standalone icon.
-        assertTrue("Back exits search, not the topic", !harness.topFragment()!!.onBackPressed(true))
-        harness.await("the field to close") { topicField()?.isShown != true }
-        harness.idleClock(400)
-        harness.layoutApp()
-        assertTrue("the search icon does not come back after close", !item.isShown)
-        assertTrue("the overflow is still the bar's only shown menu item", overflowItem().isShown)
-        harness.renderComposite(".amp/in/artifacts/topic-search-menu/04-after-close.png")
-        harness.assertNoTelegramSideEffects()
-    }
-
-    /**
-     * What an open of the in-topic search must show: the bar's center glass capsule is the search
-     * capsule (so the hint sits inside it), the bar reserves no second menu capsule, and an
-     * unasked search reports no result.
-     *
-     * <p>The failure this pins: {@code ActionBar} lays the field across the menu but keeps the
-     * center capsule at the avatar container's own width and re-centres it unless the bar's search
-     * factor is driven (ActionBar:2244) - the reported screenshot shows 搜索当前话题 drawn to the
-     * LEFT of the pill. And {@code countText()} reported 没有结果 before the reader asked
-     * anything, which the same screenshot shows in the bottom bar.</p>
-     */
-    @Test
-    fun topicSearchOpenKeepsTheHintInTheBarsCenterCapsuleAndClaimsNoResult() {
-        site.serveFixture("t/101.json", "topic-detail.json")
-        val response = JSONObject(harness.fixture("search.json"))
-        response.getJSONObject("grouped_search_result").put("more_posts", false)
-        site.serveJson("search.json", response.toString())
-        harness.bootApp()
-        harness.await("feed") { rowCount() == 2 }
-        harness.present(TopicFragment.forTopic(101, "Topic search"))
-        harness.await("topic") { drawnPostIds().isNotEmpty() }
-        openTopicSearch()
-        harness.idleClock(500)
         harness.drawApp()
 
         // An unasked search has no result to report: the count must not claim 没有结果.
@@ -995,7 +926,33 @@ internal class SearchTest {
         )
         assertTrue("the bar must not reserve a menu capsule while the search owns it",
             bar.createMenu().itemsWidth == 0)
-        harness.renderApp("topic-search-open")
+
+        // Closing puts the bar back exactly as it was: the overflow, and no standalone icon.
+        assertTrue("Back exits search, not the topic", !harness.topFragment()!!.onBackPressed(true))
+        harness.await("the field to close") { topicField()?.isShown != true }
+        harness.idleClock(400)
+        harness.layoutApp()
+        assertTrue("the search icon does not come back after close", !item.isShown)
+        assertTrue("the overflow is still the bar's only shown menu item", overflowItem().isShown)
+        harness.renderComposite(".amp/in/artifacts/topic-search-menu/04-after-close.png")
+
+        // Asked again: clearing empties the query and stays; Back leaves the search.
+        openTopicSearch()
+        val reopened = topicField()!!
+        searchControl("显示为列表").performClick()
+        reopened.setText("NativeDo")
+        harness.await("scoped result") { rowCount() == 1 }
+
+        topicClearButton().performClick()
+        harness.await("the query is dropped with its hits") { rowCount() == 0 }
+        assertEquals("the field itself is emptied", "", reopened.text.toString())
+        assertTrue("clearing keeps the search open", reopened.isShown)
+        assertEquals("and clearing is not another search", 1, site.queriesFor("search.json").size)
+
+        val topic = harness.topFragment()!!
+        assertTrue("Back exits search, not the topic", !topic.onBackPressed(true))
+        harness.await("the session is gone") { topicField()?.isShown != true }
+        assertTrue(harness.topFragment() === topic)
         harness.assertNoTelegramSideEffects()
     }
 

@@ -106,16 +106,6 @@ internal class HomeHeaderLayoutTest {
         harness.renderApp("home-header-layout-inset")
 
         assertHeaderSitsOneHeaderAboveTheList("after the window inset landed")
-    }
-
-    /** The same reading while the header is collapsed by a scroll and while the search is up. */
-    @Test
-    fun theCollapsedAndSearchingHeaderStillReadsTheStatusBarInset() {
-        harness.bootApp()
-        harness.await("the home") { harness.visibleFragmentName() == "TopicListFragment" }
-        harness.await("the rows") { (contentListOf(harness.activity)?.adapter?.itemCount ?: 0) > 0 }
-        harness.layoutApp()
-        applyStatusBarInset(AndroidUtilities.dp(44f))
 
         val home = harness.visibleFragment() as TopicListFragment
         val list = field<RecyclerListView>(home, "listView")

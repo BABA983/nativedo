@@ -134,14 +134,65 @@ internal class ReactionRailTest {
 
         val root = popupRoot(harness.activity) ?: throw AssertionError("the menu hosted no popup window")
         val rail = findRail(root) ?: throw AssertionError("the menu hosted no reactions rail")
-        harness.await("all ten server reactions in the rail") { rail.allReactionsList.size == 10 }
+        // No await: the frame the reader first sees already carries every reaction.
+        assertEquals("the rail is complete on its first frame", TEN_REACTIONS.size, rail.allReactionsList.size)
 
         val list = rail.recyclerListView
         assertEquals("a tile per permitted reaction, no invented ones", 10, list.adapter!!.itemCount)
 
-        // Lay the real popup out the way its own window does, so the rail takes the width and, above
-        // all, the height of its production layout params - the test does not size the list itself.
+        // The rail is a bubble of its own in upstream's scrim container, not a row of the action list,
+        // whose frame would clip it.
+        val scrim = rail.parent as? ChatScrimPopupContainerLayout
+            ?: throw AssertionError("the rail sat in " + rail.parent?.javaClass?.name +
+                ", not upstream's scrim container")
+        val menu = findMenuLayout(scrim)
+            ?: throw AssertionError("the scrim hosted no action-list layout")
+        assertTrue("the action list is a sibling of the rail, not its host", menu !== rail)
+        assertFalse("the rail is not a descendant of the action list",
+            isDescendantOf(rail, menu))
+        assertTrue(
+            "the rail sits above the action list in the layout",
+            scrim.children().indexOfFirst { it === rail } < scrim.children().indexOfFirst { it === menu },
+        )
+
+        // Laid out the way its own window does, the rail's box really is above the list's box - not
+        // merely earlier in the child order - and both are inside the one popup window's root. The
+        // rail takes its width and height from its production layout params, not from this test.
         layoutPopup(root)
+        println("rail: parent=" + rail.parent.javaClass.simpleName +
+            " menu=" + menu.javaClass.simpleName +
+            " rail=" + rail.left + "," + rail.top + "," + rail.right + "," + rail.bottom +
+            " menu=" + menu.left + "," + menu.top + "," + menu.right + "," + menu.bottom)
+        assertTrue("the rail was laid out with a size", rail.width > 0 && rail.height > 0)
+        assertTrue("the action list was laid out with a size", menu.width > 0 && menu.height > 0)
+        assertTrue(
+            "the rail's box is above the action list's box (rail.top=${rail.top} menu.top=${menu.top})",
+            rail.top < menu.top,
+        )
+        assertTrue("the action list is inside the popup root", isDescendantOf(menu, root))
+        assertTrue("the rail is inside the popup root", isDescendantOf(rail, root))
+
+        // A menu as narrow as its labels would leave the rail four chips and hide that more exist.
+        val firstChild = menu.getChildAt(0)
+        println(
+            "widths: menu=${menu.measuredWidth} firstChild=${firstChild?.javaClass?.simpleName} " +
+                "firstChildW=${firstChild?.measuredWidth} rail=${rail.measuredWidth} " +
+                "viewport=${rail.recyclerListView.width} screen=${AndroidUtilities.displaySize.x}",
+        )
+        assertTrue(
+            "the action menu keeps the source's ${AndroidUtilities.dp(200f)}px minimum, not its labels' width",
+            menu.measuredWidth >= AndroidUtilities.dp(200f),
+        )
+        val visibleChips = rail.recyclerListView.width / AndroidUtilities.dp(36f)
+        println("widths: chips visible at once = $visibleChips")
+        assertTrue(
+            "the rail shows the chips the source's menu width reserves (visible=$visibleChips)",
+            visibleChips >= 6,
+        )
+        assertTrue(
+            "the rail still scrolls - the ten are not crammed onto one screen (visible=$visibleChips)",
+            visibleChips < TEN_REACTIONS.size,
+        )
 
         // The rail is a single line of chips; the popup's own ordinary rows are the yardstick, so the
         // bound is not a mirrored constant. A doubly-converted dp height stands several rows tall.
@@ -262,36 +313,6 @@ internal class ReactionRailTest {
     }
 
     /**
-     * The rail carries every permitted reaction on the very frame the menu is shown - not one fetch
-     * later. The failure this pins: a menu that measures and shows before it fills its rail draws an
-     * empty bubble first (the "blank first frame" defect), and only fills in when the emoji arrive.
-     */
-    @Test
-    fun theRailIsCompleteOnTheFirstFrameTheMenuIsShown() {
-        harness.bootApp()
-        harness.await("the topic list") { rowCount() == 2 }
-        harness.present(TopicFragment.forTopic(TOPIC_ID, "First frame"))
-        harness.await("the topic to load") { rowCount() == 1 }
-
-        val cell = laidOutCells().firstOrNull() ?: throw AssertionError("the topic drew no cell")
-        cell.delegate.didLongPress(cell, 0f, 0f)
-        harness.idleClock(400)
-
-        // No await, no clock: this is the frame the reader first sees the menu on.
-        val root = popupRoot(harness.activity) ?: throw AssertionError("the menu hosted no popup")
-        val rail = findRail(root) ?: throw AssertionError("the menu hosted no rail")
-        println("rail first frame: itemCount=" + rail.recyclerListView.adapter?.itemCount +
-            " all=" + rail.allReactionsList.size)
-        assertEquals(
-            "the rail carries every permitted reaction on its first frame",
-            TEN_REACTIONS.size, rail.recyclerListView.adapter?.itemCount ?: 0,
-        )
-        assertEquals(TEN_REACTIONS.size, rail.allReactionsList.size)
-        renderMenuComposite("menu-first-frame")
-        harness.assertNoTelegramSideEffects()
-    }
-
-    /**
      * The rail enters with upstream's own transition, driven by the scrim layout - it does not snap
      * from nothing to full. The failure this pins: seeding the progress at 0 and then setting it to 1
      * in one step (or skipping the enter animation) draws no enter at all; the reader sees the rail
@@ -391,57 +412,6 @@ internal class ReactionRailTest {
     }
 
     /**
-     * The rail is upstream's own picker in the stock chat scrim composition: a separate rounded
-     * bubble above the action list, not a row wedged inside it. The failure this pins: a rail added
-     * as a view of the action-list layout is clipped by that layout's own frame, and its bubble is
-     * drawn into the list's rectangle instead of floating above it. So the rail's parent has to be
-     * the scrim container and the action list a sibling of it, with the rail above.
-     */
-    @Test
-    fun theRailIsASeparateBubbleAboveTheActionListAndNotNestedInsideIt() {
-        harness.bootApp()
-        harness.await("the topic list") { rowCount() == 2 }
-        harness.present(TopicFragment.forTopic(TOPIC_ID, "Separate rail"))
-        harness.await("the topic to load") { rowCount() == 1 }
-
-        val cell = laidOutCells().firstOrNull() ?: throw AssertionError("the topic drew no cell")
-        cell.delegate.didLongPress(cell, 0f, 0f)
-        harness.idleClock(400)
-
-        val root = popupRoot(harness.activity) ?: throw AssertionError("the menu hosted no popup")
-        val rail = findRail(root) ?: throw AssertionError("the menu hosted no rail")
-        val scrim = rail.parent as? ChatScrimPopupContainerLayout
-            ?: throw AssertionError("the rail sat in " + rail.parent?.javaClass?.name +
-                ", not upstream's scrim container")
-        val menu = findMenuLayout(scrim)
-            ?: throw AssertionError("the scrim hosted no action-list layout")
-        assertTrue("the action list is a sibling of the rail, not its host", menu !== rail)
-        assertFalse("the rail is not a descendant of the action list",
-            isDescendantOf(rail, menu))
-        assertTrue(
-            "the rail sits above the action list in the layout",
-            scrim.children().indexOfFirst { it === rail } < scrim.children().indexOfFirst { it === menu },
-        )
-
-        // Laid out the way its own window does, the rail's box really is above the list's box - not
-        // merely earlier in the child order - and both are inside the one popup window's root.
-        layoutPopup(root)
-        println("rail: parent=" + rail.parent.javaClass.simpleName +
-            " menu=" + menu.javaClass.simpleName +
-            " rail=" + rail.left + "," + rail.top + "," + rail.right + "," + rail.bottom +
-            " menu=" + menu.left + "," + menu.top + "," + menu.right + "," + menu.bottom)
-        assertTrue("the rail was laid out with a size", rail.width > 0 && rail.height > 0)
-        assertTrue("the action list was laid out with a size", menu.width > 0 && menu.height > 0)
-        assertTrue(
-            "the rail's box is above the action list's box (rail.top=${rail.top} menu.top=${menu.top})",
-            rail.top < menu.top,
-        )
-        assertTrue("the action list is inside the popup root", isDescendantOf(menu, root))
-        assertTrue("the rail is inside the popup root", isDescendantOf(rail, root))
-        harness.assertNoTelegramSideEffects()
-    }
-
-    /**
      * The menu opens and closes over and over, by back, by a tap outside, and by the fragment going
      * away, and none of those leave a popup behind or crash the screen. The failure this pins: a
      * popup the fragment does not remember to dismiss outlives the fragment, and an outside/back
@@ -483,55 +453,6 @@ internal class ReactionRailTest {
         topic.onFragmentDestroy()
         harness.idleClock(700)
         assertNull("destroying the fragment discarded its menu", popupRoot(harness.activity))
-        harness.assertNoTelegramSideEffects()
-    }
-
-    /**
-     * The action menu keeps the width the source gives it, and the rail - whose viewport the source
-     * derives from the menu's width and its own stock margins - is wide enough to show more than the
-     * handful short Chinese labels leave it. The failure this pins: a menu measured to its labels
-     * alone (159dp, under the source's own 200dp floor), and a rail that inherits that narrowness, so
-     * the reader sees four chips and cannot tell the other six are there. The chip count is not a
-     * constant copied from the layout maths: it is how many of the site's own ten reactions are on
-     * screen at once, and it stays under ten - the ten are never crammed onto one screen, the rail
-     * scrolls for the rest.
-     */
-    @Test
-    fun theMenuKeepsTheSourceMinimumWidthSoTheRailIsNotShrunkToItsLabels() {
-        harness.bootApp()
-        harness.await("the topic list") { rowCount() == 2 }
-        harness.present(TopicFragment.forTopic(TOPIC_ID, "Widths"))
-        harness.await("the topic to load") { rowCount() == 1 }
-
-        val cell = laidOutCells().firstOrNull() ?: throw AssertionError("the topic drew no cell")
-        cell.delegate.didLongPress(cell, cell.width / 2f, cell.height / 2f)
-        harness.idle()
-
-        val root = popupRoot(harness.activity) ?: throw AssertionError("the menu hosted no popup")
-        val menu = findMenuLayout(root) ?: throw AssertionError("the menu hosted no action list")
-        val rail = findRail(root) ?: throw AssertionError("the menu hosted no rail")
-        layoutPopup(root)
-
-        val firstChild = menu.getChildAt(0)
-        println(
-            "widths: menu=${menu.measuredWidth} firstChild=${firstChild?.javaClass?.simpleName} " +
-                "firstChildW=${firstChild?.measuredWidth} rail=${rail.measuredWidth} " +
-                "viewport=${rail.recyclerListView.width} screen=${AndroidUtilities.displaySize.x}",
-        )
-        assertTrue(
-            "the action menu keeps the source's ${AndroidUtilities.dp(200f)}px minimum, not its labels' width",
-            menu.measuredWidth >= AndroidUtilities.dp(200f),
-        )
-        val visibleChips = rail.recyclerListView.width / AndroidUtilities.dp(36f)
-        println("widths: chips visible at once = $visibleChips")
-        assertTrue(
-            "the rail shows the chips the source's menu width reserves (visible=$visibleChips)",
-            visibleChips >= 6,
-        )
-        assertTrue(
-            "the rail still scrolls - the ten are not crammed onto one screen (visible=$visibleChips)",
-            visibleChips < TEN_REACTIONS.size,
-        )
         harness.assertNoTelegramSideEffects()
     }
 

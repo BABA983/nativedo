@@ -115,24 +115,6 @@ internal class ComposerVoiceHostTest {
     }
 
     @Test
-    fun theEmptyReplyComposerOffersItsOwnMicrophoneAndBindsTheHost() {
-        val fragment = openReply()
-        val composer = composer(fragment)
-        assertEquals(
-            "an empty reply offers its microphone, not a hidden button",
-            View.VISIBLE,
-            composer.getSendButton()?.visibility,
-        )
-        val voice = fragment.voiceControllerForTest()
-        assertNotNull("the reply screen bound a voice host", voice)
-        assertNotNull(
-            "the host is bound to the composer's own delegate",
-            voice!!.boundRecordHostForTest(),
-        )
-        harness.assertNoTelegramSideEffects()
-    }
-
-    @Test
     fun theEmptyNewTopicOffersTheMicrophoneAndBindsTheHost() {
         val fragment = openNewTopic(NewTopicFragment.create())
         assertEquals(
@@ -165,6 +147,11 @@ internal class ComposerVoiceHostTest {
         grantRecordPermission(true)
         val fragment = openReply()
         val composer = composer(fragment)
+        assertEquals(
+            "an empty reply offers its microphone, not a hidden button",
+            View.VISIBLE,
+            composer.getSendButton()?.visibility,
+        )
         val voice = fragment.voiceControllerForTest()!!
         val host = voice.boundRecordHostForTest()
         assertNotNull("a recording host is bound", host)

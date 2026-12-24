@@ -343,38 +343,6 @@ internal class NextTopicPullTest {
     }
 
     @Test
-    fun theCardIsDrawnWhileThePullIsUp() {
-        serveWholeTopicWithSuggestions()
-        serveNextTopic()
-
-        val fragment = openTopic()
-        awaitWholeStream(fragment)
-        settleAtTheEnd()
-
-        val list = postList()
-        val x = list.width / 2f
-        val startY = list.height * 0.7f
-        val downTime = android.os.SystemClock.uptimeMillis()
-        list.dispatchTouchEvent(MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, x, startY, 0))
-        var time = downTime
-        for (i in 1..24) {
-            time = downTime + i * 16L
-            list.dispatchTouchEvent(
-                MotionEvent.obtain(downTime, time, MotionEvent.ACTION_MOVE, x, startY - 60f * i, 0),
-            )
-        }
-        val offset = pullingOffset()
-        println("next-topic: card offset $offset")
-        assertTrue("the pull is held past the threshold while drawn", offset > PULL_THRESHOLD_PX)
-        writeVisual("next-topic-pull-card")
-        list.dispatchTouchEvent(
-            MotionEvent.obtain(downTime, time + 16, MotionEvent.ACTION_CANCEL, x, startY - 1440f, 0),
-        )
-        harness.idleClock(400)
-        harness.assertNoTelegramSideEffects()
-    }
-
-    @Test
     fun aSecondReleaseWhileTheFirstIsOpeningOpensOnlyOneTopic() {
         serveWholeTopicWithSuggestions()
         serveNextTopic()
@@ -396,6 +364,7 @@ internal class NextTopicPullTest {
             )
         }
         assertTrue("the pull is past the threshold", pullingOffset() > PULL_THRESHOLD_PX)
+        writeVisual("next-topic-pull-card")
         list.dispatchTouchEvent(MotionEvent.obtain(downTime, time + 16, MotionEvent.ACTION_UP, x, startY - 1440f, 0))
         // A second let-go before the first has opened anything must not open a second screen.
         list.dispatchTouchEvent(MotionEvent.obtain(downTime, time + 32, MotionEvent.ACTION_UP, x, startY - 1440f, 0))

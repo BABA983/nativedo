@@ -155,13 +155,19 @@ internal class TopicHeaderAvatarTest {
     /** Measure the Canvas translation, not the marquee enable flag. */
     @Test
     fun theLongTitleMovesItsDrawingOverTime() {
-        val title = "A deliberately long topic title that cannot fit inside the center capsule and must scroll"
+        val title = "民航航空CaDav全新CaDav更新：一个长到必须滚动才能看全的中文标题"
         site.serveJson("t/$TOPIC_ID.json", org.json.JSONObject(topicJson()).put("title", title).toString())
         harness.bootApp()
         harness.await("the list") { rowCount() == 2 }
         harness.present(TopicFragment.forTopic(TOPIC_ID, title, "baba", authorTemplate))
         harness.await("the topic") { rowCount() == 1 }
+        harness.drawApp()
         val text = capsule().titleTextView
+        assertEquals("the row's title reached the capsule", title, text.text.toString())
+        assertTrue(
+            "a title known before the first pass holds its whole line (box=${text.height} th=${text.textHeight})",
+            text.height - text.paddingBottom >= text.textHeight,
+        )
         val bitmap = Bitmap.createBitmap(text.width, text.height, Bitmap.Config.ARGB_8888)
         val canvas = android.graphics.Canvas(bitmap)
         text.draw(canvas)
@@ -371,31 +377,6 @@ internal class TopicHeaderAvatarTest {
             laid.layoutX < initialX - 10,
         )
         harness.renderApp("header-profile-link-late-title")
-        harness.assertNoTelegramSideEffects()
-    }
-
-    /**
-     * The control for the link above: a topic opened from a row already names its title in the
-     * arguments, so the capsule is laid out with the real title from the first pass - the box holds
-     * the line without any later re-measure.
-     */
-    @Test
-    fun aRowThatNamesTheTitleDrawsTheCapsuleWholeAtOnce() {
-        val title = "民航航空CaDav全新CaDav更新：一个长到必须滚动才能看全的中文标题"
-        site.serveJson("t/$TOPIC_ID.json", org.json.JSONObject(topicJson()).put("title", title).toString())
-        harness.bootApp()
-        harness.await("the topic list") { rowCount() == 2 }
-        harness.present(TopicFragment.forTopic(TOPIC_ID, title, "baba", authorTemplate))
-        harness.await("the topic") { rowCount() == 1 }
-        harness.drawApp()
-        val titleView = capsule().titleTextView
-        assertEquals("the row's title reached the capsule", title, titleView.text.toString())
-        assertTrue(
-            "a title known before the first pass holds its whole line " +
-                "(box=${titleView.height} th=${titleView.textHeight})",
-            titleView.height - titleView.paddingBottom >= titleView.textHeight,
-        )
-        harness.renderApp("header-profile-row-title")
         harness.assertNoTelegramSideEffects()
     }
 
