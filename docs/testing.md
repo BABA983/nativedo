@@ -67,6 +67,9 @@ holds screenshots, a recording of the first three minutes, the requests and both
 A flow that has only ever passed proves little. Where a build from before the fix still
 exists, the same flow runs on it too and has to stop at the step the fix is about. Give
 a new flow such a run when there is one, and name the step, not just any failure.
+Only a failure that comes about every time makes such a run: the old blank screen after
+a login needed the login to end while its page slid in, which seven tries often miss, so
+that one is held by `SessionGateTest` instead.
 
 The emulator renders in software at about ten frames a second. It finds crashes, lost
 text, wrong screens and races between an answer and a screen that left; it says nothing
