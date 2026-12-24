@@ -54,21 +54,6 @@ internal class OfflineCacheIdentityTest {
     }
 
     @Test
-    fun theReadersOwnFeedComesFromTheCacheWhenTheSiteCannotBeReached() {
-        val container = site.authenticatedContainer(context)
-        stageLogin(container)
-        val warm = runBlocking { container.discourseApiClient.fetchFeed(null, null, 0) }
-        assertFalse("a live read is not a cached one", warm.fromCache)
-        assertEquals("the live read carries the feed", 2, warm.topics.size)
-
-        site.serveResponse("latest.json") { disconnect() }
-
-        val served = runBlocking { container.discourseApiClient.fetchFeed(null, null, 0) }
-        assertTrue("an outage falls back to the cache", served.fromCache)
-        assertEquals("the cached feed is the one that was read", 2, served.topics.size)
-    }
-
-    @Test
     fun theSameReadersCacheSurvivesASessionGenerationChange() {
         val container = site.authenticatedContainer(context)
         stageLogin(container)

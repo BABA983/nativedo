@@ -14,10 +14,9 @@ import org.telegram.ui.iv.RichTextStyle
  * The bridge between upstream's rich editor and the one text format linux.do stores: Discourse
  * markdown.
  *
- * <p>Import (site -> editor) uses upstream's own CommonMark parser, [MarkdownParser], for the
- * [TL_iv.RichMessage] the editor's constructor takes ([rawToRichMessage]) and, for the editor's
- * [BlockRow] model ([rawToBlocks] / [rawToHtml]), a thin block pass that keeps nested lists and
- * quotes and delegates every inline run back to the same upstream parser. Export (editor -> site)
+ * <p>Import (site -> editor) builds the editor's [BlockRow] model ([rawToBlocks] / [rawToHtml]) with
+ * a thin block pass that keeps nested lists and quotes and delegates every inline run to upstream's
+ * own CommonMark parser, [MarkdownParser]. Export (editor -> site)
  * renders the editor's blocks through upstream's own [RichHtml#serialize] and then writes the
  * markdown linux.do accepts ([blocksToRaw]).</p>
  *
@@ -32,25 +31,6 @@ object DiscourseRichText {
         IllegalArgumentException("linux.do cannot store $construct")
 
     // ------------------------------------------------------------------ import
-
-    /**
-     * Discourse markdown as the [TL_iv.RichMessage] upstream's editor constructor takes, parsed by
-     * upstream's own CommonMark parser. Uploads (which the parser renders as their label) are kept
-     * as the literal `!label` markdown so a reopen does not lose their `upload://` handle.
-     *
-     * <p>Upstream's parser emits its block model, whose lists and quotes are a single level; nested
-     * list/quote depth is rebuilt on the [rawToBlocks] path (through [rawToHtml]) instead.</p>
-     */
-    fun rawToRichMessage(raw: String?): TL_iv.RichMessage {
-        val blocks = ArrayList<TL_iv.PageBlock>()
-        if (!raw.isNullOrBlank()) {
-            MarkdownParser.parse(preserveImageMarkdown(raw), blocks)
-        }
-        if (blocks.isEmpty()) blocks.add(emptyParagraph())
-        val message = TL_iv.RichMessage()
-        message.blocks = blocks
-        return message
-    }
 
     /** Discourse markdown as the editor's own [BlockRow] list. */
     fun rawToBlocks(raw: String?): List<BlockRow> = RichHtml.parse(rawToHtml(raw))
@@ -318,12 +298,6 @@ object DiscourseRichText {
     /** Keeps `![label](upload://x)` readable instead of letting upstream drop its destination. */
     private fun preserveImageMarkdown(markdown: String): String =
         IMAGE_MARKDOWN.replace(markdown) { "\\![" }
-
-    private fun emptyParagraph(): TL_iv.pageBlockParagraph {
-        val paragraph = TL_iv.pageBlockParagraph()
-        paragraph.text = TL_iv.textEmpty()
-        return paragraph
-    }
 
     // ================================================================ editor HTML -> markdown
 

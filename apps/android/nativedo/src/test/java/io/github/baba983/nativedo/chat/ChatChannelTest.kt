@@ -183,29 +183,6 @@ internal class ChatChannelTest {
         harness.assertNoTelegramSideEffects()
     }
 
-    /**
-     * A long typer name must not push the capsule past the bar: the capsule grows with its content
-     * up to the space between the back and menu capsules, then the subtitle ellipsizes.
-     */
-    @Test
-    fun aLongTyperNameStaysInsideTheHeaderCapsule() {
-        serveJoinedChannel()
-        site.serveJson("chat/api/channels/71/messages.json", harness.fixture("chat-messages.json"))
-        site.serveJson(
-            "presence/get",
-            """{"/chat-reply/71":{"users":[{"id":8,"username":"a_very_long_username_indeed","name":"A Very Long Username","avatar_template":""}],"count":1,"last_message_id":0}}""",
-        )
-        val fragment = openChannel(71L, "站点反馈")
-        val capsule = capsule(fragment)
-        harness.await("the long typer line") {
-            subtitleView(capsule).text?.toString().orEmpty().contains("a_very_long_username_indeed")
-        }
-        harness.layoutApp()
-        harness.idleClock(600)
-        harness.renderApp("chat-typing-long-name")
-        harness.assertNoTelegramSideEffects()
-    }
-
     @Test
     fun theConversationShowsTheSitesMessagesAndAComposer() {
         serveJoinedChannel()

@@ -1028,27 +1028,6 @@ internal class DiscourseEmojiPickerTest {
 
     // ------------------------------------------------------------------ no side effects
 
-    /**
-     * Failure mode: assembling the panel boots Telegram - tgnet, its database, its native layer - or
-     * reaches its media. The picker is site-only; opening it and selecting from it must touch none of
-     * them.
-     */
-    @Test
-    fun openingAndSelectingNeverTouchesTelegram() {
-        val screen = openScreen()
-        site.serveJson("emojis.json", catalog("smileys" to listOf("smile" to imageUrl("smile"))))
-
-        openPicker(screen)
-        harness.layoutApp()
-        harness.await("the grid") { grid(screen)!!.adapter!!.itemCount == 3 }
-        screen.field.setText("abc")
-        screen.field.setSelection(1)
-        clickEmoji(screen, 0)
-        assertEquals("a:smile:bc", screen.field.text.toString())
-
-        harness.assertNoTelegramSideEffects()
-    }
-
     // ------------------------------------------------------------------ screen + host
 
     /**

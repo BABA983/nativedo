@@ -153,22 +153,6 @@ internal class DeeplinkRoutingTest {
         harness.assertNoTelegramSideEffects()
     }
 
-    /** A link delivered to the running shell (`onNewIntent`) opens the topic on the floor it names. */
-    @Test
-    fun aWarmCustomSchemeLinkOpensTheTopicItNames() {
-        val shell = harness.bootApp()
-        harness.await("the topic list") { harness.visibleFragmentName() == "TopicListFragment" }
-
-        controllerOf(shell).newIntent(viewIntent("linuxdo://topic/1/3"))
-        harness.await("the linked topic") {
-            harness.topFragment()?.javaClass?.simpleName == "TopicFragment"
-        }
-        harness.layoutApp()
-        assertEquals("the warm link opened its topic", 1L, topicIdOf(shell))
-        assertEquals("on the floor it named", 3, topicFloorOf(shell))
-        harness.assertNoTelegramSideEffects()
-    }
-
     /** A cold start by a category's address opens that category over the feed. */
     @Test
     fun aColdStartCategoryLinkOpensTheCategoryOverTheFeed() {

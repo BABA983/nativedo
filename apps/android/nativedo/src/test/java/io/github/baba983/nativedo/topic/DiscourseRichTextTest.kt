@@ -21,7 +21,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.telegram.messenger.ApplicationLoader
-import org.telegram.tgnet.tl.TL_iv
 import org.telegram.ui.iv.RichHtml
 
 /**
@@ -164,14 +163,6 @@ internal class DiscourseRichTextTest {
     }
 
     @Test
-    fun rawToRichMessageKeepsAnUploadsHandle() {
-        val message = DiscourseRichText.rawToRichMessage("![screenshot.png|1080x720](upload://9d5a2f6f0a1b.png)")
-        val urls = urlsOf(firstText(message))
-        println("rich: richMessage upload urls = $urls")
-        assertTrue("the upload handle is not dropped", urls.contains("upload://9d5a2f6f0a1b.png"))
-    }
-
-    @Test
     fun theSupportedFormattingSurvivesTheWireRoundTrip() {
         val cases = listOf(
             "a **bold** and *italic* word",
@@ -204,22 +195,6 @@ internal class DiscourseRichTextTest {
     }
 
     @Test
-    fun rawToRichMessageUsesUpstreamParsingAndKeepsEscapes() {
-        // The parent uses RichMessage directly; it must come from upstream's CommonMark parser, so
-        // an escaped asterisk is literal text and an unescaped one is emphasis.
-        val literal = DiscourseRichText.rawToRichMessage("a \\*literal\\* star")
-        val italic = DiscourseRichText.rawToRichMessage("a *slanted* word")
-        val bold = DiscourseRichText.rawToRichMessage("a **heavy** word")
-        val literalStyles = stylesOf(firstText(literal))
-        val italicStyles = stylesOf(firstText(italic))
-        val boldStyles = stylesOf(firstText(bold))
-        println("rich: richMessage styles literal=$literalStyles italic=$italicStyles bold=$boldStyles")
-        assertFalse("an escaped asterisk is not emphasis", literalStyles.contains("italic"))
-        assertTrue("an asterisk pair is emphasis", italicStyles.contains("italic"))
-        assertTrue("a double pair is bold", boldStyles.contains("bold"))
-    }
-
-    @Test
     fun aTelegramMediaIdHasNoDiscourseFormAndIsRefusedNotDropped() {
         // The editor carries an inserted photo as a numeric media id, which no `upload://` URL can
         // name; refusing tells the reader instead of dropping it from their post.
@@ -230,25 +205,5 @@ internal class DiscourseRichTextTest {
             "an embedded Telegram photo is reported, not silently dropped",
             thrown is DiscourseRichText.UnsupportedContentException,
         )
-    }
-
-    private fun firstText(message: TL_iv.RichMessage): TL_iv.RichText? =
-        (message.blocks.firstOrNull() as? TL_iv.pageBlockParagraph)?.text
-
-    private fun stylesOf(text: TL_iv.RichText?): Set<String> = when (text) {
-        null -> emptySet()
-        is TL_iv.textBold -> stylesOf(text.text) + "bold"
-        is TL_iv.textItalic -> stylesOf(text.text) + "italic"
-        is TL_iv.textStrike -> stylesOf(text.text) + "strike"
-        is TL_iv.textFixed -> stylesOf(text.text) + "code"
-        is TL_iv.textConcat -> text.texts.flatMap { stylesOf(it) }.toSet()
-        else -> stylesOf(text.text)
-    }
-
-    private fun urlsOf(text: TL_iv.RichText?): Set<String> = when (text) {
-        null -> emptySet()
-        is TL_iv.textUrl -> urlsOf(text.text) + text.url
-        is TL_iv.textConcat -> text.texts.flatMap { urlsOf(it) }.toSet()
-        else -> urlsOf(text.text)
     }
 }

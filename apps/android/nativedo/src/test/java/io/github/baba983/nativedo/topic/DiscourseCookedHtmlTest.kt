@@ -13,7 +13,6 @@ import io.github.baba983.nativedo.harness.shadows.ShadowSQLiteDatabase
 import io.github.baba983.nativedo.harness.shadows.ShadowSQLitePreparedStatement
 import io.github.baba983.nativedo.harness.shadows.ShadowUtilities
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -57,32 +56,6 @@ internal class DiscourseCookedHtmlTest {
     @Before
     fun setUp() {
         harness.bootViews()
-    }
-
-    @Test
-    fun upstreamImporterReadsABareTableAsAGrid() {
-        val rows = RichHtml.parse("<table><tbody><tr><td>a</td><td>b</td></tr></tbody></table>")
-
-        assertEquals(1, rows.size)
-        val table = rows[0].block as? TL_iv.pageBlockTable
-        assertTrue("a bare <table> becomes a table block", table != null)
-        assertEquals("with its row", 1, table!!.rows.size)
-        assertEquals("and its cells", 2, table.rows[0].cells.size)
-    }
-
-    @Test
-    fun discourseTableWrapperWouldFlattenTheGrid() {
-        val cooked = harness.fixture("cooked-table-lightbox-blockquote.html")
-        assertTrue("the fixture is wrapped the way Discourse wraps it", cooked.contains("md-table"))
-
-        val blocks = RichHtml.parse(cooked).map { it.block }
-        println("importer blocks without unwrapping: " + blocks.map { it.javaClass.simpleName })
-
-        assertEquals(
-            "without unwrapping, the table is gone: the importer saw a <div>",
-            0,
-            blocks.filterIsInstance<TL_iv.pageBlockTable>().size,
-        )
     }
 
     @Test

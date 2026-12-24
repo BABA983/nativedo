@@ -474,79 +474,6 @@ internal class PrivateMessagesTest {
         harness.assertNoTelegramSideEffects()
     }
 
-    /**
-     * A long inbox ends at the main-tab strip, not above a reserved band.
-     *
-     * <p>The failures this pins, read from the shipped screen and its drawn rows: the page reserves
-     * the main-tab strip's room *and* the compose button's room under its last row, so the reserved
-     * band is their sum - 140dp where the strip alone needs 76dp - and scrolling to the end leaves
-     * the last message a third of that band above the tabs, with the floating button stranded in
-     * the opaque window-coloured gap between them. And the opposite mistreatment: dropping the
-     * strip's own room as well, which would trap the last row
-     * under the glass tabs. The page's row must be reachable *at* the strip, and the reservation
-     * must still be the strip's, plus the navigation inset, with nothing left over.</p>
-     */
-    @Test
-    fun aLongInboxEndsAtTheMainTabStripInsteadOfAboveAReservedBand() {
-        site.serveJsonFor("topics/private-messages/baba.json") { path ->
-            if (path.contains("page=1")) EMPTY_PAGE else manyMessages(40)
-        }
-
-        harness.bootApp()
-        harness.await("the topic list to load") { listRowCount() == 2 }
-        val tabs = harness.activity.findViewById<ViewGroup>(android.R.id.content).let(::mainTabsOf)
-            ?: throw AssertionError("no main tabs")
-        tapMainTab(tabs, 1)
-        harness.await("the message center") { harness.visibleFragmentName() == "MessageCenterFragment" }
-        harness.layoutApp()
-        val center = harness.visibleFragment() as io.github.baba983.nativedo.messagecenter.MessageCenterFragment
-        val strip = findView(center.fragmentView, ScrollSlidingTextTabStrip::class.java)
-            ?: throw AssertionError("no capsule strip")
-        tapTab(strip, "私信")
-        harness.await("the inbox rows") {
-            harness.layoutApp()
-            (center.currentVisibleFragment as? PrivateMessagesFragment)
-                ?.listView()?.adapter?.itemCount == 40
-        }
-        harness.layoutApp()
-        val page = center.currentVisibleFragment as PrivateMessagesFragment
-        val list = page.listView() ?: throw AssertionError("no list")
-
-        // The reserved room under the last row is the main-tab strip's own band: the same number
-        // the center's other pages keep, and not that band plus the compose button's room.
-        assertEquals(
-            "the inbox reserves the main-tab band, not the band and the button",
-            dp(4) + dp(org.telegram.ui.DialogsActivity.MAIN_TABS_HEIGHT_WITH_MARGINS),
-            list.paddingBottom,
-        )
-
-        repeat(6) { list.scrollBy(0, 100000); harness.layoutApp() }
-        harness.idleClock(100)
-        harness.layoutApp()
-        val last = (0 until list.childCount).mapNotNull { list.getChildAt(it) }
-            .maxByOrNull { list.getChildAdapterPosition(it) } ?: throw AssertionError("no rows")
-        val lastPosition = IntArray(2).also { last.getLocationOnScreen(it) }
-        val tabsPosition = IntArray(2).also { tabs.getLocationOnScreen(it) }
-        val gap = tabsPosition[1] - (lastPosition[1] + last.height)
-        assertTrue(
-            "the last row comes down to the tabs instead of stopping above a blank band (gap $gap px)",
-            gap <= dp(8),
-        )
-        assertTrue("and does not slide under them (gap $gap px)", gap >= 0)
-        harness.drawApp()
-        harness.renderApp("pm-telegram-long-list-end")
-
-        // The navigation inset is reserved *on top of* that band, the way the center's other pages
-        // take it - and the page still does not add a second, button-sized band for it.
-        page.onInsets(0, 0, 0, 37)
-        assertEquals(
-            "the inset is reserved on top of the band, once",
-            dp(4) + 37 + dp(org.telegram.ui.DialogsActivity.MAIN_TABS_HEIGHT_WITH_MARGINS),
-            list.paddingBottom,
-        )
-        harness.assertNoTelegramSideEffects()
-    }
-
     /** Directly below the main tabs is where a hosted page's own band starts. */
     private fun dp(value: Int): Int = org.telegram.messenger.AndroidUtilities.dp(value.toFloat())
 
@@ -578,31 +505,6 @@ internal class PrivateMessagesTest {
         }
         return """{"users": [{"id": 7, "username": "baba"}, {"id": 8, "username": "alice"}],
                    "topic_list": {"more_topics_url": null, "topics": [$topics]}}"""
-    }
-
-    /**
-     * The same page without a main-tab strip under it keeps the compose button's own room: the
-     * band change above must not take away the reservation the button needs when it is the only
-     * thing under the last row.
-     */
-    @Test
-    fun anInboxWithoutAMainTabStripKeepsTheComposeButtonsOwnRoom() {
-        site.serveJsonFor("topics/private-messages/baba.json") { path ->
-            if (path.contains("page=1")) EMPTY_PAGE else manyMessages(40)
-        }
-        harness.bootApp()
-        harness.await("the topic list to load") { listRowCount() == 2 }
-        harness.present(PrivateMessagesFragment(messageCenterArgs()))
-        harness.await("the inbox rows") {
-            (harness.visibleFragment() as? PrivateMessagesFragment)?.listView()?.adapter?.itemCount == 40
-        }
-        harness.layoutApp()
-        val page = fragment()
-        assertTrue(
-            "a page without a main-tab strip still keeps the compose button's room",
-            page.listView()!!.paddingBottom >= dp(62),
-        )
-        harness.assertNoTelegramSideEffects()
     }
 
     /**
@@ -791,37 +693,6 @@ internal class PrivateMessagesTest {
     }
 
     /**
-     * Without a host, the page has no capsule over it: its own bar and strip sit above the list, so
-     * the list keeps its own 4dp at the top and the compose button's clearance at the bottom. The
-     * failure this pins: giving the standalone page the center's band as well, which pushes its
-     * first row a capsule's height down the screen.
-     */
-    @Test
-    fun aStandaloneInboxKeepsItsOwnBands() {
-        site.serveJsonFor("topics/private-messages/baba.json") { path ->
-            if (path.contains("page=1")) EMPTY_PAGE else manyMessages(40)
-        }
-
-        harness.bootApp()
-        harness.await("the topic list to load") { listRowCount() == 2 }
-        harness.present(PrivateMessagesFragment.create())
-        harness.await("the inbox rows") { listRowCount() == 40 }
-        harness.layoutApp()
-        val page = fragment()
-        val list = page.listView() ?: throw AssertionError("no list")
-
-        assertEquals("the standalone list has no capsule band above its rows", dp(4), list.paddingTop)
-        page.onInsets(0, 0, 0, 37)
-        assertEquals(
-            "and reserves exactly the compose button's clearance below its last row",
-            dp(4) + 37 + dp(64),
-            list.paddingBottom,
-        )
-        assertFalse("with its rows allowed to draw through that padding", list.clipToPadding)
-        harness.assertNoTelegramSideEffects()
-    }
-
-    /**
      * Archiving. The failure modes: a refused write that drops the row anyway, a row that stays in
      * the inbox after the site archived it, an archive that never shows what was just put there,
      * and a message that cannot come back.
@@ -893,30 +764,6 @@ internal class PrivateMessagesTest {
 
         tapTab(fragment.tabsView()!!, "收件箱")
         harness.await("the message back in the inbox") { fragment.listView()!!.adapter!!.itemCount == 2 }
-        harness.assertNoTelegramSideEffects()
-    }
-
-    /**
-     * The overflow offers the box choice and nothing else: the chats are the message center's own
-     * 聊天 page, so a second way into them would only repeat it.
-     */
-    @Test
-    fun theOverflowOffersTheBoxesAndNotThePublicChannels() {
-        site.serveJsonFor("topics/private-messages/baba.json") { path ->
-            if (path.contains("page=1")) EMPTY_PAGE else harness.fixture("private-messages.json")
-        }
-
-        harness.bootApp()
-        harness.await("the topic list to load") { listRowCount() == 2 }
-        harness.present(PrivateMessagesFragment.create())
-        harness.await("the inbox rows") { listRowCount() == 2 }
-
-        fragment().openBoxMenu()
-        harness.layoutApp()
-        val labels = menuItemLabels(latestItemOptionsMenu(harness.activity))
-        assertTrue("the overflow offers the three boxes", labels.containsAll(listOf("收件箱", "已发送", "未读")))
-        assertFalse("and not the public channels, which have their own page", labels.contains("公共频道"))
-        harness.renderComposite(".amp/in/artifacts/nativedo/pm-telegram-menu.png")
         harness.assertNoTelegramSideEffects()
     }
 

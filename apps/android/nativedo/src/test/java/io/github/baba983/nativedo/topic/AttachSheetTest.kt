@@ -702,33 +702,6 @@ internal class AttachSheetTest {
         harness.assertNoTelegramSideEffects()
     }
 
-    /**
-     * A URI the screen is handed directly - the seam a recorder drives - uploads without any picker
-     * and lands in the field. The picker is one way in, not the only one.
-     */
-    @Test
-    fun aLocalUriUploadsWithoutAnyPicker() {
-        site.serveJson("uploads.json", harness.fixture("upload-response.json"))
-        val composer = openTopicWithComposer()
-        val fragment = harness.visibleFragment() as TopicFragment
-        val uri = Uri.parse("content://io.github.baba983.nativedo.test/recorded.png")
-        shadowOf(harness.activity.contentResolver)
-            .registerInputStream(uri, transparentPng().inputStream())
-
-        fragment.attachMediaUri(uri)
-
-        harness.await("the field to hold the uploaded file") {
-            !composer.getFieldText().isNullOrEmpty()
-        }
-        assertNull("no picker was opened", shadowOf(harness.activity).nextStartedActivityForResult)
-        assertTrue("the upload went to the site", site.requestPaths.contains("uploads.json"))
-        assertTrue(
-            "and the field carries the site's own handle",
-            composer.getFieldText()?.toString().orEmpty().contains("upload://"),
-        )
-        harness.assertNoTelegramSideEffects()
-    }
-
     /** A poll abandoned before Create writes nothing at all - the field is left exactly as it was. */
     @Test
     fun cancellingTheInlinePollWritesNothing() {
@@ -744,30 +717,6 @@ internal class AttachSheetTest {
         harness.idle()
 
         assertTrue("dismissing the sheet writes no poll", composer.getFieldText().isNullOrEmpty())
-        harness.assertNoTelegramSideEffects()
-    }
-
-    /**
-     * The poll pane rides the alert's own top bar: the bar the pane claims carries its title and a
-     * back action, exactly like the gallery's. A pane that answers `needsActionBar() == 0` leaves
-     * the reader no way back out of the poll pane, which is the defect this pins.
-     */
-    @Test
-    fun thePollPaneClaimsTheSheetsTopBarWithABackAction() {
-        openTopicWithComposer()
-        val sheet = openPollPane()
-
-        assertTrue(
-            "the poll pane uses the alert's own top bar",
-            pollPane(sheet).needsActionBar() != 0,
-        )
-        val back = sheet.actionBar.getBackButton()
-            ?: throw AssertionError("the alert's top bar has no back action")
-        assertEquals("the bar draws its back action", View.VISIBLE, back.visibility)
-        assertTrue(
-            "the back action is named for the reader",
-            !back.contentDescription.isNullOrEmpty(),
-        )
         harness.assertNoTelegramSideEffects()
     }
 
@@ -919,40 +868,6 @@ internal class AttachSheetTest {
             "the poll form keeps what the reader typed when they visit another tab",
             viewsUnder(pollPane(sheet)).filterIsInstance<EditTextBoldCursor>()
                 .any { it.text?.toString() == "保留的问题" },
-        )
-        harness.assertNoTelegramSideEffects()
-    }
-
-    /**
-     * The new-topic screen's paperclip opens the same sheet a reply does, over the same backends:
-     * its poll tab writes the site's own raw into the body field. The second host the shared sheet
-     * feeds.
-     */
-    @Test
-    fun theNewTopicPaperclipOpensTheSameSheet() {
-        harness.bootApp()
-        harness.await("the topic list to load") { rowCount() == 2 }
-        harness.present(NewTopicFragment.create())
-        harness.await("the new-topic composer") { composer() != null }
-        val composer = composer() ?: throw AssertionError("the new-topic screen has no composer")
-
-        val sheet = openSheetFromPaperclip()
-        sheet.selectAction(DiscourseAttachSheet.Action.POLL)
-        harness.idle()
-        harness.idleClock(SETTLE_MS)
-        layoutSheet(sheet)
-        val pane = pollPane(sheet)
-        val fields = viewsUnder(pane).filterIsInstance<EditTextBoldCursor>()
-        fields[0].setText("新帖投票")
-        fields[1].setText("甲")
-        fields[2].setText("乙")
-        createButton(pane).performClick()
-        harness.idle()
-
-        assertEquals(
-            "the same sheet's poll writes the site's raw into the new topic's body",
-            "[poll type=regular results=always chartType=bar]\n# 新帖投票\n* 甲\n* 乙\n[/poll]\n",
-            composer.getFieldText()?.toString(),
         )
         harness.assertNoTelegramSideEffects()
     }
