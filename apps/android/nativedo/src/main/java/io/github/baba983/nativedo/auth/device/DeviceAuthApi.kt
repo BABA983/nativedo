@@ -36,8 +36,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
  * payload encrypted to that public key. The decrypted payload carries a User API Key - a header
  * credential, not a cookie session.
  *
- * Shapes: https://github.com/discourse/discourse/pull/40189 (core, 2026.6+), contract copy in
- * `contracts/discourse/device-authorization.md`.
+ * Shapes: https://github.com/discourse/discourse/pull/40189 (core, 2026.6+).
  */
 @Serializable
 data class DeviceCreateRequest(

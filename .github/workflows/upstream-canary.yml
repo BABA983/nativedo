@@ -4,7 +4,7 @@ name: upstream-canary
 #
 # It reports only. It never pushes a branch, never merges into `main` and never
 # advances the subtree pin; the deliberate upgrade (every one or two minor
-# releases, AGENTS.md) is a reviewed `git subtree` change on its own branch.
+# releases) is a reviewed `git subtree` change on its own branch.
 #
 # The merge is the one an upgrade makes: git-subtree's squash commit merged into
 # the prefix with its subtree strategy, so conflicts are the upgrade's conflicts.

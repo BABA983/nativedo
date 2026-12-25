@@ -5,8 +5,7 @@ target; iOS is a scaffold.
 
 ## Before you start
 
-- Read [AGENTS.md](AGENTS.md), [docs/code-layout.md](docs/code-layout.md) and the
-  relevant page under [docs/](docs/README.md).
+- Read [AGENTS.md](AGENTS.md) and [docs/code-layout.md](docs/code-layout.md).
 - Keep our code in `apps/android/nativedo`. The `apps/android/telegram` subtree is
   pinned upstream code: do not edit it except for the narrow `NativeDoHooks` call
   sites described in AGENTS.md.
@@ -43,7 +42,7 @@ localized change, run the affected test class rather than the whole suite.
 - Do not include generated build output, APKs, native `.so` files or signing
   material.
 - If a change touches a contract or fixture, update
-  [contracts/discourse](contracts/discourse/README.md) and the matching fixture in
+  [contracts/discourse/endpoints.md](contracts/discourse/endpoints.md) and the matching fixture in
   the same pull request.
 - Report security problems privately as described in [SECURITY.md](SECURITY.md),
   not in a public issue or pull request.

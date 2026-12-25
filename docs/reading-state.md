@@ -5,8 +5,8 @@
 `CookieManager` is the single jar for login, the in-app browser and native requests.
 A second persisted jar cannot safely mirror a rotating `_t`. Late responses are
 fenced against newer tokens; challenge evidence preserves the session rather than
-pretending it is logout. The [auth contract](../contracts/discourse/auth-flow.md)
-owns the exact rules, including CSRF and explicit recovery.
+pretending it is logout. `SessionResponseEvidenceTest` and `SharedCookieJarTest` hold
+the exact rules.
 
 The app stores no login-form username or password. The login WebView's fields are
 filled by Android's Autofill framework and the reader's password manager, not by a
@@ -20,10 +20,9 @@ device-to-device transfer.
 The [composition root](../apps/android/nativedo/src/main/java/io/github/baba983/nativedo/core/di/AppContainer.kt)
 shares this boundary with repositories and MessageBus. The device authorization
 flow produces a separate User API Key; entering the app with it is an explicit
-alternative session (header credential, no cookies, no CSRF), and a WebView cookie
+alternative session (header credential, no cookie but `cf_clearance`, no CSRF), and a WebView cookie
 login supersedes it again. It is not a cookie session and grants nothing beyond
-the scopes the site allowed at approval time. See its
-[contract](../contracts/discourse/device-authorization.md).
+the scopes the site allowed at approval time.
 
 ### User-shared session diagnostics
 
@@ -214,10 +213,6 @@ rejected too: the two glass circles are already one stack, and this is a reading
 mode that the overflow and the capsule can carry without a control that competes
 with navigation.
 
-The legacy `:app` page restores the exit viewport before falling back to read
-progress; explicit floor links and a user drag take precedence. See the
-[scoped viewport contract](../contracts/discourse/models.md#local-topic-viewport).
-
 ### A page that did not arrive
 
 A page that fails while rows are already on screen keeps them and says in passing
@@ -386,7 +381,7 @@ do not clear that block.
 
 A recovery racing an in-flight report must not be lost or produce duplicate
 reports; a later challenge must still block. Scheduling details belong in the
-reporter, and race-verification guidance in [testing](testing.md#retain-contracts-not-implementation-mirrors).
+reporter.
 
 ## Offline content is not write authority
 

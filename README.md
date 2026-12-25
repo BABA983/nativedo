@@ -3,15 +3,15 @@
 A native client for [linux.do](https://linux.do/), built with Telegram's Android UI
 and Discourse's APIs. Android is the active target; `apps/ios` is a future scaffold.
 
-Start with the [design index](docs/README.md) for architecture and rationale,
-[Discourse contracts](contracts/discourse/README.md) for wire semantics, and
+Start with the [code layout](docs/code-layout.md) for architecture,
+[Discourse endpoints](contracts/discourse/endpoints.md) for wire semantics, and
 [AGENTS.md](AGENTS.md) for contributor instructions.
 
 ## Layout
 
 - `apps/android/nativedo` — **active app**, our product code.
 - `apps/android/telegram` — full upstream Telegram subtree, the Gradle root, and narrow host hooks.
-- `contracts/discourse` — endpoint, model and authentication contracts.
+- `contracts/discourse` — the Discourse endpoint contract.
 - `fixtures/discourse` — sample wire payloads used by tests.
 
 The legacy `:app` / standalone `TMessagesProj` build was archived at tag
@@ -147,17 +147,18 @@ https://github.com/BABA983/nativedo/releases/latest.
 
 ## Checks
 
-Run Gradle commands sequentially, not in parallel. Test scope and device limitations
-are explained in [testing](docs/testing.md).
+Run Gradle commands sequentially, not in parallel. A host test drives the production screen
+against a fake site; it is not a device or live-site pass.
 
 ```sh
 # Active app: production UI/network wiring against the fake site on the host JVM.
 ./apps/android/telegram/gradlew -p apps/android/telegram :nativedo:testDebugUnitTest --quiet
 # Narrow a run by appending --tests '<fully-qualified test class>'.
 
-# Upstream hook boundary and dependency tooling.
+# Upstream hook boundary, repository rules and dependency tooling.
 ./scripts/telegram-hook-guard.sh
-python3 -m unittest discover -s scripts/tests -t scripts/tests -p 'test_telegram_*.py'
+./scripts/nativedo_lint.py
+python3 -m unittest discover -s scripts/tests -t scripts/tests
 ./scripts/telegram-deps.sh --verify
 ```
 

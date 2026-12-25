@@ -2,7 +2,7 @@
 
 The active app hosts Telegram's UI, not Telegram's service. This is why product
 code is outside the upstream subtree while presentation objects may use upstream
-types. See [upstream hosting](upstream-hosting.md) for the host seam.
+types. The host seam is `NativeDoHooks`.
 
 ## One Android build
 

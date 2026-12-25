@@ -552,7 +552,7 @@ interface DiscourseApiService {
     suspend fun csrf(): CsrfResponseDto
 
     // Discourse user activity stream. filter values: 4 = topics created,
-    // 5 = replies/posts. Returns a uniform action feed (see contracts/discourse).
+    // 5 = replies/posts. Returns a uniform action feed (see contracts/discourse/endpoints.md).
     @GET("user_actions.json")
     suspend fun userActions(
         @Query("username") username: String,
@@ -1254,7 +1254,7 @@ data class DiscoursePollDto(
 data class DiscoursePollOptionDto(
     val id: String,
     val html: String = "",
-    /** Missing, not null, while the reader may not see results; see `contracts/discourse/models.md`. */
+    /** Missing, not null, while the reader may not see results. */
     val votes: Int? = null,
     /** Only a vote response carries the reader's own selection. */
     val chosen: Boolean = false,
