@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Repo hook: run the Telegram hook guard before every commit.
+# Repo hook: run the Telegram hook guard and the NativeDo lint before every commit.
 #
 # Installed by `git config core.hooksPath .githooks` (.agents/setup does this
 # automatically). Keep it fast: the full check belongs in CI, not here.
 set -euo pipefail
 
 ROOT="$(git rev-parse --show-toplevel)"
-exec "$ROOT/scripts/telegram-hook-guard.sh"
+"$ROOT/scripts/telegram-hook-guard.sh"
+exec "$ROOT/scripts/nativedo_lint.py"
