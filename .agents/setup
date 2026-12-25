@@ -169,17 +169,18 @@ log "Toolchain environment exported to ~/.bash_profile and ~/.bashrc"
 
 # --- Bound build memory without modifying the upstream subtree ---------------
 # Upstream gives Gradle an 8 GB heap. Combined with test/native allocations that
-# can exhaust even a 16 GB orb. User-level properties take precedence over the
-# subtree's defaults; refresh only our managed block on stale snapshots.
+# can exhaust even a 16 GB orb. An 8 GB orb kills a command at 6 GB, which a 3 GB
+# Gradle heap beside a 3 GB test heap reaches. User-level properties take precedence
+# over the subtree's defaults; refresh only our managed block on stale snapshots.
 gradle_user_props="$HOME/.gradle/gradle.properties"
 mem_total_kb="$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo)"
 mem_total_kb="${mem_total_kb:-0}"
 if (( mem_total_kb < 6000000 )); then
   gradle_heap=1536m
 else
-  gradle_heap=3g
+  gradle_heap=2g
 fi
-log "Orb RAM $(( mem_total_kb / 1024 )) MiB: Gradle heap $gradle_heap, 2 workers in $gradle_user_props"
+log "Orb RAM $(( mem_total_kb / 1024 )) MiB: Gradle heap $gradle_heap, test heap 1536 MiB, 1 worker in $gradle_user_props"
 mkdir -p "$(dirname "$gradle_user_props")"
 if [[ -f "$gradle_user_props" ]]; then
   # The old small-orb block and the current block both end at this property.
@@ -187,8 +188,9 @@ if [[ -f "$gradle_user_props" ]]; then
 fi
 cat >>"$gradle_user_props" <<EOF
 # linuxdo-native orb memory cap (managed by .agents/setup)
-org.gradle.jvmargs=-Xmx$gradle_heap -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8
-org.gradle.workers.max=2
+org.gradle.jvmargs=-Xmx$gradle_heap -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8
+org.gradle.workers.max=1
+nativedo.test.maxHeapSize=1536m
 org.gradle.parallel=false
 kotlin.compiler.execution.strategy=in-process
 kotlin.daemon.jvmargs=-Xmx1024m
