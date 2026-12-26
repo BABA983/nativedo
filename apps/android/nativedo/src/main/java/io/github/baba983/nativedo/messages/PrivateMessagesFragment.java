@@ -49,7 +49,7 @@ import io.github.baba983.nativedo.core.di.AppContainer;
 import io.github.baba983.nativedo.core.model.TopicSummary;
 import io.github.baba983.nativedo.core.session.AppSessionState;
 import io.github.baba983.nativedo.feature.messages.data.PrivateMessageBox;
-import io.github.baba983.nativedo.core.ui.RowsAdapter;
+import io.github.baba983.nativedo.topic.RowsAdapter;
 import io.github.baba983.nativedo.feature.topic.data.TopicReadMarks;
 import io.github.baba983.nativedo.messagecenter.MessageCenterChild;
 import io.github.baba983.nativedo.sessionui.SessionUi;

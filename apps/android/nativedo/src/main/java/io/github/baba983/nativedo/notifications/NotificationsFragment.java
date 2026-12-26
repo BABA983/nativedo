@@ -42,7 +42,7 @@ import io.github.baba983.nativedo.core.model.NotificationCursor;
 import io.github.baba983.nativedo.core.model.NotificationItem;
 import io.github.baba983.nativedo.core.model.NotificationPage;
 import io.github.baba983.nativedo.core.session.AppSessionState;
-import io.github.baba983.nativedo.core.ui.RowsAdapter;
+import io.github.baba983.nativedo.topic.RowsAdapter;
 import io.github.baba983.nativedo.feature.notifications.data.NotificationRepository;
 import io.github.baba983.nativedo.messagecenter.MessageCenterChild;
 import io.github.baba983.nativedo.sessionui.SessionUi;

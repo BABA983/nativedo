@@ -1,4 +1,4 @@
-package io.github.baba983.nativedo.core.ui;
+package io.github.baba983.nativedo.topic;
 
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.DiffUtil;
