@@ -12,6 +12,7 @@ import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.CacheChart;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RecyclerListView;
+import org.telegram.ui.Components.SlideChooseView;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalRecyclerView;
 
@@ -197,28 +198,35 @@ public class StorageFragment extends BaseFragment {
         return mb >= 1024 ? (mb / 1024) + " GB" : mb + " MB";
     }
 
-    /** Offers one setting's choices; picking one stores it and sweeps with it at once. */
+    /** The slider reports intermediate stops even on a cancelled drag. Only Apply may sweep. */
     private void choose(String title, int[] values, boolean keep) {
         Context context = getParentActivity();
         if (context == null) {
             return;
         }
         String[] labels = new String[values.length];
+        int current = keep ? StorageJanitor.keepDays(context) : StorageJanitor.limitMb(context);
+        int selected = 0;
         for (int i = 0; i < values.length; i++) {
             labels[i] = keep ? keepText(values[i]) : limitText(values[i]);
-        }
-        int current = keep ? StorageJanitor.keepDays(context) : StorageJanitor.limitMb(context);
-        int selected = -1;
-        for (int i = 0; i < values.length; i++) {
             if (values[i] == current) selected = i;
         }
-        showDialog(org.telegram.ui.Components.AlertsCreator.createSingleChoiceDialog(
-                getParentActivity(), labels, title, selected, (dialog, which) -> {
-                    int keepDays = keep ? values[which] : StorageJanitor.keepDays(context);
-                    int limitMb = keep ? StorageJanitor.limitMb(context) : values[which];
-                    StorageJanitor.update(context, keepDays, limitMb, this::loadSizes);
+        SlideChooseView slider = new SlideChooseView(context, getResourceProvider());
+        slider.setOptions(selected, labels);
+        int[] pending = { current };
+        slider.setCallback(index -> pending[0] = values[index]);
+        showDialog(new AlertDialog.Builder(context, getResourceProvider())
+                .setTitle(title)
+                .setMessage("应用后会立即清理超出新限制的缓存。")
+                .setView(slider)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("应用", (dialog, which) -> {
+                    if (pending[0] == current || getVisibleDialog() != dialog) return;
+                    int days = keep ? pending[0] : StorageJanitor.keepDays(context);
+                    int limit = keep ? StorageJanitor.limitMb(context) : pending[0];
+                    StorageJanitor.update(context, days, limit, this::loadSizes);
                     notifyRowsChanged();
-                }));
+                }).create());
     }
 
     private String sizeText(long bytes) {

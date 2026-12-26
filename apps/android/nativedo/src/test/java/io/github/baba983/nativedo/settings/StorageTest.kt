@@ -21,6 +21,7 @@ import io.github.baba983.nativedo.harness.shadows.ShadowSQLiteDatabase
 import io.github.baba983.nativedo.harness.shadows.ShadowSQLitePreparedStatement
 import io.github.baba983.nativedo.harness.shadows.ShadowUtilities
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -85,6 +86,39 @@ internal class StorageTest {
     }
 
     @Test
+    fun changingTheSliderOnlySweepsOnceTheReaderAppliesIt() {
+        val shell = bootToSettings()
+        clickNamedRow("缓存占用与清理")
+        harness.await("storage") { currentFragmentName(shell) == "StorageFragment" }
+        harness.idleClock(500)
+        val cached = File(FileLoader.checkDirectory(FileLoader.MEDIA_DIR_CACHE), "five-days.bin")
+        cached.writeBytes(ByteArray(4096))
+        assertTrue(cached.setLastModified(System.currentTimeMillis() - 5 * 86_400_000L))
+
+        fun preview(label: String, expected: String, shot: String): AlertDialog {
+            clickNamedRow(label)
+            val dialog = ShadowDialog.getLatestDialog() as AlertDialog
+            val slider = viewsUnder(dialog.window!!.decorView)
+                .filterIsInstance<org.telegram.ui.Components.SlideChooseView>().single()
+            assertTrue(slider.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD, null))
+            harness.idleClock(400)
+            assertTrue(slider.createAccessibilityNodeInfo().text.toString() == expected)
+            harness.renderComposite(".amp/in/artifacts/nativedo/$shot.png")
+            assertTrue(cached.exists())
+            return dialog
+        }
+        confirmButton(preview("缓存上限", "300 MB", "storage-limit-preview"), "取消")
+        assertTrue(StorageJanitor.limitMb(harness.context) == 1024)
+        confirmButton(preview("保留时间", "3 天", "storage-days-preview"), "取消")
+        assertTrue(StorageJanitor.keepDays(harness.context) == 7)
+        confirmButton(preview("保留时间", "3 天", "storage-days-apply"), "应用")
+        harness.await("only the confirmed three-day limit removes the old file") { !cached.exists() }
+        assertTrue(StorageJanitor.keepDays(harness.context) == 3)
+        assertTrue(StorageJanitor.limitMb(harness.context) == 1024)
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
     fun clearingTheCacheEmptiesTheMediaFilesAndKeepsTheSession() {
         val shell = bootToSettings()
 
@@ -132,9 +166,10 @@ internal class StorageTest {
      */
     @Test
     fun theDailySweepExpiresOldMediaAndKeepsTheNewestUnderTheLimit() {
-        val context = org.telegram.messenger.ApplicationLoader.applicationContext
-        context.getSharedPreferences(StorageJanitor.PREFS, 0).edit().putInt("limit_mb", 300).commit()
-        org.telegram.messenger.ImageLoader.getInstance()
+        val context = harness.context
+        context.getSharedPreferences(StorageJanitor.PREFS, 0).edit().clear().putInt("limit_mb", 300).commit()
+        // The static FileLoader can still point at the preceding Robolectric app's cache.
+        FileLoader.setMediaDirs(org.telegram.messenger.ImageLoader.getInstance().createMediaPaths())
         val cacheDir = FileLoader.checkDirectory(FileLoader.MEDIA_DIR_CACHE)
             ?: throw AssertionError("the media directories are not initialised")
         val now = System.currentTimeMillis()
@@ -153,7 +188,10 @@ internal class StorageTest {
         val inFlight = file(uploads, "2-in-flight.jpg", 4096, 0)
 
         bootToSettings()
-        harness.await("the sweep") { !olderLarge.exists() && !abandoned.exists() }
+        assertEquals(300, StorageJanitor.limitMb(harness.activity))
+        assertEquals(cacheDir, FileLoader.checkDirectory(FileLoader.MEDIA_DIR_CACHE))
+        harness.await("the abandoned upload to expire") { !abandoned.exists() }
+        assertFalse("the oldest large file is evicted", olderLarge.exists())
 
         assertFalse("media past the one-week keep period expires", expired.exists())
         assertTrue("past the 300 MB limit the newest large file stays", newerLarge.exists())
