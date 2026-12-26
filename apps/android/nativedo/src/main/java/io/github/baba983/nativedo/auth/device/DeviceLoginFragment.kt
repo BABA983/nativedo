@@ -6,7 +6,6 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -25,11 +24,13 @@ import org.telegram.messenger.browser.Browser
 import org.telegram.ui.ActionBar.ActionBar
 import org.telegram.ui.ActionBar.BaseFragment
 import org.telegram.ui.ActionBar.Theme
+import org.telegram.ui.Cells.TextInfoPrivacyCell
+import org.telegram.ui.Stories.recorder.ButtonWithCounterView
 
 /**
  * The experimental entry for Discourse's User API Key device authorization: it asks linux.do for
- * a code, hands the approval page to the app's own in-app browser (the jar's session is already
- * signed in there), polls in the background, and shows what came back.
+ * a code, opens the approval page in the system browser (falling back to the in-app browser),
+ * polls in the background, and shows what came back.
  *
  * Authorizing stores the key; the separate explicit step in the authorized state
  * ([enterAppWithStoredKey]) is what enters the app with it, so merely opening this screen
@@ -44,11 +45,11 @@ class DeviceLoginFragment : BaseFragment() {
 
     private lateinit var statusView: TextView
     private lateinit var codeView: TextView
-    private lateinit var openButton: Button
-    private lateinit var copyCodeButton: Button
-    private lateinit var enterButton: Button
-    private lateinit var retryButton: Button
-    private lateinit var revokeButton: Button
+    private lateinit var openButton: ButtonWithCounterView
+    private lateinit var copyCodeButton: ButtonWithCounterView
+    private lateinit var enterButton: ButtonWithCounterView
+    private lateinit var retryButton: ButtonWithCounterView
+    private lateinit var revokeButton: ButtonWithCounterView
 
     override fun createView(context: Context): View {
         actionBar.setBackButtonImage(org.telegram.messenger.R.drawable.ic_ab_back)
@@ -103,48 +104,30 @@ class DeviceLoginFragment : BaseFragment() {
         }
         column.addView(codeView, matchWidth())
 
-        openButton = themedButton(context, "在系统浏览器中打开授权页").apply {
-            visibility = View.GONE
-            setOnClickListener { openInBrowser() }
-        }
-        column.addView(openButton, matchWidthWithTop(dp(16)))
+        fun action(label: String, filled: Boolean, click: () -> Unit) =
+            ButtonWithCounterView(context, filled, resourceProvider).apply {
+                setText(label, false)
+                visibility = View.GONE
+                setOnClickListener { click() }
+                column.addView(this, matchWidth().apply { height = dp(48); topMargin = dp(10) })
+            }
 
-        copyCodeButton = themedButton(context, "复制授权码").apply {
-            visibility = View.GONE
-            setOnClickListener { copyUserCode() }
-        }
-        column.addView(copyCodeButton, matchWidthWithTop(dp(10)))
-
-        retryButton = themedButton(context, "重新申请授权码").apply {
-            visibility = View.GONE
-            setOnClickListener { controller.startLogin() }
-        }
-        column.addView(retryButton, matchWidthWithTop(dp(10)))
-
-        enterButton = themedButton(context, "使用此登录进入应用").apply {
-            visibility = View.GONE
-            setOnClickListener { enterAppWithStoredKey() }
-        }
-        column.addView(enterButton, matchWidthWithTop(dp(10)))
+        openButton = action("在系统浏览器中打开授权页", true, ::openInBrowser)
+        copyCodeButton = action("复制授权码", false, ::copyUserCode)
+        retryButton = action("重新申请授权码", true) { controller.startLogin() }
+        enterButton = action("使用此登录进入应用", true, ::enterAppWithStoredKey)
 
         column.addView(
-            TextView(context).apply {
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText))
+            TextInfoPrivacyCell(context, 0, resourceProvider).apply {
                 text = "说明：这是 Discourse 官方的设备授权流程——用系统浏览器打开授权页（里面可能已经是你登录着的站点），" +
                     "确认后 App 拿到一把 " +
                     "User API Key（请求头凭证，保存在本机 AndroidKeyStore 加密存储）。" +
                     "点“使用此登录进入应用”后即以这把密钥登录。它只能看公开帖子和通知；回帖、点赞、私信和书签需要网页登录。"
-                setLineSpacing(dp(3).toFloat(), 1f)
             },
-            matchWidthWithTop(dp(18)),
+            matchWidth(),
         )
 
-        revokeButton = themedButton(context, "撤销本机保存的设备密钥").apply {
-            visibility = View.GONE
-            setOnClickListener { controller.revokeStoredKey() }
-        }
-        column.addView(revokeButton, matchWidthWithTop(dp(18)))
+        revokeButton = action("撤销本机保存的设备密钥", false) { controller.revokeStoredKey() }
 
         fragmentView = root
 
@@ -177,7 +160,7 @@ class DeviceLoginFragment : BaseFragment() {
                 statusView.text = "正在向 linux.do 申请授权码…"
             }
             is DeviceLoginController.State.Waiting -> {
-                statusView.text = "在下方按钮打开的站内浏览器里确认这个授权码（10 分钟内有效）："
+                statusView.text = "请在系统浏览器中确认以下授权码（10 分钟内有效）："
                 codeView.text = newState.userCode
                 codeView.visibility = View.VISIBLE
                 copyCodeButton.visibility = View.VISIBLE
@@ -256,20 +239,8 @@ class DeviceLoginFragment : BaseFragment() {
         }
     }
 
-    private fun themedButton(context: Context, label: String): Button =
-        Button(context).apply {
-            text = label
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            isAllCaps = false
-            setTextColor(Theme.getColor(Theme.key_featuredStickers_buttonText))
-            setBackgroundColor(Theme.getColor(Theme.key_featuredStickers_addButton))
-        }
-
     private fun matchWidth(): LinearLayout.LayoutParams =
         LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-
-    private fun matchWidthWithTop(top: Int): LinearLayout.LayoutParams =
-        matchWidth().apply { topMargin = top }
 
     private fun dp(value: Int): Int = AndroidUtilities.dp(value.toFloat())
 

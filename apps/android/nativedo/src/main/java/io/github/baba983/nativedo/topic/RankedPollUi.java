@@ -11,6 +11,7 @@ import android.widget.TextView;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.Cells.CheckBoxCell;
 import org.telegram.ui.Components.LayoutHelper;
 
 import java.util.ArrayList;
@@ -35,8 +36,12 @@ final class RankedPollUi {
         boolean voted = !order.isEmpty();
         LinearLayout rows = new LinearLayout(fragment.getParentActivity());
         rows.setOrientation(LinearLayout.VERTICAL);
-        TextView hint = text(rows, colors, Theme.key_dialogTextGray3, 14);
+        TextView hint = new TextView(rows.getContext());
+        hint.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+        hint.setTextColor(Theme.getColor(Theme.key_dialogTextGray3, colors));
+        hint.setPadding(dp(24), dp(12), dp(24), dp(12));
         hint.setText("先选最想要的，再依次往下；再点一次取消。没选的算弃权。");
+        rows.addView(hint, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
         AlertDialog.Builder builder = new AlertDialog.Builder(fragment.getParentActivity(), colors)
                 .setTitle("排序投票")
                 .setView(rows)
@@ -47,13 +52,14 @@ final class RankedPollUi {
                     (dialog, which) -> onVote.accept(new PollVoteSelection(new ArrayList<>(), true)));
         }
         AlertDialog dialog = builder.create();
-        List<TextView> options = new ArrayList<>();
+        List<CheckBoxCell> options = new ArrayList<>();
         Runnable update = () -> {
             for (int index = 0; index < options.size(); index++) {
                 PostPollOption option = poll.getOptions().get(index);
                 int rank = order.indexOf(option.getId()) + 1;
-                options.get(index).setText((rank == 0 ? "◯" : DiscoursePolls.rankMark(rank)) + " " + option.getLabel());
-                options.get(index).setContentDescription(option.getLabel() + (rank == 0 ? "，未选" : "，第 " + rank));
+                CheckBoxCell row = options.get(index);
+                row.getCheckBoxRound().setChecked(rank - 1, rank != 0, row.isAttachedToWindow());
+                row.setContentDescription(option.getLabel() + (rank == 0 ? "，未选" : "，第 " + rank));
             }
             View send = dialog.getButton(DialogInterface.BUTTON_POSITIVE);
             if (send != null) {
@@ -62,7 +68,15 @@ final class RankedPollUi {
             }
         };
         for (PostPollOption option : poll.getOptions()) {
-            TextView row = text(rows, colors, Theme.key_dialogTextBlack, 16);
+            CheckBoxCell row = new CheckBoxCell(rows.getContext(), CheckBoxCell.TYPE_CHECK_BOX_ROUND, 24, colors);
+            row.setMultiline(true);
+            row.getTextView().setPadding(0, dp(12), 0, dp(12));
+            row.setMinimumHeight(dp(50));
+            row.setTextColor(Theme.getColor(Theme.key_dialogTextBlack, colors));
+            row.setText(option.getLabel(), "", false, false);
+            row.getCheckBoxRound().setColor(Theme.key_dialogCheckboxSquareBackground,
+                    Theme.key_dialogCheckboxSquareUnchecked, Theme.key_dialogCheckboxSquareCheck);
+            row.getCheckBoxRound().setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             row.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_dialogButtonSelector, colors), Theme.RIPPLE_MASK_ALL));
             row.setOnClickListener(v -> {
                 if (!order.remove(option.getId())) {
@@ -70,19 +84,11 @@ final class RankedPollUi {
                 }
                 update.run();
             });
+            rows.addView(row, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
             options.add(row);
         }
         dialog.setOnShowListener(d -> update.run());
         update.run();
         fragment.showDialog(dialog);
-    }
-
-    private static TextView text(LinearLayout rows, Theme.ResourcesProvider colors, int color, int size) {
-        TextView view = new TextView(rows.getContext());
-        view.setTextSize(TypedValue.COMPLEX_UNIT_DIP, size);
-        view.setTextColor(Theme.getColor(color, colors));
-        view.setPadding(dp(24), dp(12), dp(24), dp(12));
-        rows.addView(view, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
-        return view;
     }
 }

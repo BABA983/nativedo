@@ -96,6 +96,55 @@ internal class SessionGateTest {
     }
 
     @Test
+    fun deviceCodeRetryReplacesTheBrowserActionsWithoutSwitchingCredentials() {
+        NativeDo.setContainerFactory { context ->
+            AppContainer(context, baseUrl, null, null, io.github.baba983.nativedo.auth.device.DeviceKeyStore(prefs = null))
+        }
+        val container = NativeDo.container(harness.context)
+        val create = "user-api-key/device.json"
+        val poll = "user-api-key/device/poll.json"
+        val url = "https://linux.do/user-api-key/device"
+        site.serveJson(create, """{"device_code":"fake","user_code":"ABCD-EFGH","verification_uri":"$url"}""")
+        site.serveJson(poll, """{"status":"expired_token"}""")
+        harness.bootApp()
+        harness.await("the login gate") { currentFragmentName() == "LoginWebViewFragment" }
+        val fragment = io.github.baba983.nativedo.auth.device.DeviceLoginFragment()
+        harness.present(fragment)
+        fun actions() = viewsUnder(fragment.fragmentView)
+            .filterIsInstance<org.telegram.ui.Stories.recorder.ButtonWithCounterView>().filter { it.isShown }
+            .associateBy { it.contentDescription.toString() }
+        val open = "在系统浏览器中打开授权页"
+        val retry = "重新申请授权码"
+        harness.await("the approval code") { open in actions() }
+        assertEquals(setOf(open, "复制授权码"), actions().keys)
+        val text = viewsUnder(fragment.fragmentView).filterIsInstance<android.widget.TextView>().joinToString { it.text }
+        assertTrue("ABCD-EFGH" in text && "系统浏览器" in text && "站内浏览器" !in text)
+        harness.renderApp("device-login-waiting")
+        actions().getValue(open).performClick()
+        assertEquals(url, org.robolectric.Shadows.shadowOf(harness.activity).nextStartedActivity?.dataString)
+        harness.idleClock(5100)
+        harness.await("the expired grant") { actions().keys == setOf(retry) }
+        harness.renderApp("device-login-expired")
+
+        actions().getValue(retry).performClick()
+        harness.await("the replacement code") { open in actions() }
+        val nonce = org.json.JSONObject(site.requestBodyFor(create)!!).getString("nonce")
+        val cipher = javax.crypto.Cipher.getInstance("RSA/ECB/PKCS1Padding")
+        cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, container.deviceLoginKey.publicKey)
+        val payload = java.util.Base64.getEncoder().encodeToString(
+            cipher.doFinal("""{"nonce":"$nonce","key":"test"}""".toByteArray()),
+        )
+        site.serveJson(poll, """{"status":"authorized","payload":"$payload"}""")
+        site.serveJson("session/current.json", """{"current_user":{"username":"reader"}}""")
+        harness.idleClock(5100)
+        harness.await("the explicit choice to enter") { "使用此登录进入应用" in actions() }
+        assertEquals(setOf(retry, "使用此登录进入应用", "撤销本机保存的设备密钥"), actions().keys)
+        assertTrue(!container.deviceKeyStore.isKeyModeEnabled())
+        harness.renderApp("device-login-authorized")
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
     fun coldBrowserReturnFinishesBeforeAnonymousStartupCanClearItsPendingAttempt() {
         val container = containerWithNoSession()
         runBlocking { container.browserAuthLoginController.buildAuthorizeUrl() }

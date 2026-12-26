@@ -116,6 +116,11 @@ internal class ReportTest {
 
         var form = awaitDialog<AlertDialog>()
         assertFalse("the site wants words for this one", form.getButton(-1).isEnabled)
+        val explanation = views(form.window!!.decorView).filterIsInstance<org.telegram.ui.Cells.TextInfoPrivacyCell>()
+            .single().text.toString()
+        assertTrue(explanation.isNotBlank())
+        harness.idleClock(500)
+        harness.renderComposite(".amp/in/artifacts/nativedo/report-form.png")
         field(form).setText("看这里")
         form.getButton(-1).performClick()
         harness.await("the refusal, in the site's words") {
@@ -123,6 +128,7 @@ internal class ReportTest {
         }
         form = ShadowDialog.getLatestDialog() as AlertDialog
         assertEquals("看这里", field(form).text.toString())
+        assertTrue("the retry keeps the reason alongside the refusal", explanation in textsOf(form))
         harness.idleClock(500)
         harness.renderComposite(".amp/in/artifacts/nativedo/report-refused.png")
 

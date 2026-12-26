@@ -27,6 +27,7 @@ import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.EmptyTextProgressView;
 import org.telegram.ui.Components.LayoutHelper;
+import org.telegram.ui.Stories.recorder.ButtonWithCounterView;
 
 import java.util.List;
 
@@ -47,8 +48,8 @@ public class PostHistoryFragment extends BaseFragment {
     private AppContainer container;
     private ScrollView scrollView;
     private TextView textView;
-    private TextView previousButton;
-    private TextView nextButton;
+    private ButtonWithCounterView previousButton;
+    private ButtonWithCounterView nextButton;
     private EmptyTextProgressView stateView;
     private PostRevision shown;
     /** The edit asked for last, which is what a retry asks for again; null is the newest. */
@@ -115,14 +116,9 @@ public class PostHistoryFragment extends BaseFragment {
         return fragmentView;
     }
 
-    private TextView createButton(Context context, String label, java.util.function.Supplier<Integer> revision) {
-        TextView button = new TextView(context);
-        button.setText(label);
-        button.setGravity(Gravity.CENTER);
-        button.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
-        button.setTypeface(AndroidUtilities.bold());
-        button.setTextColor(getThemedColor(Theme.key_featuredStickers_addButton));
-        button.setBackground(Theme.createSelectorDrawable(getThemedColor(Theme.key_listSelector), 2));
+    private ButtonWithCounterView createButton(Context context, String label, java.util.function.Supplier<Integer> revision) {
+        ButtonWithCounterView button = new ButtonWithCounterView(context, false, getResourceProvider());
+        button.setText(label, false);
         button.setOnClickListener(view -> load(revision.get()));
         return button;
     }
@@ -130,8 +126,8 @@ public class PostHistoryFragment extends BaseFragment {
     private void load(Integer revision) {
         final int asked = ++request;
         wanted = revision;
-        enable(previousButton, false);
-        enable(nextButton, false);
+        previousButton.setEnabled(false);
+        nextButton.setEnabled(false);
         scrollView.setVisibility(View.INVISIBLE);
         stateView.setVisibility(View.VISIBLE);
         stateView.showProgress();
@@ -156,8 +152,8 @@ public class PostHistoryFragment extends BaseFragment {
         scrollView.setVisibility(View.VISIBLE);
         scrollView.scrollTo(0, 0);
         actionBar.setSubtitle("第 " + revision.getVersion() + " 版，共 " + revision.getVersionCount() + " 版");
-        enable(previousButton, revision.getPrevious() != null);
-        enable(nextButton, revision.getNext() != null);
+        previousButton.setEnabled(revision.getPrevious() != null);
+        nextButton.setEnabled(revision.getNext() != null);
         bindText(revision, java.util.Collections.emptyList());
         if (revision.getCategories() != null) {
             DiscourseLoader.INSTANCE.categories(container, categories -> {
@@ -255,10 +251,5 @@ public class PostHistoryFragment extends BaseFragment {
 
     private static String join(List<String> tags) {
         return tags.isEmpty() ? "无" : String.join("、", tags);
-    }
-
-    private static void enable(TextView button, boolean enabled) {
-        button.setEnabled(enabled);
-        button.setAlpha(enabled ? 1f : 0.4f);
     }
 }

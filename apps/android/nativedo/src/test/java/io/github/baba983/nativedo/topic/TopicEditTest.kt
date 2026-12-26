@@ -195,17 +195,25 @@ internal class TopicEditTest {
             body.getSpans(0, body.length, android.text.style.StrikethroughSpan::class.java)
                 .map { body.substring(body.getSpanStart(it), body.getSpanEnd(it)) })
         assertTrue("the tags: $text", "docker" in text && "纯水" in text)
-        harness.layoutApp()
+        assertTrue(button("上一版").isEnabled)
+        assertFalse(button("下一版").isEnabled)
+        harness.idleClock(500)
         harness.renderApp("post-history")
 
         button("上一版").performClick()
         harness.await("the failure") { "点一下重试" in shown() }
+        assertFalse(button("上一版").isEnabled)
+        assertFalse(button("下一版").isEnabled)
+        harness.idleClock(500)
+        harness.renderApp("post-history-failed")
         broken = false
         screen().filterIsInstance<org.telegram.ui.Components.EmptyTextProgressView>().single().performClick()
         harness.await("the version before") { "早先的一行" in shown() }
         assertTrue(header(), "第 2 版，共 3 版" in header())
         assertFalse("nothing before it", button("上一版").isEnabled)
         assertTrue(button("下一版").isEnabled)
+        harness.idleClock(500)
+        harness.renderApp("post-history-earliest")
         harness.assertNoTelegramSideEffects()
     }
 
@@ -246,7 +254,7 @@ internal class TopicEditTest {
 
     private fun header(): String = harness.topFragment()!!.actionBar.subtitle.toString()
 
-    private fun button(label: String): View = screen().first { it is TextView && it.text.toString() == label }
+    private fun button(label: String): View = screen().single { it.isClickable && it.contentDescription == label }
 
     private fun takeOff(tag: String) {
         val decor = ShadowDialog.getLatestDialog().window!!.decorView

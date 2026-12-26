@@ -241,10 +241,23 @@ internal class PollTest {
         tapFirstAnswer(pollCell())
         harness.await("the order sheet") { "先选最想要的" in sheetText() }
         assertTrue("a tap votes for nothing by itself", site.recordedRequests.none { "/polls/vote" in it })
+        fun assertOrder(vararg labels: String) {
+            val rows = sheetViews().filter { it.isClickable && it.contentDescription?.contains("方案，") == true }
+            assertEquals(labels.toList(), rows.map { it.contentDescription.toString() })
+            rows.forEach { row ->
+                val node = row.createAccessibilityNodeInfo()
+                assertTrue(node.isCheckable)
+                assertEquals("，未选" !in row.contentDescription.toString(), node.isChecked)
+            }
+        }
+        assertOrder("甲方案，未选", "乙方案，未选", "丙方案，未选")
+        harness.idleClock(500)
+        harness.renderComposite(".amp/in/artifacts/nativedo/poll-ranked-empty.png")
         press("乙方案")
         press("丙方案")
         press("甲方案")
         press("丙方案") // changed their mind: what follows moves up
+        assertOrder("甲方案，第 2", "乙方案，第 1", "丙方案，未选")
         harness.idleClock(500)
         harness.renderComposite(".amp/in/artifacts/nativedo/poll-ranked-order.png")
         press("投票")
@@ -267,6 +280,9 @@ internal class PollTest {
 
         tapFirstAnswer(pollCell())
         harness.await("the order sheet with the vote in it") { "撤回投票" in sheetText() }
+        assertOrder("甲方案，第 2", "乙方案，第 1", "丙方案，未选")
+        harness.idleClock(500)
+        harness.renderComposite(".amp/in/artifacts/nativedo/poll-ranked-reopen.png")
         press("撤回投票")
         harness.await("the vote to be taken back") {
             site.recordedRequests.any { it.startsWith("DELETE /polls/vote") } &&

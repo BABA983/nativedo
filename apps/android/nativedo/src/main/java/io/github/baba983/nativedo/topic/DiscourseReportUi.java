@@ -9,7 +9,6 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.LinearLayout;
-import android.widget.TextView;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.FileLog;
@@ -19,6 +18,7 @@ import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.Cells.TextInfoPrivacyCell;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.EditTextBoldCursor;
 import org.telegram.ui.Components.LayoutHelper;
@@ -110,9 +110,9 @@ public final class DiscourseReportUi {
         if (KEY_ILLEGAL.equals(reason.getKey())) {
             about += "\n\n提交即表示你确认所写的内容准确且完整。";
         }
-        addText(box, about, Theme.getColor(Theme.key_dialogTextBlack, colors));
+        addText(box, about, Theme.key_dialogTextBlack, colors);
         if (problem != null) {
-            addText(box, problem, Theme.getColor(Theme.key_text_RedBold, colors));
+            addText(box, problem, Theme.key_text_RedBold, colors);
         }
         EditTextBoldCursor input = null;
         if (reason.getNeedsMessage()) {
@@ -181,13 +181,13 @@ public final class DiscourseReportUi {
         }
     }
 
-    private static void addText(LinearLayout box, String text, int color) {
-        TextView view = new TextView(box.getContext());
-        view.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
-        view.setTextColor(color);
+    private static void addText(LinearLayout box, String text, int colorKey, Theme.ResourcesProvider colors) {
+        TextInfoPrivacyCell view = new TextInfoPrivacyCell(box.getContext(), 24, colors);
+        view.setTopPadding(4);
+        view.setBottomPadding(8);
+        view.setTextColorByKey(colorKey);
         view.setText(text);
-        box.addView(view, LayoutHelper.createLinear(
-                LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 24, 4, 24, 8));
+        box.addView(view, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
     }
 
     private static String nameOf(ReportReason reason, String author) {
