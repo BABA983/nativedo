@@ -152,6 +152,7 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
      * re-read onto them; the observer is dropped with the views for the same reason.
      */
     private boolean viewsAlive;
+    private Object updateCheck;
 
     /**
      * The debug-only dev-tools section, or {@code null} in a release build (see {@link DebugTools}).
@@ -442,6 +443,7 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
 
     @Override
     public void onPause() {
+        updateCheck = null;
         AndroidUtilities.cancelRunOnUIThread(refreshDohStatus);
         super.onPause();
     }
@@ -456,6 +458,7 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
     @Override
     public void clearViews() {
         viewsAlive = false;
+        updateCheck = null;
         searchField = null;
         AndroidUtilities.cancelRunOnUIThread(refreshDohStatus);
         stopSessionObservation();
@@ -973,7 +976,8 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
                 org.telegram.messenger.R.drawable.settings_policy, "隐私政策"));
         items.add(SettingCell.Factory.of(ROW_CHECK_UPDATE,
                 IconBackgroundColors.GREEN.top, IconBackgroundColors.GREEN.bottom,
-                org.telegram.messenger.R.drawable.settings_data, "检查更新"));
+                org.telegram.messenger.R.drawable.settings_data, "检查更新", null,
+                updateCheck == null ? null : "检查中…").setEnabled(updateCheck == null));
         items.add(UItem.asShadow(null));
     }
 
@@ -1059,15 +1063,19 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
 
     /** The reader asked: unlike the daily check, every outcome is answered. */
     private void checkForUpdate() {
+        if (!viewsAlive || updateCheck != null) return;
         if (!io.github.baba983.nativedo.update.AppUpdates.enabled) {
             showBulletin("调试版不检查更新");
             return;
         }
+        Object request = new Object();
+        updateCheck = request;
+        listView.adapter.update(true);
         okhttp3.OkHttpClient client = container.getRoutes().getTransport();
         io.github.baba983.nativedo.update.AppUpdates.check(getContext(), client, (newer, error) -> {
-            if (getParentActivity() == null) {
-                return;
-            }
+            if (request != updateCheck || !viewsAlive || getParentActivity() == null) return;
+            updateCheck = null;
+            listView.adapter.update(true);
             if (newer != null) {
                 io.github.baba983.nativedo.update.UpdateDialogs.show(this, newer, client);
             } else {

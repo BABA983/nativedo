@@ -133,6 +133,55 @@ internal class ChatAttachmentTest {
     }
 
     @Test
+    fun uploadingRingFollowsTheFileWhenAnEarlierChipIsRemoved() {
+        serveJoinedChannel()
+        site.serveJson("chat/api/channels/71/messages.json", harness.fixture("chat-messages.json"))
+        val release = java.util.concurrent.CountDownLatch(1)
+        val first = AtomicBoolean(true)
+        site.serveResponse("uploads.json") {
+            if (first.getAndSet(false)) {
+                jsonResponse(uploadResponse(5211, "a.txt"))
+            } else {
+                release.await(30, java.util.concurrent.TimeUnit.SECONDS)
+                jsonResponse(uploadResponse(5212, "b.txt"))
+            }
+        }
+        val fragment = openChannel()
+        harness.await("the messages") { fragment.messageCount() == 3 }
+        fun rings() = descendants(fragment.attachmentStripForTest())
+            .filterIsInstance<org.telegram.ui.Components.RadialProgressView>()
+        try {
+            fragment.attachMediaUri(contentUri("a.txt", byteArrayOf(1)), null)
+            harness.await("first accepted") { fragment.stagedAttachmentStateForTest(0) == ChatAttachmentState.Uploaded }
+            fragment.attachMediaUri(contentUri("b.txt", byteArrayOf(2)), null)
+            harness.await("second upload waiting on the site") {
+                site.requestPaths.count { it == "uploads.json" } == 2 && rings().size == 2
+            }
+            val (ready, uploading) = rings()
+            assertFalse(ready.isShown)
+            assertTrue(uploading.isShown)
+            val target = uploading.javaClass.getDeclaredField("currentProgress").apply { isAccessible = true }
+            assertEquals(1f, target.getFloat(uploading), 0f)
+            // The upstream ring advances at most 17 ms per actual draw.
+            repeat(4) {
+                harness.idleClock(17)
+                harness.drawApp()
+            }
+            harness.renderApp("chat-attachment-uploading")
+            fragment.removeStagedAttachmentForTest(0)
+            assertEquals("b.txt", fragment.stagedAttachmentNameForTest(0))
+            assertTrue(rings().single() === uploading && uploading.isShown)
+            release.countDown()
+            harness.await("second accepted") { fragment.stagedAttachmentStateForTest(0) == ChatAttachmentState.Uploaded }
+            assertFalse(rings().single().isShown)
+            assertFalse(site.requestPaths.contains("chat/71.json"))
+            harness.assertNoTelegramSideEffects()
+        } finally {
+            release.countDown()
+        }
+    }
+
+    @Test
     fun thePaperclipStagesAndUploadsButNeverSends() {
         serveJoinedChannel()
         site.serveJson("chat/api/channels/71/messages.json", harness.fixture("chat-messages.json"))
@@ -333,6 +382,8 @@ internal class ChatAttachmentTest {
         }
         awaitPhoto(fragment)
         harness.renderApp("chat-attachment-upload-failed")
+        assertFalse(descendants(fragment.attachmentStripForTest())
+            .filterIsInstance<org.telegram.ui.Components.RadialProgressView>().single().isShown)
         assertFalse("a refused upload writes nothing", site.requestPaths.contains("chat/71.json"))
         assertEquals("the text is untouched", "这个文件给你", fragment.composerTextForTest())
         assertTrue("the preview is kept for the retry", fragment.isAttachmentStripShownForTest())

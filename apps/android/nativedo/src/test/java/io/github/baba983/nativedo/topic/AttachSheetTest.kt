@@ -320,6 +320,58 @@ internal class AttachSheetTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    /** The empty field needs a busy indicator; a refused second photo must not replay or lose the first. */
+    @Test
+    fun galleryUploadStaysVisibleAndStopsAtTheFirstRefusal() {
+        val composer = openTopicWithComposer()
+        val first = java.util.concurrent.CountDownLatch(1)
+        val second = java.util.concurrent.CountDownLatch(1)
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        site.serveResponse("uploads.json") {
+            val accepted = calls.incrementAndGet() == 1
+            (if (accepted) first else second).await(20, java.util.concurrent.TimeUnit.SECONDS)
+            okhttp3.mockwebserver.MockResponse().setResponseCode(if (accepted) 200 else 422)
+                .setHeader("Content-Type", "application/json")
+                .setBody(harness.fixture(if (accepted) "upload-response.json" else "error-422-post.json"))
+        }
+        val sheet = openSheetFromPaperclip()
+        selectGalleryPhoto(writeCachePng("first.png").absolutePath)
+        for (id in 2..3) {
+            ChatAttachAlertPhotoLayout.selectedPhotos[id] = MediaController.PhotoEntry(
+                0, id, 0L, writeCachePng("photo-$id.png").absolutePath, 0, false, 0, 0, 0L,
+            )
+            ChatAttachAlertPhotoLayout.selectedPhotosOrder.add(id)
+        }
+        val progress = viewsUnder(composer.textFieldContainer)
+            .filterIsInstance<org.telegram.ui.Components.ContextProgressView>()
+            .single { it.contentDescription == "正在上传附件" }
+        try {
+            sheetWriteButton(sheet).performClick()
+            harness.await("the first upload") { calls.get() == 1 }
+            harness.idleClock(SETTLE_MS)
+            harness.renderApp("topic-reply-upload-empty-busy")
+            assertTrue(composer.fieldText.isNullOrEmpty() && progress.isShown && progress.width > 0)
+            assertFalse(composer.sendButtonContainer.isShown)
+            first.countDown()
+            harness.await("the second photo to be in flight") { calls.get() == 2 }
+            composer.sendMessage()
+            repeat(25) { harness.frame(); harness.layoutApp(); harness.drawApp() }
+            harness.renderApp("topic-reply-upload-batch-busy")
+            assertTrue(progress.isShown && composer.fieldText.toString().contains("upload://"))
+        } finally {
+            first.countDown()
+            second.countDown()
+        }
+        harness.await("the refused second upload") { shownText().any { it.contains("回复失败") } }
+        harness.idleClock(SETTLE_MS)
+        assertFalse(progress.isShown)
+        assertTrue(composer.sendButtonContainer.isShown)
+        assertEquals(1, composer.fieldText.toString().lines().count { "upload://" in it })
+        assertEquals("no retry or third file", 2, calls.get())
+        assertFalse(site.recordedRequests.contains("POST /posts.json"))
+        harness.assertNoTelegramSideEffects()
+    }
+
     /** A selection must not continue uploading, or insert its late answer, for a different reader. */
     @Test
     fun anAccountChangeDuringAGalleryBatchStopsTheRemainingUploads() {

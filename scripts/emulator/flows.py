@@ -220,7 +220,7 @@ def leave_editor(device: Device, site: FakeSite) -> None:
     wait_for("the unsent edit to be back in the field",
              lambda: (f := device.field()) is not None and f.get("text") == "Floor 1x", 40)
     device.shot("edit-is-back")
-    send(device)
+    device.tap(device.wait_words("提交修改", *SEND))
     wait_for("the edit to reach the site", lambda: site.edits, 20)
     device.wait_part("Floor 1x")
     device.shot("edited")

@@ -1,8 +1,12 @@
 package io.github.baba983.nativedo.topic;
 
+import android.view.Gravity;
 import android.view.MotionEvent;
+import android.view.View;
 
 import org.telegram.ui.Components.ChatActivityEnterView;
+import org.telegram.ui.Components.ContextProgressView;
+import org.telegram.ui.Components.LayoutHelper;
 
 import io.github.baba983.nativedo.hooks.NativeDoHooks;
 
@@ -30,6 +34,16 @@ public abstract class DiscourseComposerDelegate
 
     /** The recording host bound to the owning screen, or null when none is bound. */
     private NativeDoHooks.ComposerRecordHost recordHost;
+
+    /** The send slot stays in place even when the field is empty and the paperclip is fading. */
+    static ContextProgressView installUploadProgress(ChatActivityEnterView composer) {
+        ContextProgressView progress = new ContextProgressView(composer.getContext(), 0);
+        progress.setContentDescription("正在上传附件");
+        progress.setVisibility(View.GONE);
+        int side = ChatActivityEnterView.DEFAULT_HEIGHT;
+        composer.textFieldContainer.addView(progress, LayoutHelper.createFrame(side, side, Gravity.BOTTOM | Gravity.RIGHT));
+        return progress;
+    }
 
     /**
      * Binds the recording host for the composer this delegate belongs to; a null host unbinds it.

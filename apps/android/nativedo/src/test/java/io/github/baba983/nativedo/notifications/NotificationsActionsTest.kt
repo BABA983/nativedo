@@ -572,16 +572,69 @@ internal class NotificationsActionsTest {
         harness.await("the topic list to load") { rowCount() == 2 }
         presentNotifications()
 
-        allReadItem().performClick()
-        harness.await("the all-read write to reach the site") { markReadRequests() >= 1 }
-
-        val badge = notificationCells().last()
-        listView()!!.clickItem(badge, positionOf(badge))
-        harness.idle()
-        release.countDown()
-        harness.await("every row to lose its badge") { notificationCells().all { !it.getHasUnread() } }
+        val action = allReadItem()
+        try {
+            action.performClick()
+            harness.await("the all-read write to reach the site") { markReadRequests() >= 1 }
+            assertTrue(!action.isEnabled && action.contentDescription == "正在标为全部已读")
+            action.performClick()
+            val badge = notificationCells().last()
+            listView()!!.clickItem(badge, positionOf(badge))
+            harness.idleClock(300)
+            harness.drawApp()
+            harness.idleClock(180)
+            harness.renderApp("notifications-all-read-pending")
+            assertTrue(notificationCells().all { it.getHasUnread() })
+        } finally {
+            release.countDown()
+        }
+        harness.await("every row to lose its badge") {
+            notificationCells().size == 2 && notificationCells().all { !it.getHasUnread() }
+        }
+        assertTrue(action.isEnabled && action.contentDescription == "全部已读")
         assertEquals("the all-read and the row tap are one write", 1, markReadRequests())
         harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun reopeningTheCenterMenuShowsThePendingWriteAndRecoversAfterRefusal() {
+        val release = CountDownLatch(1)
+        site.serveResponse("notifications/mark-read.json") {
+            release.await(30, TimeUnit.SECONDS)
+            MockResponse().setResponseCode(422).setBody("""{"errors":["拒绝"]}""")
+        }
+        harness.bootApp()
+        harness.await("the home list") { rowCount() == 2 }
+        val center = io.github.baba983.nativedo.messagecenter.MessageCenterFragment.create(
+            io.github.baba983.nativedo.messagecenter.MessageCenterFragment.PAGE_NOTIFICATIONS,
+        )
+        harness.present(center)
+        harness.await("the center inbox") { notificationCells().size == 2 }
+        fun menuAction(): org.telegram.ui.ActionBar.ActionBarMenuSubItem {
+            views(center.actionBar).first { it.contentDescription == "更多" }.performClick()
+            harness.layoutApp()
+            return io.github.baba983.nativedo.harness.latestItemOptionsMenu(harness.activity)
+                .single { it.textView.text.toString().contains("全部已读") }
+        }
+        try {
+            menuAction().performClick()
+            harness.await("the center's write") { markReadRequests() == 1 }
+            harness.idleClock(400)
+            val pending = menuAction()
+            assertTrue(!pending.isEnabled && pending.textView.text.toString() == "正在标为全部已读")
+            pending.performClick()
+            harness.idleClock(300)
+            harness.renderComposite(".amp/in/artifacts/nativedo/notifications-center-all-read-pending.png")
+            release.countDown()
+            harness.await("the open menu to recover") {
+                pending.isEnabled && pending.textView.text.toString() == "全部已读"
+            }
+            assertEquals(1, markReadRequests())
+            assertTrue(notificationCells().all { it.getHasUnread() })
+            harness.assertNoTelegramSideEffects()
+        } finally {
+            release.countDown()
+        }
     }
 
     // ------------------------------------------------------------------ helpers

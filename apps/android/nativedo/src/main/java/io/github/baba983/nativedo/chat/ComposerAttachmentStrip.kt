@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
 import android.view.Gravity
+import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -14,6 +15,7 @@ import org.telegram.messenger.AndroidUtilities
 import org.telegram.messenger.R
 import org.telegram.ui.ActionBar.Theme
 import org.telegram.ui.Components.BackupImageView
+import org.telegram.ui.Components.RadialProgressView
 
 /**
  * The chat composer's staged-file band: one chip per file the reader picked, above the field and
@@ -83,6 +85,12 @@ class ComposerAttachmentStrip(
     private inner class Chip(private val item: StagedChatAttachment) : LinearLayout(context) {
 
         private val thumbnail = BackupImageView(context)
+        private val progress = RadialProgressView(context, provider).apply {
+            setNoProgress(false)
+            setSize(AndroidUtilities.dp(34f))
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO // The status already says the percentage.
+        }
+        private var lastProgress = -1f
         private val placeholder = InsetDrawable(context.getDrawable(R.drawable.msg_filehq)!!.mutate(), AndroidUtilities.dp(8f))
         private val name = TextView(context)
         private val status = TextView(context)
@@ -94,7 +102,10 @@ class ComposerAttachmentStrip(
             setPadding(AndroidUtilities.dp(6f), AndroidUtilities.dp(6f), AndroidUtilities.dp(2f), AndroidUtilities.dp(6f))
 
             thumbnail.setRoundRadius(AndroidUtilities.dp(10f))
-            addView(thumbnail, LayoutParams(AndroidUtilities.dp(40f), AndroidUtilities.dp(40f)))
+            val preview = FrameLayout(context)
+            preview.addView(thumbnail, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            preview.addView(progress, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            addView(preview, LayoutParams(AndroidUtilities.dp(40f), AndroidUtilities.dp(40f)))
 
             val labels = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
@@ -135,6 +146,16 @@ class ComposerAttachmentStrip(
         }
 
         fun bind(current: StagedChatAttachment) {
+            val uploading = current.state == ChatAttachmentState.Uploading
+            progress.visibility = if (uploading) VISIBLE else GONE
+            thumbnail.alpha = if (uploading) 0.4f else 1f
+            // Rebinding the whole strip for a different id must not restart this ring's interpolation.
+            if (!uploading) {
+                lastProgress = -1f
+            } else if (lastProgress != current.progress) {
+                lastProgress = current.progress
+                progress.setProgress(lastProgress)
+            }
             status.text = statusText(current)
             remove.contentDescription = "移除附件 ${current.name}"
             applyStatusColor(current)
@@ -157,6 +178,7 @@ class ComposerAttachmentStrip(
                 setColor(Theme.getColor(Theme.key_windowBackgroundWhite, provider))
             }
             name.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, provider))
+            progress.setProgressColorKey(Theme.key_progressCircle)
             applyStatusColor(item)
             remove.setColorFilter(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText, provider))
             remove.background = Theme.createSelectorDrawable(

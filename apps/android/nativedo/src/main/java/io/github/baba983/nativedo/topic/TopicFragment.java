@@ -584,6 +584,8 @@ public class TopicFragment extends BaseFragment
     private TopicReplyDraft storedReply;
     /** True while an edit write is in flight, so a second press is refused: one press, one write. */
     private boolean sendingEdit;
+    private ChatActivityEnterView.SendButton editDone;
+    private View uploadProgress;
     /** True while a delete or a recover is in flight, so a second press is refused. */
     private boolean sendingDelete;
     /** Bumped when the screen is destroyed, so a late write callback cannot touch a dead view. */
@@ -792,29 +794,33 @@ public class TopicFragment extends BaseFragment
     }
 
     private void attachMediaUris(java.util.List<android.net.Uri> uris, Runnable releasePermission) {
-        if (uris.isEmpty() || getParentActivity() == null || container == null || uploadingAttachment) {
+        if (uris.isEmpty() || getParentActivity() == null || container == null || composer == null
+                || uploadingAttachment || sendingEdit) {
             if (releasePermission != null) releasePermission.run();
             return;
         }
         DiscourseAttachmentUpload.upload(getParentActivity(), container, uris, releasePermission,
                 new DiscourseAttachmentUpload.Sink() {
                     @Override
-                    public void onUploadStarted() {
-                        setUploadingAttachment(true);
+                    public boolean isActive() {
+                        return composer != null;
+                    }
+
+                    @Override
+                    public void onUploadingChanged(boolean uploading) {
+                        setUploadingAttachment(uploading);
                     }
 
                     @Override
                     public void onUploaded(String markup) {
-                        setUploadingAttachment(false);
                         io.github.baba983.nativedo.core.media.ReplyMarkupKt.insertReplyMarkup(
-                                composer == null ? null : composer.getEditField(), markup);
+                                composer.getEditField(), markup);
                         updateComposerActions();
                         saveDraft();
                     }
 
                     @Override
                     public void onUploadFailed(Throwable error) {
-                        setUploadingAttachment(false);
                         showReplyError(error);
                     }
                 });
@@ -1552,6 +1558,15 @@ public class TopicFragment extends BaseFragment
         ChatActivityEnterView view = new ChatActivityEnterView(
                 getParentActivity(), contentView, null, true, resourceProvider) {
             @Override
+            public boolean sendMessage() {
+                if (uploadingAttachment) return false;
+                if (editFloor < 0) return super.sendMessage();
+                // Keyboard send and the checkmark must not clear the field like a new reply.
+                sendEdit(fieldText().trim());
+                return false;
+            }
+
+            @Override
             protected void onChangedIslandTotalHeight(float height) {
                 if (inputViews != null) {
                     inputViews.setInputBubbleHeight(Math.max(height, AndroidUtilities.dp(44)));
@@ -1568,6 +1583,20 @@ public class TopicFragment extends BaseFragment
         view.setAllowStickersAndGifs(false, false, false);
         composerDelegate = new ReplyDelegate();
         view.setDelegate(composerDelegate);
+        uploadProgress = DiscourseComposerDelegate.installUploadProgress(view);
+        // Same slot as ChatActivityEnterView.createDoneButton, without a Telegram MessageObject.
+        editDone = new ChatActivityEnterView.SendButton(view.getContext(),
+                org.telegram.messenger.R.drawable.input_done, resourceProvider, true) {
+            @Override public boolean isOpen() { return true; }
+            @Override public boolean isInactive() { return !isEnabled(); }
+        };
+        editDone.setVisibility(View.GONE);
+        editDone.setContentDescription("提交修改");
+        editDone.setOnClickListener(v -> {
+            if (editFloor >= 0 && v.isEnabled()) view.sendMessage();
+        });
+        int side = ChatActivityEnterView.DEFAULT_HEIGHT;
+        view.textFieldContainer.addView(editDone, LayoutHelper.createFrame(side, side, Gravity.BOTTOM | Gravity.RIGHT));
         // The composer decides the button again whenever it is laid out (a keyboard, an emoji panel,
         // a first layout), so the decision is repeated there too.
         view.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
@@ -1941,6 +1970,8 @@ public class TopicFragment extends BaseFragment
     /** A pick that is being uploaded; the strip says so and takes no second tap. */
     private void setUploadingAttachment(boolean uploading) {
         uploadingAttachment = uploading;
+        uploadProgress.setVisibility(uploading ? View.VISIBLE : View.GONE);
+        updateComposerActions();
         if (attachStrip == null || attachStripLabel == null) {
             return;
         }
@@ -4206,6 +4237,8 @@ public class TopicFragment extends BaseFragment
             // screen (a rebuilt composer would then double every observer it adds).
             composer.onDestroy();
             composer = null;
+            editDone = null;
+            uploadProgress = null;
         }
         inputViews = null;
         NotificationCenter.getGlobalInstance().removeObserver(
@@ -6316,10 +6349,15 @@ public class TopicFragment extends BaseFragment
         if (composer == null) {
             return;
         }
+        boolean editing = editFloor >= 0;
+        composer.sendButtonContainer.setVisibility(editing || uploadingAttachment ? View.GONE : View.VISIBLE);
+        editDone.setVisibility(editing && !uploadingAttachment ? View.VISIBLE : View.GONE);
+        editDone.setEnabled(editing && !sendingEdit && !uploadingAttachment
+                && composer.hasText() && !composer.getFieldText().toString().trim().isEmpty());
+        if (editing || uploadingAttachment) return;
         boolean hasText = composer.getEditField() != null
                 && composer.getEditField().length() > 0;
-        // Editing an existing post has no microphone: that field is a post, not a new reply.
-        boolean hasMicrophone = composerTools != null && composerTools.isVoiceReady() && editFloor < 0;
+        boolean hasMicrophone = composerTools != null && composerTools.isVoiceReady();
         android.view.View button = composer.getSendButton();
         if (button == null) {
             return;
@@ -6783,7 +6821,7 @@ public class TopicFragment extends BaseFragment
     private void startEdit(int floor) {
         if (container == null || getParentActivity() == null
                 || floor < 0 || floor >= floors.size()
-                || editFloor >= 0 || sendingEdit) {
+                || editFloor >= 0 || sendingEdit || uploadingAttachment) {
             return;
         }
         if (denyWriteWhileOffline()) {
@@ -6804,7 +6842,7 @@ public class TopicFragment extends BaseFragment
                     || getParentActivity() == null || composer == null) {
                 return kotlin.Unit.INSTANCE;
             }
-            if (!loaded.getCanEdit()) {
+            if (uploadingAttachment || !loaded.getCanEdit()) {
                 // The site no longer offers the edit; nothing is opened.
                 return kotlin.Unit.INSTANCE;
             }
@@ -6861,7 +6899,7 @@ public class TopicFragment extends BaseFragment
 
     /** The strip's close button while an edit is open drops it: the reader's own reply comes back. */
     private void cancelEdit() {
-        if (editFloor < 0 || sendingEdit) {
+        if (editFloor < 0 || sendingEdit || uploadingAttachment) {
             return;
         }
         container.getTopicReplyDraftStore().saveEdit(editDraftKey(), null);
@@ -6896,7 +6934,7 @@ public class TopicFragment extends BaseFragment
      * answer is only applied while the same account is still signed in and this screen is alive.
      */
     private void sendEdit(String raw) {
-        if (container == null || editFloor < 0 || sendingEdit || raw.trim().isEmpty()) {
+        if (container == null || editFloor < 0 || sendingEdit || uploadingAttachment || raw.trim().isEmpty()) {
             return;
         }
         if (denyWriteWhileOffline()) {
@@ -6925,10 +6963,8 @@ public class TopicFragment extends BaseFragment
         final int generation = editGeneration;
         final PostEditDraftKey draft = editDraftKey();
         final android.app.Activity host = getParentActivity();
-        sendingEdit = true;
-        // Until the answer this is the only place the text is: the enter view has emptied its field.
+        setSendingEdit(true);
         storeEditDraft(raw);
-        updateComposerActions();
         DiscourseLoader.INSTANCE.editPost(container, postId, raw, editOriginal, updated -> {
             // The site has it, whoever is looking; a newer edit of the same post stays.
             PostEditDraft kept = container.getTopicReplyDraftStore().loadEdit(draft);
@@ -6938,12 +6974,11 @@ public class TopicFragment extends BaseFragment
             if (generation != editGeneration) {
                 return kotlin.Unit.INSTANCE;
             }
+            setSendingEdit(false);
             if (!writeStillOwned(session, account)) {
                 // The signed-in reader changed under the write; the answer is not theirs to draw.
-                sendingEdit = false;
                 return kotlin.Unit.INSTANCE;
             }
-            sendingEdit = false;
             applyServerPost(number, updated);
             exitEditMode();
             return kotlin.Unit.INSTANCE;
@@ -6955,7 +6990,7 @@ public class TopicFragment extends BaseFragment
                 }
                 return kotlin.Unit.INSTANCE;
             }
-            sendingEdit = false;
+            setSendingEdit(false);
             if (!writeStillOwned(session, account)) {
                 // The refusal belongs to the reader who sent it, not to whoever is here now.
                 return kotlin.Unit.INSTANCE;
@@ -6971,6 +7006,17 @@ public class TopicFragment extends BaseFragment
             showError("编辑失败", error);
             return kotlin.Unit.INSTANCE;
         });
+    }
+
+    private void setSendingEdit(boolean sending) {
+        sendingEdit = sending;
+        editDone.setContentDescription(sending ? "正在提交修改" : "提交修改");
+        editDone.setLoading(sending, ChatActivityEnterView.SendButton.INFINITE_LOADING);
+        composer.getEditField().setEnabled(!sending);
+        composer.getEmojiButton().setEnabled(!sending);
+        attachStrip.setEnabled(!sending);
+        richTextButton.setEnabled(!sending);
+        updateComposerActions();
     }
 
     /**

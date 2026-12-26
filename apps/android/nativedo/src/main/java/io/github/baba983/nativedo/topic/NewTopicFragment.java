@@ -115,6 +115,7 @@ public class NewTopicFragment extends BaseFragment {
     private DiscourseAttachSheet attachSheet;
     /** True while a picked file is uploading; the sheet's entry takes no second tap. */
     private boolean uploadingAttachment;
+    private View uploadProgress;
 
     /** The web draft this form continues, or null; what it held when the form took it over. */
     private SiteDraft siteDraft;
@@ -473,6 +474,11 @@ public class NewTopicFragment extends BaseFragment {
         ChatActivityEnterView view = new ChatActivityEnterView(
                 getParentActivity(), parent, null, true, resourceProvider) {
             @Override
+            public boolean sendMessage() {
+                return !uploadingAttachment && super.sendMessage();
+            }
+
+            @Override
             protected void onChangedIslandTotalHeight(float height) {
                 if (inputViews != null) {
                     inputViews.setInputBubbleHeight(Math.max(height, AndroidUtilities.dp(44)));
@@ -489,6 +495,7 @@ public class NewTopicFragment extends BaseFragment {
         view.setAllowStickersAndGifs(false, false, false);
         composerDelegate = new SendDelegate();
         view.setDelegate(composerDelegate);
+        uploadProgress = DiscourseComposerDelegate.installUploadProgress(view);
         // The composer decides the button again whenever it is laid out (a keyboard, an emoji panel,
         // a first layout), so the decision is repeated there too; the island's own height is what
         // the capsule and the insets follow.
@@ -623,29 +630,34 @@ public class NewTopicFragment extends BaseFragment {
     }
 
     private void attachMediaUris(java.util.List<android.net.Uri> uris, Runnable releasePermission) {
-        if (uris.isEmpty() || getParentActivity() == null || container == null || uploadingAttachment) {
+        if (uris.isEmpty() || getParentActivity() == null || container == null || composer == null || uploadingAttachment) {
             if (releasePermission != null) releasePermission.run();
             return;
         }
         DiscourseAttachmentUpload.upload(getParentActivity(), container, uris, releasePermission,
                 new DiscourseAttachmentUpload.Sink() {
                     @Override
-                    public void onUploadStarted() {
-                        uploadingAttachment = true;
+                    public boolean isActive() {
+                        return composer != null;
+                    }
+
+                    @Override
+                    public void onUploadingChanged(boolean uploading) {
+                        uploadingAttachment = uploading;
+                        uploadProgress.setVisibility(uploading ? View.VISIBLE : View.GONE);
+                        composer.sendButtonContainer.setVisibility(uploading ? View.GONE : View.VISIBLE);
+                        updateComposerActions();
                     }
 
                     @Override
                     public void onUploaded(String markup) {
-                        uploadingAttachment = false;
                         io.github.baba983.nativedo.core.media.ReplyMarkupKt.insertReplyMarkup(
-                                composer == null ? null : composer.getEditField(), markup);
-                        updateComposerActions();
+                                composer.getEditField(), markup);
                         saveDraft();
                     }
 
                     @Override
                     public void onUploadFailed(Throwable error) {
-                        uploadingAttachment = false;
                         showError("上传失败", error);
                     }
                 });
@@ -1093,6 +1105,7 @@ public class NewTopicFragment extends BaseFragment {
         if (composer != null) {
             composer.onDestroy();
             composer = null;
+            uploadProgress = null;
         }
         inputViews = null;
         super.onFragmentDestroy();
@@ -1144,7 +1157,7 @@ public class NewTopicFragment extends BaseFragment {
      * by a button that never appears.
      */
     private void updateComposerActions() {
-        if (composer == null) {
+        if (composer == null || uploadingAttachment) {
             return;
         }
         boolean hasText = composer.getEditField() != null

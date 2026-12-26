@@ -418,7 +418,12 @@ internal class NewTopicTest {
      */
     @Test
     fun thePaperclipOpensTheSharedSheetAndUploadsIntoTheBody() {
-        site.serveJson("uploads.json", harness.fixture("upload-response.json"))
+        val release = java.util.concurrent.CountDownLatch(1)
+        site.serveResponse("uploads.json") {
+            release.await(20, java.util.concurrent.TimeUnit.SECONDS)
+            okhttp3.mockwebserver.MockResponse().setHeader("Content-Type", "application/json")
+                .setBody(harness.fixture("upload-response.json"))
+        }
         harness.bootApp()
         harness.await("the topic list to load") { rowCount() == 2 }
         harness.present(NewTopicFragment.create())
@@ -456,10 +461,21 @@ internal class NewTopicTest {
             ?: throw AssertionError("the file tab opened no picker")
         val uri = Uri.parse("content://io.github.baba983.nativedo.test/screenshot.png")
         shadowOf(activity.contentResolver).registerInputStream(uri, transparentPng().inputStream())
-        shadowOf(activity).receiveResult(requested.intent, Activity.RESULT_OK, Intent().setData(uri))
-        harness.idle()
+        val progress = viewsUnder(composer.textFieldContainer)
+            .filterIsInstance<org.telegram.ui.Components.ContextProgressView>()
+            .single { it.contentDescription == "正在上传附件" }
+        try {
+            shadowOf(activity).receiveResult(requested.intent, Activity.RESULT_OK, Intent().setData(uri))
+            harness.await("the selected image to reach the site") { site.requestPaths.contains("uploads.json") }
+            harness.renderApp("new-topic-upload-empty-busy")
+            assertTrue(composer.fieldText.isNullOrEmpty() && progress.isShown && progress.width > 0)
+            assertTrue(!composer.sendButtonContainer.isShown)
+        } finally {
+            release.countDown()
+        }
 
         harness.await("the body to hold the upload") { !composer.getFieldText().isNullOrEmpty() }
+        assertTrue(!progress.isShown && composer.sendButtonContainer.isShown)
         println("new topic: body after upload = " + composer.fieldText)
         assertTrue(
             "the body carries the site's own upload handle",

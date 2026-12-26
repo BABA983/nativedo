@@ -356,7 +356,9 @@ internal class SettingsTabTest {
     /** Failure modes: no way out of a slow download; a cancelled one still installs, or reports a failure. */
     @Test
     fun aRunningUpdateDownloadCanBeCancelled() {
+        val release = java.util.concurrent.CountDownLatch(1)
         site.serveResponse("update.json") {
+            release.await(15, java.util.concurrent.TimeUnit.SECONDS)
             okhttp3.mockwebserver.MockResponse().setHeader("Content-Type", "application/json").setBody(
                 """{"versionCode":999999,"versionName":"9.9.9","notes":"慢","apks":{"universal":""" +
                     """{"url":"${site.url("slow.apk")}","sha256":"00"}}}""",
@@ -374,10 +376,20 @@ internal class SettingsTabTest {
         io.github.baba983.nativedo.update.AppUpdates.enabled = true
         try {
             clickNamedRow("检查更新")
+            harness.await("one pending check") { "update.json" in site.requestPaths }
+            // Move the row clear of the floating tab bar before checking its visible value.
+            contentListOf(harness.activity)!!.scrollBy(0, org.telegram.messenger.AndroidUtilities.dp(160f))
+            harness.layoutApp()
+            harness.idleClock(450)
+            assertTrue("检查中…" in rowTexts())
+            harness.renderApp("settings-update-checking")
+            clickNamedRow("检查更新")
+            release.countDown()
             harness.await("the update offer") {
                 val dialog = ShadowDialog.getLatestDialog() as? AlertDialog
                 dialog != null && dialog.isShowing && "发现新版本 9.9.9" in dialogTexts(dialog)
             }
+            assertEquals(1, site.requestPaths.count { it == "update.json" })
             confirmButton(ShadowDialog.getLatestDialog() as AlertDialog, "更新")
             harness.await("the download") { site.requestPaths.any { it == "slow.apk" } }
             val downloading = ShadowDialog.getLatestDialog() as AlertDialog
@@ -392,6 +404,7 @@ internal class SettingsTabTest {
             assertFalse("the partial file is not kept",
                 java.io.File(harness.context.cacheDir, "updates/nativedo-9.9.9.apk").exists())
         } finally {
+            release.countDown()
             io.github.baba983.nativedo.update.AppUpdates.enabled = false
             io.github.baba983.nativedo.update.AppUpdates.feedUrl =
                 io.github.baba983.nativedo.update.AppUpdates.DEFAULT_FEED

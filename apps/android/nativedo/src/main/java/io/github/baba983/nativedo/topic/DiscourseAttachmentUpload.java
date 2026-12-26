@@ -27,8 +27,11 @@ public final class DiscourseAttachmentUpload {
 
     /** What the host screen does as the upload starts, lands, or fails. */
     public interface Sink {
-        /** The upload is on its way; the entry that opened the picker should show it. */
-        void onUploadStarted();
+        /** A closed composer cannot take a result or start the next file. */
+        boolean isActive();
+
+        /** One busy interval for the entire selection, including local copies. */
+        void onUploadingChanged(boolean uploading);
 
         /** The site accepted the file; this is the Markdown to put in the field. */
         void onUploaded(String markup);
@@ -49,55 +52,55 @@ public final class DiscourseAttachmentUpload {
         final int generation = container.getSessionCoordinator().currentRequestContext().getGeneration();
         final var owner = container.getSessionStore().snapshot();
         java.util.Iterator<Uri> remaining = new java.util.ArrayList<>(uris).iterator();
-        Sink sequential = new Sink() {
-            @Override
-            public void onUploadStarted() {
-                sink.onUploadStarted();
-            }
-
-            @Override
-            public void onUploaded(String markup) {
+        class Batch {
+            // The account can change during a local copy as well as during the HTTP request.
+            boolean stillOwned() {
+                if (!sink.isActive()) return false;
                 var current = container.getSessionStore().snapshot();
                 if (generation != container.getSessionCoordinator().currentRequestContext().getGeneration()
                         || !java.util.Objects.equals(owner == null ? null : owner.getUsername(),
                                 current == null ? null : current.getUsername())) {
-                    sink.onUploadFailed(new java.io.IOException("登录状态已改变，请重新选择附件"));
-                    return;
+                    failed(new java.io.IOException("登录状态已改变，请重新选择附件"));
+                    return false;
                 }
-                sink.onUploaded(markup);
-                if (remaining.hasNext()) upload(context, container, remaining.next(), null, this);
+                return true;
             }
 
-            @Override
-            public void onUploadFailed(Throwable error) {
+            void next(Runnable grant) {
+                ChatLoader.INSTANCE.stageAttachment(container, context, remaining.next(), grant, picked -> {
+                    if (!stillOwned()) {
+                        picked.getFile().delete();
+                        return kotlin.Unit.INSTANCE;
+                    }
+                    DiscourseLoader.INSTANCE.uploadReplyMedia(container, picked, markup -> {
+                        picked.getFile().delete();
+                        if (stillOwned()) {
+                            sink.onUploaded(markup);
+                            if (remaining.hasNext()) next(null);
+                            else sink.onUploadingChanged(false);
+                        }
+                        return kotlin.Unit.INSTANCE;
+                    }, error -> {
+                        picked.getFile().delete();
+                        failed(error);
+                        return kotlin.Unit.INSTANCE;
+                    });
+                    return kotlin.Unit.INSTANCE;
+                }, error -> {
+                    failed(error);
+                    return kotlin.Unit.INSTANCE;
+                });
+            }
+
+            void failed(Throwable error) {
+                if (!sink.isActive()) return;
+                sink.onUploadingChanged(false);
                 sink.onUploadFailed(error);
             }
-        };
-        if (remaining.hasNext()) upload(context, container, remaining.next(), releasePermission, sequential);
-    }
-
-    /**
-     * Uploads [uri] for [container]'s session and reports the result to [sink]. A URI whose bytes
-     * cannot be read fails before any request, so a missing file never reaches the site.
-     */
-    private static void upload(Context context, AppContainer container, Uri uri,
-            Runnable releasePermission, Sink sink) {
-        sink.onUploadStarted();
-        ChatLoader.INSTANCE.stageAttachment(container, context, uri, releasePermission, picked -> {
-            // The copy exists only for this request; a retry picks the file again.
-            DiscourseLoader.INSTANCE.uploadReplyMedia(container, picked, markup -> {
-                picked.getFile().delete();
-                sink.onUploaded(markup);
-                return kotlin.Unit.INSTANCE;
-            }, error -> {
-                picked.getFile().delete();
-                sink.onUploadFailed(error);
-                return kotlin.Unit.INSTANCE;
-            });
-            return kotlin.Unit.INSTANCE;
-        }, error -> {
-            sink.onUploadFailed(error);
-            return kotlin.Unit.INSTANCE;
-        });
+        }
+        if (remaining.hasNext()) {
+            sink.onUploadingChanged(true);
+            new Batch().next(releasePermission);
+        }
     }
 }

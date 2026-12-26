@@ -222,9 +222,14 @@ internal class OwnPostManagementTest {
             "the post's own endpoint supplied it",
             site.recordedRequests.contains("GET /posts/$POST_ID.json"),
         )
-        harness.layoutApp()
-        harness.renderApp("own-post-edit")
+        captureComposer("own-post-edit")
         harness.assertNoTelegramSideEffects()
+    }
+
+    private fun captureComposer(name: String) {
+        // The top strip, field height and send icon animate on different frames.
+        repeat(25) { harness.frame(); harness.layoutApp(); harness.drawApp() }
+        harness.renderApp(name)
     }
 
     /**
@@ -269,7 +274,7 @@ internal class OwnPostManagementTest {
             firstRowText()?.contains("Server rewrote this.") == true
         }
         assertTrue("the row shows the site's cooked body", firstRowText()?.contains("Server rewrote this.") == true)
-        harness.renderApp("own-post-edited")
+        captureComposer("own-post-edited")
         harness.assertNoTelegramSideEffects()
     }
 
@@ -340,11 +345,15 @@ internal class OwnPostManagementTest {
         }
         composer().setFieldText("still mine to send")
         harness.idle()
-        composer().sendMessage()
+        val done = editDone()
+        done.performClick()
         harness.await("the site to refuse the edit") {
             site.recordedRequests.contains("PUT /posts/$POST_ID.json")
         }
         val dialog = awaitDialog("编辑失败")
+        assertTrue("the reader can correct and resubmit", done.isShown && done.isEnabled)
+        assertTrue(composer().editField?.isEnabled == true)
+        assertEquals("提交修改", done.contentDescription)
         println("own-post: refusal dialog = " + dialogButtonTexts(dialog))
         assertEquals("the reader's edit is kept", "still mine to send", composer().getFieldText()?.toString())
         // The enter view takes the strip down at the start of every send, and the strip's own close
@@ -368,7 +377,7 @@ internal class OwnPostManagementTest {
         )
         // The retained picture of the fixed state: the refused edit with its text and its strip.
         // The refusal dialog is its own window, so this draws the topic under it.
-        harness.renderApp("own-post-edit-refused-strip")
+        captureComposer("own-post-edit-refused-strip")
         harness.idleClock(5_000)
         assertEquals(
             "one press sent one write",
@@ -512,6 +521,48 @@ internal class OwnPostManagementTest {
 
     private fun shownTexts(): List<String> = viewsUnder(harness.activity.window.decorView)
         .mapNotNull { (it as? android.widget.TextView)?.text?.toString() }
+
+    private fun editDone() = viewsUnder(composer().textFieldContainer)
+        .filterIsInstance<ChatActivityEnterView.SendButton>()
+        .single { it.isShown && it.isOpen && it.contentDescription == "提交修改" }
+
+    /** A slow edit must keep its checkmark slot, reject another send and return the original reply. */
+    @Test
+    fun theEditCheckmarkStaysBusyUntilTheReplyDraftReturns() {
+        servedPost = postJson(raw = "Hello from **Android**.")
+        val (arrived, release) = holdTheEditAnswer { jsonResponse(updateAnswer.toString()) }
+        harness.bootApp()
+        harness.await("the topic list to load") { rowCount() == 2 }
+        openTheTopic()
+        composer().setFieldText("unsent reply")
+        startEditing("Hello from **Android**.")
+        val done = editDone()
+        composer().setFieldText("   ")
+        assertFalse("blank edits cannot be submitted", done.isEnabled)
+        composer().setFieldText("Edited **markdown**.")
+        harness.drawApp()
+        assertTrue(done.isEnabled)
+        assertFalse(composer().sendButtonContainer.isShown)
+        try {
+            done.performClick()
+            harness.await("the edit to be pending") { arrived.count == 0L }
+            done.performClick()
+            composer().sendMessage()
+            harness.drawApp()
+            harness.idleClock(400)
+            harness.renderApp("own-post-edit-submitting")
+            assertTrue(done.isShown && done.width > 0 && !done.isEnabled)
+            assertEquals("正在提交修改", done.contentDescription)
+            assertEquals("Edited **markdown**.", composer().fieldText.toString())
+        } finally {
+            release.countDown()
+        }
+        harness.await("the original reply to return") { composer().fieldText.toString() == "unsent reply" }
+        assertFalse(done.isShown)
+        assertTrue(composer().sendButtonContainer.isShown && composer().editField?.isEnabled == true)
+        assertEquals(1, site.recordedRequests.count { it == "PUT /posts/$POST_ID.json" })
+        harness.assertNoTelegramSideEffects()
+    }
 
     /**
      * A second press while a write is out is refused: one press, one write.

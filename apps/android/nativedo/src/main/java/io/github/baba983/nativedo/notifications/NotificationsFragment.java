@@ -16,10 +16,14 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.ImageLocation;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.ui.ActionBar.ActionBarMenuItem;
+import org.telegram.ui.ActionBar.ActionBarMenuSubItem;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.DialogCell;
 import org.telegram.ui.Cells.TextInfoPrivacyCell;
+import org.telegram.ui.Components.CircularProgressDrawable;
+import org.telegram.ui.Components.CrossfadeDrawable;
 import org.telegram.ui.Components.FeedRefreshLayout;
 import org.telegram.ui.Components.FlickerLoadingView;
 import org.telegram.ui.Components.ItemOptions;
@@ -166,8 +170,12 @@ public class NotificationsFragment extends BaseFragment
      * row's write still goes.
      */
     private final Set<Long> readsInFlight = new HashSet<>();
-    /** Whether the all-read write is out; it covers every row, so no row's own write joins it. */
-    private boolean allReadInFlight;
+    /** The inbox write outlives a change of filter, but never belongs to a different account. */
+    private WriteGuard allReadInFlight;
+    private ActionBarMenuItem markAllReadItem;
+    private CrossfadeDrawable allReadIcon;
+    private CircularProgressDrawable allReadProgress;
+    private ActionBarMenuSubItem allReadOption;
     /** The session-state observer; cancelled with the views and started again with the next ones. */
     private kotlinx.coroutines.Job sessionObserver;
 
@@ -198,6 +206,7 @@ public class NotificationsFragment extends BaseFragment
                 }
                 if (actionBar != null) {
                     actionBar.updateColors();
+                    if (allReadProgress != null) allReadProgress.setColor(getThemedColor(Theme.key_actionBarDefaultIcon));
                     actionBar.invalidate();
                 }
                 if (fragmentView != null) {
@@ -228,9 +237,11 @@ public class NotificationsFragment extends BaseFragment
             actionBar.setAddToContainer(false);
             // Mark the whole inbox read: the site's own mark-read route with no id, and the only
             // place the reader clears everything at once.
-            org.telegram.ui.ActionBar.ActionBarMenuItem markAllReadItem = actionBar.createMenu().addItem(
-                    MENU_ITEM_MARK_ALL_READ, org.telegram.messenger.R.drawable.msg_markread);
-            markAllReadItem.setContentDescription("全部已读");
+            allReadProgress = new CircularProgressDrawable(getThemedColor(Theme.key_actionBarDefaultIcon));
+            allReadIcon = new CrossfadeDrawable(
+                    context.getDrawable(org.telegram.messenger.R.drawable.msg_markread).mutate(), allReadProgress);
+            markAllReadItem = actionBar.createMenu().addItemWithWidth(
+                    MENU_ITEM_MARK_ALL_READ, allReadIcon, AndroidUtilities.dp(48), "全部已读");
             markAllReadItem.setOnClickListener(v -> markAllRead());
             org.telegram.ui.ActionBar.ActionBarMenuItem kindItem = actionBar.createMenu().addItem(
                     MENU_ITEM_KIND, org.telegram.messenger.R.drawable.ic_ab_other);
@@ -342,6 +353,7 @@ public class NotificationsFragment extends BaseFragment
         // moment the session lands.
         stateUi = null;
         lastSessionState = container.getSessionCoordinator().getSessionState().getValue();
+        updateAllReadAction();
         observeSession();
         if (lastSessionState instanceof AppSessionState.Authenticated) {
             loadPage();
@@ -363,7 +375,7 @@ public class NotificationsFragment extends BaseFragment
         tail = PageTail.NONE;
         refreshAgain = false;
         readsInFlight.clear();
-        allReadInFlight = false;
+        releaseAllReadViews();
         super.clearViews();
     }
 
@@ -375,6 +387,7 @@ public class NotificationsFragment extends BaseFragment
                 themeObserver, org.telegram.messenger.NotificationCenter.didSetNewTheme);
         stopSessionObservation();
         loadEpoch++;
+        releaseAllReadViews();
         super.onFragmentDestroy();
     }
 
@@ -406,6 +419,7 @@ public class NotificationsFragment extends BaseFragment
             loadEpoch++;
             resetForReload();
         }
+        updateAllReadAction();
         if (state instanceof AppSessionState.Authenticated) {
             if (identityChanged) {
                 stateUi = null;
@@ -430,7 +444,6 @@ public class NotificationsFragment extends BaseFragment
         nextBeforeId = 0;
         hasMore = true;
         readsInFlight.clear();
-        allReadInFlight = false;
         refreshAgain = false;
         stopRefreshing();
     }
@@ -649,7 +662,7 @@ public class NotificationsFragment extends BaseFragment
      */
     private void markRead(NotificationItem item, boolean sayFailure) {
         final long id = item.getId();
-        if (container == null || allReadInFlight || !readsInFlight.add(id)) {
+        if (container == null || allReadInFlight != null || !readsInFlight.add(id)) {
             return;
         }
         final WriteGuard guard = writeGuard();
@@ -674,25 +687,56 @@ public class NotificationsFragment extends BaseFragment
         });
     }
 
+    private void releaseAllReadViews() {
+        markAllReadItem = null;
+        allReadIcon = null;
+        allReadProgress = null;
+        allReadOption = null;
+    }
+
+    private void updateAllReadAction() {
+        if (allReadInFlight != null && allReadInFlight.sessionChanged()) allReadInFlight = null;
+        boolean busy = allReadInFlight != null;
+        boolean enabled = !busy && lastSessionState instanceof AppSessionState.Authenticated;
+        String label = busy ? "正在标为全部已读" : "全部已读";
+        if (markAllReadItem != null) {
+            markAllReadItem.setEnabled(enabled);
+            markAllReadItem.setContentDescription(label);
+            allReadIcon.animateToProgress(busy ? 1f : 0f);
+        }
+        if (allReadOption != null) {
+            allReadOption.setEnabled(enabled);
+            allReadOption.setTextAndIcon(label, busy ? 0 : org.telegram.messenger.R.drawable.msg_markread,
+                    busy ? new CircularProgressDrawable(getThemedColor(Theme.key_actionBarDefaultTitle)) : null);
+        }
+    }
+
+    private boolean finishAllRead(WriteGuard guard) {
+        if (allReadInFlight != guard) return false;
+        allReadInFlight = null;
+        updateAllReadAction();
+        return !guard.isStale();
+    }
+
     /** The action bar's all-read item: the same write with no id, so the whole inbox goes read. */
     private void markAllRead() {
-        if (container == null || allReadInFlight
+        if (container == null || allReadInFlight != null
                 || !(lastSessionState instanceof AppSessionState.Authenticated)) {
             return;
         }
-        allReadInFlight = true;
         final WriteGuard guard = writeGuard();
+        allReadInFlight = guard;
+        updateAllReadAction();
         // Only the rows on screen when the write started may be called read by its answer: a
         // notification that arrives while the write is out was not part of it.
-        final List<Long> idsAtStart = new ArrayList<>();
+        final Set<Long> idsAtStart = new HashSet<>();
         for (NotificationItem item : items) {
             idsAtStart.add(item.getId());
         }
         NotificationsLoader.INSTANCE.markRead(container, null, () -> {
-            if (guard.isStale()) {
+            if (!finishAllRead(guard)) {
                 return kotlin.Unit.INSTANCE;
             }
-            allReadInFlight = false;
             for (int index = 0; index < items.size(); index++) {
                 if (idsAtStart.contains(items.get(index).getId())) {
                     items.set(index, DiscourseNotifications.INSTANCE.markedRead(items.get(index)));
@@ -702,10 +746,9 @@ public class NotificationsFragment extends BaseFragment
             refreshBadge();
             return kotlin.Unit.INSTANCE;
         }, error -> {
-            if (guard.isStale()) {
+            if (!finishAllRead(guard)) {
                 return kotlin.Unit.INSTANCE;
             }
-            allReadInFlight = false;
             FileLog.e("mark all notifications read failed", error);
             showMarkReadFailure(null);
             return kotlin.Unit.INSTANCE;
@@ -730,7 +773,17 @@ public class NotificationsFragment extends BaseFragment
         }
         if (messageCenter) {
             io.addGap();
-            io.add(org.telegram.messenger.R.drawable.msg_markread, "全部已读", () -> markAllRead());
+            ActionBarMenuSubItem option = io.add();
+            allReadOption = option;
+            updateAllReadAction();
+            option.setOnClickListener(v -> {
+                if (option != allReadOption || !option.isEnabled()) return;
+                io.dismiss();
+                markAllRead();
+            });
+            io.setOnDismiss(() -> {
+                if (option == allReadOption) allReadOption = null;
+            });
         }
         io.show();
     }
@@ -759,9 +812,10 @@ public class NotificationsFragment extends BaseFragment
         }
 
         boolean isStale() {
-            if (epoch != loadEpoch) {
-                return true;
-            }
+            return epoch != loadEpoch || sessionChanged();
+        }
+
+        boolean sessionChanged() {
             if (!SessionUi.identity(lastSessionState).equals(identity)) {
                 return true;
             }
