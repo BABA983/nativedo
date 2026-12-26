@@ -1398,10 +1398,7 @@ public class ChatChannelFragment extends BaseFragment {
         }
     }
 
-    /**
-     * Binds again the rows whose clip a cover has arrived for: the block draws the poster frame from
-     * the document's own thumbnail, which it reads when it is attached, not on every draw.
-     */
+    /** Draws the covers that have arrived in the rows whose clips they belong to. */
     private void refreshVideoCoverRows(List<PostVideo> videos) {
         if (isFinished || listView == null) {
             return;
@@ -1411,6 +1408,7 @@ public class ChatChannelFragment extends BaseFragment {
             if (body == null || !containsAny(body.getVideos(), videos)) {
                 continue;
             }
+            DiscourseImageBridge.INSTANCE.refreshVideoCovers(bubbles.get(index));
             invalidateRow(messageRowOffset() + index);
         }
     }

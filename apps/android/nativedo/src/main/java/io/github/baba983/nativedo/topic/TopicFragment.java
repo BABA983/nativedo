@@ -7630,6 +7630,7 @@ public class TopicFragment extends BaseFragment
             });
         }
         DiscourseLoader.INSTANCE.cacheVideoCovers(container, videos, () -> {
+            DiscourseImageBridge.INSTANCE.refreshVideoCovers(message);
             onReady.run();
             return kotlin.Unit.INSTANCE;
         });

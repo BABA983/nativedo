@@ -173,6 +173,31 @@ internal class PostVideoTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    /** A cover slower than the row that draws it: the block asked before the file was there. */
+    @Test
+    fun aCoverThatArrivesAfterTheRowIsDrawnStillShows() {
+        val poster = "uploads/late-clip-poster.png"
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val cover = onePixelPng()
+        site.serveResponse(poster) {
+            gate.await(30, java.util.concurrent.TimeUnit.SECONDS)
+            MockResponse().setHeader("Content-Type", "image/png").setBody(okio.Buffer().write(cover))
+        }
+        val message = openTopic(videoPost("uploads/late-clip.mp4", poster)).messageObject!!
+        fun drawn() = message.richLayout?.findMediaImageReceiver(videoBlockOf(message), IntArray(2))?.bitmap != null
+        harness.drawApp()
+        harness.idleClock(300)
+        harness.idleUpstreamQueues()
+        assertFalse("the row is drawn without its cover", drawn())
+
+        gate.countDown()
+
+        harness.await("the late cover to be drawn in the post", iterations = 400) { drawn() }
+        harness.idleClock(300)
+        harness.renderApp("post-late-video-cover")
+        harness.assertNoTelegramSideEffects()
+    }
+
     /**
      * A fetch that lasts long enough to look at it: the block has to show that the clip is being
      * fetched - and how far it has come - rather than a play button that seems to do nothing until

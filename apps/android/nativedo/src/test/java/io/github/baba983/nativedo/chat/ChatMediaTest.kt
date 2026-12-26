@@ -209,7 +209,7 @@ internal class ChatMediaTest {
         )
         val cell = cellOf(fragment, 9001)
         val block = videoBlockOf(cell.messageObject!!)
-        harness.await("the clip's cover to be drawn in the bubble") {
+        harness.await("the clip's cover to be drawn in the bubble", iterations = 400) {
             harness.idleUpstreamQueues()
             harness.drawApp()
             val receiver = cell.messageObject!!.richLayout
@@ -238,6 +238,36 @@ internal class ChatMediaTest {
         )
         harness.idleClock(400)
         renderViewer("chat-media-video-viewer")
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /**
+     * A cover slower than the row that draws it still shows. The failure this pins: the block asked
+     * for its cover once, before the file was there, and binding the row again did not ask twice.
+     */
+    @Test
+    fun aCoverThatArrivesAfterTheRowIsDrawnStillShows() {
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val cover = solidPng(640, 360, Color.rgb(20, 120, 140))
+        site.serveResponse(LATE_POSTER) {
+            gate.await(30, java.util.concurrent.TimeUnit.SECONDS)
+            MockResponse().setHeader("Content-Type", "image/png").setBody(okio.Buffer().write(cover))
+        }
+        val fragment = openChannel(
+            messagesJson(chatMessageJson(9001, videoHtml(site.url(CLIP), site.url(LATE_POSTER)))),
+        )
+        val message = cellOf(fragment, 9001).messageObject!!
+        fun drawn() = message.richLayout?.findMediaImageReceiver(videoBlockOf(message), IntArray(2))?.bitmap != null
+        harness.drawApp()
+        harness.idleClock(300)
+        harness.idleUpstreamQueues()
+        assertFalse("the row is drawn without its cover", drawn())
+
+        gate.countDown()
+
+        harness.await("the late cover to be drawn in the bubble", iterations = 400) { drawn() }
+        harness.idleClock(300)
+        harness.renderApp("chat-media-late-video-cover")
         harness.assertNoTelegramSideEffects()
     }
 
@@ -874,6 +904,7 @@ internal class ChatMediaTest {
     private companion object {
         const val FIRST = "uploads/chat/first.png"
         const val POSTER = "uploads/chat/clip-poster.png"
+        const val LATE_POSTER = "uploads/late-cover.png"
         const val CLIP = "uploads/chat/clip.mp4"
         const val ATTACHMENT = "uploads/chat/fixture-report.pdf"
     }

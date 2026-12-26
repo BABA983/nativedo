@@ -19,7 +19,9 @@ import org.jsoup.parser.Tag
 import org.telegram.messenger.FileLoader
 import org.telegram.messenger.FileLog
 import org.telegram.messenger.ImageLocation
+import org.telegram.messenger.MessageObject
 import org.telegram.messenger.NotificationCenter
+import org.telegram.messenger.RichMessageLayout
 import org.telegram.messenger.SvgHelper
 import org.telegram.messenger.UserConfig
 import org.telegram.tgnet.TLRPC
@@ -411,6 +413,22 @@ object DiscourseImageBridge {
     suspend fun cacheVideoCover(client: OkHttpClient, video: PostVideo) {
         withContext(Dispatchers.IO) {
             cacheCover(client, video)
+        }
+    }
+
+    /**
+     * Makes the video blocks of a drawn row ask for their covers again. A block asks once, when it
+     * is attached, and binding its row again does not attach it anew: a block drawn before the
+     * cover was on disk would wait for Telegram's servers to send it. Leaving the window and coming
+     * back is upstream's own way to ask again; a row that is off screen asks when it returns.
+     */
+    fun refreshVideoCovers(message: MessageObject) {
+        for (block in message.richLayout?.blocks.orEmpty()) {
+            if (block !is RichMessageLayout.RichVideoBlock) continue
+            val receiver = block.imageReceiver
+            if (!receiver.isAttachedToWindow || receiver.hasBitmapImage()) continue
+            receiver.onDetachedFromWindow()
+            receiver.onAttachedToWindow()
         }
     }
 
