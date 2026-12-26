@@ -17,6 +17,7 @@ import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.DialogCell;
+import org.telegram.ui.Cells.TextSettingsCell;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.EmptyTextProgressView;
 import org.telegram.ui.Components.FlickerLoadingView;
@@ -41,6 +42,7 @@ import io.github.baba983.nativedo.feature.topic.data.PrivateMessageDraftKey;
 import io.github.baba983.nativedo.feature.topic.data.TopicReplyDraft;
 import io.github.baba983.nativedo.feature.topic.data.TopicReplyDraftKey;
 import io.github.baba983.nativedo.feature.topic.data.TopicReplyDraftStore;
+import io.github.baba983.nativedo.messagecenter.PageTail;
 import io.github.baba983.nativedo.sessionui.SessionUi;
 import io.github.baba983.nativedo.sessionui.SessionUiAction;
 import io.github.baba983.nativedo.sessionui.SessionUiState;
@@ -63,6 +65,7 @@ public class DraftsFragment extends BaseFragment {
     private FlickerLoadingView progressView;
     private EmptyTextProgressView emptyView;
     private SessionUiState failure;
+    private boolean failedNextPage;
     private boolean loading;
     private boolean reachedTheEnd;
     private boolean shownBefore;
@@ -89,18 +92,22 @@ public class DraftsFragment extends BaseFragment {
         listView = new RecyclerListView(context);
         listView.setLayoutManager(new LinearLayoutManager(context));
         listView.setAdapter(new DraftAdapter());
+        DiscourseRows.enableRowActions(listView, true);
         listView.setVerticalScrollBarEnabled(false);
         listView.setPadding(0, AndroidUtilities.dp(4), 0, AndroidUtilities.dp(4));
         listView.setOnItemClickListener((view, position) -> {
-            if (position >= 0 && position < drafts.size()) {
+            if (view instanceof TextSettingsCell && position == drafts.size()) {
+                onStateAction();
+            } else if (view instanceof DialogCell && position >= 0 && position < drafts.size()) {
                 open(drafts.get(position));
             }
         });
         listView.setOnItemLongClickListener((view, position) -> {
-            if (position < 0 || position >= drafts.size()) {
+            if (!(view instanceof DialogCell) || position < 0 || position >= drafts.size()) {
                 return false;
             }
             SiteDraft draft = drafts.get(position);
+            if (pendingDeletion.contains(draft.getKey())) return false;
             ItemOptions.makeOptions(this, view)
                     .setScrimViewBackground(listView.getClipBackground(view))
                     .add(R.drawable.msg_delete, "删除草稿", true, () -> confirmDelete(draft))
@@ -112,9 +119,13 @@ public class DraftsFragment extends BaseFragment {
             @Override
             public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
                 LinearLayoutManager manager = (LinearLayoutManager) listView.getLayoutManager();
-                if (!drafts.isEmpty() && manager != null
+                if (!loading && failure == null && !reachedTheEnd && !drafts.isEmpty() && manager != null
                         && manager.findLastVisibleItemPosition() >= drafts.size() - 1 - LOAD_MORE_THRESHOLD) {
-                    load(false);
+                    recyclerView.post(() -> {
+                        if (!isFinished && failure == null && recyclerView == listView && !drafts.isEmpty()) {
+                            load(drafts.size());
+                        }
+                    });
                 }
             }
         });
@@ -133,7 +144,7 @@ public class DraftsFragment extends BaseFragment {
         frame.addView(progressView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
         frame.addView(emptyView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
         fragmentView = frame;
-        load(true);
+        load(0);
         return fragmentView;
     }
 
@@ -142,23 +153,24 @@ public class DraftsFragment extends BaseFragment {
     public void onResume() {
         super.onResume();
         if (shownBefore) {
-            load(true);
+            load(0);
         }
         shownBefore = true;
     }
 
-    private void load(boolean fromTheTop) {
-        if (container == null || !fromTheTop && (loading || reachedTheEnd)) {
+    private void load(int offset) {
+        if (container == null || offset > 0 && (loading || reachedTheEnd)) {
             return;
         }
         final int asked = ++request;
         loading = true;
         failure = null;
+        if (!drafts.isEmpty()) listView.getAdapter().notifyDataSetChanged();
         updateStateView();
-        DiscourseLoader.INSTANCE.drafts(container, fromTheTop ? 0 : drafts.size(), PAGE_SIZE, loaded -> {
+        DiscourseLoader.INSTANCE.drafts(container, offset, PAGE_SIZE, loaded -> {
             if (asked == request) {
                 loading = false;
-                if (fromTheTop) {
+                if (offset == 0) {
                     drafts.clear();
                 }
                 drafts.addAll(loaded);
@@ -171,7 +183,9 @@ public class DraftsFragment extends BaseFragment {
             if (asked == request) {
                 loading = false;
                 FileLog.e("drafts failed", error);
+                failedNextPage = offset > 0;
                 failure = SessionUi.stateForLoadFailure(error);
+                listView.getAdapter().notifyDataSetChanged();
                 updateStateView();
             }
             return kotlin.Unit.INSTANCE;
@@ -184,6 +198,7 @@ public class DraftsFragment extends BaseFragment {
                 : failure != null ? SessionUi.text(emptyView.getContext(), failure).toString()
                 : "没有草稿\n在网页上写了一半的内容会出现在这里";
         emptyView.setVisibility(text == null ? View.GONE : View.VISIBLE);
+        emptyView.setClickable(failure != null && SessionUi.hasAction(failure));
         progressView.setVisibility(drafts.isEmpty() && loading ? View.VISIBLE : View.GONE);
         if (text != null) {
             emptyView.setText(text);
@@ -192,12 +207,13 @@ public class DraftsFragment extends BaseFragment {
     }
 
     private void onStateAction() {
-        if (failure == null) {
+        if (failure == null || !SessionUi.hasAction(failure)) {
             return;
         }
         SessionUiAction action = SessionUi.action(failure);
         if (action == SessionUiAction.Retry) {
-            load(true);
+            // A draft may have been deleted while the retry row was visible.
+            load(failedNextPage ? drafts.size() : 0);
             return;
         }
         LoginWebViewFragment[] holder = new LoginWebViewFragment[1];
@@ -256,7 +272,7 @@ public class DraftsFragment extends BaseFragment {
     private void openForm(SiteDraft draft) {
         presentFragment(NewTopicFragment.fromSiteDraft(draft, () -> {
             if (!isFinished) {
-                load(true);
+                load(0);
             }
         }));
     }
@@ -311,10 +327,10 @@ public class DraftsFragment extends BaseFragment {
                     if (!pendingDeletion.add(draft.getKey())) return;
                     int generation = container.getSessionCoordinator().currentRequestContext().getGeneration();
                     BulletinFactory.of(this).createUndoBulletin("即将删除草稿",
-                            () -> pendingDeletion.remove(draft.getKey()), () -> {
+                            () -> cancelDeletion(draft), () -> {
                                 if (isFinished || !drafts.contains(draft) || generation !=
                                         container.getSessionCoordinator().currentRequestContext().getGeneration()) {
-                                    pendingDeletion.remove(draft.getKey());
+                                    cancelDeletion(draft);
                                     return;
                                 }
                                 delete(draft);
@@ -324,6 +340,13 @@ public class DraftsFragment extends BaseFragment {
                 .create();
         showDialog(dialog);
         dialog.redPositive();
+    }
+
+    private void cancelDeletion(SiteDraft draft) {
+        pendingDeletion.remove(draft.getKey());
+        // A row reattached while the undo bulletin was up was attached disabled.
+        int index = drafts.indexOf(draft);
+        if (!isFinished && index >= 0) listView.getAdapter().notifyItemChanged(index);
     }
 
     private void delete(SiteDraft draft) {
@@ -337,7 +360,7 @@ public class DraftsFragment extends BaseFragment {
             }
             return kotlin.Unit.INSTANCE;
         }, error -> {
-            pendingDeletion.remove(draft.getKey());
+            cancelDeletion(draft);
             FileLog.e("delete draft failed", error);
             note("草稿没有删除，请重试");
             return kotlin.Unit.INSTANCE;
@@ -352,9 +375,16 @@ public class DraftsFragment extends BaseFragment {
 
     private class DraftAdapter extends RecyclerListView.SelectionAdapter {
 
+        @Override
+        public int getItemViewType(int position) {
+            if (position < drafts.size()) return 0;
+            return loading ? PageTail.LOADING.type : PageTail.RETRY.type;
+        }
+
         @NonNull
         @Override
         public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+            if (PageTail.isTail(viewType)) return PageTail.create(parent.getContext(), viewType, resourceProvider);
             DialogCell cell = new DialogCell(null, parent.getContext(), false, false, currentAccount, resourceProvider);
             cell.setLayoutParams(new RecyclerView.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, AndroidUtilities.dp(72)));
@@ -363,17 +393,26 @@ public class DraftsFragment extends BaseFragment {
 
         @Override
         public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
-            ((DialogCell) holder.itemView).setDialog(DiscourseRows.draftRow(drafts.get(position)));
+            if (holder.itemView instanceof TextSettingsCell retry) {
+                retry.setText(SessionUi.text(retry.getContext(), failure).toString().replace('\n', '，'), false);
+            } else if (holder.itemView instanceof DialogCell cell) {
+                DiscourseRows.bindDialog(cell, DiscourseRows.draftRow(drafts.get(position)));
+                cell.setEnabled(!pendingDeletion.contains(drafts.get(position).getKey()));
+            }
         }
 
         @Override
         public int getItemCount() {
-            return drafts.size();
+            return drafts.size() + (!drafts.isEmpty() && (loading || failure != null) ? 1 : 0);
         }
 
         @Override
         public boolean isEnabled(RecyclerView.ViewHolder holder) {
-            return true;
+            if (holder.itemView instanceof DialogCell) {
+                int position = holder.getAdapterPosition();
+                return position >= 0 && position < drafts.size() && !pendingDeletion.contains(drafts.get(position).getKey());
+            }
+            return holder.itemView instanceof TextSettingsCell && failure != null && SessionUi.hasAction(failure);
         }
     }
 }

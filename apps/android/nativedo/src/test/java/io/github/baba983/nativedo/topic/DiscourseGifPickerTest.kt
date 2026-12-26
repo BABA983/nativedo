@@ -13,6 +13,7 @@ import io.github.baba983.nativedo.core.session.AppSessionState
 import io.github.baba983.nativedo.core.session.SessionExpiredReason
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
+import io.github.baba983.nativedo.harness.awaitNote
 import io.github.baba983.nativedo.harness.contentListOf
 import io.github.baba983.nativedo.harness.shadows.ShadowAnimatedFileNative
 import io.github.baba983.nativedo.harness.shadows.ShadowConnectionsManager
@@ -48,6 +49,7 @@ import org.robolectric.annotation.GraphicsMode
 import org.telegram.messenger.AndroidUtilities
 import org.telegram.messenger.ApplicationLoader
 import org.telegram.ui.ActionBar.BaseFragment
+import org.telegram.ui.Components.Bulletin
 import org.telegram.ui.Components.ChatActivityEnterView
 import org.telegram.ui.Components.EditTextBoldCursor
 import org.telegram.ui.Components.EmptyTextProgressView
@@ -321,6 +323,146 @@ internal class DiscourseGifPickerTest {
         assertEquals("\n![last 0](${site.url("gifs/last.png")})\n", screen.field.text.toString())
         assertFalse(screen.gif.isOpen())
         assertTrue(site.recordedRequests.none { it == "POST /posts.json" })
+        harness.assertNoTelegramSideEffects()
+    }
+
+    private fun openPagedSearch(screen: Screen): RecyclerListView {
+        val failOnce = AtomicBoolean(true)
+        site.serveImage("gifs/page.png", solidPng(64, Color.BLUE))
+        site.serveResponseByQuery("gifs/search.json") { request ->
+            val position = when {
+                "pos=A" in request -> "A"
+                "pos=B" in request -> "B"
+                else -> "0"
+            }
+            if (position == "A" && failOnce.getAndSet(false)) {
+                MockResponse().setResponseCode(503)
+            } else {
+                val results = JSONArray()
+                repeat(30) { i ->
+                    results.put(JSONObject().put("title", "page $position $i").put("media_formats",
+                        JSONObject().put("gif", JSONObject().put("url", "/gifs/page.png"))))
+                }
+                MockResponse().setHeader("Content-Type", "application/json").setBody(
+                    JSONObject().put("results", results).put("next", if (position == "A") "B" else "A").toString(),
+                )
+            }
+        }
+        openGifPanel(screen)
+        val list = gifGrid(screen)!!
+        harness.await("categories") { harness.layoutApp(); gifCellFor(screen, "Happy") != null }
+        clickGifCell(screen, "Happy")
+        harness.await("first page") { harness.layoutApp(); list.adapter!!.itemCount == 30 }
+        return list
+    }
+
+    @Test
+    fun laterPageWaitsForExplicitRetryKeepsTheAnchorAndStopsAtACursorCycle() {
+        val screen = openScreen()
+        val list = openPagedSearch(screen)
+        val flow = list.layoutManager as ExtendedGridLayoutManager
+        val end = AndroidUtilities.dp(10000f)
+        list.scrollBy(0, end)
+        val first = flow.findFirstVisibleItemPosition()
+        val top = flow.findViewByPosition(first)!!.top
+        val note = harness.awaitNote("更多 GIF 加载失败")
+        harness.idleClock(350)
+        harness.layoutApp()
+        assertEquals(30, list.adapter!!.itemCount)
+        assertEquals(first, flow.findFirstVisibleItemPosition())
+        assertEquals(top, flow.findViewByPosition(first)!!.top)
+        repeat(12) { harness.idleClock(32); harness.layoutApp(); harness.drawApp() }
+        harness.renderComposite(".amp/in/artifacts/nativedo/gif-page-retry.png")
+        list.scrollBy(0, -list.height)
+        list.scrollBy(0, end)
+        harness.idleClock(250)
+        assertEquals(2, site.queriesFor("gifs/search.json").size)
+        descendants(note.layout).filterIsInstance<Bulletin.UndoButton>().single().performClick()
+        harness.await("retry appends A") { harness.layoutApp(); list.adapter!!.itemCount == 60 }
+        assertTrue(flow === list.layoutManager)
+        assertEquals(first, flow.findFirstVisibleItemPosition())
+        list.scrollBy(0, end)
+        harness.await("B points back to A") { harness.layoutApp(); list.adapter!!.itemCount == 90 }
+        list.scrollBy(0, end)
+        harness.idleClock(500)
+        val requests = site.queriesFor("gifs/search.json")
+        assertEquals(4, requests.size)
+        assertEquals(2, requests.count { "pos=A" in it })
+        assertEquals(1, requests.count { "pos=B" in it })
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun changingQueryInvalidatesTheFailedPageActionBeforeDebounce() {
+        val screen = openScreen()
+        val list = openPagedSearch(screen)
+        list.scrollBy(0, AndroidUtilities.dp(10000f))
+        val note = harness.awaitNote("更多 GIF 加载失败")
+        val retry = descendants(note.layout).filterIsInstance<Bulletin.UndoButton>().single()
+        gifSearch(screen)!!.searchEditText.setText("cats")
+        retry.performClick()
+        harness.idleClock(700)
+        harness.await("new search") {
+            harness.layoutApp()
+            gifCellFor(screen, "page 0 0") != null && site.queriesFor("gifs/search.json").any { "q=cats" in it }
+        }
+        assertFalse(note.isShowing)
+        assertEquals(3, site.queriesFor("gifs/search.json").size)
+        list.scrollBy(0, AndroidUtilities.dp(10000f))
+        harness.await("the new query can use cursor A") { harness.layoutApp(); list.adapter!!.itemCount == 60 }
+        assertTrue(site.queriesFor("gifs/search.json").last().let { "q=cats" in it && "pos=A" in it })
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    @Config(shadows = [io.github.baba983.nativedo.search.SearchTest.ActiveIme::class])
+    fun onlyDraggingTheFocusedPickerHidesTheImeAndKeepsBothInsertions() {
+        val screen = openScreen()
+        site.serveJson("emojis.json", catalog("smileys" to List(80) { "grin$it" to site.url("emoji/grin.png") }))
+        site.serveImage("emoji/grin.png", solidPng(48, Color.YELLOW))
+        screen.field.setText("ab")
+        screen.field.setSelection(1)
+        fun drag(list: RecyclerListView, search: SearchField) {
+            val field = search.searchEditText
+            val query = field.text.toString()
+            assertTrue(field.requestFocus())
+            val ime = field.context.getSystemService(android.view.inputmethod.InputMethodManager::class.java)!!
+            ime.showSoftInput(field, 0)
+            val keyboard = org.robolectric.Shadows.shadowOf(ime)
+            list.scrollBy(0, AndroidUtilities.dp(12f))
+            harness.layoutApp()
+            assertTrue(keyboard.isSoftInputVisible)
+            val down = android.os.SystemClock.uptimeMillis()
+            fun touch(action: Int, time: Long, y: Float) {
+                val event = MotionEvent.obtain(down, down + time, action, list.width / 2f, list.height * y, 0)
+                list.dispatchTouchEvent(event)
+                event.recycle()
+            }
+            touch(MotionEvent.ACTION_DOWN, 0, .8f)
+            assertTrue(keyboard.isSoftInputVisible)
+            touch(MotionEvent.ACTION_MOVE, 32, .3f)
+            assertEquals(androidx.recyclerview.widget.RecyclerView.SCROLL_STATE_DRAGGING, list.scrollState)
+            assertFalse(keyboard.isSoftInputVisible)
+            touch(MotionEvent.ACTION_CANCEL, 48, .3f)
+            assertEquals(query, field.text.toString())
+            assertTrue(field.hasFocus())
+            list.scrollBy(0, -AndroidUtilities.dp(1000f))
+            repeat(24) { harness.idleClock(32); harness.layoutApp(); harness.drawApp() }
+        }
+        openEmoji(screen)
+        val emoji = descendants(screen.picker).filterIsInstance<SearchField>().single()
+        harness.await("catalog") { harness.layoutApp(); emojiGrid(screen)!!.adapter!!.itemCount == 82 }
+        emoji.searchEditText.setText("grin")
+        harness.layoutApp()
+        drag(emojiGrid(screen)!!, emoji)
+        harness.renderComposite(".amp/in/artifacts/nativedo/emoji-search-drag.png")
+        clickEmoji(screen, 0)
+        assertEquals("a:grin0:b", screen.field.text.toString())
+        val list = openPagedSearch(screen)
+        drag(list, gifSearch(screen)!!)
+        harness.renderComposite(".amp/in/artifacts/nativedo/gif-search-drag.png")
+        clickGifCell(screen, "page 0 0")
+        assertEquals("a:grin0:\n![page 0 0](${site.url("gifs/page.png")})\nb", screen.field.text.toString())
         harness.assertNoTelegramSideEffects()
     }
 

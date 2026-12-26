@@ -19,6 +19,7 @@ import io.github.baba983.nativedo.harness.shadows.ShadowSQLitePreparedStatement
 import io.github.baba983.nativedo.harness.shadows.ShadowUtilities
 import android.view.View
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.TextView
 import io.github.baba983.nativedo.app.NativeDo
 import okhttp3.mockwebserver.MockResponse
@@ -97,6 +98,49 @@ internal class SiteDraftsTest {
 
     @After
     fun tearDown() = site.stop()
+
+    @Test
+    fun failedNextPageKeepsDraftsUntilOneExplicitRetryAtTheSameOffset() {
+        val first = JSONArray((0 until 50).map {
+            JSONObject(drafts.getJSONObject(0).toString()).put("draft_key", "new_topic_${1766400000000L + it}")
+        })
+        val attempts = java.util.concurrent.atomic.AtomicInteger()
+        site.serveResponseByQuery("drafts.json") { path ->
+            when {
+                "offset=0" in path -> answer(JSONObject().put("drafts", first).toString())
+                attempts.incrementAndGet() == 1 -> answer("{}", 503)
+                else -> answer(JSONObject().put("drafts", JSONArray().put(drafts.getJSONObject(1))).toString())
+            }
+        }
+        harness.bootApp()
+        harness.await("home") { rowCount() == 2 }
+        harness.present(DraftsFragment())
+        harness.await("first page") { rowCount() == 50 }
+        val list = contentListOf(harness.activity)!!
+        list.scrollToPosition(49)
+        harness.await("retry below the retained page") {
+            harness.layoutApp()
+            if (rowCount() == 51) list.scrollToPosition(50)
+            list.findViewHolderForAdapterPosition(50)?.itemView is org.telegram.ui.Cells.TextSettingsCell
+        }
+        harness.idleClock(500)
+        harness.renderApp("drafts-page-retry")
+        assertEquals(1, attempts.get())
+        val retained = list.findViewHolderForAdapterPosition(49)!!.itemView
+        assertTrue(retained.createAccessibilityNodeInfo().contentDescription.toString().contains("网页上起的标题"))
+        val retry = list.findViewHolderForAdapterPosition(50)!!.itemView
+        assertFalse(retry.performAccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK, null))
+        assertTrue(retry.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null))
+        assertFalse(retry.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null))
+        harness.await("last draft replaces the retry") {
+            harness.layoutApp()
+            list.findViewHolderForAdapterPosition(50)?.itemView?.contentDescription.toString().contains("私信标题")
+        }
+        assertEquals(listOf("0", "50", "50"), site.queriesFor("drafts.json").map {
+            it.substringAfter("offset=").substringBefore('&')
+        })
+        harness.assertNoTelegramSideEffects()
+    }
 
     @Test
     fun aTopicBegunOnTheWebIsFinishedHereAndIsGoneOncePosted() {
@@ -239,7 +283,7 @@ internal class SiteDraftsTest {
         harness.await("the topic list") { rowCount() == 2 }
         openDrafts()
         val list = contentListOf(harness.activity)!!
-        list.longClickItem(list.getChildAt(2), 2)
+        assertTrue(list.getChildAt(2).performAccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK, null))
         harness.idle()
         clickMenuItem(latestItemOptionsMenu(harness.activity), "删除草稿")
         harness.idleClock(300)

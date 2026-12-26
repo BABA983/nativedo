@@ -4,6 +4,7 @@ import android.content.DialogInterface.BUTTON_NEGATIVE
 import android.content.DialogInterface.BUTTON_POSITIVE
 import android.view.View
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.recyclerview.widget.LinearLayoutManager
 import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
@@ -178,7 +179,11 @@ internal class SearchTest {
         harness.renderApp("search-page-posts")
         val row = list.getChildAt(0)
         println("search: the post hit is a " + row.javaClass.simpleName)
-        list.clickItem(row, 0)
+        val node = row.createAccessibilityNodeInfo()
+        assertTrue(node.contentDescription.toString().contains("Welcome to NativeDo Android"))
+        assertTrue(node.isClickable && !node.isLongClickable)
+        assertTrue(!row.performAccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK, null))
+        assertTrue(row.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null))
         harness.await("the topic at the floor the post is on") {
             site.requestPaths.contains("t/$TOPIC_ID/$FLOOR.json")
         }
@@ -666,9 +671,11 @@ internal class SearchTest {
     @Test
     fun aSearchReadsOnToItsNextPageWithItsConditionsAndRetriesAFailedOne() {
         val failing = java.util.concurrent.atomic.AtomicBoolean(true)
+        val release = java.util.concurrent.CountDownLatch(1)
         site.serveResponseByQuery("search.json") { line ->
             val page = Regex("page=([0-9]+)").find(line)!!.groupValues[1].toInt()
             if (page == 2 && failing.get()) return@serveResponseByQuery MockResponse().setResponseCode(503)
+            if (page == 2) release.await(30, java.util.concurrent.TimeUnit.SECONDS)
             MockResponse().setHeader("Content-Type", "application/json").setBody(hitsPage(page))
         }
         harness.bootApp()
@@ -685,7 +692,17 @@ internal class SearchTest {
         failing.set(false)
         list.scrollToPosition(12)
         harness.layoutApp()
-        list.clickItem(list.findViewHolderForAdapterPosition(12)!!.itemView, 12)
+        try {
+            val retry = list.findViewHolderForAdapterPosition(12)!!.itemView
+            assertTrue(retry.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null))
+            harness.await("disabled search tail") { footerText(list) == "正在加载…" }
+            val loading = list.findViewHolderForAdapterPosition(12)!!.itemView
+            assertTrue(!loading.isEnabled && !loading.createAccessibilityNodeInfo().isClickable)
+            assertTrue(!loading.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null))
+            harness.renderApp("search-page-loading")
+        } finally {
+            release.countDown()
+        }
         harness.await("the second page, without the hit it repeats") { list.adapter!!.itemCount == 23 }
         assertTrue("every page carries the condition: ${asked()}",
             asked().filter { QUERY in it }.all { "q=$QUERY after:7" in it })

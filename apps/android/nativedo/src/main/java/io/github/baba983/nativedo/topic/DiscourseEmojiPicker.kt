@@ -260,6 +260,9 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
         grid.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
                 if (newState != RecyclerView.SCROLL_STATE_SETTLING) categoryScrolling = false
+                if (newState == RecyclerView.SCROLL_STATE_DRAGGING && searching && !gridManager.isSmoothScrolling) {
+                    search.hideKeyboard()
+                }
             }
 
             override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {

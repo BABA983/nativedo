@@ -37,11 +37,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.telegram.messenger.AndroidUtilities
-import org.telegram.messenger.FileLog
 import org.telegram.messenger.R
 import org.telegram.messenger.ImageLocation
 import org.telegram.ui.ActionBar.Theme
 import org.telegram.ui.Components.BackupImageView
+import org.telegram.ui.Components.Bulletin
+import org.telegram.ui.Components.BulletinFactory
 import org.telegram.ui.Components.EditTextBoldCursor
 import org.telegram.ui.Components.EmptyTextProgressView
 import org.telegram.ui.Components.ExtendedGridLayoutManager
@@ -132,8 +133,9 @@ class DiscourseGifPicker @JvmOverloads constructor(
     private var catalogJob: Job? = null
     private var searchJob: Job? = null
     private var nextPosition: String? = null
+    private val loadedPositions = HashSet<String>()
+    private var pageRetry: Bulletin? = null
     private var query = ""
-    private var loadingMore = false
     private var suppressQueryChange = false
     private var boundSessionGeneration = -1
     private var sessionMessage: String? = null
@@ -149,6 +151,7 @@ class DiscourseGifPicker @JvmOverloads constructor(
     private var expandedHeightPx = 0
 
     private val search: SearchField
+    private val gridHolder = FrameLayout(context)
     private val grid: RecyclerListView
     private val empty: EmptyTextProgressView
     private val adapter = GifAdapter()
@@ -181,7 +184,6 @@ class DiscourseGifPicker @JvmOverloads constructor(
         }
         column.addView(search, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, HEADER_HEIGHT_DP))
 
-        val gridHolder = FrameLayout(context)
         grid = object : RecyclerListView(context) {
             override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
                 super.onSizeChanged(w, h, oldw, oldh)
@@ -197,8 +199,16 @@ class DiscourseGifPicker @JvmOverloads constructor(
         grid.setInstantClick(true)
         grid.setPadding(AndroidUtilities.dp(6f), 0, AndroidUtilities.dp(6f), 0)
         grid.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
+                if (newState == RecyclerView.SCROLL_STATE_DRAGGING && searching &&
+                    recyclerView.layoutManager?.isSmoothScrolling != true
+                ) {
+                    search.hideKeyboard()
+                }
+            }
+
             override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
-                if (dy <= 0 || mode != Mode.SEARCH || loadingMore || nextPosition == null) {
+                if (dy <= 0 || mode != Mode.SEARCH || nextPosition == null) {
                     return
                 }
                 val last = (grid.layoutManager as ExtendedGridLayoutManager).findLastVisibleItemPosition()
@@ -374,7 +384,7 @@ class DiscourseGifPicker @JvmOverloads constructor(
         insetsController?.resetInAppKeyboardHeight(false)
         adapter.items.clear()
         adapter.notifyDataSetChanged()
-        nextPosition = null
+        resetPaging()
         onDismissListener?.run()
     }
 
@@ -397,7 +407,7 @@ class DiscourseGifPicker @JvmOverloads constructor(
         searching = false
         expandedHeightPx = 0
         catalogJob?.cancel()
-        searchJob?.cancel()
+        resetPaging()
         scope.cancel()
         insetsController?.resetInAppKeyboardHeight(false)
         composerField = null
@@ -484,13 +494,20 @@ class DiscourseGifPicker @JvmOverloads constructor(
         updateEmptyState()
     }
 
+    private fun resetPaging() {
+        searchJob?.cancel()
+        nextPosition = null
+        loadedPositions.clear()
+        pageRetry?.hide()
+        pageRetry = null
+    }
+
     private fun applyQuery(text: String) {
         val trimmed = text.trim()
-        // The previous result page may still be visible during the debounce.
-        nextPosition = null
+        // Invalidate even a visible retry before the new query's debounce starts.
+        resetPaging()
         query = trimmed
         if (trimmed.length < MIN_QUERY_LENGTH) {
-            searchJob?.cancel()
             if (trimmed.isEmpty() && categories.isNotEmpty()) {
                 showCategories()
             } else {
@@ -498,7 +515,6 @@ class DiscourseGifPicker @JvmOverloads constructor(
             }
             return
         }
-        searchJob?.cancel()
         val generationAtStart = generation
         searchJob = scope.launch {
             delay(SEARCH_DEBOUNCE_MS)
@@ -510,7 +526,7 @@ class DiscourseGifPicker @JvmOverloads constructor(
     }
 
     private fun startCategorySearch(category: DiscourseGifCategory) {
-        searchJob?.cancel()
+        resetPaging()
         suppressQueryChange = true
         search.getSearchEditText()?.setText(category.searchTerm)
         search.getSearchEditText()?.setSelection(category.searchTerm.length)
@@ -521,16 +537,27 @@ class DiscourseGifPicker @JvmOverloads constructor(
 
     private fun loadMore() {
         val cursor = nextPosition ?: return
-        if (loadingMore) {
+        if (!isOpen() || searchJob?.isActive == true) return
+        // A timed-out bulletin can be offered again, but scrolling never retries the request.
+        pageRetry?.let {
+            if (!it.isShowing) offerRetry(cursor)
             return
         }
-        val generationAtStart = generation
-        searchJob = scope.launch {
-            if (!isLive(generationAtStart) || nextPosition != cursor) {
-                return@launch
+        searchJob = scope.launch { performSearch(query, reset = false) }
+    }
+
+    private fun offerRetry(cursor: String) {
+        lateinit var note: Bulletin
+        note = BulletinFactory.of(gridHolder, resourcesProvider).createSimpleBulletin(
+            R.raw.error, "更多 GIF 加载失败", "重试", Runnable {
+                if (pageRetry === note && nextPosition == cursor) {
+                    pageRetry = null
+                    loadMore()
+                }
             }
-            performSearch(query, reset = false)
-        }
+        )
+        pageRetry = note
+        note.show()
     }
 
     private suspend fun performSearch(text: String, reset: Boolean) {
@@ -545,11 +572,9 @@ class DiscourseGifPicker @JvmOverloads constructor(
             adapter.notifyDataSetChanged()
             state = State.LOADING
             updateEmptyState()
-        } else {
-            loadingMore = true
         }
+        val position = if (reset) "0" else nextPosition ?: return
         try {
-            val position = if (reset) "0" else nextPosition
             val page = gifClient.search(text, position)
             if (!isLive(generationAtStart)) {
                 return
@@ -561,7 +586,8 @@ class DiscourseGifPicker @JvmOverloads constructor(
                 adapter.items.clear()
             }
             adapter.items.addAll(resolved.map { gif -> Entry.Media(gif) })
-            nextPosition = page.next
+            loadedPositions.add(position)
+            nextPosition = page.next?.takeUnless { it in loadedPositions }
             state = if (adapter.items.isEmpty()) State.EMPTY else State.CONTENT
             adapter.notifyDataSetChanged()
             updateEmptyState()
@@ -574,12 +600,7 @@ class DiscourseGifPicker @JvmOverloads constructor(
             if (reset) {
                 applyFailure(error)
             } else {
-                // A failed later page keeps the pages already shown; the next scroll can ask again.
-                FileLog.e("gif picker: next page failed", error)
-            }
-        } finally {
-            if (!reset) {
-                loadingMore = false
+                offerRetry(position)
             }
         }
     }

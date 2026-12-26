@@ -773,6 +773,7 @@ public class SearchPanel extends FrameLayout {
             listView.setLayoutManager(new LinearLayoutManager(context));
             adapter = new PageAdapter(kind);
             listView.setAdapter(adapter);
+            DiscourseRows.enableRowActions(listView, false);
             listView.setVerticalScrollBarEnabled(false);
             listView.setClipToPadding(false);
             itemsEnterAnimator = new RecyclerItemsEnterAnimator(listView, true);
@@ -932,7 +933,7 @@ public class SearchPanel extends FrameLayout {
                 return;
             }
             if (type == VIEW_TYPE_MORE) {
-                loadMore();
+                if (moreFailed) loadMore();
                 return;
             }
             switch (kind) {
@@ -1022,6 +1023,7 @@ public class SearchPanel extends FrameLayout {
         public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
             switch (holder.getItemViewType()) {
                 case VIEW_TYPE_MORE:
+                    holder.itemView.setEnabled(isEnabled(holder));
                     ((TextSettingsCell) holder.itemView).setText(
                             moreFailed ? "加载失败，点击重试" : "正在加载…", false);
                     return;
@@ -1078,6 +1080,7 @@ public class SearchPanel extends FrameLayout {
             object.setQuery(query);
             cell.setTitleOverride(topic.getTitle());
             cell.setDialog(peer.id, object, row.date, false, false);
+            DiscourseRows.describeDialog(cell, row);
             cell.useSeparator = position < getItemCount() - 1;
             bindAvatar(cell.avatarImage, peer);
         }
@@ -1100,6 +1103,7 @@ public class SearchPanel extends FrameLayout {
 
         @Override
         public boolean isEnabled(RecyclerView.ViewHolder holder) {
+            if (holder.getItemViewType() == VIEW_TYPE_MORE) return hasMore && moreFailed && !loadingMore;
             return holder.getItemViewType() != VIEW_TYPE_RECENT_HEADER;
         }
     }
