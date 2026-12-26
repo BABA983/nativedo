@@ -7,6 +7,8 @@ import androidx.recyclerview.widget.RecyclerView
 import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
+import io.github.baba983.nativedo.harness.clickMenuItem
+import io.github.baba983.nativedo.harness.latestItemOptionsMenu
 import io.github.baba983.nativedo.harness.contentListOf
 import io.github.baba983.nativedo.harness.contentRowCount
 import io.github.baba983.nativedo.harness.describedView
@@ -80,6 +82,40 @@ internal class AttachmentRenderTest {
     fun tearDown() {
         NativeDo.setContainerFactory { context -> site.authenticatedContainer(context) }
         site.stop()
+    }
+
+    @Test
+    fun theTopicIndexDownloadsOnlyOnDemandAndUpdatesTheOriginalBubble() {
+        harness.bootApp()
+        harness.await("topics") { rowCount() == 2 }
+        val topic = TopicFragment.forTopic(TOPIC_ID, "Attachment post")
+        harness.present(topic)
+        harness.await("post") { rowCount() == 1 && laidOutCells().isNotEmpty() }
+        fun menu(label: String) {
+            topic.actionBar.createMenu().getItem(1).performClick()
+            harness.idle()
+            clickMenuItem(latestItemOptionsMenu(harness.activity), label)
+            harness.idleClock(600)
+        }
+        menu("跳转楼层")
+        val dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog() as org.telegram.ui.ActionBar.AlertDialog
+        harness.renderComposite(".amp/in/artifacts/nativedo/floor-jump.png")
+        dialog.dismiss()
+        harness.idleClock(400)
+        menu("媒体与文件")
+        val sheet = org.robolectric.shadows.ShadowDialog.getLatestDialog()
+        harness.renderComposite(".amp/in/artifacts/nativedo/topic-files.png")
+        assertEquals(null, site.cookieHeaderFor(ATTACHMENT_PATH))
+        val list = describedView(sheet.window!!.decorView, "本页媒体与文件") as org.telegram.ui.Components.UniversalRecyclerView
+        val row = list.getChildAt(0)
+        list.clickItem(row, list.getChildAdapterPosition(row))
+        harness.await("document published to the post") {
+            harness.drawApp()
+            laidOutCells().first().messageObject!!.messageOwner.rich_message!!.documents[0].size == ATTACHMENT_BYTES.size.toLong()
+        }
+        assertTrue(site.cookieHeaderFor(ATTACHMENT_PATH)!!.contains("_t="))
+        sheet.dismiss()
+        harness.assertNoTelegramSideEffects()
     }
 
     @Test

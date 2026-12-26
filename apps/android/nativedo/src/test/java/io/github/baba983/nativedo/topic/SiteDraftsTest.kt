@@ -245,6 +245,10 @@ internal class SiteDraftsTest {
         harness.idleClock(300)
         assertTrue(site.recordedRequests.none { it.startsWith("DELETE") })
         (ShadowDialog.getLatestDialog() as AlertDialog).getButton(-1).performClick()
+        harness.idleClock(500)
+        assertTrue(site.recordedRequests.none { it.startsWith("DELETE") })
+        harness.renderApp("draft-undo")
+        harness.idleClock(6000)
         harness.await("the row to leave") { rowCount() == 3 }
         assertTrue(site.recordedRequests.contains("DELETE /drafts/topic_101.json?sequence=7"))
         harness.assertNoTelegramSideEffects()

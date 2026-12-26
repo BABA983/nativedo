@@ -13,6 +13,14 @@ import org.telegram.ui.ActionBar.Theme
 import org.telegram.ui.Components.MediaActionDrawable
 import org.telegram.ui.Components.RadialProgress2
 
+internal fun PostAttachment.toggleDownload(context: Context) {
+    if (progress.compareAndSet(null, 0f)) {
+        DiscourseLoader.fetchAttachment(NativeDo.container(context), this)
+    } else if (progress.value != 1f) {
+        active.get()?.cancel() ?: progress.compareAndSet(0f, null)
+    }
+}
+
 /** Intercept the document's FileLoader action until NativeDo has published the local file. */
 internal class AttachmentProgress(context: Context, private val block: RichMessageLayout.RichDocumentBlock,
     private val document: PostDocument) : View(context) {
@@ -25,14 +33,7 @@ internal class AttachmentProgress(context: Context, private val block: RichMessa
     }
 
     init {
-        setOnClickListener {
-            val file = document.attachment
-            if (file.progress.compareAndSet(null, 0f)) {
-                DiscourseLoader.fetchAttachment(NativeDo.container(context), file)
-            } else if (file.progress.value != 1f) {
-                file.active.get()?.cancel() ?: file.progress.compareAndSet(0f, null)
-            }
-        }
+        setOnClickListener { document.attachment.toggleDownload(context) }
     }
 
     override fun onAttachedToWindow() {

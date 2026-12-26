@@ -283,27 +283,29 @@ abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCe
     override fun canSaveRichDocument(cell: ChatMessageCell) = !owner.isFinished
 
     override fun didPressRichDocumentOptions(cell: ChatMessageCell, document: TLRPC.Document, blockBounds: RectF) {
-        val source = document.localPath?.let(::File) ?: return
         cell.setScrimBlockBounds(blockBounds)
         ItemOptions.makeOptions(owner, cell)
-            .add(R.drawable.msg_download, "另存为…") {
-                if (!source.isFile || source.length() == 0L) {
-                    notice("附件尚未下载完成")
-                    return@add
-                }
-                val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                    .setType(document.mime_type ?: "application/octet-stream")
-                    .putExtra(Intent.EXTRA_TITLE, source.name.substringAfter('_'))
-                pendingSave = source
-                try {
-                    owner.startActivityForResult(intent, SAVE_ATTACHMENT)
-                } catch (_: ActivityNotFoundException) {
-                    pendingSave = null
-                    notice("无法打开系统文件选择器")
-                }
-            }.setOnDismiss {
+            .add(R.drawable.msg_download, "另存为…") { saveDocument(document) }.setOnDismiss {
                 if (cell.scrimBlockBounds === blockBounds) cell.setScrimBlockBounds(null)
             }.show()
+    }
+
+    fun saveDocument(document: TLRPC.Document) {
+        val source = document.localPath?.let(::File) ?: return
+        if (!source.isFile || source.length() == 0L) {
+            notice("附件尚未下载完成")
+            return
+        }
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType(document.mime_type ?: "application/octet-stream")
+            .putExtra(Intent.EXTRA_TITLE, source.name.substringAfter('_'))
+        pendingSave = source
+        try {
+            owner.startActivityForResult(intent, SAVE_ATTACHMENT)
+        } catch (_: ActivityNotFoundException) {
+            pendingSave = null
+            notice("无法打开系统文件选择器")
+        }
     }
 
     fun handleSaveResult(request: Int, result: Int, data: Intent?): Boolean {

@@ -160,6 +160,8 @@ public class TopicFragment extends BaseFragment
     /** Offered only while the site lets the reader change the topic itself. */
     private static final int MENU_ITEM_EDIT_TOPIC = 9;
     private static final int MENU_ITEM_READER = 10;
+    private static final int MENU_ITEM_JUMP = 11;
+    private static final int MENU_ITEM_MEDIA = 12;
 
     /** Upstream fragments take their arguments through the constructor, not a setter. */
     public TopicFragment(android.os.Bundle args) {
@@ -865,6 +867,12 @@ public class TopicFragment extends BaseFragment
                             signedIn ? () -> replyTo(floorOfPost(first.getId())) : null,
                             signedIn ? TopicFragment.this::toggleTopicBookmark : null,
                             topicDetail != null && topicDetail.getHighestPostNumber() > 1 ? () -> jumpToFloor(2) : null);
+                } else if (id == MENU_ITEM_JUMP && topicDetail != null) {
+                    TopicNavigation.jump(TopicFragment.this, firstVisibleFloorNumber(),
+                            topicDetail.getHighestPostNumber(), TopicFragment.this::jumpToFloor);
+                } else if (id == MENU_ITEM_MEDIA) {
+                    TopicNavigation.media(TopicFragment.this, floors, bubbleFloors, bubbleBodies,
+                            postCellDelegate, TopicFragment.this::jumpToFloor);
                 }
             }
         });
@@ -892,7 +900,9 @@ public class TopicFragment extends BaseFragment
             updateEditTopicMenuItem();
             overflowItem.addSubItem(MENU_ITEM_READER, org.telegram.messenger.R.drawable.msg_viewintopic, "阅读模式");
             overflowItem.hideSubItem(MENU_ITEM_READER);
+            overflowItem.addSubItem(MENU_ITEM_JUMP, org.telegram.messenger.R.drawable.msg_viewintopic, "跳转楼层");
         }
+        overflowItem.addSubItem(MENU_ITEM_MEDIA, org.telegram.messenger.R.drawable.msg_download, "媒体与文件");
         overflowItem.addSubItem(
                 MENU_ITEM_COPY_LINK, org.telegram.messenger.R.drawable.msg_link, "复制链接");
         overflowItem.addSubItem(

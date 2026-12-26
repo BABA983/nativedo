@@ -432,6 +432,13 @@ only an unambiguous match; otherwise the destination floor remains the reference
 The saved reaction preference is a choice, not permission: the topic must still offer
 that reaction. Chat has its own candidates. An unavailable choice makes no write.
 
+Floor navigation uses site post numbers rather than adapter positions. The media
+index covers only loaded rows. It shares each attachment's transfer and cancellation
+with the post, and uses the system file picker to export a completed download.
+Removing a bookmark from the list or confirming a site draft deletion opens an undo
+window. Undo cancels the pending action without a compensating request. The original
+row and session generation must still match when the bulletin closes.
+
 ## Offline content is not write authority
 
 [DiscourseReadCache](../apps/android/nativedo/src/main/java/io/github/baba983/nativedo/core/storage/DiscourseReadCache.kt)

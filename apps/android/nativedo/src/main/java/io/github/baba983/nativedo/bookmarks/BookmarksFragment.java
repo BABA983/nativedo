@@ -57,6 +57,7 @@ public class BookmarksFragment extends BaseFragment {
     /** Why the first page did not arrive, or null. */
     private SessionUiState failure;
     private final List<Bookmark> bookmarks = new ArrayList<>();
+    private final java.util.Set<Long> pendingRemoval = new java.util.HashSet<>();
     /** One author per row, so the picture is fetched once and the row can be re-bound for it. */
     private final List<TLRPC.User> authors = new ArrayList<>();
     private AppContainer container;
@@ -151,7 +152,19 @@ public class BookmarksFragment extends BaseFragment {
                         BookmarkReminders.ask(this, container, bookmark.getId(), bookmark.getName(), onReminder))
                 .addIf(reminds, org.telegram.messenger.R.drawable.msg_mute, "取消提醒", () ->
                         BookmarkReminders.clear(this, container, bookmark.getId(), bookmark.getName(), onReminder))
-                .add(org.telegram.messenger.R.drawable.msg_unfave, "取消书签", true, () -> removeBookmark(bookmark))
+                .add(org.telegram.messenger.R.drawable.msg_unfave, "取消书签", true, () -> {
+                    if (!pendingRemoval.add(bookmark.getId())) return;
+                    int generation = container.getSessionCoordinator().currentRequestContext().getGeneration();
+                    org.telegram.ui.Components.BulletinFactory.of(this).createUndoBulletin("即将取消书签",
+                            () -> pendingRemoval.remove(bookmark.getId()), () -> {
+                                if (isFinished || !bookmarks.contains(bookmark) || generation !=
+                                        container.getSessionCoordinator().currentRequestContext().getGeneration()) {
+                                    pendingRemoval.remove(bookmark.getId());
+                                    return;
+                                }
+                                removeBookmark(bookmark);
+                            }).show();
+                })
                 .setMinWidth(190)
                 .show();
     }
@@ -159,6 +172,7 @@ public class BookmarksFragment extends BaseFragment {
     /** The row leaves only once the site has dropped the bookmark; a refusal keeps it and says so. */
     private void removeBookmark(Bookmark bookmark) {
         BookmarksLoader.INSTANCE.remove(container, bookmark.getId(), () -> {
+            pendingRemoval.remove(bookmark.getId());
             int index = indexOf(bookmark.getId());
             if (index >= 0) {
                 bookmarks.remove(index);
@@ -172,6 +186,7 @@ public class BookmarksFragment extends BaseFragment {
             }
             return kotlin.Unit.INSTANCE;
         }, error -> {
+            pendingRemoval.remove(bookmark.getId());
             FileLog.e("remove bookmark failed", error);
             if (getParentActivity() != null) {
                 org.telegram.ui.Components.BulletinFactory.of(this).createErrorBulletin("取消书签失败，请重试").show();

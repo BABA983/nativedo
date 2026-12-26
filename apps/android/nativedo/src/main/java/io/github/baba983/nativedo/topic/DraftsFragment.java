@@ -57,6 +57,7 @@ public class DraftsFragment extends BaseFragment {
     private static final int PAGE_SIZE = 50;
 
     private final List<SiteDraft> drafts = new ArrayList<>();
+    private final java.util.Set<String> pendingDeletion = new java.util.HashSet<>();
     private AppContainer container;
     private RecyclerListView listView;
     private FlickerLoadingView progressView;
@@ -211,6 +212,7 @@ public class DraftsFragment extends BaseFragment {
     }
 
     private void open(SiteDraft draft) {
+        if (pendingDeletion.contains(draft.getKey())) return;
         TopicReplyDraftStore store = container.getTopicReplyDraftStore();
         String site = container.getBaseUrl();
         if (draft.isNewTopic()) {
@@ -305,7 +307,19 @@ public class DraftsFragment extends BaseFragment {
         AlertDialog dialog = new AlertDialog.Builder(getParentActivity(), resourceProvider)
                 .setTitle("删除草稿")
                 .setMessage("网页上的这份草稿也会删除，不能恢复。")
-                .setPositiveButton("删除", (d, which) -> delete(draft))
+                .setPositiveButton("删除", (d, which) -> {
+                    if (!pendingDeletion.add(draft.getKey())) return;
+                    int generation = container.getSessionCoordinator().currentRequestContext().getGeneration();
+                    BulletinFactory.of(this).createUndoBulletin("即将删除草稿",
+                            () -> pendingDeletion.remove(draft.getKey()), () -> {
+                                if (isFinished || !drafts.contains(draft) || generation !=
+                                        container.getSessionCoordinator().currentRequestContext().getGeneration()) {
+                                    pendingDeletion.remove(draft.getKey());
+                                    return;
+                                }
+                                delete(draft);
+                            }).show();
+                })
                 .setNegativeButton("取消", null)
                 .create();
         showDialog(dialog);
@@ -314,6 +328,7 @@ public class DraftsFragment extends BaseFragment {
 
     private void delete(SiteDraft draft) {
         DiscourseLoader.INSTANCE.deleteDraft(container, draft, () -> {
+            pendingDeletion.remove(draft.getKey());
             int index = drafts.indexOf(draft);
             if (index >= 0) {
                 drafts.remove(index);
@@ -322,6 +337,7 @@ public class DraftsFragment extends BaseFragment {
             }
             return kotlin.Unit.INSTANCE;
         }, error -> {
+            pendingDeletion.remove(draft.getKey());
             FileLog.e("delete draft failed", error);
             note("草稿没有删除，请重试");
             return kotlin.Unit.INSTANCE;

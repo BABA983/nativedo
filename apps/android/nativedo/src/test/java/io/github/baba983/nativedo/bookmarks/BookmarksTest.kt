@@ -211,6 +211,17 @@ internal class BookmarksTest {
         println("bookmarks: the row menu offers $rowMenu")
         assertEquals("the row offers its link and the way back", listOf("复制链接", "设置提醒", "取消书签"), rowMenu)
         clickMenuItem(menuRows(), "取消书签")
+        harness.idleClock(500)
+        val undo = views(org.telegram.ui.Components.Bulletin.getVisibleBulletin().layout)
+            .filterIsInstance<org.telegram.ui.Components.Bulletin.UndoButton>().single()
+        harness.renderApp("bookmark-undo")
+        undo.performClick()
+        harness.idleClock(6000)
+        assertTrue(site.recordedRequests.none { it.startsWith("DELETE") })
+        assertEquals(2, rowCount())
+        openRowMenu(1)
+        clickMenuItem(menuRows(), "取消书签")
+        harness.idleClock(6000)
         harness.await("the site to be told the second bookmark goes") {
             site.recordedRequests.any { it == "DELETE /bookmarks/$SECOND_BOOKMARK_ID.json" }
         }
@@ -264,6 +275,7 @@ internal class BookmarksTest {
         list.longClickItem(second, list.getChildAdapterPosition(second))
         harness.idle()
         clickMenuItem(menuRows(), "取消书签")
+        harness.idleClock(6000)
         harness.await("the row to leave") { rowCount() == 19 }
 
         harness.await("every other bookmark") {
