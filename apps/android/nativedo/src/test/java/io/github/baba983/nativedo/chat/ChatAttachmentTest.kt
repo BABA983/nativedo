@@ -100,6 +100,39 @@ internal class ChatAttachmentTest {
     }
 
     @Test
+    fun slowFirstCopyKeepsItsPlaceAndCountsTowardsTheLimit() {
+        serveJoinedChannel()
+        site.serveJson("chat/api/channels/71/messages.json", harness.fixture("chat-messages.json"))
+        site.serveJson("uploads.json", uploadResponse(5211, "picked.txt"))
+        val fragment = openChannel()
+        harness.await("the messages") { fragment.messageCount() == 3 }
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val slow = object : ByteArrayInputStream(byteArrayOf(1)) {
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                check(gate.await(30, java.util.concurrent.TimeUnit.SECONDS))
+                return super.read(b, off, len)
+            }
+        }
+        fragment.attachMediaUri(contentUri("first.txt", slow), null)
+        try {
+            for (i in 2..4) fragment.attachMediaUri(contentUri("fast$i.txt", byteArrayOf(2)), null)
+            harness.await("three fast copies") { fragment.stagedAttachmentCountForTest() == 3 }
+            val released = AtomicBoolean()
+            fragment.attachMediaUri(contentUri("extra.txt", byteArrayOf(3))) { released.set(true) }
+            assertTrue("reject the fifth pick before reading it", released.get())
+        } finally {
+            gate.countDown()
+        }
+        harness.await("four accepted uploads") {
+            (0..3).all { fragment.stagedAttachmentStateForTest(it) == ChatAttachmentState.Uploaded }
+        }
+        assertEquals(listOf("first.txt", "fast2.txt", "fast3.txt", "fast4.txt"),
+            (0..3).map { fragment.stagedAttachmentNameForTest(it) })
+        assertEquals(4, site.requestPaths.count { it == "uploads.json" })
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
     fun thePaperclipStagesAndUploadsButNeverSends() {
         serveJoinedChannel()
         site.serveJson("chat/api/channels/71/messages.json", harness.fixture("chat-messages.json"))
@@ -253,9 +286,10 @@ internal class ChatAttachmentTest {
         // An attachment-only message: the composer shows its own Send because a file is staged, and
         // the reader's press is the only thing that writes.
         val composer = composer(fragment)
-        harness.idleClock(300)
+        awaitPhoto(fragment)
         harness.layoutApp()
         assertTrue("a staged attachment exposes the send button", composer.getSendButtonInternal().isShown)
+        harness.renderApp("chat-attachment-pair")
         composer.getSendButtonInternal().performClick()
         harness.await("the accepted write and its readback") {
             site.requestPaths.count { it == "chat/71.json" } == 1 && fragment.stagedAttachmentCountForTest() == 0
@@ -297,8 +331,7 @@ internal class ChatAttachmentTest {
             fragment.stagedAttachmentCountForTest() == 1 &&
                 fragment.stagedAttachmentStateForTest(0) == ChatAttachmentState.Failed
         }
-        harness.layoutApp()
-        harness.idleClock(200)
+        awaitPhoto(fragment)
         harness.renderApp("chat-attachment-upload-failed")
         assertFalse("a refused upload writes nothing", site.requestPaths.contains("chat/71.json"))
         assertEquals("the text is untouched", "这个文件给你", fragment.composerTextForTest())
@@ -614,6 +647,17 @@ internal class ChatAttachmentTest {
             fields.getOrPut(key) { mutableListOf() }.add(value)
         }
         return fields
+    }
+
+    private fun awaitPhoto(fragment: ChatChannelFragment) {
+        // ImageReceiver advances the placeholder crossfade on draw, not just on clock ticks.
+        harness.await("the selected photo faded in", iterations = 100) {
+            harness.idleClock(16)
+            harness.drawApp()
+            descendants(fragment.attachmentStripForTest()).filterIsInstance<org.telegram.ui.Components.BackupImageView>()
+                .any { it.imageReceiver.bitmap != null && it.imageReceiver.currentAlpha >= 1f }
+        }
+        harness.idleClock(300)
     }
 
     private fun descendants(view: android.view.View?): List<android.view.View> {

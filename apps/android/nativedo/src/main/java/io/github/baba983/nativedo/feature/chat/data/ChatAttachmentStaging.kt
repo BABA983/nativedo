@@ -80,43 +80,50 @@ class StagedChatAttachment internal constructor(
  */
 class ChatAttachmentStaging {
 
-    private val items = ArrayList<StagedChatAttachment>()
+    // Reserve in pick order before IO. A null slot is still copying and consumes a place.
+    private val slots = linkedMapOf<Long, StagedChatAttachment?>()
     private var nextId = 1L
 
-    fun count(): Int = items.size
+    fun reserve(): Long {
+        val id = nextId++
+        slots[id] = null
+        return id
+    }
 
-    fun isEmpty(): Boolean = items.isEmpty()
+    fun occupied(): Int = slots.size
 
-    fun items(): List<StagedChatAttachment> = ArrayList(items)
+    fun count(): Int = slots.values.count { it != null }
 
-    fun find(id: Long): StagedChatAttachment? = items.firstOrNull { it.id == id }
+    fun isEmpty(): Boolean = slots.isEmpty()
+
+    fun isPreparing(): Boolean = slots.values.any { it == null || it.state == ChatAttachmentState.Uploading }
+
+    fun items(): List<StagedChatAttachment> = slots.values.filterNotNull()
+
+    fun find(id: Long): StagedChatAttachment? = slots[id]
 
     /** Adds a private copy; the caller has already staged its bytes and owns the file until then. */
-    fun stage(file: File, name: String, mimeType: String?): StagedChatAttachment {
-        val item = StagedChatAttachment(nextId++, file, name, mimeType)
-        items.add(item)
+    fun stage(id: Long, file: File, name: String, mimeType: String?): StagedChatAttachment {
+        val item = StagedChatAttachment(id, file, name, mimeType)
+        slots[id] = item
         return item
     }
 
     /** Drops [id] from the staging; the caller deletes its private copy. */
-    fun remove(id: Long): StagedChatAttachment? {
-        val item = items.firstOrNull { it.id == id } ?: return null
-        items.remove(item)
-        return item
-    }
+    fun remove(id: Long): StagedChatAttachment? = slots.remove(id)
 
     /** Drops everything; the caller deletes the copies this answers. */
     fun clear(): List<StagedChatAttachment> {
-        val removed = ArrayList(items)
-        items.clear()
+        val removed = items()
+        slots.clear()
         return removed
     }
 
     /** The staged ids the site has not accepted yet, in stage order: what a send has to upload. */
-    fun awaitingUpload(): List<Long> = items.filter { it.uploadId == null }.map { it.id }
+    fun awaitingUpload(): List<Long> = items().filter { it.uploadId == null }.map { it.id }
 
     /** The accepted upload ids, in stage order: what a message write references. */
-    fun uploadIds(): List<Long> = items.mapNotNull { it.uploadId }
+    fun uploadIds(): List<Long> = slots.values.mapNotNull { it?.uploadId }
 
     fun markUploading(id: Long) {
         find(id)?.uploading()

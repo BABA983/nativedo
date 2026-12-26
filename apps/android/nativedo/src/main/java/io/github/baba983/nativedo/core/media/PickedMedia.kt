@@ -29,10 +29,15 @@ object PickedMediaResolver {
         } catch (error: Exception) {
             null
         }
-        val target = File(File(context.cacheDir, CACHE_DIR), "${System.currentTimeMillis()}-$name")
+        val directory = File(context.cacheDir, CACHE_DIR)
+        val target = try {
+            directory.mkdirs()
+            File.createTempFile("pick-", ".${name.substringAfterLast('.', "tmp").take(16)}", directory)
+        } catch (error: Exception) {
+            return null
+        }
         return try {
-            target.parentFile?.mkdirs()
-            val input = context.contentResolver.openInputStream(uri) ?: return null
+            val input = checkNotNull(context.contentResolver.openInputStream(uri))
             input.use { source -> target.outputStream().use { sink -> source.copyTo(sink) } }
             PickedMedia(file = target, name = name, mimeType = mimeType ?: mediaMimeTypeFor(name))
         } catch (error: Exception) {

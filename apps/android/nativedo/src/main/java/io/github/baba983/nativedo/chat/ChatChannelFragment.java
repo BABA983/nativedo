@@ -2269,7 +2269,7 @@ public class ChatChannelFragment extends BaseFragment {
                         }
                     }
                 }, null, null);
-        attachSheet.setMaxSelectedPhotos(MAX_STAGED_ATTACHMENTS - stagedAttachments.count(), true);
+        attachSheet.setMaxSelectedPhotos(MAX_STAGED_ATTACHMENTS - stagedAttachments.occupied(), true);
         attachSheet.init();
         showDialog(attachSheet);
     }
@@ -2286,7 +2286,7 @@ public class ChatChannelFragment extends BaseFragment {
                 || pendingRecording != null) {
             return false;
         }
-        if (stagedAttachments.count() >= MAX_STAGED_ATTACHMENTS) {
+        if (stagedAttachments.occupied() >= MAX_STAGED_ATTACHMENTS) {
             showError("无法添加附件", new java.io.IOException(
                     "一条消息最多带 " + MAX_STAGED_ATTACHMENTS + " 个附件"));
             return false;
@@ -2358,13 +2358,14 @@ public class ChatChannelFragment extends BaseFragment {
             showError("暂时无法添加附件", new java.io.IOException("请先发送或取消当前的语音消息"));
             return;
         }
-        if (stagedAttachments.count() >= MAX_STAGED_ATTACHMENTS) {
+        if (stagedAttachments.occupied() >= MAX_STAGED_ATTACHMENTS) {
             release(releasePermission);
             showError("无法添加附件", new java.io.IOException(
                     "一条消息最多带 " + MAX_STAGED_ATTACHMENTS + " 个附件"));
             return;
         }
         final int epoch = loadEpoch;
+        final long slot = stagedAttachments.reserve();
         ChatLoader.INSTANCE.stageAttachment(
                 container,
                 getParentActivity(),
@@ -2372,19 +2373,21 @@ public class ChatChannelFragment extends BaseFragment {
                 releasePermission,
                 picked -> {
                     if (epoch != loadEpoch || isFinished) {
+                        stagedAttachments.remove(slot);
                         picked.getFile().delete();
                         return kotlin.Unit.INSTANCE;
                     }
-                    StagedChatAttachment staged = stagedAttachments.stage(
+                    StagedChatAttachment staged = stagedAttachments.stage(slot,
                             picked.getFile(), picked.getName(), picked.getMimeType());
-                    refreshAttachments();
                     uploadStagedAttachment(staged, epoch);
                     return kotlin.Unit.INSTANCE;
                 },
                 error -> {
+                    stagedAttachments.remove(slot);
                     if (epoch != loadEpoch) {
                         return kotlin.Unit.INSTANCE;
                     }
+                    refreshAttachments();
                     showError("无法添加附件", error);
                     return kotlin.Unit.INSTANCE;
                 });
@@ -2449,6 +2452,7 @@ public class ChatChannelFragment extends BaseFragment {
                 },
                 uploaded -> {
                     if (epoch != loadEpoch) {
+                        stagedAttachments.markRefused(item.getId());
                         return kotlin.Unit.INSTANCE;
                     }
                     stagedAttachments.markAccepted(item.getId(), uploaded.getId());
@@ -2457,10 +2461,10 @@ public class ChatChannelFragment extends BaseFragment {
                     return kotlin.Unit.INSTANCE;
                 },
                 error -> {
+                    stagedAttachments.markRefused(item.getId());
                     if (epoch != loadEpoch) {
                         return kotlin.Unit.INSTANCE;
                     }
-                    stagedAttachments.markRefused(item.getId());
                     refreshAttachments();
                     done.onRefused(error);
                     return kotlin.Unit.INSTANCE;
@@ -2471,7 +2475,6 @@ public class ChatChannelFragment extends BaseFragment {
     private void refreshAttachments() {
         if (attachmentStrip != null) {
             attachmentStrip.bind(stagedAttachments.items());
-            attachmentStrip.setVisibility(stagedAttachments.isEmpty() ? View.GONE : View.VISIBLE);
         }
         applyListPadding();
         updateComposerActions();
@@ -2516,6 +2519,11 @@ public class ChatChannelFragment extends BaseFragment {
             return;
         }
         String message = text == null ? "" : text.toString().trim();
+        if (stagedAttachments.isPreparing()) {
+            if (composer != null && text != null) composer.setFieldText(text);
+            showError("暂时无法发送", new java.io.IOException("请等待附件准备完成"));
+            return;
+        }
         boolean hasAttachments = !stagedAttachments.isEmpty();
         if (message.isEmpty() && !hasAttachments) {
             return;
