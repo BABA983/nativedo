@@ -2,6 +2,7 @@ package io.github.baba983.nativedo.bookmarks
 
 import android.view.View
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.TextView
 import androidx.recyclerview.widget.LinearLayoutManager
 import io.github.baba983.nativedo.app.NativeDo
@@ -265,7 +266,8 @@ internal class BookmarksTest {
         site.serveJson("bookmarks/$SECOND_BOOKMARK_ID.json", """{"success":"OK","topic_bookmarked":false}""")
         val list = contentListOf(harness.activity) ?: throw AssertionError("no list")
         val second = list.getChildAt(1) ?: throw AssertionError("the list drew one row")
-        assertTrue("a long press on a row opens its menu", list.longClickItem(second, positionOf(second)))
+        assertTrue("a long press on a row opens its menu",
+            second.performAccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK, null))
         harness.idle()
         val rowMenu = menuItems()
         println("bookmarks: the row menu offers $rowMenu")
@@ -337,6 +339,9 @@ internal class BookmarksTest {
         clickMenuItem(menuRows(), "取消书签")
         harness.idleClock(6000)
         harness.await("the row to leave") { rowCount() == 19 }
+        assertTrue(!second.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null))
+        val shifted = list.findViewHolderForAdapterPosition(1)!!.itemView
+        assertTrue(shifted.createAccessibilityNodeInfo().contentDescription.toString().startsWith("书签 3"))
 
         harness.await("every other bookmark") {
             list.scrollToPosition(rowCount() - 1)
@@ -345,6 +350,10 @@ internal class BookmarksTest {
         }
         harness.idleClock(300)
         assertEquals("the list ends there", 24, rowCount())
+        list.scrollToPosition(23)
+        harness.layoutApp()
+        val last = list.findViewHolderForAdapterPosition(23)!!.itemView
+        assertTrue(last.createAccessibilityNodeInfo().contentDescription.toString().startsWith("书签 25"))
         harness.assertNoTelegramSideEffects()
     }
 

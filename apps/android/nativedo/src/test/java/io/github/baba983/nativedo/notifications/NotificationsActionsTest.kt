@@ -2,6 +2,7 @@ package io.github.baba983.nativedo.notifications
 
 import android.view.View
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.recyclerview.widget.LinearLayoutManager
 import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.core.di.AppContainer
@@ -105,7 +106,8 @@ internal class NotificationsActionsTest {
 
         val cells = notificationCells()
         assertEquals("one row per notification", 2, cells.size)
-        listView()!!.clickItem(cells[0], positionOf(cells[0]))
+        assertTrue(cells[0].createAccessibilityNodeInfo().contentDescription.toString().contains("有回复的话题"))
+        assertTrue(cells[0].performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null))
 
         harness.await("the site to be told the notification is read") {
             site.recordedRequests.any { it == "PUT /notifications/mark-read.json" }
@@ -160,6 +162,10 @@ internal class NotificationsActionsTest {
         }
         harness.layoutApp()
         harness.renderApp("notification-topicless-read")
+        val read = notificationCells().last()
+        assertTrue(!read.createAccessibilityNodeInfo().isClickable)
+        assertTrue(!read.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null))
+        assertTrue(!read.performAccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK, null))
         harness.assertNoTelegramSideEffects()
     }
 

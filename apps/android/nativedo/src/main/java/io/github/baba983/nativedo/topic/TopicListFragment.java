@@ -15,6 +15,7 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.FrameLayout;
 
 import androidx.annotation.NonNull;
@@ -666,6 +667,26 @@ public class TopicListFragment extends BaseFragment
         // provider's full alpha while the pill still floats over the rows.
         newTopicsPill = new ChatActionCell(context, false, new PillThemeProvider()) {
             @Override
+            public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(info);
+                // ChatActionCell caches its accessibility text across setCustomText calls.
+                info.setText(null);
+                info.setContentDescription(getContentDescription());
+                if (getTag() != null && isEnabled()) {
+                    info.setClickable(true);
+                    info.addAction(AccessibilityNodeInfo.ACTION_CLICK);
+                }
+            }
+
+            @Override
+            public boolean performAccessibilityAction(int action, Bundle args) {
+                if (action != AccessibilityNodeInfo.ACTION_CLICK) return super.performAccessibilityAction(action, args);
+                if (getTag() == null || !isShown() || !isEnabled()) return false;
+                onNewTopicsTapped();
+                return true;
+            }
+
+            @Override
             public void setTranslationY(float translationY) {
                 if (getTranslationY() != translationY) {
                     invalidate();
@@ -938,6 +959,7 @@ public class TopicListFragment extends BaseFragment
             }
         });
         page.listView.setAdapter(page.adapter);
+        DiscourseRows.enableRowActions(page.listView, true);
         // DialogsActivity:4038: the chat list's rows answer on touch-down, not finger-up.
         page.listView.setInstantClick(true);
         page.listView.setVerticalScrollBarEnabled(false);
@@ -1523,7 +1545,7 @@ public class TopicListFragment extends BaseFragment
             return;
         }
         final TopicSummary topic = page.feed.topics.get(position);
-        cell.setDialog(DiscourseRows.topicRow(topic, TopicReadMarks.INSTANCE.isReadInFull(topic.getId())));
+        DiscourseRows.bindDialog(cell, DiscourseRows.topicRow(topic, TopicReadMarks.INSTANCE.isReadInFull(topic.getId())));
         // `setDialog` clears the row's avatar receiver, so the author's photo goes in after it.
         // The initials stay as the placeholder until the photo is on disk.
         final ImageLocation avatar = position < page.feed.authors.size()
@@ -2484,8 +2506,11 @@ public class TopicListFragment extends BaseFragment
         // The search owns the screen while it is open (its pager is where the rows go), so the
         // pill keeps its count but stays off the pager; showSearch re-asks when it closes.
         boolean show = count > 0 && !searching;
+        newTopicsPill.setImportantForAccessibility(show
+                ? View.IMPORTANT_FOR_ACCESSIBILITY_YES : View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        newTopicsPill.setContentDescription(show ? count + " 个新话题" : null);
         if (show) {
-            newTopicsPill.setCustomText(count + " 个新话题");
+            newTopicsPill.setCustomText(newTopicsPill.getContentDescription());
         }
         setNewTopicsPillVisible(show);
         checkUi_pillTop();
@@ -4066,17 +4091,15 @@ public class TopicListFragment extends BaseFragment
      * (Theme.java:8749-8759), so the date never shows what passes under it. There is no wallpaper
      * here: the branch that runs leaves the paint the theme's own translucent
      * {@code key_chat_serviceBackground} tint (Theme.java:8766-8773), which is picked to sit on a
-     * chat wallpaper. On the day theme that tint still reads over the white window background; on
-     * the dark ones it all but vanishes against the window background and the first row's title
-     * shines through the pill.</p>
+     * chat wallpaper. Over a list it lets the first row's title shine through the pill.</p>
      *
      * <p>This delegate - the paint source {@code ChatActivity.ThemeDelegate} gives its floating
      * date (ChatActionCell.getThemedPaint, 3988-3991) - gives the night capsule the same service
      * colour at the same full alpha the wallpaper branch uses whenever there is no wallpaper to
      * sample. The pill does not report {@code isFloating()}, so {@code drawBackground}'s floating
      * factor (ChatActionCell:3496-3505) never quarters that alpha; the capsule covers the row
-     * behind it. A wallpaper gradient present keeps the shared paint untouched, and the day theme
-     * keeps its own tint, which its pass on the device checked as correct. The colour is re-read
+     * behind it. A wallpaper gradient keeps the shared paint untouched. For day themes we composite
+     * the tint over the window instead of the moving text, preserving its colour. The colour is re-read
      * on every draw, so the pill follows the day/night switch in place.</p>
      */
     private static final class PillThemeProvider implements ChatActionCell.ThemeDelegate {
@@ -4095,16 +4118,12 @@ public class TopicListFragment extends BaseFragment
 
         @Override
         public android.graphics.Paint getPaint(String paintKey) {
-            if (Theme.hasGradientService() || !Theme.isCurrentThemeDark()) {
-                // A wallpaper sample, or the day theme's own tint: what a chat would draw with.
+            if (Theme.hasGradientService() || !Theme.key_paint_chatActionBackground.equals(paintKey)) {
                 return null;
             }
-            if (!Theme.key_paint_chatActionBackground.equals(paintKey)) {
-                return null;
-            }
-            // The colour the shared service paint would draw, at the alpha the wallpaper branch
-            // forces, so the night capsule covers the row behind it instead of tinting it.
-            backgroundPaint.setColor(Theme.chat_actionBackgroundPaint.getColor() | 0xFF000000);
+            int tint = Theme.chat_actionBackgroundPaint.getColor();
+            backgroundPaint.setColor(Theme.isCurrentThemeDark() ? tint | 0xFF000000
+                    : androidx.core.graphics.ColorUtils.compositeColors(tint, Theme.getColor(Theme.key_windowBackgroundWhite)));
             return backgroundPaint;
         }
 

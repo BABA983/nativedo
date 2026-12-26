@@ -4,6 +4,7 @@ import android.graphics.BitmapFactory
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.RGBLuminanceSource
 import com.google.zxing.common.HybridBinarizer
@@ -608,6 +609,25 @@ internal class ProfileTabsTest {
         assertEquals("an inner scroll is not re-consumed by that same list", 0, consumed[1])
         inner.stopNestedScroll()
         harness.renderApp("profile-activity-scroll")
+
+        val backward = AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+        val forward = AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+        assertTrue(outer.performAccessibilityAction(backward, null))
+        harness.idleClock(1200)
+        assertFalse("the page unwinds first", inner.canScrollVertically(-1))
+        assertEquals(pinnedTop, media.top)
+        assertTrue(inner.createAccessibilityNodeInfo().actionList.any { it.id == backward })
+        assertTrue(inner.performAccessibilityAction(backward, null))
+        harness.idleClock(1200)
+        assertTrue("the profile moves once the page is at the top", media.top > pinnedTop)
+        assertTrue(inner.performAccessibilityAction(forward, null))
+        harness.idleClock(1200)
+        assertEquals("the profile pins before the page moves", pinnedTop, media.top)
+        assertFalse(inner.canScrollVertically(-1))
+        assertTrue(outer.performAccessibilityAction(forward, null))
+        harness.idleClock(1200)
+        assertTrue("the page scrolls beyond the pinned header", inner.canScrollVertically(-1))
+        harness.renderApp("profile-activity-accessibility-scroll")
         harness.assertNoTelegramSideEffects()
     }
 

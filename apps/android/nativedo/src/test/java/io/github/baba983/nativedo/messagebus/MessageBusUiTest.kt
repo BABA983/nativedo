@@ -3,6 +3,7 @@ package io.github.baba983.nativedo.messagebus
 import android.graphics.Color
 import android.view.MotionEvent
 import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
 import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.app.NativeDoMainTabsActivity
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
@@ -126,8 +127,10 @@ internal class MessageBusUiTest {
 
         tapCategoryTab(2)
         harness.await("the count of that category") { pillText() == "1 个新话题" }
+        assertEquals("1 个新话题", pill().createAccessibilityNodeInfo().contentDescription.toString())
         tapCategoryTab(4)
         harness.await("the count of the other category") { pillText() == "2 个新话题" }
+        assertEquals("2 个新话题", pill().createAccessibilityNodeInfo().contentDescription.toString())
         tapCategoryTab(0)
         harness.await("all categories again") { pillText() == "3 个新话题" }
 
@@ -181,6 +184,15 @@ internal class MessageBusUiTest {
             NativeDo.container(harness.context).messageBusSession.incomingTopics.value
                 .countForCategory(2) == 1,
         )
+        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_YES, pill().importantForAccessibility)
+        assertTrue(pill().createAccessibilityNodeInfo().isClickable)
+        harness.renderApp("home-new-topics-action")
+        assertTrue(pill().performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null))
+        harness.await("accessibility click refreshes and hides the count") {
+            site.queriesFor("latest.json").count { "page=0" in it } > feedReads && pill().visibility != View.VISIBLE
+        }
+        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO, pill().importantForAccessibility)
+        assertTrue(!pill().performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null))
         harness.assertNoTelegramSideEffects()
     }
 
@@ -256,6 +268,7 @@ internal class MessageBusUiTest {
         )
         harness.renderApp("pill-light")
         val lightCapsule = capsuleFill(pill, Theme.getColor(Theme.key_windowBackgroundWhite))
+        assertCapsuleHidesTheRowBehindIt(lightCapsule, capsuleFill(pill, Color.BLACK))
 
         val toDark = !Theme.isCurrentThemeDark()
         NotificationCenter.getGlobalInstance().postNotificationName(
@@ -281,20 +294,11 @@ internal class MessageBusUiTest {
         }
     }
 
-    /**
-     * The failure mode: the night capsule is translucent, so the first row's white title - the
-     * content the pill floats over - ghosts through it and the two texts collide (the device
-     * showed a bright title stroke crossing the pill's label). Upstream's chat date can be
-     * translucent because a chat hides a wallpaper behind it (ChatActionCell:3496-3505 applies
-     * the floating factor, three quarters); this list has no wallpaper to hide behind, so the
-     * night capsule has to cover what passes under it: the same pixels whether the row behind is
-     * the window background or the title's white. The day theme keeps the theme's own tint.
-     */
-    private fun assertCapsuleHidesTheRowBehindIt(overWindow: Int, overWhite: Int) {
-        val influence = Math.abs(Color.red(overWhite) - Color.red(overWindow))
-        println("night pill capsule: overWindow=${String.format("0x%08X", overWindow)} overWhite=${String.format("0x%08X", overWhite)} influence=$influence/255")
+    /** The title underneath must not bleed through the count in either theme. */
+    private fun assertCapsuleHidesTheRowBehindIt(overWindow: Int, overTitle: Int) {
+        val influence = Math.abs(Color.red(overTitle) - Color.red(overWindow))
         assertTrue(
-            "the night capsule must be opaque so the row behind cannot show through " +
+            "the capsule must be opaque so the row behind cannot show through " +
                 "(the row tinted it by $influence of 255)",
             influence <= 2,
         )

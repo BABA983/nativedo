@@ -235,6 +235,9 @@ internal class HomeFeedModesTest {
         val lines = views(listView()).filterIsInstance<org.telegram.ui.Cells.DialogCell>().map { cell ->
             val row = org.telegram.ui.Cells.DialogCell::class.java.getDeclaredField("customDialog")
                 .apply { isAccessible = true }.get(cell) as org.telegram.ui.Cells.DialogCell.CustomDialog
+            val node = cell.createAccessibilityNodeInfo()
+            assertTrue(node.contentDescription.toString().startsWith(row.name))
+            assertTrue(node.isClickable && node.isLongClickable)
             row.message
         }
         assertEquals(
@@ -242,6 +245,10 @@ internal class HomeFeedModesTest {
             lines,
         )
         harness.renderApp("home-row-tags-closed")
+        val topic = listView()!!.findViewHolderForAdapterPosition(1)!!.itemView
+        assertTrue(topic.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_LONG_CLICK, null))
+        harness.idle()
+        assertTrue("收藏话题" in popupRowTexts())
     }
 
     /**

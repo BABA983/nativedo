@@ -23,6 +23,7 @@ import android.view.VelocityTracker;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.animation.Interpolator;
 import android.widget.FrameLayout;
 
@@ -525,6 +526,25 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         // the release either finishes the expansion or snaps the header back to rest, and the
         // velocity it measured is what the animators' duration is derived from.
         listView = new RecyclerListView(context) {
+            @Override
+            public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(info);
+                if (mediaView != null && mediaView.getTop() <= 0) addScrollActions(info, currentPageList());
+            }
+
+            @Override
+            public boolean performAccessibilityAction(int action, Bundle args) {
+                RecyclerListView page = currentPageList();
+                if (page != null && mediaView.getTop() <= 0 && page.isShown()) {
+                    boolean forward = action == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD;
+                    boolean backward = action == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD;
+                    if (forward && page.canScrollVertically(1) || backward && page.canScrollVertically(-1)) {
+                        return page.performAccessibilityAction(action, args);
+                    }
+                }
+                return super.performAccessibilityAction(action, args);
+            }
+
             @Override
             public boolean onTouchEvent(MotionEvent e) {
                 final int action = e.getAction();
@@ -2068,6 +2088,19 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         applyMediaHeaderColors();
     }
 
+    /** RecyclerView advertises only its own range, even when the adjacent list can continue. */
+    private static void addScrollActions(AccessibilityNodeInfo info, RecyclerListView other) {
+        if (other == null || !other.isShown()) return;
+        if (other.canScrollVertically(1)) {
+            info.setScrollable(true);
+            info.addAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD);
+        }
+        if (other.canScrollVertically(-1)) {
+            info.setScrollable(true);
+            info.addAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD);
+        }
+    }
+
     /** The strip's current page list, which is where a pinned scroll goes (see NestedFrameLayout). */
     private RecyclerListView currentPageList() {
         if (mediaView == null) {
@@ -2141,10 +2174,30 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
             root.setLayoutParams(LayoutHelper.createFrame(
                     LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 
-            listView = new RecyclerListView(context);
+            listView = new RecyclerListView(context) {
+                @Override
+                public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
+                    super.onInitializeAccessibilityNodeInfo(info);
+                    if (this == currentPageList()) addScrollActions(info, ProfileFragment.this.listView);
+                }
+
+                // SharedMediaLayout: pin the profile first; unwind the page before the header.
+                @Override
+                public boolean performAccessibilityAction(int action, Bundle args) {
+                    RecyclerListView outer = ProfileFragment.this.listView;
+                    if (outer != null && this == currentPageList()) {
+                        boolean forward = action == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD && mediaView.getTop() > 0;
+                        boolean backward = action == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD && !canScrollVertically(-1);
+                        if ((forward && outer.canScrollVertically(1) || backward && outer.canScrollVertically(-1))
+                                && outer.performAccessibilityAction(action, args)) return true;
+                    }
+                    return super.performAccessibilityAction(action, args);
+                }
+            };
             listView.setLayoutManager(new LinearLayoutManager(context));
             adapter = new MediaRowsAdapter(this);
             listView.setAdapter(adapter);
+            DiscourseRows.enableRowActions(listView, false);
             listView.setVerticalScrollBarEnabled(false);
             listView.setClipToPadding(false);
             // The same page surface the info list carries: the pager area's own rows scroll over
@@ -2384,7 +2437,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
                 bindBookmark(cell, (io.github.baba983.nativedo.core.model.Bookmark) item);
             } else if (item instanceof TopicSummary) {
                 TopicSummary action = (TopicSummary) item;
-                cell.setDialog(DiscourseRows.topicRow(
+                DiscourseRows.bindDialog(cell, DiscourseRows.topicRow(
                         action, TopicReadMarks.INSTANCE.isReadInFull(action.getId())));
                 ImageLocation avatar = avatarUser == null
                         ? null
@@ -2398,7 +2451,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
 
         /** A bookmark draws the post's author, fetched the way BookmarksFragment fetches it. */
         private void bindBookmark(DialogCell cell, io.github.baba983.nativedo.core.model.Bookmark bookmark) {
-            cell.setDialog(DiscourseRows.bookmarkRow(bookmark));
+            DiscourseRows.bindDialog(cell, DiscourseRows.bookmarkRow(bookmark));
             if (bookmark.getAuthorUsername().isEmpty() || container == null) {
                 return;
             }

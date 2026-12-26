@@ -55,6 +55,7 @@ import io.github.baba983.nativedo.sessionui.SessionUiAction;
 import io.github.baba983.nativedo.sessionui.SessionUiState;
 import io.github.baba983.nativedo.topic.DiscourseAvatars;
 import io.github.baba983.nativedo.topic.DiscourseLoader;
+import io.github.baba983.nativedo.topic.DiscourseRows;
 import io.github.baba983.nativedo.topic.TopicFragment;
 
 /**
@@ -257,6 +258,7 @@ public class NotificationsFragment extends BaseFragment
         listView.setLayoutManager(new LinearLayoutManager(context));
         adapter = new NotificationAdapter();
         listView.setAdapter(adapter);
+        DiscourseRows.enableRowActions(listView, true);
         refreshLayout = new FeedRefreshLayout(context, listView, resourceProvider, () -> {
             pulling = true;
             refresh();
@@ -1194,7 +1196,8 @@ public class NotificationsFragment extends BaseFragment
             position -= rowsAbove();
             NotificationItem item = items.get(position);
             DialogCell cell = (DialogCell) holder.itemView;
-            cell.setDialog(DiscourseNotifications.INSTANCE.row(item));
+            DiscourseRows.bindDialog(cell, DiscourseNotifications.INSTANCE.row(item));
+            cell.setEnabled(!item.isRead() || DiscourseNotifications.INSTANCE.hasDestination(item));
             // `setDialog` clears the row's avatar receiver, so the actor's picture goes in after it.
             TLRPC.User actor = actors.get(position);
             ImageLocation avatar = DiscourseAvatars.INSTANCE.imageLocation(actor);
@@ -1231,12 +1234,7 @@ public class NotificationsFragment extends BaseFragment
             if (stateUi != null) {
                 return SessionUi.hasAction(stateUi);
             }
-            if (empty || !(holder.itemView instanceof DialogCell)) {
-                return false;
-            }
-            // Every notification is tappable: a tap marks it read, and opens what it is about when
-            // the site links it anywhere.
-            return true;
+            return !empty && holder.itemView instanceof DialogCell && holder.itemView.isEnabled();
         }
     }
 }

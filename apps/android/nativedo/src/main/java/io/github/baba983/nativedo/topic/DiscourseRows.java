@@ -1,6 +1,14 @@
 package io.github.baba983.nativedo.topic;
 
+import android.os.Bundle;
 import android.text.TextUtils;
+import android.view.View;
+import android.view.accessibility.AccessibilityNodeInfo;
+
+import androidx.core.view.AccessibilityDelegateCompat;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat;
+import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.MessageObject;
@@ -8,6 +16,7 @@ import org.telegram.messenger.RichMessageLayout;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.DialogCell;
+import org.telegram.ui.Components.RecyclerListView;
 
 import java.text.ParsePosition;
 import java.util.ArrayList;
@@ -36,6 +45,71 @@ public final class DiscourseRows {
      * range clear of the small positive ids Telegram reserves for itself.
      */
     private static final long USER_ID_BASE = 1_000_000_000L;
+
+    public static void bindDialog(DialogCell cell, DialogCell.CustomDialog row) {
+        // Populating an event replaces the node description; custom dialogs have no Telegram peer name.
+        cell.setTitleOverride(row.name);
+        cell.setDialog(row);
+        describeDialog(cell, row);
+    }
+
+    /** DialogCell's title override only reaches populated events, not the initial node. */
+    public static void describeDialog(DialogCell cell, DialogCell.CustomDialog row) {
+        cell.setContentDescription(row.name + (TextUtils.isEmpty(row.message) ? "" : "，" + row.message)
+                + (row.unread_count > 0 ? "，未读 " + row.unread_count : ""));
+    }
+
+    /** RecyclerListView installs its own delegate at attach, before these listeners run. */
+    public static void enableRowActions(RecyclerListView list, boolean dialogMenus) {
+        // RecyclerView preserves a compat delegate on an in-place rebind (attachAccessibilityDelegateOnBind).
+        AccessibilityDelegateCompat actions = new AccessibilityDelegateCompat() {
+            private int position(View host) {
+                if (!host.isEnabled() || !list.isEnabled() || host.getParent() != list) return RecyclerView.NO_POSITION;
+                int position = list.getChildAdapterPosition(host);
+                if (position == RecyclerView.NO_POSITION || !(list.getAdapter() instanceof RecyclerListView.SelectionAdapter adapter)
+                        || !adapter.isEnabled(list.getChildViewHolder(host))) return RecyclerView.NO_POSITION;
+                return position;
+            }
+
+            @Override
+            public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfoCompat info) {
+                super.onInitializeAccessibilityNodeInfo(host, info);
+                boolean click = position(host) != RecyclerView.NO_POSITION;
+                boolean menu = click && dialogMenus && host instanceof DialogCell;
+                info.setClickable(click);
+                info.setLongClickable(menu);
+                if (click) info.addAction(AccessibilityNodeInfo.ACTION_CLICK);
+                else info.removeAction(AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_CLICK);
+                if (menu) info.addAction(AccessibilityNodeInfo.ACTION_LONG_CLICK);
+                else info.removeAction(AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_LONG_CLICK);
+            }
+
+            @Override
+            public boolean performAccessibilityAction(View host, int action, Bundle args) {
+                if (action != AccessibilityNodeInfo.ACTION_CLICK && action != AccessibilityNodeInfo.ACTION_LONG_CLICK) {
+                    return super.performAccessibilityAction(host, action, args);
+                }
+                int position = position(host);
+                if (position == RecyclerView.NO_POSITION) return false;
+                if (action == AccessibilityNodeInfo.ACTION_LONG_CLICK) {
+                    return dialogMenus && host instanceof DialogCell && list.longClickItem(host, position);
+                }
+                list.clickItem(host, position);
+                return true;
+            }
+        };
+        list.addOnChildAttachStateChangeListener(new RecyclerView.OnChildAttachStateChangeListener() {
+            @Override
+            public void onChildViewAttachedToWindow(View child) {
+                if (!child.hasOnClickListeners()) ViewCompat.setAccessibilityDelegate(child, actions);
+            }
+
+            @Override
+            public void onChildViewDetachedFromWindow(View child) {
+                if (!child.hasOnClickListeners()) child.setAccessibilityDelegate(null);
+            }
+        });
+    }
 
     /**
      * One row of the topic list. [readInFull] is the reader's own state for the topic rather than

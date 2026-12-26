@@ -89,6 +89,7 @@ public class BookmarksFragment extends BaseFragment {
         listView = new RecyclerListView(context);
         listView.setLayoutManager(new LinearLayoutManager(context));
         listView.setAdapter(new BookmarkAdapter());
+        DiscourseRows.enableRowActions(listView, true);
         listView.setVerticalScrollBarEnabled(false);
         listView.setPadding(0, AndroidUtilities.dp(4), 0, AndroidUtilities.dp(4));
         listView.setOnItemClickListener((view, position) -> {
@@ -413,7 +414,7 @@ public class BookmarksFragment extends BaseFragment {
             }
             DialogCell cell = (DialogCell) holder.itemView;
             Bookmark bookmark = bookmarks.get(position);
-            cell.setDialog(DiscourseRows.bookmarkRow(bookmark));
+            DiscourseRows.bindDialog(cell, DiscourseRows.bookmarkRow(bookmark));
             // `setDialog` clears the row's avatar receiver, so the author's photo goes in after it.
             ImageLocation avatar = position < authors.size()
                     ? DiscourseAvatars.INSTANCE.imageLocation(authors.get(position))
