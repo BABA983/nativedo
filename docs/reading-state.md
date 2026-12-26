@@ -418,6 +418,20 @@ A recovery racing an in-flight report must not be lost or produce duplicate
 reports; a later challenge must still block. Scheduling details belong in the
 reporter.
 
+### Local reading and composition
+
+Reading mode uses the loaded long first post. Its block and offset are scoped to site,
+account, topic and post, independent of the conversation viewport and read receipts.
+Media and interactive polls stay in the original conversation. Draft previews use a
+text-only rendering of Markdown. A link label comes from its URL, the typed title or
+the current topic, without asking a preview service to fetch an unsent link.
+
+The three composers serialize formatting to Discourse Markdown for drafts and sends.
+Inline emoji retain the shortcode underneath the image. A selected quote highlights
+only an unambiguous match; otherwise the destination floor remains the reference.
+The saved reaction preference is a choice, not permission: the topic must still offer
+that reaction. Chat has its own candidates. An unavailable choice makes no write.
+
 ## Offline content is not write authority
 
 [DiscourseReadCache](../apps/android/nativedo/src/main/java/io/github/baba983/nativedo/core/storage/DiscourseReadCache.kt)

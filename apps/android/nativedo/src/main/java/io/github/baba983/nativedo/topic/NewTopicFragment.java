@@ -300,6 +300,7 @@ public class NewTopicFragment extends BaseFragment {
 
             composerTools = new DiscourseComposerTools(
                     this, container, composer, inputViews, inputInsets, glassHost, null, composerDelegate);
+            ComposerPreview.install(this, composer, inputViews, null, () -> null);
         }
         fragmentView = contentView;
         androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(contentView, this::onInsetsInternal);

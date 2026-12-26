@@ -2,6 +2,7 @@ package io.github.baba983.nativedo.topic
 
 import org.jsoup.nodes.Element
 import org.jsoup.parser.Tag
+import java.net.URI
 
 /**
  * A Discourse onebox: the link preview the site renders for a link in a post.
@@ -41,19 +42,27 @@ object DiscourseOnebox {
     @JvmStatic
     fun preview(onebox: Element): List<Element> {
         val header = onebox.selectFirst("header.source, header")
-        val siteName = header?.selectFirst("a[href]")?.text()?.trim().orEmpty()
-        val body = onebox.selectFirst("article.onebox-body") ?: onebox
-        val title = body.selectFirst("h3 a[href], h3")?.text()?.trim().orEmpty()
-        val description = body.selectFirst("p")?.text()?.trim().orEmpty()
-        val thumbnail = (onebox.selectFirst("img.thumbnail") ?: largestImage(onebox))?.takeIf(::isLarge)
-        val url = onebox.attr("data-onebox-src").trim()
-            .ifEmpty { (body.selectFirst("a[href]") ?: header?.selectFirst("a[href]"))?.attr("href").orEmpty() }
-        if (siteName.isEmpty() && title.isEmpty() && description.isEmpty() && thumbnail == null) {
+        val body = onebox.selectFirst(".onebox-body") ?: onebox
+        val heading = body.selectFirst("h1, h2, h3, h4, .onebox-title")
+        // A standalone card often starts with an author portrait linked to a profile.
+        val url = sequenceOf(
+            onebox.attr("data-onebox-src"), heading?.selectFirst("a[href]")?.attr("href"),
+            body.selectFirst("a[href]")?.attr("href"), header?.selectFirst("a[href]")?.attr("href"),
+        ).filterNotNull().map(String::trim).firstOrNull {
+            it.startsWith('/') || it.startsWith("https://", true) || it.startsWith("http://", true)
+        }.orEmpty()
+        val title = heading?.text()?.trim().orEmpty()
+        val publisher = header?.selectFirst("a[href]")?.text()?.trim().orEmpty()
+        val description = body.select("p, .onebox-description").asSequence().map { it.text().trim() }
+            .firstOrNull { it.isNotEmpty() && it != title && it != publisher && it != url }.orEmpty()
+        val thumbnail = onebox.selectFirst("img.thumbnail")?.takeIf(::isLarge) ?: largestImage(onebox)
+        if (publisher.isEmpty() && title.isEmpty() && description.isEmpty() && thumbnail == null) {
             return emptyList()
         }
+        val siteName = publisher.ifEmpty { runCatching { URI(url).host }.getOrNull().orEmpty() }
         val card = Element(Tag.valueOf("blockquote"), "").addClass(PREVIEW_CLASS)
         if (siteName.isNotEmpty()) card.appendChild(strongLink(url, siteName))
-        if (title.isNotEmpty()) card.appendChild(strongLink(url, title))
+        if (title.isNotEmpty() && title != siteName) card.appendChild(strongLink(url, title))
         if (description.isNotEmpty()) card.appendChild(Element(Tag.valueOf("p"), "").text(description))
         if (thumbnail != null) card.appendChild(thumbnail.clone())
         return listOf(card)
@@ -63,7 +72,7 @@ object DiscourseOnebox {
     private fun isLarge(image: Element): Boolean {
         val width = image.attr("width").toIntOrNull() ?: return false
         val height = image.attr("height").toIntOrNull() ?: return false
-        return width >= LARGE_THUMBNAIL_MIN_WIDTH && width > height
+        return width >= LARGE_THUMBNAIL_MIN_WIDTH && height in 1 until width && image.attr("src").isNotBlank()
     }
 
     /**
@@ -72,10 +81,10 @@ object DiscourseOnebox {
      */
     private fun largestImage(onebox: Element): Element? {
         var best: Element? = null
-        var bestArea = 0
+        var bestArea = 0L
         for (image in onebox.select("img")) {
-            if (image.hasClass("site-icon")) continue
-            val area = (image.attr("width").toIntOrNull() ?: 0) * (image.attr("height").toIntOrNull() ?: 0)
+            if (image.hasClass("site-icon") || !isLarge(image)) continue
+            val area = image.attr("width").toLong() * image.attr("height").toLong()
             if (best == null || area > bestArea) {
                 best = image
                 bestArea = area

@@ -627,6 +627,7 @@ public class ChatChannelFragment extends BaseFragment {
                 LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT,
                 Gravity.BOTTOM, 0, 0, 0, 0));
         refreshAttachments();
+        io.github.baba983.nativedo.topic.ComposerPreview.install(this, composer, inputViews, attachmentStrip, () -> null);
 
         pendingButtons = new org.telegram.ui.Components.chat.layouts.ChatActivitySideControlsButtonsLayout(
                 context, resourceProvider, inputProvider, glassHost.getFactory());

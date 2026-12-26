@@ -159,6 +159,7 @@ public class TopicFragment extends BaseFragment
     private static final int MENU_ITEM_ONLY_OP = 8;
     /** Offered only while the site lets the reader change the topic itself. */
     private static final int MENU_ITEM_EDIT_TOPIC = 9;
+    private static final int MENU_ITEM_READER = 10;
 
     /** Upstream fragments take their arguments through the constructor, not a setter. */
     public TopicFragment(android.os.Bundle args) {
@@ -857,6 +858,13 @@ public class TopicFragment extends BaseFragment
                     toggleOnlyOp();
                 } else if (id == MENU_ITEM_EDIT_TOPIC) {
                     editTopic();
+                } else if (id == MENU_ITEM_READER) {
+                    Post first = postByNumber.get(1);
+                    boolean signedIn = !currentUsername().isEmpty();
+                    ArticleReader.open(TopicFragment.this, topicDetail, first, topicBookmarked,
+                            signedIn ? () -> replyTo(floorOfPost(first.getId())) : null,
+                            signedIn ? TopicFragment.this::toggleTopicBookmark : null,
+                            topicDetail != null && topicDetail.getHighestPostNumber() > 1 ? () -> jumpToFloor(2) : null);
                 }
             }
         });
@@ -882,6 +890,8 @@ public class TopicFragment extends BaseFragment
             editTopicMenuItem = overflowItem.addSubItem(
                     MENU_ITEM_EDIT_TOPIC, org.telegram.messenger.R.drawable.msg_edit, "编辑标题和标签");
             updateEditTopicMenuItem();
+            overflowItem.addSubItem(MENU_ITEM_READER, org.telegram.messenger.R.drawable.msg_viewintopic, "阅读模式");
+            overflowItem.hideSubItem(MENU_ITEM_READER);
         }
         overflowItem.addSubItem(
                 MENU_ITEM_COPY_LINK, org.telegram.messenger.R.drawable.msg_link, "复制链接");
@@ -1715,7 +1725,7 @@ public class TopicFragment extends BaseFragment
         }
         if (composerTools != null) {
             composerTools.updatePosition(attachStrip.getVisibility() == View.VISIBLE
-                    ? AndroidUtilities.dp(STRIP_HEIGHT_DP + 4) : 0);
+                    ? AndroidUtilities.dp(STRIP_HEIGHT_DP + ComposerPreview.HEIGHT_DP + 4) : 0);
         }
         placeThreadStatus();
         int composerHeight = Math.round(inputViews.getInputBubbleHeight()) + AndroidUtilities.dp(16)
@@ -1867,7 +1877,7 @@ public class TopicFragment extends BaseFragment
                 + AndroidUtilities.dp(org.telegram.ui.Components.chat.ChatInputViewsContainer.INPUT_BUBBLE_BOTTOM)
                 + (inputInsets == null ? 0 : Math.round(inputInsets.getAnimatedMaxBottomInset()));
         if (attachStrip != null && attachStrip.getVisibility() == View.VISIBLE) {
-            bottom += AndroidUtilities.dp(STRIP_HEIGHT_DP);
+            bottom += AndroidUtilities.dp(STRIP_HEIGHT_DP + ComposerPreview.HEIGHT_DP);
         }
         // The page-down button and the empty note float over the composer's own band; neither takes
         // a strip in the list's padding, so no full-width row is reserved for the affordance.
@@ -1994,6 +2004,7 @@ public class TopicFragment extends BaseFragment
             composerTools = new DiscourseComposerTools(
                     this, container, composer, inputViews, inputInsets, glassHost, topicId,
                     composerDelegate);
+            ComposerPreview.install(this, composer, inputViews, attachStrip, () -> topicDetail);
         }
         // The row that opened this screen already knew who wrote the topic: the capsule shows that
         // author, and the picture the row drew, before anything is read.
@@ -2104,6 +2115,7 @@ public class TopicFragment extends BaseFragment
             composerTools = new DiscourseComposerTools(
                     this, container, composer, inputViews, inputInsets, glassHost, topicId,
                     composerDelegate);
+            ComposerPreview.install(this, composer, inputViews, attachStrip, () -> topicDetail);
         }
         retryAction = this::loadThread;
         if (threadSeedRoot != null) {
@@ -2944,7 +2956,7 @@ public class TopicFragment extends BaseFragment
     private int threadAffordanceBottom() {
         View root = fragmentView;
         int stripGap = attachStrip != null && attachStrip.getVisibility() == View.VISIBLE
-                ? AndroidUtilities.dp(STRIP_HEIGHT_DP + 4) : 0;
+                ? AndroidUtilities.dp(STRIP_HEIGHT_DP + ComposerPreview.HEIGHT_DP + 4) : 0;
         if (root != null && composer != null && root.getHeight() > 0 && composer.getHeight() > 0) {
             // The measured top of the real composer, in the frame's own coordinates: that is what
             // "above the input" means, and what upstream floats its page-down button on
@@ -3985,7 +3997,8 @@ public class TopicFragment extends BaseFragment
                 new org.telegram.ui.Components.Bulletin.Delegate() {
                     @Override
                     public int getBottomOffset(int tag) {
-                        return bottomInputHeight();
+                        return bottomInputHeight() + (attachStrip != null && attachStrip.getVisibility() == View.VISIBLE
+                                ? AndroidUtilities.dp(STRIP_HEIGHT_DP + ComposerPreview.HEIGHT_DP) : 0);
                     }
 
                     @Override
@@ -3995,7 +4008,7 @@ public class TopicFragment extends BaseFragment
                         // bulletin while it shows instead of sitting under it. With transitions
                         // the offset runs from this delegate's base up by the bulletin's height;
                         // without them it is passed as the bulletin's height alone.
-                        int base = bottomInputHeight();
+                        int base = getBottomOffset(0);
                         if (offset <= 0f) {
                             bulletinLift = 0f;
                         } else if (offset > base) {
@@ -7720,6 +7733,10 @@ public class TopicFragment extends BaseFragment
     }
 
     private void notifyPostsChanged() {
+        if (overflowItem != null && !isThreadMode()) {
+            if (ArticleReader.canRead(postByNumber.get(1))) overflowItem.showSubItem(MENU_ITEM_READER);
+            else overflowItem.hideSubItem(MENU_ITEM_READER);
+        }
         if (composerTools != null && topicDetail != null) {
             composerTools.setLocalCandidates(topicDetail.getParticipants(), floors);
         }

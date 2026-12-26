@@ -1,0 +1,257 @@
+package io.github.baba983.nativedo.topic
+
+import android.content.Context
+import android.graphics.Canvas
+import android.view.Gravity
+import android.view.View
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import io.github.baba983.nativedo.app.NativeDo
+import io.github.baba983.nativedo.core.model.Post
+import io.github.baba983.nativedo.core.model.TopicDetail
+import org.jsoup.Jsoup
+import org.jsoup.nodes.TextNode
+import org.jsoup.safety.Cleaner
+import org.jsoup.safety.Safelist
+import org.telegram.messenger.AndroidUtilities.dp
+import org.telegram.messenger.MessageObject
+import org.telegram.messenger.R
+import org.telegram.messenger.RichMessageLayout
+import org.telegram.messenger.SharedConfig
+import org.telegram.ui.ActionBar.ActionBar
+import org.telegram.ui.ActionBar.BaseFragment
+import org.telegram.ui.ActionBar.Theme
+import kotlin.math.ceil
+import kotlin.math.roundToInt
+
+/** A read-only rich page. No ArticleViewer account, browser, media fetch or write path. */
+class ArticleReader private constructor(
+    private val title: String,
+    private val message: MessageObject,
+    private val positionKey: String?,
+    private val actions: List<Pair<String, Runnable?>>,
+) : BaseFragment() {
+    companion object {
+        @JvmStatic fun canRead(post: Post?): Boolean = post != null && post.postNumber == 1 && !post.isDeleted &&
+            post.cookedHtml.length >= 500 && Jsoup.parseBodyFragment(post.cookedHtml).text().length >= 500
+
+        @JvmStatic fun open(
+            host: BaseFragment, topic: TopicDetail?, post: Post?, bookmarked: Boolean,
+            reply: Runnable?, bookmark: Runnable?, replies: Runnable?,
+        ) {
+            if (topic == null || post == null || !canRead(post)) return
+            val container = NativeDo.container(host.fragmentView.context)
+            val account = container.sessionStore.snapshot()?.username.orEmpty()
+            val html = DiscoursePostBody.segments(post.cookedHtml).joinToString("") {
+                if (it.isPoll) "<p>［投票 · 请返回主题参与］</p>" else it.html
+            }
+            host.presentFragment(ArticleReader(
+                topic.title, page(post, topic.id, container.baseUrl, html),
+                "${container.baseUrl}|$account|${topic.id}|${post.id}",
+                listOf("回复" to reply, (if (bookmarked) "取消收藏" else "收藏") to bookmark, "查看回复" to replies),
+            ))
+        }
+
+        internal fun preview(host: BaseFragment, source: String) {
+            val html = DiscourseRichText.rawToHtml(source)
+            val draft = Post(id = 1, authorUsername = "", cookedHtml = "")
+            host.presentFragment(ArticleReader(
+                "Markdown 预览", page(draft, 1, NativeDo.container(host.fragmentView.context).baseUrl, html, draftPreview = true),
+                null, listOf("继续编辑" to Runnable {}),
+            ))
+        }
+
+        // Only text and formatting enter RichHtml. In particular an unsent draft cannot insert
+        // Telegram media IDs, widgets or an image URL that an attached layout would resolve.
+        private fun page(post: Post, topicId: Long, base: String, html: String, draftPreview: Boolean = false): MessageObject {
+            val doc = Jsoup.parseBodyFragment(html)
+            // Stripping a spoiler's wrapper must not silently disclose it, including to TalkBack.
+            for (hidden in doc.select("spoiler, [data-spoiler]")) hidden.replaceWith(TextNode("［隐藏内容］"))
+            // The shared editor keeps image markup as a literal bang followed by a link.
+            if (draftPreview) for (link in doc.select("a")) {
+                val prefix = link.previousSibling() as? TextNode ?: continue
+                if (prefix.wholeText.endsWith('!')) {
+                    prefix.text(prefix.wholeText.dropLast(1))
+                    link.replaceWith(TextNode("［图片：${link.text()}］"))
+                }
+            }
+            for (image in doc.select("img")) image.replaceWith(TextNode(image.attr("alt").ifBlank { "［图片］" }))
+            val allowed = Safelist.none().addTags(
+                "p", "br", "b", "strong", "em", "i", "u", "s", "del", "strike", "code", "pre", "hr",
+                "ul", "ol", "li", "blockquote", "h1", "h2", "h3", "h4", "h5", "h6", "sub", "sup",
+                "table", "thead", "tbody", "th", "tr", "td", "details", "summary", "cite", "a", "div",
+            ).addAttributes("a", "href").addProtocols("a", "href", "https", "http")
+                .addAttributes("blockquote", "class").addAttributes("pre", "language")
+            val clean = Cleaner(allowed).clean(doc)
+            clean.outputSettings().prettyPrint(false)
+            clean.select("details").attr("open", "")
+            val body = PreparedPostBody(clean.body().html(), emptyList(), emptyList())
+            return DiscourseRows.postMessage(post, topicId, hashMapOf(), body, base)
+        }
+    }
+
+    private lateinit var scroll: ScrollView
+    private lateinit var article: PageView
+    private lateinit var prefs: android.content.SharedPreferences
+    private var size = 18
+    private var pending: Anchor? = null
+
+    override fun createView(context: Context): View {
+        actionBar.setTitle(title)
+        actionBar.setBackButtonImage(R.drawable.ic_ab_back)
+        actionBar.setActionBarMenuOnItemClick(object : ActionBar.ActionBarMenuOnItemClick() {
+            override fun onItemClick(id: Int) { if (id == -1) finishFragment() }
+        })
+        prefs = context.getSharedPreferences("article-reader", Context.MODE_PRIVATE)
+        if (positionKey != null) {
+            size = prefs.getInt("size", 18).coerceIn(14, 26)
+            pending = Anchor(prefs.getInt(positionKey, 0), prefs.getFloat("$positionKey:fraction", 0f))
+        }
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite))
+        }
+        val tools = LinearLayout(context)
+        root.addView(tools, -1, dp(48f))
+        article = PageView(context)
+        scroll = object : ScrollView(context) {
+            override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+                super.onLayout(changed, l, t, r, b)
+                pending?.let { scrollTo(0, article.offset(it)) }
+                pending = null
+            }
+        }
+        scroll.addView(article, -1, -2)
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        val contents = ScrollView(context).apply { visibility = View.GONE }
+        root.addView(contents, LinearLayout.LayoutParams(-1, 0, 1f))
+        fun closeContents() {
+            contents.visibility = View.GONE
+            scroll.visibility = View.VISIBLE
+        }
+        tools.button("目录") {
+            if (contents.visibility == View.VISIBLE) return@button closeContents()
+            val list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+            for ((index, label) in article.sections()) {
+                list.button(label) {
+                    pending = Anchor(index, 0f)
+                    closeContents()
+                }
+            }
+            contents.removeAllViews()
+            contents.addView(list, -1, -2)
+            scroll.visibility = View.GONE
+            contents.visibility = View.VISIBLE
+        }
+        fun resize(delta: Int) {
+            if (pending == null) pending = article.anchor()
+            size = (size + delta).coerceIn(14, 26)
+            closeContents()
+            article.requestLayout()
+        }
+        tools.button("A−", "缩小字号") { resize(-2) }
+        tools.button("A+", "放大字号") { resize(2) }
+        val footer = LinearLayout(context)
+        for ((label, action) in actions) if (action != null) footer.button(label) {
+            if (finishFragment(false)) action.run()
+        }
+        root.addView(footer, -1, dp(50f))
+        fragmentView = root
+        return root
+    }
+
+    private fun LinearLayout.button(label: String, description: String = label, click: () -> Unit) {
+        val row = orientation == LinearLayout.HORIZONTAL
+        val button = TextView(context).apply {
+            text = label
+            contentDescription = description
+            gravity = if (row) Gravity.CENTER else Gravity.START or Gravity.CENTER_VERTICAL
+            setPadding(dp(12f), 0, dp(12f), 0)
+            textSize = 16f
+            setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlueText))
+            background = Theme.createSelectorDrawable(getThemedColor(Theme.key_listSelector), 3)
+            setOnClickListener { click() }
+        }
+        addView(button, if (row) LinearLayout.LayoutParams(0, -1, 1f) else LinearLayout.LayoutParams(-1, dp(52f)))
+    }
+
+    override fun onPause() {
+        if (positionKey != null && ::article.isInitialized) {
+            val anchor = pending ?: article.anchor()
+            prefs.edit().putInt(positionKey, anchor.block).putFloat("$positionKey:fraction", anchor.fraction)
+                .putInt("size", size).apply()
+        }
+        super.onPause()
+    }
+
+    private data class Anchor(val block: Int, val fraction: Float)
+
+    /** Reflow at the new logical width instead of touching Telegram's global chat font size. */
+    private inner class PageView(context: Context) : View(context) {
+        private val margin = dp(20f)
+        private var scale = 1f
+        private var rich: RichMessageLayout? = null
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val width = MeasureSpec.getSize(widthMeasureSpec)
+            val nextScale = size.toFloat() / SharedConfig.fontSize.coerceAtLeast(1)
+            val logical = ((width - 2 * margin) / nextScale).toInt().coerceAtLeast(dp(80f))
+            if (rich?.maxWidth != logical || scale != nextScale) {
+                if (rich != null && pending == null) pending = anchor()
+                rich?.detach(this)
+                scale = nextScale
+                rich = RichMessageLayout(message, logical, null).also {
+                    it.setResourcesProvider(resourceProvider)
+                    it.checkQuoteLine(null, null)
+                    if (isAttachedToWindow) it.attach(this)
+                    contentDescription = it.joinedText.toString()
+                }
+            }
+            setMeasuredDimension(width, ceil(rich!!.height * scale).toInt() + 2 * margin)
+        }
+
+        override fun onAttachedToWindow() { super.onAttachedToWindow(); rich?.attach(this) }
+        override fun onDetachedFromWindow() { rich?.detach(this); super.onDetachedFromWindow() }
+
+        override fun onDraw(canvas: Canvas) {
+            canvas.save()
+            canvas.translate(margin.toFloat(), margin.toFloat())
+            canvas.scale(scale, scale)
+            val clip = canvas.clipBounds
+            rich?.draw(canvas, 0, 0, null, clip.top.toFloat(), clip.bottom.toFloat())
+            canvas.restore()
+        }
+
+        fun sections(): List<Pair<Int, String>> = buildList {
+            add(0 to "回到开头")
+            val headings = setOf(R.string.ArticleHeading1, R.string.ArticleHeading2, R.string.ArticleHeading3,
+                R.string.ArticleHeading4, R.string.ArticleHeading5, R.string.ArticleHeading6)
+            val blocks = rich?.blocks.orEmpty()
+            blocks.forEachIndexed { index, block ->
+                if (block is RichMessageLayout.RichTextBlock && block.accessibilityLabelResId in headings) {
+                    add(index to block.text.layout.text.toString())
+                }
+            }
+            if (this.size == 1) for (index in 5 until blocks.size step 5) {
+                val block = blocks[index] as? RichMessageLayout.RichTextBlock ?: continue
+                add(index to block.text.layout.text.take(32).toString())
+            }
+        }
+
+        fun anchor(): Anchor {
+            val y = (scroll.scrollY - margin) / scale
+            val blocks = rich?.blocks.orEmpty()
+            val index = blocks.indexOfLast { it.currVisible && it.currY <= y }
+            if (index < 0) return Anchor(0, 0f)
+            val block = blocks[index]
+            return Anchor(index, (y - block.currY) / block.currH.coerceAtLeast(1))
+        }
+
+        fun offset(anchor: Anchor): Int {
+            if (anchor.block == 0 && anchor.fraction == 0f) return 0
+            val block = rich?.blocks?.getOrNull(anchor.block) ?: return 0
+            return margin + ((block.currY + block.currH * anchor.fraction) * scale).roundToInt()
+        }
+    }
+}
