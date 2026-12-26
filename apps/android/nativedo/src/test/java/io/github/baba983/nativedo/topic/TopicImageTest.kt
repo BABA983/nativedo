@@ -10,8 +10,11 @@ import android.view.ViewGroup
 import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
+import io.github.baba983.nativedo.harness.clickMenuItem
 import io.github.baba983.nativedo.harness.contentListOf
 import io.github.baba983.nativedo.harness.contentRowCount
+import io.github.baba983.nativedo.harness.describedView
+import io.github.baba983.nativedo.harness.latestItemOptionsMenu
 import io.github.baba983.nativedo.harness.shadows.ShadowAnimatedFileNative
 import io.github.baba983.nativedo.harness.shadows.ShadowConnectionsManager
 import io.github.baba983.nativedo.harness.shadows.ShadowIntro
@@ -100,6 +103,55 @@ internal class TopicImageTest {
     fun tearDown() {
         NativeDo.setContainerFactory { context -> site.authenticatedContainer(context) }
         site.stop()
+    }
+
+    @Test
+    fun loadedMediaUsesTheLocalPreviewAndRoutesOnlyVisibleLinksWithoutFetching() {
+        io.github.baba983.nativedo.settings.MediaDataSettings.setPreviewsOnMobile(ApplicationLoader.applicationContext, true)
+        useNetwork(android.net.ConnectivityManager.TYPE_MOBILE)
+        val target = site.url("t/709")
+        site.serveCooked(709L, "<p>Destination</p>")
+        site.serveCooked(TOPIC_ID, postWithImage() + """
+            <p><a href="$target">相关话题</a> <a href="$target">重复链接</a></p>
+            <details><summary>更多</summary><p><a href="${site.url("t/710")}">未展开</a></p></details>
+        """.trimIndent())
+        harness.bootApp()
+        harness.await("home") { rowCount() == 2 }
+        val topic = TopicFragment.forTopic(TOPIC_ID, "媒体与链接")
+        harness.present(topic)
+        harness.await("local preview") {
+            harness.drawApp()
+            laidOutCells().firstOrNull()?.let { photoBlockOf(it).imageReceiver.bitmap } != null
+        }
+        val before = site.requestPaths.count { it == IMAGE_PATH }
+        topic.actionBar.createMenu().getItem(1).performClick()
+        harness.idle()
+        clickMenuItem(latestItemOptionsMenu(harness.activity), "媒体与文件")
+        harness.idleClock(600)
+        val sheet = org.robolectric.shadows.ShadowDialog.getLatestDialog()
+        harness.renderComposite(".amp/in/artifacts/nativedo/topic-media-links.png")
+        val list = describedView(sheet.window!!.decorView, "本页媒体与文件") as org.telegram.ui.Components.UniversalRecyclerView
+        val cells = (0 until list.adapter.itemCount).map { list.adapter.getItem(it).view }
+        assertEquals(2, cells.filterIsInstance<org.telegram.ui.Cells.SharedMediaSectionCell>().size)
+        val photo = cells.filterIsInstance<org.telegram.ui.Cells.TextCell>().single()
+        val row = Bitmap.createBitmap(photo.width, photo.height, Bitmap.Config.ARGB_8888)
+        val pixels = IntArray(row.width)
+        harness.await("the row actually draws the cached preview") {
+            photo.draw(android.graphics.Canvas(row))
+            row.getPixels(pixels, 0, row.width, 0, row.height / 2, row.width, 1)
+            pixels.any { Color.red(it) > 220 && Color.blue(it) > 220 && Color.green(it) < 50 }
+        }
+        row.recycle()
+        harness.renderComposite(".amp/in/artifacts/nativedo/topic-media-links.png")
+        val link = cells.filterIsInstance<org.telegram.ui.Cells.SharedLinkCell>().single()
+        assertEquals(target, link.getLink(0))
+        assertEquals(before, site.requestPaths.count { it == IMAGE_PATH })
+        assertFalse(site.requestPaths.any { it in setOf(ORIGINAL_PATH, "t/709", "t/709.json", "t/710", "t/710.json") })
+        assertTrue(link.performClick())
+        harness.await("native topic navigation") {
+            harness.visibleFragment() is TopicFragment && harness.visibleFragment() !== topic && "t/709.json" in site.requestPaths
+        }
+        harness.assertNoTelegramSideEffects()
     }
 
     /** Topic 2998428 puts a lightboxed image inside a heading, not in a separate paragraph. */

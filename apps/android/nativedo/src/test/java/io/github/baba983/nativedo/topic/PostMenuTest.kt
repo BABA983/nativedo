@@ -86,12 +86,18 @@ internal class PostMenuTest {
         site.serveCooked(TOPIC_ID, "<p>Hello <strong>world</strong></p><pre><code>one\n  two</code></pre>")
         harness.bootApp()
         harness.await("the topic list to load") { rowCount() == 2 }
-        harness.present(TopicFragment.forTopic(TOPIC_ID, "Menu"))
+        val topic = TopicFragment.forTopic(TOPIC_ID, "Menu")
+        harness.present(topic)
         harness.await("the topic to load") { rowCount() == 1 }
 
         val cell = laidOutCells().firstOrNull() ?: throw AssertionError("the topic drew no cell")
         cell.delegate.didLongPress(cell, 0f, 0f)
-        harness.idle()
+        harness.layoutApp()
+        harness.idleClock(1000)
+        val host = topic.fragmentView as android.view.ViewGroup
+        val hint = (0 until host.childCount).map(host::getChildAt)
+            .filterIsInstance<org.telegram.ui.Components.TextSelectionHint>().single()
+        harness.renderComposite(".amp/in/artifacts/nativedo/topic-selection-hint.png")
 
         val rows = latestItemOptionsMenu(harness.activity)
         val items = menuItemLabels(rows)
@@ -107,6 +113,7 @@ internal class PostMenuTest {
         // The first entry copies the post's text, not its markup.
         clickMenuItem(rows, "复制")
         harness.idle()
+        assertEquals(null, hint.parent)
         val clipboard = harness.activity.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
             as android.content.ClipboardManager
         val copied = clipboard.primaryClip?.getItemAt(0)?.text?.toString()

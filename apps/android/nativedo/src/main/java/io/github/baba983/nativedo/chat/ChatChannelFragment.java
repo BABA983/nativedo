@@ -95,6 +95,7 @@ import io.github.baba983.nativedo.topic.DiscourseRows;
 import io.github.baba983.nativedo.topic.PostImage;
 import io.github.baba983.nativedo.topic.PostListView;
 import io.github.baba983.nativedo.topic.PostMediaCell;
+import io.github.baba983.nativedo.topic.SiteTextSelection;
 import io.github.baba983.nativedo.topic.PostVideo;
 import io.github.baba983.nativedo.topic.PreparedPostBody;
 import io.github.baba983.nativedo.topic.TopicFragment;
@@ -402,7 +403,7 @@ public class ChatChannelFragment extends BaseFragment {
         contentView.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundGray));
 
         listView = new PostListView(context);
-        selection = new io.github.baba983.nativedo.topic.SiteTextSelection(this, this::messageLink, null) {
+        selection = new SiteTextSelection(this, this::messageLink, null) {
             @Override protected boolean canShowQuote() {
                 if (getSelectedCell() == null || !isComposerShown() || sending || hasVoiceTake() || editingMessageId != null) return false;
                 MessageObject target = getSelectedCell().getMessageObject();
@@ -424,7 +425,7 @@ public class ChatChannelFragment extends BaseFragment {
             @Override public void onStateChanged(boolean selected) {
                 if (selected) listView.cancelSlidingView();
             }
-            @Override public void onTextCopied() {}
+            @Override public void onTextCopied() { showTextCopied(); }
         });
         // PostListView's swipe lockout acts on the chat layout manager (upstream's own), so a
         // plain LinearLayoutManager would silently disable it here.
@@ -798,6 +799,7 @@ public class ChatChannelFragment extends BaseFragment {
 
     @Override
     public void onPause() {
+        if (messageMenu != null) messageMenu.dismiss();
         if (attachSheet != null) attachSheet.onPause();
         cellDelegate.cancelLoading();
         saveDraft();
@@ -2429,6 +2431,11 @@ public class ChatChannelFragment extends BaseFragment {
         }
     }
 
+    private void showTextCopied() {
+        // The factory supplies an EmptyBulletin on devices with system clipboard feedback.
+        BulletinFactory.of(this).createCopyBulletin("已复制").show();
+    }
+
     /** A failed message's own menu, as ChatActivity gives one: send again, copy, delete. */
     private boolean showFailedMenu(ChatMessageCell cell, float x, float y) {
         MessageObject object = cell.getMessageObject();
@@ -2448,8 +2455,9 @@ public class ChatChannelFragment extends BaseFragment {
                 dispatchOutgoing(keepOutgoing(failed.getText(), failed.getInReplyToId()));
             }));
         }
-        actions.add(action(org.telegram.messenger.R.drawable.msg_copy, "复制",
-                () -> AndroidUtilities.addToClipboard(failed.getText())));
+        actions.add(action(org.telegram.messenger.R.drawable.msg_copy, "复制", () -> {
+            if (AndroidUtilities.addToClipboard(failed.getText())) showTextCopied();
+        }));
         actions.add(new io.github.baba983.nativedo.topic.DiscourseReactionUi.Action(
                 org.telegram.messenger.R.drawable.msg_delete, "删除", () -> dropOutgoing(failed), true));
         if (messageMenu != null) messageMenu.dismiss();
@@ -3607,10 +3615,14 @@ public class ChatChannelFragment extends BaseFragment {
             if (isComposerShown() && !sending) {
                 actions.add(action(org.telegram.messenger.R.drawable.menu_reply, "回复", () -> replyTo(object)));
             }
-            if (object.richLayout != null && !android.text.TextUtils.isEmpty(object.richLayout.joinedText)) {
+            boolean selectable = SiteTextSelection.hasText(object);
+            if (selectable) {
                 CharSequence text = object.richLayout.joinedText;
-                actions.add(action(org.telegram.messenger.R.drawable.msg_copy, "复制", () ->
-                        AndroidUtilities.addToClipboard(text, object.richLayout.getSelectionHtml(0, text.length()))));
+                actions.add(action(org.telegram.messenger.R.drawable.msg_copy, "复制", () -> {
+                    if (AndroidUtilities.addToClipboard(text, object.richLayout.getSelectionHtml(0, text.length()))) {
+                        showTextCopied();
+                    }
+                }));
                 actions.add(action(org.telegram.messenger.R.drawable.msg_select, "选择文本", () -> {
                     if (cell.getMessageObject() != object || !bubbles.contains(object)) return;
                     // A folded quote's hidden lines would be highlighted over the rows below it.
@@ -3634,8 +3646,9 @@ public class ChatChannelFragment extends BaseFragment {
             String link = messageLink(object);
             if (link != null) {
                 actions.add(action(org.telegram.messenger.R.drawable.msg_link, "复制链接", () -> {
-                    AndroidUtilities.addToClipboard(link);
-                    BulletinFactory.of(ChatChannelFragment.this).createCopyLinkBulletin().show();
+                    if (AndroidUtilities.addToClipboard(link)) {
+                        BulletinFactory.of(ChatChannelFragment.this).createCopyLinkBulletin().show();
+                    }
                 }));
                 actions.add(action(org.telegram.messenger.R.drawable.msg_share, "分享", () -> shareText(link)));
             }
@@ -3674,6 +3687,7 @@ public class ChatChannelFragment extends BaseFragment {
                         toggleReaction(object, id);
                         return kotlin.Unit.INSTANCE;
                     });
+            if (selectable) SiteTextSelection.showMenuHint(ChatChannelFragment.this, bottomInputHeight());
         }
 
         @Override

@@ -871,8 +871,8 @@ public class TopicFragment extends BaseFragment
                     TopicNavigation.jump(TopicFragment.this, firstVisibleFloorNumber(),
                             topicDetail.getHighestPostNumber(), TopicFragment.this::jumpToFloor);
                 } else if (id == MENU_ITEM_MEDIA) {
-                    TopicNavigation.media(TopicFragment.this, floors, bubbleFloors, bubbleBodies,
-                            postCellDelegate, TopicFragment.this::jumpToFloor);
+                    TopicNavigation.media(TopicFragment.this, floors, bubbleFloors, bubbleBodies, bubbles,
+                            postCellDelegate, postCellDelegate::openLink, TopicFragment.this::jumpToFloor);
                 }
             }
         });
@@ -4116,6 +4116,7 @@ public class TopicFragment extends BaseFragment
 
     @Override
     public void onPause() {
+        if (messageMenu != null) messageMenu.dismiss();
         postCellDelegate.cancelLoading();
         super.onPause();
         stopTitleGradient();
@@ -6009,18 +6010,10 @@ public class TopicFragment extends BaseFragment
             actions.add(new DiscourseReactionUi.Action(org.telegram.messenger.R.drawable.msg_delete, "删除",
                     () -> confirmDelete(floor), true));
         }
-        if (scrim instanceof ChatMessageCell && hasSelectableText((ChatMessageCell) scrim)) {
+        boolean selectable = scrim instanceof ChatMessageCell cell && SiteTextSelection.hasText(cell.getMessageObject());
+        if (selectable) {
             actions.add(new DiscourseReactionUi.Action(org.telegram.messenger.R.drawable.msg_select, "选择文本",
                     () -> startTextSelection((ChatMessageCell) scrim)));
-            android.content.SharedPreferences prefs = scrim.getContext().getSharedPreferences("nativedo_settings", 0);
-            if (!prefs.getBoolean("selection_hint_shown", false) && fragmentView instanceof android.widget.FrameLayout host) {
-                prefs.edit().putBoolean("selection_hint_shown", true).apply();
-                org.telegram.ui.Components.TextSelectionHint hint = new org.telegram.ui.Components.TextSelectionHint(
-                        host.getContext(), getResourceProvider());
-                host.addView(hint, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, 56, Gravity.BOTTOM | Gravity.LEFT,
-                        8, 0, 8, 8 + bottomInputHeight() / AndroidUtilities.density));
-                hint.show();
-            }
         }
         if (scrim instanceof ChatMessageCell) {
             actions.add(new DiscourseReactionUi.Action(org.telegram.messenger.R.drawable.msg_select, "选择",
@@ -6037,17 +6030,7 @@ public class TopicFragment extends BaseFragment
                     toggleReaction(reactionPost.getId(), id);
                     return kotlin.Unit.INSTANCE;
                 });
-    }
-
-    /**
-     * Whether the bubble draws text a selection can take. A poll bubble has none of its own - its
-     * answers are buttons - and neither has a bubble whose body was empty.
-     */
-    private static boolean hasSelectableText(ChatMessageCell cell) {
-        return cell.getMessageObject() != null
-                && cell.getMessageObject().richLayout != null
-                && !cell.getMessageObject().richLayout.textBlocks.isEmpty()
-                && cell.getMessageObject().richLayout.joinedText.length() > 0;
+        if (selectable) SiteTextSelection.showMenuHint(this, bottomInputHeight());
     }
 
     /**

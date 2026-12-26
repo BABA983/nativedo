@@ -215,6 +215,7 @@
     <string name="Next">下一步</string>
     <string name="Open">打开</string>
     <string name="Copy">复制</string>
+    <string name="TextSelectionHint">长按文字，拖动选取要引用或复制的内容</string>
     <string name="Paste">粘贴</string>
     <string name="Save">保存</string>
     <string name="Delete">删除</string>

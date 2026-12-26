@@ -2,12 +2,20 @@ package io.github.baba983.nativedo.topic
 
 import android.content.Context
 import android.graphics.Canvas
+import android.text.Spannable
+import android.text.SpannableStringBuilder
+import android.text.TextPaint
+import android.text.style.URLSpan
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.core.view.ViewCompat
 import io.github.baba983.nativedo.app.NativeDo
+import io.github.baba983.nativedo.app.SiteLinks
 import io.github.baba983.nativedo.core.model.Post
 import io.github.baba983.nativedo.core.model.TopicDetail
 import org.jsoup.Jsoup
@@ -15,17 +23,22 @@ import org.jsoup.nodes.TextNode
 import org.jsoup.safety.Cleaner
 import org.jsoup.safety.Safelist
 import org.telegram.messenger.AndroidUtilities.dp
+import org.telegram.messenger.AndroidUtilities.addToClipboard
 import org.telegram.messenger.MessageObject
 import org.telegram.messenger.R
 import org.telegram.messenger.RichMessageLayout
 import org.telegram.messenger.SharedConfig
+import org.telegram.messenger.browser.Browser
 import org.telegram.ui.ActionBar.ActionBar
 import org.telegram.ui.ActionBar.BaseFragment
 import org.telegram.ui.ActionBar.Theme
+import org.telegram.ui.Cells.ChatMessageCell
+import org.telegram.ui.Cells.TextSelectionHelper
+import org.telegram.ui.Components.BulletinFactory
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
-/** A read-only rich page. No ArticleViewer account, browser, media fetch or write path. */
+/** A read-only rich page. No ArticleViewer account, media fetch or write path. */
 class ArticleReader private constructor(
     private val title: String,
     private val message: MessageObject,
@@ -65,7 +78,7 @@ class ArticleReader private constructor(
         // Only text and formatting enter RichHtml. In particular an unsent draft cannot insert
         // Telegram media IDs, widgets or an image URL that an attached layout would resolve.
         private fun page(post: Post, topicId: Long, base: String, html: String, draftPreview: Boolean = false): MessageObject {
-            val doc = Jsoup.parseBodyFragment(html)
+            val doc = Jsoup.parseBodyFragment(html, base)
             // Stripping a spoiler's wrapper must not silently disclose it, including to TalkBack.
             for (hidden in doc.select("spoiler, [data-spoiler]")) hidden.replaceWith(TextNode("［隐藏内容］"))
             // The shared editor keeps image markup as a literal bang followed by a link.
@@ -76,6 +89,7 @@ class ArticleReader private constructor(
                     link.replaceWith(TextNode("［图片：${link.text()}］"))
                 }
             }
+            if (draftPreview) doc.select("a").unwrap()
             for (image in doc.select("img")) image.replaceWith(TextNode(image.attr("alt").ifBlank { "［图片］" }))
             val allowed = Safelist.none().addTags(
                 "p", "br", "b", "strong", "em", "i", "u", "s", "del", "strike", "code", "pre", "hr",
@@ -132,6 +146,7 @@ class ArticleReader private constructor(
         }
         tools.button("目录") {
             if (contents.visibility == View.VISIBLE) return@button closeContents()
+            article.selection.clear(true)
             val list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
             for ((index, label) in article.sections()) {
                 list.button(label) {
@@ -177,6 +192,7 @@ class ArticleReader private constructor(
     }
 
     override fun onPause() {
+        if (::article.isInitialized) article.selection.clear(true)
         if (positionKey != null && ::article.isInitialized) {
             val anchor = pending ?: article.anchor()
             prefs.edit().putInt(positionKey, anchor.block).putFloat("$positionKey:fraction", anchor.fraction)
@@ -187,11 +203,45 @@ class ArticleReader private constructor(
 
     private data class Anchor(val block: Int, val fraction: Float)
 
-    /** Reflow at the new logical width instead of touching Telegram's global chat font size. */
-    private inner class PageView(context: Context) : View(context) {
+    private fun openLink(target: String) {
+        if (positionKey == null || isFinished || parentActivity == null) return
+        val screen = SiteLinks.screenFor(target, NativeDo.container(article.context).baseUrl)
+        if (screen != null) presentFragment(screen) else Browser.openUrl(parentActivity, target)
+    }
+
+    private fun copyCode(code: String) {
+        if (code.isNotEmpty() && addToClipboard(code)) BulletinFactory.of(this).createCopyBulletin("代码已复制").show()
+    }
+
+    /** Scale the whole logical page so Android maps touches, handles and text through the same transform. */
+    private inner class PageView(context: Context) : FrameLayout(context) {
         private val margin = dp(20f)
         private var scale = 1f
         private var rich: RichMessageLayout? = null
+        private val layer = FrameLayout(context).apply { pivotX = 0f; pivotY = 0f }
+        private val body = Body(context)
+        val selection = object : TextSelectionHelper.ArticleTextSelectionHelper() {
+            override fun onTouchEvent(event: MotionEvent): Boolean {
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                    textArea.set(0, 0, body.width, body.height)
+                    setMaybeView(event.x.toInt(), event.y.toInt(), body)
+                }
+                return super.onTouchEvent(event)
+            }
+        }
+        private val handles = selection.getOverlayView(context)
+
+        init {
+            addView(layer)
+            layer.addView(body, -1, -1)
+            layer.addView(handles, -1, -1)
+            selection.setParentView(layer)
+            selection.setCallback(object : TextSelectionHelper.Callback() {
+                override fun onStateChanged(isSelected: Boolean) {
+                    if (isSelected) layer.requestDisallowInterceptTouchEvent(true)
+                }
+            })
+        }
 
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             val width = MeasureSpec.getSize(widthMeasureSpec)
@@ -199,28 +249,101 @@ class ArticleReader private constructor(
             val logical = ((width - 2 * margin) / nextScale).toInt().coerceAtLeast(dp(80f))
             if (rich?.maxWidth != logical || scale != nextScale) {
                 if (rich != null && pending == null) pending = anchor()
-                rich?.detach(this)
+                selection.clear(true)
+                rich?.detach(body)
                 scale = nextScale
                 rich = RichMessageLayout(message, logical, null).also {
                     it.setResourcesProvider(resourceProvider)
                     it.checkQuoteLine(null, null)
-                    if (isAttachedToWindow) it.attach(this)
-                    contentDescription = it.joinedText.toString()
+                    it.setChatMessageCellDelegate(null, object : ChatMessageCell.ChatMessageCellDelegate {
+                        override fun didPressRichCodeCopy(cell: ChatMessageCell?, code: String, language: String?) = copyCode(code)
+                    })
+                    bindBlocks(it)
+                    if (isAttachedToWindow) it.attach(body)
                 }
+                layer.scaleX = scale
+                layer.scaleY = scale
+                body.invalidate()
             }
+            layer.measure(MeasureSpec.makeMeasureSpec(logical, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(rich!!.height, MeasureSpec.EXACTLY))
             setMeasuredDimension(width, ceil(rich!!.height * scale).toInt() + 2 * margin)
         }
 
-        override fun onAttachedToWindow() { super.onAttachedToWindow(); rich?.attach(this) }
-        override fun onDetachedFromWindow() { rich?.detach(this); super.onDetachedFromWindow() }
+        override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+            layer.layout(margin, margin, margin + layer.measuredWidth, margin + layer.measuredHeight)
+        }
 
-        override fun onDraw(canvas: Canvas) {
-            canvas.save()
-            canvas.translate(margin.toFloat(), margin.toFloat())
-            canvas.scale(scale, scale)
-            val clip = canvas.clipBounds
-            rich?.draw(canvas, 0, 0, null, clip.top.toFloat(), clip.bottom.toFloat())
-            canvas.restore()
+        private fun bindBlocks(layout: RichMessageLayout) {
+            // With no chat cell Telegram calls the span directly. Keep its styling and hit testing,
+            // but never let the default URLSpan bypass NativeDo's internal routes.
+            for (part in layout.textBlocks) {
+                val text = part.layout.text as? Spannable ?: continue
+                for (link in text.getSpans(0, text.length, URLSpan::class.java)) {
+                    if (positionKey != null) text.setSpan(object : URLSpan(link.url) {
+                        override fun updateDrawState(ds: TextPaint) = link.updateDrawState(ds)
+                        override fun onClick(widget: View) = openLink(link.url)
+                    }, text.getSpanStart(link), text.getSpanEnd(link), text.getSpanFlags(link))
+                    text.removeSpan(link)
+                }
+            }
+            layer.removeViews(2, layer.childCount - 2)
+            for (block in layout.blocks) {
+                if (!block.currVisible || block.currH <= 0) continue
+                val text = SpannableStringBuilder()
+                block.appendAccessibilityText(text)
+                if (text.isBlank()) continue
+                val node = View(context)
+                node.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+                node.contentDescription = listOfNotNull(block.accessibilityListMarker, block.accessibilityLabel, text).joinToString(" ")
+                if (block is RichMessageLayout.RichPreformattedBlock) {
+                    ViewCompat.addAccessibilityAction(node, "复制代码") { _, _ -> copyCode(block.plain); true }
+                }
+                if (positionKey != null) for (link in text.getSpans(0, text.length, URLSpan::class.java)) {
+                    val label = text.subSequence(text.getSpanStart(link), text.getSpanEnd(link))
+                    ViewCompat.addAccessibilityAction(node, "打开链接：$label") { _, _ -> openLink(link.url); true }
+                }
+                layer.addView(node, LayoutParams(-1, block.currH).apply { topMargin = block.currY.roundToInt() })
+            }
+        }
+
+        private inner class Body(context: Context) : View(context), TextSelectionHelper.ArticleSelectableView {
+            override fun onAttachedToWindow() { super.onAttachedToWindow(); rich?.attach(this) }
+            override fun onDetachedFromWindow() { selection.clear(true); rich?.detach(this); super.onDetachedFromWindow() }
+
+            override fun fillTextLayoutBlocks(blocks: ArrayList<TextSelectionHelper.TextLayoutBlock>) {
+                rich?.let { blocks.addAll(it.textBlocks) }
+            }
+
+            override fun onDraw(canvas: Canvas) {
+                val layout = rich ?: return
+                val clip = canvas.clipBounds
+                layout.draw(canvas, 0, 0, null, clip.top.toFloat(), clip.bottom.toFloat())
+                if (!selection.isInSelectionMode) return
+                for (i in selection.startChildPosition..selection.endChildPosition) {
+                    val part = layout.textBlocks.getOrNull(i) ?: continue
+                    if (part.y > clip.bottom || part.y + part.layout.height < clip.top) continue
+                    canvas.save()
+                    canvas.translate(part.x.toFloat(), part.y.toFloat())
+                    selection.draw(canvas, this, i)
+                    canvas.restore()
+                }
+            }
+
+            override fun onTouchEvent(event: MotionEvent): Boolean {
+                val layout = rich ?: return false
+                if (selection.isInSelectionMode) {
+                    if (!handles.checkOnTap(event)) handles.onTouchEvent(event)
+                    val cancel = MotionEvent.obtain(event)
+                    cancel.action = MotionEvent.ACTION_CANCEL
+                    layout.onTouchEvent(cancel)
+                    cancel.recycle()
+                } else {
+                    selection.onTouchEvent(event)
+                    layout.onTouchEvent(event)
+                }
+                return true
+            }
         }
 
         fun sections(): List<Pair<Int, String>> = buildList {

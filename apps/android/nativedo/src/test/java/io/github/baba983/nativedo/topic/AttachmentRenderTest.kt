@@ -107,7 +107,8 @@ internal class AttachmentRenderTest {
         harness.renderComposite(".amp/in/artifacts/nativedo/topic-files.png")
         assertEquals(null, site.cookieHeaderFor(ATTACHMENT_PATH))
         val list = describedView(sheet.window!!.decorView, "本页媒体与文件") as org.telegram.ui.Components.UniversalRecyclerView
-        val row = list.getChildAt(0)
+        assertTrue(list.adapter.getItem(0).view is org.telegram.ui.Cells.SharedMediaSectionCell)
+        val row = list.findViewHolderForAdapterPosition(1)!!.itemView
         list.clickItem(row, list.getChildAdapterPosition(row))
         harness.await("document published to the post") {
             harness.drawApp()

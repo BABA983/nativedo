@@ -1,9 +1,12 @@
 package io.github.baba983.nativedo.topic
 
 import android.text.InputType
+import android.text.Spanned
+import android.text.style.URLSpan
 import android.view.Gravity
 import android.widget.LinearLayout
 import io.github.baba983.nativedo.core.model.Post
+import java.util.function.Consumer
 import java.util.function.IntConsumer
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
@@ -11,11 +14,17 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.telegram.messenger.AndroidUtilities.dp
+import org.telegram.messenger.MessageObject
+import org.telegram.tgnet.TLRPC
 import org.telegram.ui.ActionBar.AlertDialog
 import org.telegram.ui.ActionBar.BottomSheet
 import org.telegram.ui.ActionBar.Theme
+import org.telegram.ui.Cells.SharedLinkCell
+import org.telegram.ui.Cells.SharedMediaSectionCell
+import org.telegram.ui.Cells.TextCell
 import org.telegram.ui.Components.EditTextBoldCursor
 import org.telegram.ui.Components.SeekBarView
+import org.telegram.ui.Components.TextStyleSpan
 import org.telegram.ui.Components.UItem
 import org.telegram.ui.Components.UniversalRecyclerView
 
@@ -58,46 +67,109 @@ object TopicNavigation {
         update()
     }
 
-    private data class Entry(val floor: Int, val label: String, val file: PostAttachment? = null)
+    private data class Entry(val section: String, val floor: Int, val label: String,
+                             val file: PostAttachment? = null, val thumbnail: String? = null, val url: String? = null)
+
+    // RichMessageLayout only puts visible blocks in textBlocks. Its joinedText drops the spans.
+    private fun links(message: MessageObject, body: PreparedPostBody): Map<String, String> = buildMap {
+        for (block in message.richLayout?.textBlocks.orEmpty()) {
+            val text = block.layout?.text as? Spanned ?: continue
+            for (span in text.getSpans(0, text.length, URLSpan::class.java)) {
+                val url = span.url ?: continue
+                if (!url.startsWith("https://", true) && !url.startsWith("http://", true)) continue
+                if (url in body.audioUrls || url in body.tableVideos || url in body.tablePhotos) continue
+                val start = text.getSpanStart(span)
+                val end = text.getSpanEnd(span)
+                if (text.getSpans(start, end, TextStyleSpan::class.java).any { it.isSpoiler && !it.isSpoilerRevealed }) continue
+                putIfAbsent(url, text.subSequence(start, end).toString())
+            }
+        }
+    }
+
+    private fun localThumbnail(image: PostImage): String? =
+        (DiscourseImageBridge.previewLocalFiles(image) + DiscourseImageBridge.localFiles(image))
+            .firstOrNull { it.isFile && it.length() > 0 }?.absolutePath
 
     @JvmStatic fun media(host: TopicFragment, posts: List<Post>, rows: List<Int>, bodies: List<PreparedPostBody?>,
-                         delegate: RichCellDelegate, go: IntConsumer) {
+                         bubbles: List<MessageObject>, delegate: RichCellDelegate, open: Consumer<String>, go: IntConsumer) {
         val context = host.parentActivity ?: return
+        val seen = mutableSetOf<Pair<Int, String>>()
         val entries = buildList {
             bodies.forEachIndexed { index, body ->
                 if (body == null) return@forEachIndexed
                 val post = posts.getOrNull(rows[index]) ?: return@forEachIndexed
                 val floor = post.postNumber ?: return@forEachIndexed
-                if (post.isDeleted) return@forEachIndexed
-                val photos = body.images.size + body.tablePhotos.size
-                if (photos > 0) add(Entry(floor, "图片 · $photos 张"))
-                body.videos.forEach { add(Entry(floor, "视频 · ${it.name}")) }
-                if (body.audioUrls.isNotEmpty()) add(Entry(floor, "音频 · ${body.audioUrls.size} 条"))
-                body.attachments.forEach { add(Entry(floor, it.name, it)) }
+                if (post.isDeleted || post.canRevealHidden) return@forEachIndexed
+                val photos = body.images + body.tablePhotos.values
+                if (photos.isNotEmpty()) add(Entry("图片与视频", floor, "图片 · ${photos.size} 张",
+                    thumbnail = photos.firstNotNullOfOrNull(::localThumbnail)))
+                body.videos.forEach { add(Entry("图片与视频", floor, "视频 · ${it.name}", thumbnail = it.cover?.let(::localThumbnail))) }
+                if (body.tableVideos.isNotEmpty()) add(Entry("图片与视频", floor, "视频 · ${body.tableVideos.size} 条"))
+                if (body.audioUrls.isNotEmpty()) add(Entry("音频", floor, "音频 · ${body.audioUrls.size} 条"))
+                body.attachments.forEach { add(Entry("文件", floor, it.name, file = it)) }
+                links(bubbles[index], body).forEach { (url, label) ->
+                    if (seen.add(floor to url)) add(Entry("链接", floor, label, url = url))
+                }
             }
         }
         val sheet = BottomSheet(context, false)
         sheet.setTitle("媒体与文件 · 仅已加载楼层")
-        val list = UniversalRecyclerView(host, { items, _ ->
-            if (entries.isEmpty()) items.add(UItem.asShadow("当前楼层没有媒体或附件"))
-            entries.forEachIndexed { index, entry ->
-                val action = if (entry.file == null) "定位" else when (val fraction = entry.file.progress.value) {
-                    null -> "下载"
-                    1f -> "另存为…"
-                    else -> "取消 ${(fraction * 100).toInt()}%"
-                }
-                items.add(UItem.asButton(index, "#${entry.floor}  ${entry.label}", action))
-            }
-        }, { item, _, _, _, _ ->
-            val entry = entries.getOrNull(item.id) ?: return@UniversalRecyclerView
+        fun jump(entry: Entry) { sheet.dismiss(); go.accept(entry.floor) }
+        fun activate(entry: Entry) {
             val file = entry.file
             when {
-                file == null -> { sheet.dismiss(); go.accept(entry.floor) }
+                entry.url != null -> { sheet.dismiss(); open.accept(entry.url) }
+                file == null -> jump(entry)
                 file.progress.value == 1f -> { sheet.dismiss(); delegate.saveDocument(DiscourseImageBridge.documentFor(file)) }
                 else -> file.toggleDownload(context)
             }
+        }
+        // Keep stock cells and their receivers stable while file progress updates the buttons.
+        val sections = entries.withIndex().groupBy { it.value.section }.map { (section, group) ->
+            val header = UItem.asCustom(-1, SharedMediaSectionCell(context).apply { setText(section) })
+            header to group.map { (index, entry) ->
+                val title = "#${entry.floor}  ${entry.label}"
+                val cell = when {
+                    entry.url != null -> SharedLinkCell(context, SharedLinkCell.VIEW_TYPE_DEFAULT, host.resourceProvider).apply {
+                        // A display-only local message, never a Telegram preview or photo request.
+                        val page = TLRPC.TL_webPage().also { it.url = entry.url; it.title = title }
+                        val local = TLRPC.TL_message().apply {
+                            message = ""
+                            media = TLRPC.TL_messageMediaWebPage().also { it.webpage = page }
+                        }
+                        setLink(MessageObject(0, local, "", "", "", true, false, false, false), true)
+                    }
+                    entry.thumbnail != null -> TextCell(context, host.resourceProvider).apply {
+                        setTextAndSticker("$title · 定位", entry.thumbnail, true)
+                    }
+                    else -> null
+                }
+                index to cell?.let {
+                    it.setOnClickListener { activate(entry) }
+                    it.setOnLongClickListener { jump(entry); true }
+                    UItem.asCustom(index, it)
+                }
+            }
+        }
+        val list = UniversalRecyclerView(host, { items, _ ->
+            if (entries.isEmpty()) items.add(UItem.asShadow("当前楼层没有媒体、文件或链接"))
+            for ((header, group) in sections) {
+                items.add(header)
+                for ((index, custom) in group) {
+                    if (custom != null) { items.add(custom); continue }
+                    val entry = entries[index]
+                    val action = if (entry.file == null) "定位" else when (val fraction = entry.file.progress.value) {
+                        null -> "下载"
+                        1f -> "另存为…"
+                        else -> "取消 ${(fraction * 100).toInt()}%"
+                    }
+                    items.add(UItem.asButton(index, "#${entry.floor}  ${entry.label}", action))
+                }
+            }
         }, { item, _, _, _, _ ->
-            entries.getOrNull(item.id)?.let { sheet.dismiss(); go.accept(it.floor) }
+            entries.getOrNull(item.id)?.let(::activate)
+        }, { item, _, _, _, _ ->
+            entries.getOrNull(item.id)?.let(::jump)
             true
         })
         list.contentDescription = "本页媒体与文件"

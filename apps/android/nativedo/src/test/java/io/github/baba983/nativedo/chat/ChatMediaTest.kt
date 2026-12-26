@@ -10,6 +10,8 @@ import android.view.View
 import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
+import io.github.baba983.nativedo.harness.awaitNote
+import io.github.baba983.nativedo.harness.contentListOf
 import io.github.baba983.nativedo.harness.describedView
 import io.github.baba983.nativedo.harness.shadows.ShadowAnimatedFileNative
 import io.github.baba983.nativedo.harness.shadows.ShadowConnectionsManager
@@ -516,6 +518,57 @@ internal class ChatMediaTest {
         assertEquals("draft\n\n> selected\n\n", fragment.composerTextForTest())
         harness.idleClock(350)
         harness.renderApp("chat-selected-quote")
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun onlyTheFirstSelectableMenuShowsAHintAndChatCopyRespectsSystemFeedback() {
+        site.serveImage(FIRST, solidPng(160, 90, Color.GREEN))
+        val fragment = openChannel(messagesJson(
+            chatMessageJson(9001, "<p><img src=\"/$FIRST\" width=\"160\" height=\"90\"></p>"),
+            chatMessageJson(9002, "<p>复制 <b>这里</b></p>"),
+        ))
+        harness.drawApp()
+        fun hasHint(): Boolean {
+            val host = harness.visibleFragment()!!.fragmentView as android.view.ViewGroup
+            return (0 until host.childCount).any { host.getChildAt(it) is org.telegram.ui.Components.TextSelectionHint }
+        }
+        val image = cellOf(fragment, 9001)
+        image.delegate.didLongPress(image, 20f, 20f)
+        val menu = latestItemOptionsMenu(harness.activity)
+        assertFalse("an image has no selection", "选择文本" in menuItemLabels(menu))
+        assertFalse(hasHint())
+        clickMenuItem(menu, "复制链接")
+        harness.idleClock(2500)
+
+        val text = cellOf(fragment, 9002)
+        text.delegate.didLongPress(text, 20f, 20f)
+        harness.layoutApp()
+        harness.idleClock(1000)
+        assertTrue(hasHint())
+        harness.renderComposite(".amp/in/artifacts/nativedo/chat-selection-hint.png")
+        clickMenuItem(latestItemOptionsMenu(harness.activity), "复制")
+        harness.idleClock(300)
+        assertFalse("dismissal removes the hint", hasHint())
+        val clipboard = harness.activity.getSystemService(android.content.ClipboardManager::class.java)
+        assertEquals("复制 这里", clipboard!!.primaryClip!!.getItemAt(0).text.toString())
+        if (org.telegram.messenger.AndroidUtilities.shouldShowClipboardToast()) {
+            harness.awaitNote("已复制")
+        } else {
+            assertNull(org.telegram.ui.Components.Bulletin.getVisibleBulletin())
+        }
+        site.serveCooked(709L, "<p>Another selectable message</p>")
+        harness.present(TopicFragment.forTopic(709L, "Topic"))
+        fun post(): ChatMessageCell? {
+            val list = contentListOf(harness.activity) ?: return null
+            return (0 until list.childCount).map(list::getChildAt).filterIsInstance<ChatMessageCell>().firstOrNull()
+        }
+        harness.await("topic text") { post()?.messageObject?.richLayout?.joinedText?.contains("Another") == true }
+        val cell = post()!!
+        cell.delegate.didLongPress(cell, 20f, 20f)
+        assertTrue("选择文本" in menuItemLabels(latestItemOptionsMenu(harness.activity)))
+        assertFalse("the hint is shared with topics", hasHint())
+        clickMenuItem(latestItemOptionsMenu(harness.activity), "复制")
         harness.assertNoTelegramSideEffects()
     }
 

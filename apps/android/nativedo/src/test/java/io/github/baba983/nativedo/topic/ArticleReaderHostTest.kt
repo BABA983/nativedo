@@ -1,6 +1,12 @@
 package io.github.baba983.nativedo.topic
 
+import android.content.ClipboardManager
+import android.os.SystemClock
+import android.text.Spanned
+import android.text.style.URLSpan
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.ScrollView
 import android.widget.TextView
@@ -16,9 +22,13 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.util.ReflectionHelpers
+import org.telegram.messenger.AndroidUtilities.dp
 import org.telegram.messenger.ApplicationLoader
+import org.telegram.messenger.RichMessageLayout
 import org.telegram.ui.ActionBar.BaseFragment
 import org.telegram.ui.Cells.ChatMessageCell
+import org.telegram.ui.Cells.TextSelectionHelper
 import org.telegram.ui.Components.ChatActivityEnterView
 
 @RunWith(RobolectricTestRunner::class)
@@ -72,20 +82,77 @@ internal class ArticleReaderHostTest {
         return owner
     }
 
+    private fun openReader(owner: TopicFragment) {
+        owner.actionBar.createMenu().getItem(1).performClick()
+        harness.idle()
+        clickMenuItem(latestItemOptionsMenu(harness.activity), "阅读模式")
+        harness.idleClock(650)
+        harness.layoutApp()
+        assertTrue(harness.visibleFragment() is ArticleReader)
+    }
+
+    private fun page() = views().filterIsInstance<ScrollView>().single { it.isShown }
+
+    private fun layout() = ReflectionHelpers.getField<RichMessageLayout>(page().getChildAt(0), "rich")
+
+    private fun touch(action: Int, x: Float, y: Float) {
+        val scroll = page()
+        val layer = views().filterIsInstance<TextSelectionHelper.ArticleSelectableView>().single().let { (it as View).parent as View }
+        val now = SystemClock.uptimeMillis()
+        val event = MotionEvent.obtain(now, now, action, layer.left + x * layer.scaleX,
+            layer.top + y * layer.scaleY - scroll.scrollY, 0)
+        assertTrue(scroll.dispatchTouchEvent(event))
+        event.recycle()
+    }
+
+    private fun touchText(action: Int, word: String, offset: Int) {
+        val part = layout().textBlocks.single { word in it.layout.text }
+        val at = part.layout.text.indexOf(word) + offset
+        val line = part.layout.getLineForOffset(at)
+        touch(action, part.x + part.layout.getPrimaryHorizontal(at),
+            part.y + (part.layout.getLineTop(line) + part.layout.getLineBottom(line)) / 2f)
+    }
+
+    @Test fun selectionCrossesParagraphsAndReflowKeepsCodeCopyAndSiteLinksTouchable() {
+        val owner = topic("<p>Alpha first</p><p>Bravo second</p><p><a href='/t/778899'>Related topic</a></p>" +
+            "<pre><code>echo hello</code></pre><p>${"Additional text for reading. ".repeat(25)}</p>")
+        openReader(owner)
+        val first = views().single { it.contentDescription?.contains("Alpha first") == true }
+        val second = views().single { it.contentDescription?.contains("Bravo second") == true }
+        assertTrue(first.isImportantForAccessibility && first.bottom <= second.top)
+        val selection = ReflectionHelpers.getField<TextSelectionHelper.ArticleTextSelectionHelper>(page().getChildAt(0), "selection")
+        touchText(MotionEvent.ACTION_DOWN, "Alpha", 2)
+        harness.idleClock(ViewConfiguration.getLongPressTimeout().toLong() + 100)
+        assertTrue(selection.isInSelectionMode)
+        // Telegram uses the first move over a block boundary to switch the active layout.
+        touchText(MotionEvent.ACTION_MOVE, "Bravo", 2)
+        touchText(MotionEvent.ACTION_MOVE, "second", 3)
+        touchText(MotionEvent.ACTION_UP, "second", 3)
+        harness.layoutApp()
+        val selected = selection.selectedTextPublic.toString()
+        assertTrue(selected, selected.contains("Alpha first\nBravo"))
+        harness.renderApp("reader-selection-across-paragraphs")
+        tap("放大字号")
+        assertFalse(selection.isInSelectionMode)
+        val code = layout().blocks.filterIsInstance<RichMessageLayout.RichPreformattedBlock>().single()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            touch(action, (layout().minWidth - code.padding.right - dp(19f)).toFloat(), code.currY + code.padding.top + dp(22f))
+        }
+        val clipboard = harness.activity.getSystemService(ClipboardManager::class.java)
+        assertEquals("echo hello", clipboard.primaryClip!!.getItemAt(0).text.toString().trim())
+        harness.renderApp("reader-code-copy")
+        site.serveSinglePost(778899L) { it.put("cooked", "<p>Destination</p>") }
+        touchText(MotionEvent.ACTION_DOWN, "Related", 3)
+        touchText(MotionEvent.ACTION_UP, "Related", 3)
+        harness.await("native linked topic") { harness.visibleFragment() is TopicFragment && harness.visibleFragment() !== owner }
+        harness.assertNoTelegramSideEffects()
+    }
+
     @Test fun readerRemembersTheSectionAcrossReflowAndReturnsToTheRealReplyComposer() {
         val owner = topic((1..10).joinToString("") {
             "<h2>Section $it</h2><p>${"A paragraph for long-form reading. ".repeat(10)}</p>"
         })
-        fun open() {
-            owner.actionBar.createMenu().getItem(1).performClick()
-            harness.idle()
-            clickMenuItem(latestItemOptionsMenu(harness.activity), "阅读模式")
-            harness.idleClock(650)
-            harness.layoutApp()
-            assertTrue(harness.visibleFragment() is ArticleReader)
-        }
-        fun page() = views().filterIsInstance<ScrollView>().single { it.isShown }
-        open()
+        openReader(owner)
         tap("目录")
         harness.renderApp("reader-contents")
         tap("Section 5")
@@ -98,13 +165,13 @@ internal class ArticleReaderHostTest {
         harness.renderApp("reader-section-five")
         harness.topFragment()!!.finishFragment()
         harness.idleClock(600)
-        open()
+        openReader(owner)
         assertEquals(offset.toDouble(), page().scrollY.toDouble(), 3.0)
         site.serveJson("t/445566/bookmark.json", "{}")
         tap("收藏")
         harness.await("topic bookmark") { "PUT /t/445566/bookmark.json" in site.recordedRequests }
         assertSame(owner, harness.visibleFragment())
-        open()
+        openReader(owner)
         tap("回复")
         assertSame(owner, harness.visibleFragment())
         assertTrue(views().filterIsInstance<ChatActivityEnterView>().single().editField!!.hasFocus())
@@ -131,6 +198,13 @@ internal class ArticleReaderHostTest {
         tap("Markdown 预览")
         assertTrue(harness.visibleFragment() is ArticleReader)
         assertTrue(views().any { it.contentDescription?.contains("Strong Unsent") == true })
+        assertTrue(layout().textBlocks.none {
+            val text = it.layout.text as? Spanned ?: return@none false
+            text.getSpans(0, text.length, URLSpan::class.java).isNotEmpty()
+        })
+        touchText(MotionEvent.ACTION_DOWN, "Unsent", 2)
+        touchText(MotionEvent.ACTION_UP, "Unsent", 2)
+        assertTrue(harness.visibleFragment() is ArticleReader)
         harness.renderApp("$name-markdown-preview")
         tap("继续编辑")
         assertSame(owner, harness.visibleFragment())

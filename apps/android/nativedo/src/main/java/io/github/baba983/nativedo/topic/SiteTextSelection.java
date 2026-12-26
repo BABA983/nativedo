@@ -1,14 +1,21 @@
 package io.github.baba983.nativedo.topic;
 
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.os.Bundle;
+import android.view.Gravity;
 import android.view.Menu;
+import android.view.View;
+import android.widget.FrameLayout;
 
+import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.Cells.TextSelectionHelper;
+import org.telegram.ui.Components.LayoutHelper;
+import org.telegram.ui.Components.TextSelectionHint;
 import org.telegram.ui.web.SearchEngine;
 
 import java.util.function.Consumer;
@@ -27,6 +34,35 @@ public class SiteTextSelection extends TextSelectionHelper.ChatListTextSelection
         this.owner = owner;
         this.link = link;
         this.searchTopic = searchTopic;
+    }
+
+    public static boolean hasText(MessageObject message) {
+        return message != null && message.richLayout != null && !message.richLayout.textBlocks.isEmpty()
+                && !message.richLayout.joinedText.toString().trim().isEmpty();
+    }
+
+    /** The menu's dim layer is detached on every exit, including scroll and outside taps. */
+    public static void showMenuHint(BaseFragment owner, int bottomInset) {
+        if (!(owner.getFragmentView() instanceof FrameLayout host)) return;
+        SharedPreferences prefs = host.getContext().getSharedPreferences("nativedo_settings", 0);
+        if (prefs.getBoolean("selection_hint_shown", false)) return;
+        for (int i = host.getChildCount() - 1; i >= 0; i--) {
+            if (!(host.getChildAt(i) instanceof MenuDimLayer layer) || !layer.isAttachedToWindow()) continue;
+            TextSelectionHint hint = new TextSelectionHint(host.getContext(), owner.getResourceProvider());
+            layer.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                @Override public void onViewAttachedToWindow(View view) {}
+                @Override public void onViewDetachedFromWindow(View view) {
+                    view.removeOnAttachStateChangeListener(this);
+                    hint.hide();
+                    host.removeView(hint);
+                }
+            });
+            host.addView(hint, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, 56, Gravity.BOTTOM | Gravity.LEFT,
+                    8, 0, 8, 8 + bottomInset / AndroidUtilities.density));
+            hint.show();
+            prefs.edit().putBoolean("selection_hint_shown", true).apply();
+            return;
+        }
     }
 
     @Override public void addActions(Menu menu) {
