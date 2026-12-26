@@ -107,7 +107,8 @@ def check_contracts(root: Path) -> List[str]:
     contract = (root / ENDPOINTS).read_text(encoding="utf-8")
     code = _code((root / API_SERVICE).read_text(encoding="utf-8"))
     problems: List[str] = []
-    for match in _ROUTE_RE.finditer(code):
+    matches = list(_ROUTE_RE.finditer(code))
+    for index, match in enumerate(matches):
         verb, route, options = match.groups()
         if options:
             named = dict(re.findall(r"(method|path)\s*=\s*\"([^\"]+)\"", options))
@@ -116,6 +117,12 @@ def check_contracts(root: Path) -> List[str]:
             problems.append(
                 f"{API_SERVICE}:{_line(code, match.start())}: {verb} {route} is not in {ENDPOINTS}; "
                 "take the route from Discourse's config/routes.rb and add it there, do not guess it"
+            )
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(code)
+        if verb != "GET" and '@Header("X-CSRF-Token")' not in code[match.start():end]:
+            problems.append(
+                f"{API_SERVICE}:{_line(code, match.start())}: {verb} {route} takes no X-CSRF-Token; "
+                "the site refuses a write without one"
             )
     return problems
 

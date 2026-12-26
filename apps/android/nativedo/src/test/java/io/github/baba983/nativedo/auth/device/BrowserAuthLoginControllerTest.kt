@@ -168,4 +168,27 @@ class BrowserAuthLoginControllerTest {
         assertEquals(listOf("API-KEY-9"), api.revokedKeys)
         assertNull(store.loadPendingBrowserNonce())
     }
+
+    @Test
+    fun withoutACsrfTokenTheOtpIsNotSpentAndTheKeyIsStillBurned() = runBlocking {
+        val keyPair = newKeyPair()
+        val store = DeviceKeyStore()
+        val api = FakeApi().apply { csrfToken = null }
+        val controller = BrowserAuthLoginController(
+            api = api,
+            keyStore = store,
+            loginKey = DeviceLoginKeys.softwareForTest(keyPair),
+            clientId = "nativedo-test",
+            baseUrl = "https://linux.do/",
+            finalizeLogin = { _, _, _ -> throw AssertionError("no login without a redemption") },
+        )
+        controller.buildAuthorizeUrl()
+        val payload = sealPkcs1(keyPair.public, payloadJson("API-KEY-3", store.loadPendingBrowserNonce()!!))
+
+        val result = controller.handleRedirect(redirectUri(payload, sealPkcs1(keyPair.public, "deadbeefcafe")))
+
+        assertEquals(BrowserAuthLoginController.Result.Failed, result)
+        assertNull(api.redeemedOtp)
+        assertEquals(listOf("API-KEY-3"), api.revokedKeys)
+    }
 }

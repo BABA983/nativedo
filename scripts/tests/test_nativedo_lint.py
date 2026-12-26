@@ -84,12 +84,27 @@ class NativeDoLintTest(unittest.TestCase):
         self.assert_problem("t/{topicId} is not in")
 
     def test_a_documented_route_with_another_verb(self) -> None:
-        self.write(lint.API_SERVICE, '@PUT("t/{topicId}/{floor}.json")\n')
+        self.write(lint.API_SERVICE, '@PUT("t/{topicId}/{floor}.json") fun a(@Header("X-CSRF-Token") t: String)\n')
         self.assert_problem("PUT t/{topicId}/{floor}.json is not in")
 
     def test_an_undocumented_delete_with_a_body(self) -> None:
-        self.write(lint.API_SERVICE, '@HTTP(method = "DELETE", path = "polls/vote", hasBody = true)\n')
+        self.write(
+            lint.API_SERVICE,
+            '@HTTP(method = "DELETE", path = "polls/vote", hasBody = true) fun a(@Header("X-CSRF-Token") t: String)\n',
+        )
         self.assert_problem("polls/vote is not in")
+
+    def test_a_write_without_the_token(self) -> None:
+        self.write(lint.ENDPOINTS, "- `POST /a` `DELETE /b` `GET /c`\n")
+        post, delete, get = '@POST("a")\nfun a(%s)\n', '@HTTP(method = "DELETE", path = "b")\nfun b(%s)\n', '@GET("c")\nfun c()\n'
+        token = '@Header("X-CSRF-Token") t: String'
+        self.write(lint.API_SERVICE, post % token + get + delete % token)
+        self.assert_clean()
+        # The next route's token is not this one's.
+        self.write(lint.API_SERVICE, post % "" + delete % token)
+        self.assert_problem("POST a takes no X-CSRF-Token")
+        self.write(lint.API_SERVICE, post % token + delete % "")
+        self.assert_problem("DELETE b takes no X-CSRF-Token")
 
     def test_fixtures_hold_no_real_address(self) -> None:
         self.write("fixtures/discourse/a.json", '{"ip": "203.0.113.9", "email": "user@example.com", "ua": "Chrome/126.0.0.0"}')
