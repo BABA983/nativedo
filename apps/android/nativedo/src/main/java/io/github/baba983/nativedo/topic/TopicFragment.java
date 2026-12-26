@@ -847,7 +847,7 @@ public class TopicFragment extends BaseFragment
                 } else if (id == MENU_ITEM_BOOKMARK) {
                     toggleTopicBookmark();
                 } else if (id == MENU_ITEM_COPY_LINK) {
-                    copyTopicLink();
+                    copyLink(topicUrl());
                 } else if (id == MENU_ITEM_SHARE) {
                     shareTopic();
                 } else if (id == MENU_ITEM_OPEN_BROWSER) {
@@ -3863,14 +3863,10 @@ public class TopicFragment extends BaseFragment
         return container.getBaseUrl() + "t/" + slug.trim() + "/" + topicId;
     }
 
-    /** What the menu's 复制链接 leaves on the clipboard: the topic's own address. */
-    private void copyTopicLink() {
-        if (getParentActivity() == null) {
-            return;
+    private void copyLink(String url) {
+        if (getParentActivity() != null && !url.isEmpty() && AndroidUtilities.addToClipboard(url)) {
+            org.telegram.ui.Components.BulletinFactory.of(this).createCopyLinkBulletin().show();
         }
-        android.content.ClipboardManager clipboard = (android.content.ClipboardManager)
-                getParentActivity().getSystemService(Context.CLIPBOARD_SERVICE);
-        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("link", topicUrl()));
     }
 
     /** The overflow's 分享: hand the topic's address to whatever the reader shares links with. */
@@ -5961,11 +5957,8 @@ public class TopicFragment extends BaseFragment
         java.util.List<DiscourseReactionUi.Action> actions = new java.util.ArrayList<>();
         actions.add(new DiscourseReactionUi.Action(org.telegram.messenger.R.drawable.msg_copy, "复制",
                 () -> copyPost(reactionPost)));
-        actions.add(new DiscourseReactionUi.Action(org.telegram.messenger.R.drawable.msg_link, "复制链接", () -> {
-            android.content.ClipboardManager clipboard = (android.content.ClipboardManager)
-                    getParentActivity().getSystemService(Context.CLIPBOARD_SERVICE);
-            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("link", postUrl(floor)));
-        }));
+        actions.add(new DiscourseReactionUi.Action(org.telegram.messenger.R.drawable.msg_link, "复制链接",
+                () -> copyLink(postUrl(floor))));
         actions.add(new DiscourseReactionUi.Action(org.telegram.messenger.R.drawable.msg_share, "分享",
                 () -> sharePost(floor)));
         actions.add(new DiscourseReactionUi.Action(
@@ -6232,6 +6225,12 @@ public class TopicFragment extends BaseFragment
     }
 
     private void copyPost(Post post) {
+        if (copyPostToClipboard(post)) {
+            org.telegram.ui.Components.BulletinFactory.of(this).createCopyBulletin("已复制").show();
+        }
+    }
+
+    private boolean copyPostToClipboard(Post post) {
         // A poll splits a floor into several rows, and closed details omit hidden text from selection.
         String cooked = post.getCookedHtml();
         int floor = floors.indexOf(post);
@@ -6240,13 +6239,12 @@ public class TopicFragment extends BaseFragment
                 if (bubbleFloors.get(i) == floor && !isDividerRow(i) && bubbles.get(i).richLayout != null) {
                     RichMessageLayout rich = bubbles.get(i).richLayout;
                     if (rich.joinedText.length() > 0) {
-                        AndroidUtilities.addToClipboard(rich.joinedText, rich.getSelectionHtml(0, rich.joinedText.length()));
-                        return;
+                        return AndroidUtilities.addToClipboard(rich.joinedText, rich.getSelectionHtml(0, rich.joinedText.length()));
                     }
                 }
             }
         }
-        AndroidUtilities.addToClipboard(wholeText(post));
+        return AndroidUtilities.addToClipboard(wholeText(post));
     }
 
     /** All of a post's words, folded ones too. */

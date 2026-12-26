@@ -96,6 +96,8 @@ public class SearchPanel extends FrameLayout {
         /** Puts one of the reader's last searches back in the field. */
         void searchAgain(String query);
 
+        void confirmClearHistory(Runnable confirmed);
+
         void clearingHistoryFailed(Throwable error);
     }
 
@@ -147,6 +149,8 @@ public class SearchPanel extends FrameLayout {
     private static final int LAST_PAGE = 10;
     /** The reader's last searches, shown while nothing is asked. */
     private final List<String> recent = new ArrayList<>();
+    private int historyGeneration;
+    private boolean clearingHistory;
     private Runnable pendingSearch;
     private Runnable onScrolled;
     private int requestGeneration;
@@ -330,18 +334,25 @@ public class SearchPanel extends FrameLayout {
 
     /** The search opened: the reader's last searches stand where the hits will. */
     public void loadRecent() {
-        if (container == null) {
+        if (container == null || destroyed || clearingHistory) {
             return;
         }
+        int generation = ++historyGeneration;
         DiscourseLoader.INSTANCE.recentSearches(container, terms -> {
-            showRecent(terms);
+            if (generation == historyGeneration) showRecent(terms);
             return kotlin.Unit.INSTANCE;
         }, error -> {
             // A site without a search log, or a device key: there is no history to offer.
             FileLog.e("recent searches failed", error);
-            showRecent(java.util.Collections.emptyList());
+            if (generation == historyGeneration) showRecent(java.util.Collections.emptyList());
             return kotlin.Unit.INSTANCE;
         });
+    }
+
+    public void resetHistory() {
+        historyGeneration++;
+        clearingHistory = false;
+        showRecent(java.util.Collections.emptyList());
     }
 
     private void showRecent(List<String> terms) {
@@ -355,12 +366,24 @@ public class SearchPanel extends FrameLayout {
         }
     }
 
+    private void confirmClearRecent() {
+        if (destroyed || clearingHistory || recent.isEmpty()) return;
+        int generation = historyGeneration;
+        delegate.confirmClearHistory(() -> {
+            if (!destroyed && generation == historyGeneration && !recent.isEmpty()) clearRecent();
+        });
+    }
+
     private void clearRecent() {
+        // Fence reads that started before confirmation, even across closing and reopening search.
+        int generation = ++historyGeneration;
+        clearingHistory = true;
         DiscourseLoader.INSTANCE.clearRecentSearches(container, () -> {
-            showRecent(java.util.Collections.emptyList());
+            if (!destroyed && generation == historyGeneration) resetHistory();
             return kotlin.Unit.INSTANCE;
         }, error -> {
-            if (!destroyed) {
+            if (!destroyed && generation == historyGeneration) {
+                clearingHistory = false;
                 delegate.clearingHistoryFailed(error);
             }
             return kotlin.Unit.INSTANCE;
@@ -369,6 +392,7 @@ public class SearchPanel extends FrameLayout {
 
     /** The search is closing: drop what is pending and put the pages back to their idle state. */
     public void clear() {
+        if (!clearingHistory) historyGeneration++;
         search("");
     }
 
@@ -993,7 +1017,7 @@ public class SearchPanel extends FrameLayout {
                             moreFailed ? "加载失败，点击重试" : "正在加载…", false);
                     return;
                 case VIEW_TYPE_RECENT_HEADER:
-                    ((GraySectionCell) holder.itemView).setText("最近搜索", "清除", view -> clearRecent());
+                    ((GraySectionCell) holder.itemView).setText("最近搜索", "清除", view -> confirmClearRecent());
                     return;
                 case VIEW_TYPE_RECENT:
                     ((TextCell) holder.itemView).setTextAndIcon(recent.get(position - 1),

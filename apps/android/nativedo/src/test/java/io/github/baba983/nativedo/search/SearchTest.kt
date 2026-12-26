@@ -1,11 +1,14 @@
 package io.github.baba983.nativedo.search
 
+import android.content.DialogInterface.BUTTON_NEGATIVE
+import android.content.DialogInterface.BUTTON_POSITIVE
 import android.view.View
 import android.view.ViewGroup
 import androidx.recyclerview.widget.LinearLayoutManager
 import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
+import io.github.baba983.nativedo.harness.awaitNote
 import io.github.baba983.nativedo.harness.clickMenuItem
 import io.github.baba983.nativedo.harness.latestItemOptionsMenu
 import io.github.baba983.nativedo.harness.menuItemLabels
@@ -34,6 +37,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.telegram.messenger.AndroidUtilities
 import org.telegram.messenger.ApplicationLoader
+import org.telegram.ui.ActionBar.AlertDialog
 import org.telegram.ui.Cells.ChatMessageCell
 import org.telegram.ui.Components.FlickerLoadingView
 import org.telegram.ui.Components.FragmentSearchField
@@ -692,22 +696,93 @@ internal class SearchTest {
         type("")
         harness.await("the history back") { list.adapter!!.itemCount == 3 }
         harness.layoutApp()
+        val prompt = clearHistory(list)
+        harness.renderComposite(".amp/in/artifacts/nativedo/search-clear-confirm.png")
+        assertTrue("a second tap keeps the same prompt", prompt === clearHistory(list))
+        assertEquals(0, deletes())
+        prompt.getButton(BUTTON_NEGATIVE).performClick()
+        harness.idleClock(350)
+        prompt.getButton(BUTTON_POSITIVE).performClick() // A dismissed prompt no longer owns the action.
+        harness.idle()
+        assertEquals("cancel leaves the site alone", 0, deletes())
+        assertEquals(3, list.adapter!!.itemCount)
         site.serveFor("u/recent-searches.json") { method ->
             if (method == "DELETE") MockResponse().setResponseCode(503) else MockResponse().setResponseCode(200).setBody("{}")
         }
-        clearHistory(list)
-        harness.await("the refused clear") { "DELETE /u/recent-searches.json" in site.recordedRequests }
-        harness.idle()
+        clearHistory(list).getButton(BUTTON_POSITIVE).performClick()
+        harness.awaitNote("没能清除最近搜索")
+        harness.idleClock(350)
+        harness.renderApp("search-clear-failed")
+        assertEquals("no automatic retry", 1, deletes())
         assertEquals("a refusal keeps the history", 3, list.adapter!!.itemCount)
         site.serveFor("u/recent-searches.json") { MockResponse().setBody("""{"success":"OK"}""") }
-        clearHistory(list)
+        clearHistory(list).getButton(BUTTON_POSITIVE).performClick()
         harness.await("the cleared history") { list.adapter!!.itemCount == 0 }
+        assertEquals(2, deletes())
+        harness.idleClock(4_000)
+        harness.renderApp("search-clear-success")
+        harness.assertNoTelegramSideEffects()
     }
+
+    @Test
+    fun aLateReadCannotRestoreClearedHistoryAndRepeatedTapsCannotDeleteTwice() {
+        site.serveJson("u/recent-searches.json", """{"success":"OK","recent_searches":["旧的搜索"]}""")
+        harness.bootApp()
+        harness.await("feed") { rowCount() == 2 }
+        openSearch()
+        val panel = searchPanel()!!
+        val list = panel.pageList(SearchPanel.PAGE_TOPICS)
+        harness.await("history") { list.adapter!!.itemCount == 2 }
+        harness.layoutApp()
+        val read = java.util.concurrent.CountDownLatch(1)
+        val write = java.util.concurrent.CountDownLatch(1)
+        site.serveFor("u/recent-searches.json") { method ->
+            if (method == "GET") {
+                read.await(15, java.util.concurrent.TimeUnit.SECONDS)
+                MockResponse().setBody("""{"success":"OK","recent_searches":["过时的搜索"]}""")
+            } else {
+                write.await(15, java.util.concurrent.TimeUnit.SECONDS)
+                MockResponse().setBody("""{"success":"OK"}""")
+            }
+        }
+        try {
+            val before = siteCallbacks()
+            panel.loadRecent()
+            harness.await("refresh") { site.recordedRequests.count { it == "GET /u/recent-searches.json" } == 2 }
+            val pending = siteCallbacks() - before.toSet()
+            val button = clearHistory(list).getButton(BUTTON_POSITIVE)
+            button.performClick()
+            button.performClick()
+            harness.await("one clear") { deletes() == 1 }
+            harness.idleClock(350)
+            tapClear(list)
+            assertEquals(null, harness.visibleFragment()!!.visibleDialog)
+            assertEquals("history stays until acknowledged", 2, list.adapter!!.itemCount)
+            write.countDown()
+            harness.await("history gone") { list.adapter!!.itemCount == 0 }
+            read.countDown()
+            awaitSiteCallbacks(pending)
+            assertEquals(0, list.adapter!!.itemCount)
+            assertEquals(1, deletes())
+            harness.assertNoTelegramSideEffects()
+        } finally {
+            read.countDown()
+            write.countDown()
+        }
+    }
+
+    private fun deletes() = site.recordedRequests.count { it == "DELETE /u/recent-searches.json" }
 
     private fun asked(): List<String> =
         site.queriesFor("search.json").map { java.net.URLDecoder.decode(it, "UTF-8") }
 
-    private fun clearHistory(list: RecyclerListView) {
+    private fun clearHistory(list: RecyclerListView): AlertDialog {
+        tapClear(list)
+        harness.idleClock(350)
+        return harness.visibleFragment()!!.visibleDialog as AlertDialog
+    }
+
+    private fun tapClear(list: RecyclerListView) {
         val header = list.findViewHolderForAdapterPosition(0)!!.itemView
         (walk(header) { it is org.telegram.ui.Components.AnimatedTextView })!!.performClick()
         harness.idle()

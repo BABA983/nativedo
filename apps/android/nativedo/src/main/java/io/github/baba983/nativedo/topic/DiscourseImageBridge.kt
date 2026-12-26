@@ -125,9 +125,13 @@ object DiscourseImageBridge {
                 }, baseUrl)
             if (source != null && source.toHttpUrlOrNull() != null) {
                 if (element.normalName() == "video") tableVideos.add(source)
-                else tablePhotos[source] = PostImage(idOf(source), source,
-                    element.attr("width").toIntOrNull()?.coerceAtLeast(1) ?: 1,
-                    element.attr("height").toIntOrNull()?.coerceAtLeast(1) ?: 1, extensionOf(source))
+                else if (tablePhotos[source]?.concealed != false) {
+                    // A second, hidden reference cannot hide a public occurrence in this table.
+                    tablePhotos[source] = PostImage(idOf(source), source,
+                        element.attr("width").toIntOrNull()?.coerceAtLeast(1) ?: 1,
+                        element.attr("height").toIntOrNull()?.coerceAtLeast(1) ?: 1, extensionOf(source),
+                        concealed = concealed(element))
+                }
                 // A compact entry, as a chat cell names its media rather than spelling out its URL.
                 val alt = element.attr("alt").trim().takeIf { it.isNotEmpty() && !it.startsWith("image") }
                 val label = if (element.normalName() == "video") "▶ 视频" else "🖼 " + (alt ?: "图片")
@@ -322,6 +326,7 @@ object DiscourseImageBridge {
             width = frame.first,
             height = frame.second,
             cover = poster,
+            concealed = concealed(element),
         )
     }
 
@@ -655,6 +660,12 @@ object DiscourseImageBridge {
 
     private val SIZE_HINT = Regex("^\\s*\\(([\\d.,]+)\\s*(字节|bytes?|[KMG]?B)\\)", RegexOption.IGNORE_CASE)
 
+    // Visibility belongs to the occurrence, never the cache key. The index cannot tell whether
+    // a collapsed block or a spoiler in a recycled bubble has been opened, so only offer location.
+    private fun concealed(media: Element) = media.hasAttr("data-spoiler") || media.hasAttr("hidden") ||
+        media.parents().any { it.normalName() == "spoiler" || it.hasAttr("hidden") ||
+            (it.normalName() == "details" && !it.hasAttr("open")) }
+
     private fun postImage(image: Element, baseUrl: String): PostImage? {
         val classes = image.className().split(' ')
         if (classes.contains("emoji") || classes.contains("avatar")) {
@@ -678,6 +689,7 @@ object DiscourseImageBridge {
             height = height.coerceAtLeast(1),
             extension = extensionOf(url),
             previewUrl = preview,
+            concealed = concealed(image),
         )
     }
 
@@ -1486,6 +1498,7 @@ data class PostImage(
     val extension: String,
     /** The smaller picture the site serves beside the original, or null when there is none. */
     val previewUrl: String? = null,
+    val concealed: Boolean = false,
 )
 
 /** One file a post links to: the URL to fetch and the identity upstream refers to it by. */
@@ -1527,6 +1540,7 @@ data class PostVideo(
     val width: Int,
     val height: Int,
     val cover: PostImage?,
+    val concealed: Boolean = false,
 )
 
 /** A clip PhotoViewer streams from the site while this client does not hold its file. */

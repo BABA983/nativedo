@@ -154,6 +154,36 @@ internal class TopicImageTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    @Test
+    fun cachedSpoilersOfferOnlyLocationInTheMediaIndex() {
+        val url = site.url("uploads/secret.png")
+        val table = "<table><tr><td><img src='$url' width='240' height='120'></td></tr></table>"
+        site.serveCooked(TOPIC_ID, "<p>正文</p><div class='spoiler'>$table" +
+            "<video src='${site.url("secret.mp4")}' poster='$url' width='240' height='120'></video></div>")
+        harness.bootApp()
+        harness.await("home") { rowCount() == 2 }
+        val image = DiscourseImageBridge.prepare(table, site.url("")).tablePhotos.getValue(url)
+        DiscourseImageBridge.localFiles(image).forEach {
+            it.parentFile!!.mkdirs()
+            it.writeBytes(solidPng(240, 120, Color.MAGENTA))
+        }
+        val topic = TopicFragment.forTopic(TOPIC_ID, "隐藏媒体")
+        harness.present(topic)
+        harness.await("post") { laidOutCells().isNotEmpty() }
+        topic.actionBar.createMenu().getItem(1).performClick()
+        harness.idle()
+        clickMenuItem(latestItemOptionsMenu(harness.activity), "媒体与文件")
+        harness.idleClock(600)
+        val sheet = org.robolectric.shadows.ShadowDialog.getLatestDialog()
+        harness.renderComposite(".amp/in/artifacts/nativedo/topic-media-hidden.png")
+        val list = describedView(sheet.window!!.decorView, "本页媒体与文件") as org.telegram.ui.Components.UniversalRecyclerView
+        val labels = (0 until list.adapter.itemCount).mapNotNull { list.adapter.getItem(it).text?.toString() }
+        assertTrue(labels.any { it.contains("图片") } && labels.any { it.contains("视频") })
+        assertFalse(labels.any { it.contains("secret") })
+        assertFalse(site.requestPaths.contains("uploads/secret.png"))
+        harness.assertNoTelegramSideEffects()
+    }
+
     /** Topic 2998428 puts a lightboxed image inside a heading, not in a separate paragraph. */
     @Test
     fun aLightboxInsideAHeadingStillDrawsAndOpensItsOriginal() {

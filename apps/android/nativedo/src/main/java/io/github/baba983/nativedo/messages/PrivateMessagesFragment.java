@@ -939,8 +939,9 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
                             page.box == PrivateMessageBox.Archive ? "移回收件箱" : "归档",
                             () -> setArchived(topic, page.box != PrivateMessageBox.Archive))
                     .add(org.telegram.messenger.R.drawable.msg_link, "复制链接", () -> {
-                        AndroidUtilities.addToClipboard(container.getBaseUrl() + "t/" + topic.getId());
-                        org.telegram.ui.Components.BulletinFactory.of(this).createCopyLinkBulletin().show();
+                        if (AndroidUtilities.addToClipboard(container.getBaseUrl() + "t/" + topic.getId())) {
+                            org.telegram.ui.Components.BulletinFactory.of(this).createCopyLinkBulletin().show();
+                        }
                     })
                     .setMinWidth(190)
                     .show();

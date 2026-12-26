@@ -27,8 +27,10 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.SharedConfig;
 import org.telegram.ui.ActionBar.ActionBar;
+import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.ActionBar.ThemeDescription;
 import org.telegram.ui.Cells.ChatActionCell;
 import org.telegram.ui.Cells.DialogCell;
@@ -2867,6 +2869,7 @@ public class TopicListFragment extends BaseFragment
         sessionReady = state instanceof AppSessionState.Authenticated;
         updateHomeEntrances();
         if (identityChanged) {
+            if (searchPanel != null) searchPanel.resetHistory();
             invalidateFeeds();
             notifyFeedsChanged();
         }
@@ -3329,8 +3332,25 @@ public class TopicListFragment extends BaseFragment
         }
 
         @Override
+        public void confirmClearHistory(Runnable confirmed) {
+            if (!searching || !sessionReady || getParentActivity() == null || getVisibleDialog() != null) return;
+            AlertDialog dialog = new AlertDialog.Builder(getParentActivity(), getResourceProvider())
+                    .setTitle("清除最近搜索")
+                    .setMessage("确定要清除你在站点上的所有最近搜索记录吗？")
+                    .setPositiveButton("清除", (prompt, which) -> {
+                        if (searching && sessionReady && !isFinished && getVisibleDialog() == prompt
+                                && getVisibleDialog().isShowing()) confirmed.run();
+                    })
+                    .setNegativeButton("取消", null)
+                    .create();
+            if (showDialog(dialog) == null) return;
+            android.widget.TextView button = (android.widget.TextView) dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+            if (button != null) ThemeBind.textColor(button, Theme.key_text_RedBold, getResourceProvider());
+        }
+
+        @Override
         public void clearingHistoryFailed(Throwable error) {
-            showRowWriteFailure("没能清除最近搜索", error);
+            if (searching) showRowWriteFailure("没能清除最近搜索", error);
         }
     }
 
@@ -3433,8 +3453,9 @@ public class TopicListFragment extends BaseFragment
                 .add(topic.isMuted() ? org.telegram.messenger.R.drawable.msg_unmute : org.telegram.messenger.R.drawable.msg_mute,
                         topic.isMuted() ? "取消静音" : "静音话题", () -> muteTopic(topic, !topic.isMuted()))
                 .add(org.telegram.messenger.R.drawable.msg_link, "复制链接", () -> {
-                    AndroidUtilities.addToClipboard(url);
-                    org.telegram.ui.Components.BulletinFactory.of(this).createCopyLinkBulletin().show();
+                    if (AndroidUtilities.addToClipboard(url)) {
+                        org.telegram.ui.Components.BulletinFactory.of(this).createCopyLinkBulletin().show();
+                    }
                 })
                 .add(org.telegram.messenger.R.drawable.msg_share, "分享", () -> shareUrl(url))
                 .setMinWidth(190)

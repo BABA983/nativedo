@@ -145,8 +145,9 @@ public class BookmarksFragment extends BaseFragment {
         org.telegram.ui.Components.ItemOptions.makeOptions(this, cell)
                 .setScrimViewBackground(listView.getClipBackground(cell))
                 .add(org.telegram.messenger.R.drawable.msg_link, "复制链接", () -> {
-                    AndroidUtilities.addToClipboard(url);
-                    org.telegram.ui.Components.BulletinFactory.of(this).createCopyLinkBulletin().show();
+                    if (AndroidUtilities.addToClipboard(url)) {
+                        org.telegram.ui.Components.BulletinFactory.of(this).createCopyLinkBulletin().show();
+                    }
                 })
                 .add(org.telegram.messenger.R.drawable.msg_calendar2, reminds ? "修改提醒" : "设置提醒", () ->
                         BookmarkReminders.ask(this, container, bookmark.getId(), bookmark.getName(), onReminder))

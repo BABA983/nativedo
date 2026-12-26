@@ -135,8 +135,7 @@ abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCe
         if (code.isEmpty()) return
         val text = SpannableString(code)
         text.setSpan(CodeHighlighting.Span(false, 0, null, language, code), 0, code.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        AndroidUtilities.addToClipboard(text)
-        BulletinFactory.of(owner).createCopyBulletin("代码已复制").show()
+        if (AndroidUtilities.addToClipboard(text)) BulletinFactory.of(owner).createCopyBulletin("代码已复制").show()
     }
 
     protected abstract fun openLink(target: String)
@@ -216,8 +215,15 @@ abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCe
     override fun didPressUrl(cell: ChatMessageCell, url: CharacterStyle, longPress: Boolean) {
         if (owner.isFinished || owner.parentActivity == null) return
         if (url is URLSpanMono) {
-            url.copyToClipboard()
-            BulletinFactory.of(owner).createCopyBulletin("代码已复制").show()
+            val text = cell.messageObject?.messageText as? Spanned
+            val start = text?.getSpanStart(url) ?: -1
+            val end = text?.getSpanEnd(url) ?: -1
+            if (text == null || start < 0 || end <= start) {
+                // A span from a separate layout owns its range and reports no copy result.
+                url.copyToClipboard()
+            } else if (AndroidUtilities.addToClipboard(text.subSequence(start, end).toString())) {
+                BulletinFactory.of(owner).createCopyBulletin("代码已复制").show()
+            }
             return
         }
         val target = (url as? URLSpan)?.url?.takeIf { it.isNotBlank() } ?: return
@@ -275,8 +281,7 @@ abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCe
                 owner.parentActivity?.startActivity(Intent.createChooser(share, "分享链接"))
             }
             .add(R.drawable.msg_link, "复制链接") {
-                AndroidUtilities.addToClipboard(target)
-                BulletinFactory.of(owner).createCopyBulletin("链接已复制").show()
+                if (AndroidUtilities.addToClipboard(target)) BulletinFactory.of(owner).createCopyLinkBulletin().show()
             }.show()
     }
 

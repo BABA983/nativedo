@@ -911,8 +911,9 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
     }
 
     private void copyProfileLink() {
-        AndroidUtilities.addToClipboard(profileUrl());
-        showBulletin("链接已复制", true);
+        if (AndroidUtilities.addToClipboard(profileUrl())) {
+            org.telegram.ui.Components.BulletinFactory.of(this).createCopyLinkBulletin().show();
+        }
     }
 
     private void showProfileMenu(View anchor) {
@@ -1842,8 +1843,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
                     android.content.Intent.createChooser(intent, null));
         } catch (Exception e) {
             FileLog.e(e);
-            org.telegram.messenger.AndroidUtilities.addToClipboard(url);
-            showBulletin("链接已复制", true);
+            copyProfileLink();
         }
     }
 

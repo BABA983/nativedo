@@ -396,8 +396,9 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
                     mute ? "静音" : "取消静音", () -> setMuted(channel, mute));
         }
         menu.add(org.telegram.messenger.R.drawable.msg_link, "复制链接", () -> {
-            AndroidUtilities.addToClipboard(container.getBaseUrl() + "chat/c/-/" + channel.getId());
-            org.telegram.ui.Components.BulletinFactory.of(this).createCopyLinkBulletin().show();
+            if (AndroidUtilities.addToClipboard(container.getBaseUrl() + "chat/c/-/" + channel.getId())) {
+                org.telegram.ui.Components.BulletinFactory.of(this).createCopyLinkBulletin().show();
+            }
         });
         menu.setMinWidth(190).show();
     }

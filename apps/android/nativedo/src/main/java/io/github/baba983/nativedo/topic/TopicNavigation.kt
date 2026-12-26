@@ -102,8 +102,11 @@ object TopicNavigation {
                 if (post.isDeleted || post.canRevealHidden) return@forEachIndexed
                 val photos = body.images + body.tablePhotos.values
                 if (photos.isNotEmpty()) add(Entry("图片与视频", floor, "图片 · ${photos.size} 张",
-                    thumbnail = photos.firstNotNullOfOrNull(::localThumbnail)))
-                body.videos.forEach { add(Entry("图片与视频", floor, "视频 · ${it.name}", thumbnail = it.cover?.let(::localThumbnail))) }
+                    thumbnail = photos.firstNotNullOfOrNull { if (it.concealed) null else localThumbnail(it) }))
+                for (video in body.videos) {
+                    if (video.concealed) add(Entry("图片与视频", floor, "视频"))
+                    else add(Entry("图片与视频", floor, "视频 · ${video.name}", thumbnail = video.cover?.let(::localThumbnail)))
+                }
                 if (body.tableVideos.isNotEmpty()) add(Entry("图片与视频", floor, "视频 · ${body.tableVideos.size} 条"))
                 if (body.audioUrls.isNotEmpty()) add(Entry("音频", floor, "音频 · ${body.audioUrls.size} 条"))
                 body.attachments.forEach { add(Entry("文件", floor, it.name, file = it)) }

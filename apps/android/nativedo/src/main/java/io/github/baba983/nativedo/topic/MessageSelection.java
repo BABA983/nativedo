@@ -110,8 +110,9 @@ public final class MessageSelection {
         String text = textOf.apply(picked).toString();
         clear();
         if (id == MENU_ITEM_COPY) {
-            AndroidUtilities.addToClipboard(text);
-            BulletinFactory.of(fragment).createCopyBulletin("已复制").show();
+            if (AndroidUtilities.addToClipboard(text)) {
+                BulletinFactory.of(fragment).createCopyBulletin("已复制").show();
+            }
         } else if (fragment.getParentActivity() != null && !text.isEmpty()) {
             Intent send = new Intent(Intent.ACTION_SEND);
             send.setType("text/plain");
