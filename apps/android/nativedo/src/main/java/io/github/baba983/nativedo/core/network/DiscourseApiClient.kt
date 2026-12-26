@@ -118,8 +118,17 @@ class DiscourseApiClient(
         keyModeActive = active
     }
 
-    private suspend fun csrfToken(): String =
-        if (keyModeActive()) "" else service.csrf().csrf
+    /**
+     * The token of one write. The write belongs to the reader who asked for it: a session that
+     * changed while the token was on its way ends it here, before it goes out as the next reader.
+     */
+    private suspend fun csrfToken(): String {
+        val generation = sessionGeneration()
+        val token = if (keyModeActive()) "" else service.csrf().csrf
+        if (sessionGeneration() != generation) throw SessionChangedException()
+        return token
+    }
+
     private var readCache: io.github.baba983.nativedo.core.storage.DiscourseReadCache? = null
     private var readCacheScope: () -> ReadCacheScope? = { null }
 
@@ -558,12 +567,9 @@ class DiscourseApiClient(
         }
 
     private suspend fun chatCsrfToken(): String {
-        val owner = sessionContextProvider()
-        if (!owner.canUseAuthenticatedSession) throw LoginRequiredException()
+        if (!sessionContextProvider().canUseAuthenticatedSession) throw LoginRequiredException()
         val token = csrfToken()
-        if (sessionContextProvider() != owner || (!hasAuthenticatedCookies() && !keyModeActive())) {
-            throw CancellationException("Session changed while acquiring chat CSRF")
-        }
+        if (!hasAuthenticatedCookies() && !keyModeActive()) throw SessionChangedException()
         return token
     }
 
@@ -993,10 +999,10 @@ class DiscourseApiClient(
             ?.let { text -> runCatching { NetworkJson.instance.decodeFromString<DiscourseErrorsDto>(text) }.getOrNull() }
             ?.errors
             ?.firstOrNull()
-        // The site's "you need to log in" would only puzzle a reader who did, with a device key.
-        val byLogin = sentWithoutTheKey(refused) && SessionResponseEvidence.classify(
+        // "You need to log in" is the session boundary's to act on, not a sentence to show.
+        val loggedOut = SessionResponseEvidence.classify(
             refused.code(), refused.response()!!.headers(), body.orEmpty()) == SessionResponseEvidence.LoggedOut
-        throw if (message.isNullOrBlank() || byLogin) refused else java.io.IOException(message, refused)
+        throw if (message.isNullOrBlank() || loggedOut) refused else java.io.IOException(message, refused)
     }
 
     /**
@@ -1605,6 +1611,10 @@ class DiscourseApiClient(
             when (evidence) {
                 SessionResponseEvidence.Challenge -> {
                     if (retryAfterChallenge(error, retriedAfterChallenge)) {
+                        // The replay of a challenged token request runs the whole write.
+                        if (requiresAuthentication && sessionGeneration() != requestContext.generation) {
+                            throw SessionChangedException()
+                        }
                         return runWithSessionBoundary(
                             requiresAuthentication = requiresAuthentication,
                             retriedAfterChallenge = true,

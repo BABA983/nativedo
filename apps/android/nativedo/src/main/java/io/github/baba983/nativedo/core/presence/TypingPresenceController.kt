@@ -406,9 +406,8 @@ class TypingPresenceController @JvmOverloads constructor(
                     val accepted = try {
                         update(target, action)
                     } catch (cancelled: CancellationException) {
-                        // A session that changed under the request aborts it (the CSRF helper's
-                        // fence). Never replay it against the next session; the old presence, if
-                        // it landed, expires with the server's 60 s timeout.
+                        // Cancelled with the request out. Never replay it; the old presence, if it
+                        // landed, expires with the server's 60 s timeout.
                         synchronized(lock) {
                             target.announced = false
                             target.presentRequested = false

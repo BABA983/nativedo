@@ -21,8 +21,9 @@ import org.robolectric.RuntimeEnvironment
 
 /**
  * The CSRF token around a write, over the real client. The failures pinned here: a token kept from
- * an earlier write, a write that goes out without one, a refused token that logs the reader out, and
- * above all a write the client sends a second time by itself, which posts the reader's words twice.
+ * an earlier write, a write that goes out without one, a refused token that logs the reader out, a
+ * logout that does not, a write that goes out as the next reader, and above all a write the client
+ * sends a second time by itself, which posts the reader's words twice.
  */
 @RunWith(RobolectricTestRunner::class)
 internal class WriteTokenTest {
@@ -129,6 +130,48 @@ internal class WriteTokenTest {
     }
 
     @Test
+    fun aWriteDoesNotGoOutAsTheReaderWhoSignedInMeanwhile() {
+        site.serveResponse("session/csrf") {
+            signInAsCarol()
+            token("babas-token")
+        }
+
+        val failure = reply().exceptionOrNull()
+
+        assertTrue("$failure", failure is SessionChangedException)
+        assertEquals("baba's words are not carol's", 0, writes())
+        assertSignedIn("the new login")
+    }
+
+    @Test
+    fun aWriteDoesNotGoOutAsTheReaderWhoSignedInDuringTheChallenge() {
+        container.discourseApiClient.setChallengeRecovery { signInAsCarol(); true }
+        var asked = 0
+        site.serveResponse("session/csrf") { if (++asked == 1) challenge() else token("carols-token") }
+
+        val failure = reply().exceptionOrNull()
+
+        assertTrue("$failure", failure is SessionChangedException)
+        assertEquals("baba's words are not carol's", 0, writes())
+    }
+
+    /** The site says so beside a sentence of its own, which must not pass for an ordinary refusal. */
+    @Test
+    fun aLogoutSaidToTheWriteEndsTheSession() {
+        site.serveResponse("posts.json") {
+            MockResponse().setResponseCode(403)
+                .setBody("""{"errors":["您需要登录才能执行此操作。"],"error_type":"not_logged_in"}""")
+        }
+
+        val failure = reply().exceptionOrNull()
+
+        assertTrue("$failure", failure is SessionLoggedOutException)
+        assertEquals(1, writes())
+        assertServerLoggedOut()
+    }
+
+    /** The same sentence without the logout is a refusal, and stays in the site's words. */
+    @Test
     fun aRefusedWriteKeepsTheSitesWordsAndTheSession() {
         site.serveResponse("posts.json") {
             MockResponse().setResponseCode(403).setBody("""{"errors":["话题已关闭"],"error_type":"invalid_access"}""")
@@ -183,6 +226,11 @@ internal class WriteTokenTest {
     private fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
 
     private fun challenge() = MockResponse().setResponseCode(403).setHeader("cf-mitigated", "challenge")
+
+    private fun signInAsCarol() {
+        site.seedSharedJarCookie("_t=carol-token; Path=/; HttpOnly")
+        runBlocking { container.sessionCoordinator.completeLoginFromWebViewStaged("carol") }
+    }
 
     private fun assertServerLoggedOut() {
         assertEquals(
