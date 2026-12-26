@@ -16,6 +16,7 @@ import androidx.annotation.NonNull;
 import androidx.core.content.ContextCompat;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.HeaderCell;
 import org.telegram.ui.Cells.PollEditTextCell;
@@ -24,6 +25,8 @@ import org.telegram.ui.Cells.TextCheckCell;
 import org.telegram.ui.Components.CombinedDrawable;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.ScaleStateListAnimator;
+import org.telegram.ui.Components.UItem;
+import org.telegram.ui.Components.UniversalRecyclerView;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -138,7 +141,7 @@ public final class DiscoursePollComposer {
 
         private final LinearLayout root;
         private final PollEditTextCell question;
-        private final LinearLayout optionsHost;
+        private final UniversalRecyclerView optionsHost;
         private final List<PollEditTextCell> optionFields = new ArrayList<>();
         private final TextCell addOptionRow;
         private final TextView helper;
@@ -194,8 +197,21 @@ public final class DiscoursePollComposer {
             LinearLayout optionsCard = card();
             optionsCard.addView(sectionTitle("选项"), LayoutHelper.createLinear(
                     LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
-            optionsHost = new LinearLayout(context);
-            optionsHost.setOrientation(LinearLayout.VERTICAL);
+            optionsHost = new UniversalRecyclerView(context, 0, 0, (items, adapter) -> {
+                if (optionFields.isEmpty()) return;
+                adapter.reorderSectionStart();
+                for (PollEditTextCell field : optionFields) {
+                    items.add(UItem.asCustom(field, LayoutHelper.WRAP_CONTENT));
+                }
+                adapter.reorderSectionEnd();
+            }, null, null, resourcesProvider);
+            DiscoursePollLayout.prepareOptions(optionsHost);
+            optionsHost.listenReorder((section, items) -> {
+                // Move the editors themselves: neither selection nor composing spans are text.
+                optionFields.clear();
+                for (UItem item : items) optionFields.add((PollEditTextCell) item.view);
+                refreshOptions();
+            });
             optionsCard.addView(optionsHost, LayoutHelper.createLinear(
                     LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
             addOptionRow = addOptionAction();
@@ -237,7 +253,6 @@ public final class DiscoursePollComposer {
             // already in the tree and the helper row already exists.
             addOption();
             addOption();
-            refreshOptions();
         }
 
         /** The form's view; a host adds it wherever the poll should live. */
@@ -269,7 +284,7 @@ public final class DiscoursePollComposer {
 
         /** Adds one option field, up to the site's cap. */
         public void addOption() {
-            if (optionFields.size() >= MAX_OPTIONS) {
+            if (optionFields.size() >= MAX_OPTIONS || optionsHost.isReordering()) {
                 return;
             }
             // The delete action is upstream's own: the cell's trailing icon removes the row. It is
@@ -277,10 +292,23 @@ public final class DiscoursePollComposer {
             // option is a Telegram poll feature the site's raw has no field for, so it is skipped.
             PollEditTextCell field = optionField("选项",
                     view -> removeOption((PollEditTextCell) view.getParent()));
+            field.moveImageView.setOnClickListener(view -> showMoves(field));
             optionFields.add(field);
-            optionsHost.addView(field, LayoutHelper.createLinear(
-                    LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+            optionsHost.adapter.update(true);
             refreshOptions();
+        }
+
+        private void showMoves(PollEditTextCell field) {
+            int index = optionFields.indexOf(field);
+            if (index < 0 || optionFields.size() < 2) return;
+            List<String> moves = new ArrayList<>();
+            if (index > 0) moves.add("上移");
+            if (index + 1 < optionFields.size()) moves.add("下移");
+            new AlertDialog.Builder(context, resourcesProvider)
+                    .setItems(moves.toArray(new String[0]), (dialog, which) ->
+                            DiscoursePollLayout.move(optionsHost, index,
+                                    index > 0 && which == 0 ? index - 1 : index + 1))
+                    .show();
         }
 
         /**
@@ -288,6 +316,7 @@ public final class DiscoursePollComposer {
          * is named in place and nothing is emitted, so the reader keeps what they typed.
          */
         public void submit() {
+            if (optionsHost.isReordering()) return;
             String title = question.getText().trim();
             List<String> parsed = new ArrayList<>();
             for (PollEditTextCell field : optionFields) {
@@ -312,7 +341,7 @@ public final class DiscoursePollComposer {
 
         /** One option row the reader added, dropped from the form; at least one row always stays. */
         private void removeOption(PollEditTextCell field) {
-            if (optionFields.size() <= 1) {
+            if (optionFields.size() <= 1 || optionsHost.isReordering()) {
                 return;
             }
             int index = optionFields.indexOf(field);
@@ -320,11 +349,17 @@ public final class DiscoursePollComposer {
                 return;
             }
             optionFields.remove(index);
-            optionsHost.removeView(field);
+            optionsHost.adapter.update(true);
             refreshOptions();
         }
 
         private void refreshOptions() {
+            for (int i = 0; i < optionFields.size(); i++) {
+                View handle = optionFields.get(i).moveImageView;
+                handle.setVisibility(optionFields.size() > 1 ? View.VISIBLE : View.INVISIBLE);
+                handle.setContentDescription("移动选项 " + (i + 1));
+                DiscoursePollLayout.bindMoves(optionsHost, handle, i, optionFields.size());
+            }
             int remaining = MAX_OPTIONS - optionFields.size();
             helper.setText("还可以添加 " + remaining + " 个选项");
             helper.setVisibility(remaining > 0 ? View.VISIBLE : View.GONE);
@@ -420,10 +455,6 @@ public final class DiscoursePollComposer {
         private PollEditTextCell optionField(String hint, View.OnClickListener onDelete) {
             PollEditTextCell field = new PollEditTextCell(context, false,
                     PollEditTextCell.TYPE_DEFAULT, onDelete, resourcesProvider);
-            if (field.moveImageView != null) {
-                // This form has no drag-reordering host; do not advertise a dead drag handle.
-                field.moveImageView.setVisibility(View.INVISIBLE);
-            }
             field.setTextAndHint("", hint, true);
             field.addTextWatcher(fieldWatcher);
             return field;

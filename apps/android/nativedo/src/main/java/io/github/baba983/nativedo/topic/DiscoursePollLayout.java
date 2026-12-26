@@ -6,10 +6,13 @@ package io.github.baba983.nativedo.topic;
 
 import android.content.Context;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 
 import androidx.annotation.NonNull;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -21,6 +24,7 @@ import org.telegram.ui.Components.ChatAttachAlert;
 import org.telegram.ui.Components.FillLastLinearLayoutManager;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RecyclerListView;
+import org.telegram.ui.Components.UniversalRecyclerView;
 
 /**
  * The poll pane of the real attachment sheet, filled with the site's own poll form.
@@ -78,6 +82,52 @@ public class DiscoursePollLayout extends ChatAttachAlert.AttachAlertLayout {
 
     private int topPadding;
     private boolean ignoreLayout;
+
+    // The surrounding sheet/dialog owns scrolling. Only the handle (or a selected ranked
+    // choice) can start a drag, leaving long presses inside editable text to the editor.
+    static void prepareOptions(UniversalRecyclerView list) {
+        list.setNestedScrollingEnabled(false);
+        list.setLayoutManager(list.layoutManager = new LinearLayoutManager(list.getContext()) {
+            @Override
+            public boolean canScrollVertically() {
+                return false;
+            }
+        });
+        list.setReorderLongPressEnabled(false);
+        list.allowReorder(true);
+    }
+
+    static void bindMoves(UniversalRecyclerView list, View control, int index, int count) {
+        boolean up = index > 0;
+        boolean down = index >= 0 && index + 1 < count;
+        control.setFocusable(true);
+        control.setOnLongClickListener(up || down ? view -> {
+            RecyclerView.ViewHolder holder = list.findContainingViewHolder(view);
+            if (holder == null || list.isReordering()) return false;
+            list.itemTouchHelper.startDrag(holder);
+            return true;
+        } : null);
+        control.setLongClickable(up || down);
+        ViewCompat.replaceAccessibilityAction(control, AccessibilityActionCompat.ACTION_SCROLL_UP,
+                up ? "上移" : null, up ? (view, args) -> move(list, index, index - 1) : null);
+        ViewCompat.replaceAccessibilityAction(control, AccessibilityActionCompat.ACTION_SCROLL_DOWN,
+                down ? "下移" : null, down ? (view, args) -> move(list, index, index + 1) : null);
+        control.setOnKeyListener((view, key, event) -> {
+            if (!event.isAltPressed() || event.getAction() != KeyEvent.ACTION_DOWN) return false;
+            if (up && key == KeyEvent.KEYCODE_DPAD_UP) return move(list, index, index - 1);
+            if (down && key == KeyEvent.KEYCODE_DPAD_DOWN) return move(list, index, index + 1);
+            return false;
+        });
+    }
+
+    static boolean move(UniversalRecyclerView list, int from, int to) {
+        if (list.isReordering() || !list.adapter.isReorderItem(from) || !list.adapter.isReorderItem(to)) {
+            return false;
+        }
+        list.adapter.swapElements(from, to);
+        list.adapter.reorderDone();
+        return true;
+    }
 
     public DiscoursePollLayout(ChatAttachAlert alert, Context context, Theme.ResourcesProvider resourcesProvider,
             @NonNull Sink sink) {

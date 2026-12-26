@@ -2,6 +2,7 @@ package io.github.baba983.nativedo.topic
 
 import android.os.SystemClock
 import android.view.MotionEvent
+import android.view.View
 import android.view.ViewGroup
 import androidx.recyclerview.widget.RecyclerView
 import io.github.baba983.nativedo.app.NativeDo
@@ -34,7 +35,10 @@ import org.telegram.messenger.ApplicationLoader
 import org.telegram.messenger.MessageObject
 import org.telegram.tgnet.TLRPC
 import org.telegram.ui.Cells.ChatMessageCell
+import org.telegram.ui.Cells.PollEditTextCell
+import org.telegram.ui.Components.ChatActivityEnterView
 import org.telegram.ui.Components.RecyclerListView
+import org.telegram.ui.Components.UniversalRecyclerView
 
 /**
  * A floor that carries a poll, end to end: the site's `polls` payload becomes the poll cell upstream
@@ -214,6 +218,45 @@ internal class PollTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    /** Moving a draft must not swap strings between editors, lose the cursor, or post the draft. */
+    @Test
+    fun movingPollEditorsKeepsFocusAndCreatesOnlyTheReorderedDraft() {
+        openTopic()
+        val composer = under(harness.activity.window.decorView).filterIsInstance<ChatActivityEnterView>().first()
+        composer.getAttachButton().performClick()
+        harness.idleClock(500)
+        val sheet = org.robolectric.shadows.ShadowDialog.getLatestDialog() as DiscourseAttachSheet
+        sheet.selectAction(DiscourseAttachSheet.Action.POLL)
+        harness.idleClock(500)
+        harness.renderComposite(".amp/in/artifacts/nativedo/poll-create-empty.png")
+        val pane = sheetViews().filterIsInstance<DiscoursePollLayout>().single()
+        under(pane).first { it.contentDescription == "添加选项" }.performClick()
+        harness.idleClock(500)
+        harness.renderComposite(".amp/in/artifacts/nativedo/poll-create-added.png")
+        val cells = under(pane).filterIsInstance<PollEditTextCell>()
+        assertEquals(4, cells.size)
+        cells.zip(listOf("去哪儿？", "上海", "北京", "苏州")).forEach { (cell, text) -> cell.textView.setText(text) }
+        val editor = cells[1].textView
+        assertTrue(editor.requestFocus())
+        editor.setSelection(1)
+        harness.idleClock(500)
+        harness.renderComposite(".amp/in/artifacts/nativedo/poll-create-before-move.png")
+        dragDown(cells[1].moveImageView)
+        assertEquals("移动选项 2", cells[1].moveImageView.contentDescription)
+        moveByAction(cells[1].moveImageView, "下移")
+        harness.idleClock(500)
+        harness.renderComposite(".amp/in/artifacts/nativedo/poll-create-reordered.png")
+        assertTrue(editor.isFocused)
+        assertEquals(1, editor.selectionStart)
+        assertTrue(composer.fieldText.isNullOrEmpty())
+        under(pane).first { it.contentDescription == "创建投票" }.performClick()
+        harness.idleClock(500)
+        assertEquals("[poll type=regular results=always chartType=bar]\n# 去哪儿？\n* 北京\n* 苏州\n* 上海\n[/poll]\n",
+            composer.fieldText.toString())
+        assertTrue(site.recordedRequests.none { it.startsWith("POST /posts") || "/polls/vote" in it })
+        harness.assertNoTelegramSideEffects()
+    }
+
     /**
      * A ranked poll takes an order, not a tap. The failures: a tap sent as an ordinary vote, which
      * the site refuses; an option left out of the request, which it refuses too; and a vote it took
@@ -250,16 +293,28 @@ internal class PollTest {
                 assertEquals("，未选" !in row.contentDescription.toString(), node.isChecked)
             }
         }
-        assertOrder("甲方案，未选", "乙方案，未选", "丙方案，未选")
         harness.idleClock(500)
         harness.renderComposite(".amp/in/artifacts/nativedo/poll-ranked-empty.png")
+        assertOrder("甲方案，未选", "乙方案，未选", "丙方案，未选")
         press("乙方案")
         press("丙方案")
         press("甲方案")
         press("丙方案") // changed their mind: what follows moves up
-        assertOrder("甲方案，第 2", "乙方案，第 1", "丙方案，未选")
         harness.idleClock(500)
         harness.renderComposite(".amp/in/artifacts/nativedo/poll-ranked-order.png")
+        assertOrder("乙方案，第 1", "甲方案，第 2", "丙方案，未选")
+        val abstention = sheetViews().single { it.contentDescription == "丙方案，未选" }
+        assertFalse(abstention.isLongClickable)
+        assertFalse(abstention.createAccessibilityNodeInfo().actionList.any { it.label == "上移" })
+        val first = sheetViews().single { it.contentDescription == "乙方案，第 1" }
+        moveByAction(first, "下移")
+        harness.idleClock(500)
+        harness.renderComposite(".amp/in/artifacts/nativedo/poll-ranked-accessible.png")
+        assertOrder("甲方案，第 1", "乙方案，第 2", "丙方案，未选")
+        dragDown(sheetViews().single { it.contentDescription == "甲方案，第 1" })
+        harness.renderComposite(".amp/in/artifacts/nativedo/poll-ranked-dragged.png")
+        assertOrder("乙方案，第 1", "甲方案，第 2", "丙方案，未选")
+        assertTrue(site.recordedRequests.none { "/polls/vote" in it })
         press("投票")
         harness.await("the order to reach the site") { site.recordedRequests.any { it.startsWith("PUT /polls/vote") } }
         val sent = java.net.URLDecoder.decode(site.requestBodyFor("polls/vote")!!, "UTF-8").split('&')
@@ -280,9 +335,9 @@ internal class PollTest {
 
         tapFirstAnswer(pollCell())
         harness.await("the order sheet with the vote in it") { "撤回投票" in sheetText() }
-        assertOrder("甲方案，第 2", "乙方案，第 1", "丙方案，未选")
         harness.idleClock(500)
         harness.renderComposite(".amp/in/artifacts/nativedo/poll-ranked-reopen.png")
+        assertOrder("乙方案，第 1", "甲方案，第 2", "丙方案，未选")
         press("撤回投票")
         harness.await("the vote to be taken back") {
             site.recordedRequests.any { it.startsWith("DELETE /polls/vote") } &&
@@ -348,14 +403,42 @@ internal class PollTest {
         harness.idle()
     }
 
-    private fun sheetViews(): List<android.view.View> {
-        fun under(view: android.view.View?): List<android.view.View> = when (view) {
-            null -> emptyList()
-            is ViewGroup -> listOf(view) + (0 until view.childCount).flatMap { under(view.getChildAt(it)) }
-            else -> listOf(view)
-        }
-        return under(org.robolectric.shadows.ShadowDialog.getLatestDialog()?.takeIf { it.isShowing }?.window?.decorView)
+    private fun moveByAction(control: View, label: String) {
+        val action = control.createAccessibilityNodeInfo().actionList.single { it.label == label }
+        assertTrue(control.performAccessibilityAction(action.id, null))
     }
+
+    private fun dragDown(control: View) {
+        val list = generateSequence(control.parent) { it.parent }.filterIsInstance<UniversalRecyclerView>().first()
+        val row = list.findContainingViewHolder(control)!!.itemView
+        val bounds = android.graphics.Rect()
+        control.getDrawingRect(bounds)
+        list.offsetDescendantRectToMyCoords(control, bounds)
+        val down = SystemClock.uptimeMillis()
+        fun send(action: Int, offset: Float) {
+            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
+                bounds.exactCenterX(), bounds.exactCenterY() + offset, 0)
+            list.dispatchTouchEvent(event)
+            event.recycle()
+        }
+        send(MotionEvent.ACTION_DOWN, 0f)
+        assertTrue(control.performLongClick())
+        assertTrue(list.isReordering)
+        send(MotionEvent.ACTION_MOVE, row.height * 0.1f)
+        send(MotionEvent.ACTION_MOVE, row.height * 1.15f)
+        send(MotionEvent.ACTION_UP, row.height * 1.15f)
+        harness.idleClock(500)
+        assertFalse(list.isReordering)
+    }
+
+    private fun under(view: View?): List<View> = when (view) {
+        null -> emptyList()
+        is ViewGroup -> listOf(view) + (0 until view.childCount).flatMap { under(view.getChildAt(it)) }
+        else -> listOf(view)
+    }
+
+    private fun sheetViews() =
+        under(org.robolectric.shadows.ShadowDialog.getLatestDialog()?.takeIf { it.isShowing }?.window?.decorView)
 
     private fun textOf(view: android.view.View): String = (view as? android.widget.TextView)?.text?.toString()
         .orEmpty()

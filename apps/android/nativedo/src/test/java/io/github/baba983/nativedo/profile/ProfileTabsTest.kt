@@ -1,9 +1,14 @@
 package io.github.baba983.nativedo.profile
 
-import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import com.google.zxing.BinaryBitmap
+import com.google.zxing.RGBLuminanceSource
+import com.google.zxing.common.HybridBinarizer
+import com.google.zxing.qrcode.decoder.Decoder
+import com.google.zxing.qrcode.detector.Detector
 import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
@@ -130,12 +135,27 @@ internal class ProfileTabsTest {
         harness.layoutApp()
         harness.drawApp()
 
-        // The card really encoded something: the QR content bitmap exists once the view was sized.
-        val qrView = findView(field<View?>(qr, "fragmentView"), ProfileQrView::class.java)
-            ?: throw AssertionError("the QR screen has no card")
-        assertNotNull("the QR card never encoded its link", field<Bitmap?>(qrView, "contentBitmap"))
-        assertEquals("the card encodes the profile link", qr.getLink(), qrView.getLink())
-        harness.renderApp("profile-qr")
+        // Decode the screen, not just the card's input URL. A long name overflows version 3/M.
+        fun checkQr(name: String, url: String, version: Int) {
+            val bitmap = BitmapFactory.decodeFile(harness.renderApp(name).absolutePath)
+            val pixels = IntArray(bitmap.width * bitmap.height)
+            bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+            val source = RGBLuminanceSource(bitmap.width, bitmap.height, pixels)
+            bitmap.recycle()
+            val bits = Detector(BinaryBitmap(HybridBinarizer(source)).blackMatrix).detect().bits
+            assertEquals(17 + 4 * version, bits.width)
+            val decoded = Decoder().decode(bits)
+            assertEquals(url, decoded.text)
+            assertEquals("M", decoded.ecLevel)
+        }
+        checkQr("profile-qr", qr.getLink(), 3)
+        val username = "reader_with_a_long_username_123"
+        val link = "https://linux.do/u/$username"
+        val longCard = ProfileQrFragment.forProfile(username, username, null, link)
+        harness.present(longCard)
+        harness.await("the long profile QR") { harness.topFragment() === longCard }
+        harness.layoutApp()
+        checkQr("profile-qr-long", link, 4)
 
         // A pushed profile is a step, not the reader's tab: back arrow, no QR.
         harness.present(ProfileFragment.forUser("baba", "Baba"))
@@ -660,20 +680,5 @@ internal class ProfileTabsTest {
             }
         }
         throw NoSuchFieldException(name)
-    }
-
-    private fun <T : View> findView(root: View?, type: Class<T>): T? {
-        if (root == null) {
-            return null
-        }
-        if (type.isInstance(root)) {
-            return type.cast(root)
-        }
-        if (root is ViewGroup) {
-            for (index in 0 until root.childCount) {
-                findView(root.getChildAt(index), type)?.let { return it }
-            }
-        }
-        return null
     }
 }
