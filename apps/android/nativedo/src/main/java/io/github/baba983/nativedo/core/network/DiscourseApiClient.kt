@@ -106,6 +106,7 @@ class DiscourseApiClient(
     private var onSessionInvalidated: suspend (SessionExpiredReason, Int) -> Unit = { _, _ -> }
     private var onLoginRequired: suspend () -> Unit = {}
     private var hasAuthenticatedCookies: () -> Boolean = { true }
+    private var confirmReader: suspend () -> Boolean = { true }
 
     /**
      * Key mode (device-flow User API Key entered as the live credential): authenticated
@@ -125,6 +126,7 @@ class DiscourseApiClient(
     private suspend fun csrfToken(): String {
         val generation = sessionGeneration()
         val token = if (keyModeActive()) "" else service.csrf().csrf
+        if (!keyModeActive() && !confirmReader()) throw SessionChangedException()
         if (sessionGeneration() != generation) throw SessionChangedException()
         return token
     }
@@ -156,14 +158,17 @@ class DiscourseApiClient(
      * reported back with the generation that started the request so a stale
      * response cannot invalidate a newer WebView login. [hasAuthenticatedCookies]
      * reads the shared jar, so a logout performed in the browser is noticed by
-     * the first request that would have needed the session.
+     * the first request that would have needed the session. [confirmReader] says whether the
+     * cookies in it are still the signed-in reader's, and is asked before every write.
      */
     fun setSessionBoundary(
         contextProvider: () -> SessionRequestContext,
         onSessionInvalidated: suspend (SessionExpiredReason, Int) -> Unit,
         onLoginRequired: suspend () -> Unit,
         hasAuthenticatedCookies: () -> Boolean = { true },
+        confirmReader: suspend () -> Boolean = { true },
     ) {
+        this.confirmReader = confirmReader
         sessionContextProvider = contextProvider
         this.onSessionInvalidated = onSessionInvalidated
         this.onLoginRequired = onLoginRequired
@@ -1573,6 +1578,7 @@ class DiscourseApiClient(
         block: suspend () -> T,
     ): T {
         val requestContext = sessionContextProvider()
+        val owner = requestContext.takeIf { requiresAuthentication }
         if (requiresAuthentication && requestContext.canUseAuthenticatedSession &&
             !hasAuthenticatedCookies() && !keyModeActive()
         ) {
@@ -1593,7 +1599,7 @@ class DiscourseApiClient(
         } catch (error: SessionRecoveryRequiredException) {
             // The bootstrap parser detects a challenge in a 200 HTML body; the
             // request was a GET, so one replay after a fresh clearance is safe.
-            if (error.challenge && retryAfterChallenge(error, retriedAfterChallenge)) {
+            if (error.challenge && retryAfterChallenge(error, retriedAfterChallenge, owner)) {
                 return runWithSessionBoundary(
                     requiresAuthentication = requiresAuthentication,
                     retriedAfterChallenge = true,
@@ -1610,11 +1616,7 @@ class DiscourseApiClient(
                 error.response()?.headers() ?: okhttp3.Headers.Builder().build(), errorBody)
             when (evidence) {
                 SessionResponseEvidence.Challenge -> {
-                    if (retryAfterChallenge(error, retriedAfterChallenge)) {
-                        // The replay of a challenged token request runs the whole write.
-                        if (requiresAuthentication && sessionGeneration() != requestContext.generation) {
-                            throw SessionChangedException()
-                        }
+                    if (retryAfterChallenge(error, retriedAfterChallenge, owner)) {
                         return runWithSessionBoundary(
                             requiresAuthentication = requiresAuthentication,
                             retriedAfterChallenge = true,
@@ -1651,11 +1653,13 @@ class DiscourseApiClient(
      * A challenge is answered by asking the WebView for a fresh clearance and,
      * only for a safe method, replaying the request once. Writes are never
      * replayed automatically: a 403 on POST may have been consumed by the
-     * server, so the caller decides when to send it again.
+     * server, so the caller decides when to send it again. The replay of a challenged token
+     * request runs the whole write, so it must still belong to its [owner].
      */
     private suspend fun retryAfterChallenge(
         error: Throwable,
         alreadyRetried: Boolean,
+        owner: SessionRequestContext?,
     ): Boolean {
         if (alreadyRetried) return false
         val refreshed = challengeRecovery?.invoke() ?: false
@@ -1665,7 +1669,9 @@ class DiscourseApiClient(
             ?.uppercase()
         // No method means the failure came from the bootstrap HTML parser,
         // which only runs for GET.
-        return method == null || method == "GET" || method == "HEAD"
+        if (method != null && method != "GET" && method != "HEAD") return false
+        if (owner != null && sessionGeneration() != owner.generation) throw SessionChangedException()
+        return true
     }
 
     /** In key mode, whether the refused request was one the key does not travel on. */

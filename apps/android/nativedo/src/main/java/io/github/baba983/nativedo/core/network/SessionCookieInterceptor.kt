@@ -29,6 +29,9 @@ import okio.buffer
  *   challenge, a rejection) loses its meaning in that race and fails the request instead, so a
  *   stale response can never report a logout.</li>
  * </ul>
+ *
+ * <p>A write also goes out only under a `_t` that is known to be the signed-in reader's
+ * ([SharedCookieJar.isReaders]). It is checked here because the cookie is read here.</p>
  */
 class SessionCookieInterceptor(
     private val cookieJar: SharedCookieJar,
@@ -38,6 +41,8 @@ class SessionCookieInterceptor(
      * and without it every anonymous read in key mode is challenged as a bot.
      */
     private val keyModeActive: () -> Boolean = { false },
+    /** False for the login client, whose requests replace the signed-in reader on purpose. */
+    private val forReader: Boolean = true,
 ) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val url = chain.request().url
@@ -53,6 +58,11 @@ class SessionCookieInterceptor(
         }
         val sentToken = SharedCookieJar.cookieValue(sentHeader, SharedCookieJar.TOKEN_COOKIE)
             ?.takeIf(String::isNotBlank)
+        if (forReader && sentToken != null && !chain.request().header("X-CSRF-Token").isNullOrBlank() &&
+            !cookieJar.isReaders(sentToken)
+        ) {
+            throw SessionChangedException()
+        }
         val request = chain.request().newBuilder().apply {
             if (sentHeader.isNotBlank()) header("Cookie", sentHeader)
             if (sentToken == null) {
@@ -79,6 +89,9 @@ class SessionCookieInterceptor(
         setCookieHeaders.forEach { header ->
             val name = SharedCookieJar.setCookieName(header)
             if (!(blockAuthWrites && name in SharedCookieJar.AUTH_COOKIE_NAMES)) {
+                if (forReader && sentToken != null && name == SharedCookieJar.TOKEN_COOKIE) {
+                    cookieJar.rotated(sentToken, header.substringBefore(';').substringAfter('=').trim())
+                }
                 wroteCookies = cookieJar.saveSetCookie(url, header) || wroteCookies
             }
         }

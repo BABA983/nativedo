@@ -204,6 +204,7 @@ class SessionCoordinator(
             withContext(persistenceDispatcher) {
                 sessionStore.flush()
             }
+            cookieJar.claimForReader(cookieJar.authToken())
             _sessionState.value = AppSessionState.Authenticated(
                 snapshot = snapshot,
                 freshness = SessionFreshness.WebView,
@@ -261,6 +262,27 @@ class SessionCoordinator(
         expectedGeneration: Int,
     ) {
         markExpired(reason = reason, expectedGeneration = expectedGeneration)
+    }
+
+    /**
+     * Whether the login cookie in the jar is the signed-in reader's. One a page wrote may be a
+     * renewal or somebody else's login, and only the site can tell; when it names another reader
+     * the app moves on to them.
+     */
+    suspend fun confirmReader(): Boolean {
+        val token = cookieJar.authToken() ?: return true
+        if (cookieJar.isReaders(token)) return true
+        val generation = currentOperationGeneration()
+        val reader = currentSnapshot()?.username
+        val named = apiClient.fetchCurrentUser()?.username ?: throw SessionRecoveryRequiredException()
+        if (generation != currentOperationGeneration()) return false
+        if (reader == null || named == reader) {
+            cookieJar.claimForReader(token)
+            return true
+        }
+        // A login page that is finishing by itself has moved the generation, and knows better.
+        coordinatorScope.launch { if (generation == currentOperationGeneration()) start() }
+        return false
     }
 
     fun currentRequestContext(): SessionRequestContext = synchronized(operationLock) {
@@ -445,6 +467,7 @@ class SessionCoordinator(
             return
         }
         val cachedSnapshot = sessionStore.snapshot()
+        val token = cookieJar.authToken()
         _sessionState.value = AppSessionState.Restoring(snapshot = cachedSnapshot)
         try {
             // A temporary failure of /session/current.json should not prevent
@@ -489,6 +512,7 @@ class SessionCoordinator(
                 }
             }
             if (generation != currentOperationGeneration()) return
+            cookieJar.claimForReader(token)
             _sessionState.value = AppSessionState.Authenticated(
                 snapshot = snapshot,
                 freshness = SessionFreshness.Verified,

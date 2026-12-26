@@ -158,7 +158,7 @@ class HttpDeviceAuthApi(
         .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
         .readTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
         .callTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
-        .addNetworkInterceptor(SessionCookieInterceptor(cookieJar))
+        .addNetworkInterceptor(SessionCookieInterceptor(cookieJar, forReader = false))
         .addInterceptor(
             RequestHeadersInterceptor(
                 baseUrl = baseUrl,

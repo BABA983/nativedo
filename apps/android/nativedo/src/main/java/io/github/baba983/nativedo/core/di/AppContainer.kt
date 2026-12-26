@@ -404,6 +404,7 @@ class AppContainer @JvmOverloads constructor(
             onSessionInvalidated = sessionCoordinator::markExpiredIfCurrent,
             onLoginRequired = sessionCoordinator::requestLogin,
             hasAuthenticatedCookies = cookieJar::hasAuthenticatedCookies,
+            confirmReader = sessionCoordinator::confirmReader,
         )
         discourseApiClient.setKeyModeActive { deviceKeyStore.isKeyModeEnabled() }
         discourseApiClient.setChallengeRecovery {

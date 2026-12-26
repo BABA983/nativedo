@@ -13,5 +13,8 @@ import java.io.IOException
  * outage must not read this as an outage, because the site was reached and the session simply moved
  * on. A plain read that lost the race still returns its payload; only a negative answer is dropped
  * here, and the caller asks again under the newer session.</p>
+ *
+ * <p>A write also ends this way before it is sent, when the session it was asked for is no longer
+ * the one it would carry.</p>
  */
 class SessionChangedException : IOException("Session changed while request was in flight")

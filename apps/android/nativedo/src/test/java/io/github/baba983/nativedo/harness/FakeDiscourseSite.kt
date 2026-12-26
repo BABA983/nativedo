@@ -382,7 +382,10 @@ internal class FakeDiscourseSite {
         bodies["t/$topicId.json"] = base.toString()
     }
 
-    private val bodies = mutableMapOf<String, String>()
+    private val bodies = mutableMapOf(
+        // A write also asks whose login cookie it would carry: the reader of [authenticatedContainer].
+        "session/current.json" to """{"current_user":{"id":7,"username":"baba"}}""",
+    )
     private val builders = mutableMapOf<String, (String) -> String>()
     private val queries = mutableMapOf<String, MutableList<String>>()
 

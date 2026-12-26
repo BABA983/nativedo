@@ -44,6 +44,10 @@ class SharedCookieJar(
     private val sessionUrls: List<String> = listOf("https://$baseHost/", "https://www.$baseHost/")
     private val writeCount = AtomicLong(0)
 
+    /** The `_t` values known to be the signed-in reader's; empty until the app has named one. */
+    private var readerTokens: Set<String> = emptySet()
+    private var lastRotation: Pair<String, String>? = null
+
     /**
      * A monotonic count of the writes this facade performed, for the session diagnostics log.
      * WebView-side writes are not counted, so this is never a security or fencing boundary.
@@ -83,6 +87,25 @@ class SharedCookieJar(
     @JvmOverloads
     fun hasAuthenticatedCookies(url: HttpUrl = siteUrl): Boolean = authToken(url) != null
 
+    /**
+     * Records that [token] is the signed-in reader's. A page can sign somebody else in here before
+     * the app hears of it, so a write asks [isReaders] about the cookie it carries.
+     */
+    @Synchronized
+    fun claimForReader(token: String?) {
+        readerTokens = setOfNotNull(token, lastRotation?.takeIf { it.first == token }?.second)
+    }
+
+    @Synchronized
+    fun isReaders(token: String?): Boolean = token in readerTokens
+
+    /** The site answered a request sent with [from] by replacing it: [to] is the same reader's. */
+    @Synchronized
+    fun rotated(from: String, to: String) {
+        lastRotation = from to to
+        if (from in readerTokens) readerTokens = setOf(from, to)
+    }
+
     /** Whether the shared jar presents anything at all for the site's base URL. */
     fun hasCookiesForSite(): Boolean = requestCookieHeader(siteUrl).isNotBlank()
 
@@ -108,6 +131,7 @@ class SharedCookieJar(
      * why the server's own logout (in the browser) remains the thorough path.
      */
     fun clearSessionCookies() {
+        claimForReader(null)
         val manager = cookieManager()
         val names = LinkedHashSet<String>()
         sessionUrls.forEach { url -> names += cookieNames(manager.getCookie(url)) }

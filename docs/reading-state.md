@@ -8,6 +8,11 @@ fenced against newer tokens; challenge evidence preserves the session rather tha
 pretending it is logout. `SessionResponseEvidenceTest` and `SharedCookieJarTest` hold
 the exact rules.
 
+A page can put another reader's `_t` in that jar before the app hears of the login, so a
+write goes out only under a `_t` known to be the signed-in reader's. A rotation answered
+to a native request stays theirs; for any other new value the app asks the site who it is
+first. `WriteTokenTest` holds the cases.
+
 The app stores no login-form username or password. The login WebView's fields are
 filled by Android's Autofill framework and the reader's password manager, not by a
 JavaScript bridge or a native credential store; the WebView is marked
