@@ -139,7 +139,6 @@ class DeviceLoginController(
             DeviceLoginDiagnostics.record(
                 "create_succeeded",
                 "scopes" to scopesParam,
-                "user_code" to created.userCode,
                 "verification_path" to verificationPath(created.verificationUri),
                 "expires_in" to created.expiresInSeconds,
                 "interval" to created.interval,

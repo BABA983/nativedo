@@ -44,6 +44,7 @@ import io.github.baba983.nativedo.core.session.AppSessionState;
 import io.github.baba983.nativedo.feature.chat.data.ChatChannelsMalformedException;
 import io.github.baba983.nativedo.feature.chat.data.ChatChannelsUnavailableException;
 import io.github.baba983.nativedo.messagecenter.MessageCenterChild;
+import io.github.baba983.nativedo.messagecenter.PageTail;
 import io.github.baba983.nativedo.sessionui.SessionUi;
 import io.github.baba983.nativedo.sessionui.SessionUiAction;
 import io.github.baba983.nativedo.sessionui.SessionUiState;
@@ -103,6 +104,7 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
 
     private AppContainer container;
     private boolean loading;
+    private PageTail tail = PageTail.NONE;
     private boolean empty;
     private int offset;
     /** Set when a page came back with no new channel: that is the end of the list. */
@@ -206,14 +208,17 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
         listView.setClipToPadding(false);
         checkUi_listPadding();
         listView.setOnItemClickListener((view, position) -> {
-            if (showsFailureRow()) {
+            if (view instanceof org.telegram.ui.Cells.TextSettingsCell) {
+                if (tail == PageTail.RETRY && position == channels.size()) loadPage();
+            } else if (showsFailureRow()) {
                 onStateAction();
-            } else if (position >= 0 && position < channels.size()) {
+            } else if (view instanceof DialogCell && position >= 0 && position < channels.size()) {
                 open(channels.get(position));
             }
         });
         listView.setOnItemLongClickListener((view, position) -> {
-            if (showsFailureRow() || position < 0 || position >= channels.size() || getParentActivity() == null) {
+            if (!(view instanceof DialogCell) || showsFailureRow() || position < 0
+                    || position >= channels.size() || getParentActivity() == null) {
                 return false;
             }
             showChannelMenu(view, channels.get(position));
@@ -222,7 +227,9 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
         listView.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
             public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
-                loadNextPageIfNeeded();
+                recyclerView.post(() -> {
+                    if (recyclerView == listView && fragmentView != null) loadNextPageIfNeeded();
+                });
             }
         });
 
@@ -246,6 +253,8 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
     public void clearViews() {
         stopSessionObservation();
         loadEpoch++;
+        loading = false;
+        tail = PageTail.NONE;
         super.clearViews();
     }
 
@@ -308,6 +317,7 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
         myChannelsRead = false;
         empty = false;
         loading = false;
+        tail = PageTail.NONE;
         offset = 0;
         reachedTheEnd = false;
         failureMessageRes = 0;
@@ -497,11 +507,16 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
 
     private void loadPublicPage(int epoch) {
         final int asked = offset;
+        if (!channels.isEmpty()) {
+            tail = PageTail.LOADING;
+            notifyRowsChanged();
+        }
         ChatLoader.INSTANCE.channels(container, asked, loaded -> {
             if (epoch != loadEpoch) {
                 return kotlin.Unit.INSTANCE;
             }
             loading = false;
+            tail = PageTail.NONE;
             stateUi = null;
             failureMessageRes = 0;
             offset = asked + CHANNELS_PAGE;
@@ -527,6 +542,7 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
                 return kotlin.Unit.INSTANCE;
             }
             loading = false;
+            tail = channels.isEmpty() ? PageTail.NONE : PageTail.RETRY;
             // Decoder exceptions can include response excerpts; log only the failure category.
             FileLog.e("chat channels failed: " + error.getClass().getSimpleName());
             if (channels.isEmpty()) {
@@ -547,7 +563,8 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
     }
 
     private void loadNextPageIfNeeded() {
-        if (listView == null || listView.getAdapter() == null || channels.isEmpty() || reachedTheEnd) {
+        if (tail != PageTail.NONE || listView == null || listView.getAdapter() == null
+                || channels.isEmpty() || reachedTheEnd) {
             return;
         }
         LinearLayoutManager manager = (LinearLayoutManager) listView.getLayoutManager();
@@ -811,6 +828,7 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
         @Override
         public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
             Context context = parent.getContext();
+            if (PageTail.isTail(viewType)) return PageTail.create(context, viewType, resourceProvider);
             if (viewType == TYPE_NOTE || viewType == TYPE_STATE) {
                 TextInfoPrivacyCell cell = new TextInfoPrivacyCell(context, resourceProvider);
                 cell.setLayoutParams(new RecyclerView.LayoutParams(
@@ -825,6 +843,7 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
 
         @Override
         public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
+            if (PageTail.isTail(holder.getItemViewType())) return;
             if (holder.itemView instanceof TextInfoPrivacyCell) {
                 String text = failureMessageRes != 0
                         ? holder.itemView.getContext().getString(failureMessageRes)
@@ -854,7 +873,8 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
             if (showsFailureRow()) {
                 return TYPE_STATE;
             }
-            return empty ? TYPE_NOTE : TYPE_CHANNEL;
+            if (empty) return TYPE_NOTE;
+            return position == channels.size() ? tail.type : TYPE_CHANNEL;
         }
 
         @Override
@@ -862,11 +882,12 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
             if (showsFailureRow()) {
                 return 1;
             }
-            return empty ? 1 : channels.size();
+            return empty ? 1 : channels.size() + tail.count();
         }
 
         @Override
         public boolean isEnabled(RecyclerView.ViewHolder holder) {
+            if (PageTail.isTail(holder.getItemViewType())) return holder.getItemViewType() == PageTail.RETRY.type;
             if (failureMessageRes != 0) {
                 // Both channel-list failures are read again by tapping; neither opens a WebView.
                 return true;

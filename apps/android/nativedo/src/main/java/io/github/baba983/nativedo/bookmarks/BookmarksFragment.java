@@ -16,6 +16,8 @@ import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.DialogCell;
+import org.telegram.ui.Cells.LoadingCell;
+import org.telegram.ui.Cells.TextSettingsCell;
 import org.telegram.ui.Components.EmptyTextProgressView;
 import org.telegram.ui.Components.FlickerLoadingView;
 import org.telegram.ui.Components.LayoutHelper;
@@ -54,8 +56,10 @@ public class BookmarksFragment extends BaseFragment {
     private FlickerLoadingView progressView;
     /** What stands in for the rows: why there are none, and the tap that acts on it. */
     private EmptyTextProgressView emptyView;
-    /** Why the first page did not arrive, or null. */
+    /** A failed read waits for an explicit tap, whether it was the first page or a later one. */
     private SessionUiState failure;
+    private int failedPage;
+    private int failedRemoved;
     private final List<Bookmark> bookmarks = new ArrayList<>();
     private final java.util.Set<Long> pendingRemoval = new java.util.HashSet<>();
     /** One author per row, so the picture is fetched once and the row can be re-bound for it. */
@@ -88,12 +92,14 @@ public class BookmarksFragment extends BaseFragment {
         listView.setVerticalScrollBarEnabled(false);
         listView.setPadding(0, AndroidUtilities.dp(4), 0, AndroidUtilities.dp(4));
         listView.setOnItemClickListener((view, position) -> {
-            if (position >= 0 && position < bookmarks.size()) {
+            if (view instanceof TextSettingsCell && position == bookmarks.size()) {
+                onStateAction();
+            } else if (view instanceof DialogCell && position >= 0 && position < bookmarks.size()) {
                 open(bookmarks.get(position));
             }
         });
         listView.setOnItemLongClickListener((view, position) -> {
-            if (position < 0 || position >= bookmarks.size()) {
+            if (!(view instanceof DialogCell) || position < 0 || position >= bookmarks.size()) {
                 return false;
             }
             showBookmarkOptions(view, bookmarks.get(position));
@@ -102,7 +108,10 @@ public class BookmarksFragment extends BaseFragment {
         listView.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
             public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
-                loadNextPageIfNeeded();
+                // Inserting the loading row from inside RecyclerView's layout is unsafe.
+                if (!loading && failure == null && !reachedTheEnd && !bookmarks.isEmpty()) {
+                    recyclerView.post(BookmarksFragment.this::loadNextPageIfNeeded);
+                }
             }
         });
 
@@ -123,7 +132,8 @@ public class BookmarksFragment extends BaseFragment {
         frame.addView(emptyView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
         fragmentView = frame;
         container = NativeDo.container(getParentActivity());
-        loadPage();
+        if (failure == null && bookmarks.isEmpty()) loadPage();
+        updateStateView();
         return fragmentView;
     }
 
@@ -179,10 +189,12 @@ public class BookmarksFragment extends BaseFragment {
                 bookmarks.remove(index);
                 authors.remove(index);
                 removed++;
-                listView.getAdapter().notifyItemRemoved(index);
                 if (bookmarks.isEmpty()) {
-                    loadPage();
-                    updateStateView();
+                    // A footer is not a bookmark: drop it too and keep a failed read paused.
+                    notifyRowsChanged();
+                    if (failure == null) loadPage();
+                } else {
+                    listView.getAdapter().notifyItemRemoved(index);
                 }
             }
             return kotlin.Unit.INSTANCE;
@@ -207,21 +219,25 @@ public class BookmarksFragment extends BaseFragment {
     }
 
     private void loadPage() {
-        if (container == null || loading || reachedTheEnd) {
+        if (container == null || loading || reachedTheEnd || isFinished) {
             return;
         }
+        // A removal while the retry row is visible belongs to the *following* read.
+        final int counted = failure == null ? removed : failedRemoved;
+        final int asked = failure == null ? Math.max(0, page - (counted + PAGE_SIZE - 1) / PAGE_SIZE) : failedPage;
         String username = sessionUsername();
         if (username == null) {
+            failedPage = asked;
+            failedRemoved = counted;
             failure = SessionUiState.SignIn;
-            updateStateView();
+            notifyRowsChanged();
             return;
         }
         loading = true;
         failure = null;
-        // The rows that moved up are on an earlier page now; the ones already here are not added again.
-        final int counted = removed;
-        final int asked = Math.max(0, page - (counted + PAGE_SIZE - 1) / PAGE_SIZE);
+        if (!bookmarks.isEmpty()) notifyRowsChanged();
         BookmarksLoader.INSTANCE.page(container, username, asked, loaded -> {
+            if (isFinished) return kotlin.Unit.INSTANCE;
             loading = false;
             page = asked + 1;
             removed -= counted;
@@ -238,16 +254,19 @@ public class BookmarksFragment extends BaseFragment {
                 return kotlin.Unit.INSTANCE;
             }
             notifyRowsChanged();
+            // After a removal, the replacement bookmark may occupy exactly the loading row.
+            // RecyclerView then reports no change in visible positions and sends no scroll.
+            if (before > 0 && !reachedTheEnd) listView.post(this::loadNextPageIfNeeded);
             fetchAvatars();
             return kotlin.Unit.INSTANCE;
         }, error -> {
+            if (isFinished) return kotlin.Unit.INSTANCE;
             loading = false;
             FileLog.e("bookmarks failed", error);
-            // With rows on screen they stand, and the next scroll asks again.
-            if (bookmarks.isEmpty()) {
-                failure = SessionUi.stateForLoadFailure(error);
-            }
-            updateStateView();
+            failedPage = asked;
+            failedRemoved = counted;
+            failure = SessionUi.stateForLoadFailure(error);
+            notifyRowsChanged();
             return kotlin.Unit.INSTANCE;
         });
     }
@@ -301,13 +320,13 @@ public class BookmarksFragment extends BaseFragment {
 
     private void loadNextPageIfNeeded() {
         if (listView == null || listView.getAdapter() == null
-                || bookmarks.isEmpty() || reachedTheEnd) {
+                || bookmarks.isEmpty() || reachedTheEnd || loading || failure != null) {
             return;
         }
         LinearLayoutManager manager = (LinearLayoutManager) listView.getLayoutManager();
         if (manager == null
                 || manager.findLastVisibleItemPosition()
-                < listView.getAdapter().getItemCount() - 1 - LOAD_MORE_THRESHOLD) {
+                < bookmarks.size() - 1 - LOAD_MORE_THRESHOLD) {
             return;
         }
         loadPage();
@@ -360,10 +379,24 @@ public class BookmarksFragment extends BaseFragment {
     }
 
     private class BookmarkAdapter extends RecyclerListView.SelectionAdapter {
+        private static final int ROW = 0, LOADING = 1, RETRY = 2;
+
+        @Override
+        public int getItemViewType(int position) {
+            return position < bookmarks.size() ? ROW : loading ? LOADING : RETRY;
+        }
 
         @NonNull
         @Override
         public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+            if (viewType == LOADING) {
+                LoadingCell cell = new LoadingCell(parent.getContext());
+                cell.setContentDescription("正在加载更多书签");
+                return new RecyclerListView.Holder(cell);
+            }
+            if (viewType == RETRY) {
+                return new RecyclerListView.Holder(new TextSettingsCell(parent.getContext(), resourceProvider));
+            }
             DialogCell cell = new DialogCell(null, parent.getContext(), false, false, currentAccount, resourceProvider);
             cell.setLayoutParams(new RecyclerView.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, AndroidUtilities.dp(72)));
@@ -372,6 +405,12 @@ public class BookmarksFragment extends BaseFragment {
 
         @Override
         public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
+            if (holder.itemView instanceof LoadingCell) return;
+            if (holder.itemView instanceof TextSettingsCell) {
+                ((TextSettingsCell) holder.itemView).setText(
+                        SessionUi.text(holder.itemView.getContext(), failure).toString().replace('\n', '，'), false);
+                return;
+            }
             DialogCell cell = (DialogCell) holder.itemView;
             Bookmark bookmark = bookmarks.get(position);
             cell.setDialog(DiscourseRows.bookmarkRow(bookmark));
@@ -388,12 +427,12 @@ public class BookmarksFragment extends BaseFragment {
 
         @Override
         public int getItemCount() {
-            return bookmarks.size();
+            return bookmarks.size() + (!bookmarks.isEmpty() && (loading || failure != null) ? 1 : 0);
         }
 
         @Override
         public boolean isEnabled(RecyclerView.ViewHolder holder) {
-            return true;
+            return !(holder.itemView instanceof LoadingCell);
         }
     }
 }

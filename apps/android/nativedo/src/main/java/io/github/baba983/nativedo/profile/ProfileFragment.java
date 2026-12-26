@@ -53,6 +53,7 @@ import org.telegram.ui.Cells.DialogCell;
 import org.telegram.ui.Cells.HeaderCell;
 import org.telegram.ui.Cells.ShadowSectionCell;
 import org.telegram.ui.Cells.TextDetailCell;
+import org.telegram.ui.Cells.TextSettingsCell;
 import org.telegram.ui.Cells.TextInfoPrivacyCell;
 import org.telegram.ui.Components.AnimatedClickableSmallTextView;
 import org.telegram.ui.Components.CubicBezierInterpolator;
@@ -2120,6 +2121,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         boolean loading;
         boolean finished;
         boolean firstLoaded;
+        SessionUiState failure;
         /**
          * Bumped when the account the root follows changes. A page captures it before a read and
          * drops its own answer if it no longer matches, so a late page of the previous account's
@@ -2150,6 +2152,10 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
             listView.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundGray));
             listView.setPadding(0, AndroidUtilities.dp(ProfileSharedMediaView.PAGE_TOP_PADDING_DP), 0, listBottomPadding());
             listView.setOnItemClickListener((view, position) -> {
+                if (view instanceof TextSettingsCell) {
+                    retryPage();
+                    return;
+                }
                 Object item = position >= 0 && position < items.size() ? items.get(position) : null;
                 if (item instanceof TopicSummary) {
                     presentAction((TopicSummary) item);
@@ -2176,6 +2182,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
             // The view consumes touches in its own constructor; a page with nothing to show has
             // nothing to tap, but the swipe between pages must stay possible.
             empty.setOnTouchListener(null);
+            empty.setOnClickListener(view -> retryPage());
             empty.setClickable(false);
 
             root.addView(listView, LayoutHelper.createFrame(
@@ -2205,13 +2212,14 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
             loading = false;
             finished = false;
             firstLoaded = false;
+            failure = null;
             avatarRequests.clear();
             adapter.notifyDataSetChanged();
             updateLoadingState();
         }
 
         void loadMoreIfNeeded() {
-            if (loading || finished || items.isEmpty()) {
+            if (loading || finished || failure != null || items.isEmpty()) {
                 return;
             }
             LinearLayoutManager manager = (LinearLayoutManager) listView.getLayoutManager();
@@ -2223,11 +2231,32 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
             loadPage();
         }
 
+        void retryPage() {
+            if (failure == null || loading || isFinished) return;
+            SessionUiAction action = SessionUi.action(failure);
+            if (action == SessionUiAction.Retry) {
+                loadPage();
+            } else {
+                openRecovery(action == SessionUiAction.OpenVerification);
+            }
+        }
+
+        void pageFailed(Throwable error) {
+            loading = false;
+            failure = SessionUi.stateForLoadFailure(error);
+            if (!items.isEmpty()) adapter.notifyItemInserted(items.size());
+            updateLoadingState();
+        }
+
         void loadPage() {
             if (loading || finished || container == null) {
                 return;
             }
             loading = true;
+            if (failure != null) {
+                failure = null;
+                if (!items.isEmpty()) adapter.notifyItemRemoved(items.size());
+            }
             updateLoadingState();
             // The account this read is for; if it changes before the page lands, the page is dropped.
             final int epoch = generation;
@@ -2249,10 +2278,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
                         if (epoch != generation) {
                             return kotlin.Unit.INSTANCE;
                         }
-                        loading = false;
-                        finished = true;
-                        FileLog.e("profile bookmarks failed", error);
-                        updateLoadingState();
+                        pageFailed(error);
                         return kotlin.Unit.INSTANCE;
                     });
                     break;
@@ -2272,10 +2298,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
                         if (epoch != generation) {
                             return kotlin.Unit.INSTANCE;
                         }
-                        loading = false;
-                        finished = true;
-                        FileLog.e("profile badges failed", error);
-                        updateLoadingState();
+                        pageFailed(error);
                         return kotlin.Unit.INSTANCE;
                     });
                     break;
@@ -2301,6 +2324,8 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
 
         void updateLoadingState() {
             boolean hasRows = !items.isEmpty();
+            empty.setClickable(failure != null && !hasRows);
+            empty.setText(failure == null ? emptyText(tab) : SessionUi.text(empty.getContext(), failure).toString());
             flicker.setVisibility(loading && !hasRows ? View.VISIBLE : View.GONE);
             empty.setVisibility(!loading && !hasRows && firstLoaded ? View.VISIBLE : View.GONE);
         }
@@ -2319,6 +2344,9 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         @Override
         public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
             Context context = parent.getContext();
+            if (viewType == TYPE_STATE) {
+                return new RecyclerListView.Holder(new TextSettingsCell(context, resourceProvider));
+            }
             if (viewType == TYPE_DETAIL) {
                 TextDetailCell cell = new TextDetailCell(context, resourceProvider, true, true);
                 cell.setLayoutParams(new RecyclerView.LayoutParams(
@@ -2335,6 +2363,11 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         @Override
         public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
             Object item = position < state.items.size() ? state.items.get(position) : null;
+            if (holder.itemView instanceof TextSettingsCell) {
+                ((TextSettingsCell) holder.itemView).setText(
+                        SessionUi.text(holder.itemView.getContext(), state.failure).toString().replace('\n', '，'), false);
+                return;
+            }
             if (holder.itemView instanceof TextDetailCell) {
                 if (item instanceof io.github.baba983.nativedo.core.model.UserBadge) {
                     io.github.baba983.nativedo.core.model.UserBadge badge =
@@ -2395,15 +2428,15 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
 
         @Override
         public int getItemViewType(int position) {
-            return position < state.items.size()
-                    && state.items.get(position) instanceof io.github.baba983.nativedo.core.model.UserBadge
+            if (position == state.items.size()) return TYPE_STATE;
+            return state.items.get(position) instanceof io.github.baba983.nativedo.core.model.UserBadge
                     ? TYPE_DETAIL
                     : TYPE_ACTION;
         }
 
         @Override
         public int getItemCount() {
-            return state.items.size();
+            return state.items.size() + (!state.items.isEmpty() && state.failure != null ? 1 : 0);
         }
 
         @Override

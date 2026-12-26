@@ -45,6 +45,7 @@ import io.github.baba983.nativedo.core.session.AppSessionState;
 import io.github.baba983.nativedo.topic.RowsAdapter;
 import io.github.baba983.nativedo.feature.notifications.data.NotificationRepository;
 import io.github.baba983.nativedo.messagecenter.MessageCenterChild;
+import io.github.baba983.nativedo.messagecenter.PageTail;
 import io.github.baba983.nativedo.sessionui.SessionUi;
 import io.github.baba983.nativedo.sessionui.SessionUiAction;
 import io.github.baba983.nativedo.sessionui.SessionUiState;
@@ -131,6 +132,7 @@ public class NotificationsFragment extends BaseFragment
     private final List<TLRPC.User> actors = new ArrayList<>();
     private AppContainer container;
     private boolean loading;
+    private PageTail tail = PageTail.NONE;
     /** Which of the kinds the list is narrowed to; 0 is all of them. */
     private int kind;
     /** Whether the reader has no notifications at all, which is its own row. */
@@ -267,14 +269,17 @@ public class NotificationsFragment extends BaseFragment
         listView.setClipToPadding(false);
         checkUi_listPadding();
         listView.setOnItemClickListener((view, position) -> {
-            if (stateUi != null) {
+            if (view instanceof org.telegram.ui.Cells.TextSettingsCell) {
+                if (tail == PageTail.RETRY && position == rowsAbove() + items.size()) loadPage();
+            } else if (stateUi != null) {
                 onStateAction();
-            } else if (position >= rowsAbove() && position - rowsAbove() < items.size()) {
+            } else if (view instanceof DialogCell && position >= rowsAbove() && position - rowsAbove() < items.size()) {
                 open(items.get(position - rowsAbove()));
             }
         });
         listView.setOnItemLongClickListener((view, position) -> {
-            if (stateUi != null || position < rowsAbove() || position - rowsAbove() >= items.size()) {
+            if (!(view instanceof DialogCell) || stateUi != null || position < rowsAbove()
+                    || position - rowsAbove() >= items.size()) {
                 return false;
             }
             NotificationItem item = items.get(position - rowsAbove());
@@ -294,7 +299,9 @@ public class NotificationsFragment extends BaseFragment
         listView.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
             public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
-                loadNextPageIfNeeded();
+                recyclerView.post(() -> {
+                    if (recyclerView == listView && fragmentView != null) loadNextPageIfNeeded();
+                });
             }
         });
 
@@ -353,6 +360,7 @@ public class NotificationsFragment extends BaseFragment
         loadEpoch++;
         // The answers still out belong to the old views and are dropped, so nothing is waiting.
         loading = false;
+        tail = PageTail.NONE;
         refreshAgain = false;
         readsInFlight.clear();
         allReadInFlight = false;
@@ -417,6 +425,7 @@ public class NotificationsFragment extends BaseFragment
         actors.clear();
         empty = false;
         loading = false;
+        tail = PageTail.NONE;
         nextBeforeCreatedAt = null;
         nextBeforeId = 0;
         hasMore = true;
@@ -894,6 +903,8 @@ public class NotificationsFragment extends BaseFragment
         if (older == 0 || older == items.size()) {
             NotificationCursor cursor = page.getNextCursor();
             hasMore = cursor != null && !page.getItems().isEmpty();
+            if (!hasMore || cursor.getBeforeId() != nextBeforeId
+                    || !cursor.getBeforeCreatedAt().equals(nextBeforeCreatedAt)) tail = PageTail.NONE;
             nextBeforeCreatedAt = hasMore ? cursor.getBeforeCreatedAt() : null;
             nextBeforeId = hasMore ? cursor.getBeforeId() : 0;
         } else {
@@ -939,6 +950,10 @@ public class NotificationsFragment extends BaseFragment
         }
         String username = ((AppSessionState.Authenticated) lastSessionState).getUsername();
         loading = true;
+        if (!items.isEmpty()) {
+            tail = PageTail.LOADING;
+            notifyRowsChanged();
+        }
         final String askedBeforeCreatedAt = nextBeforeCreatedAt;
         final long askedBeforeId = nextBeforeId;
         // The account this read is for; if it changes before the page lands, the page is dropped.
@@ -949,10 +964,13 @@ public class NotificationsFragment extends BaseFragment
                 return kotlin.Unit.INSTANCE;
             }
             stateUi = null;
-            int added = page.getItems().size();
+            tail = PageTail.NONE;
+            int added = 0;
             for (NotificationItem item : page.getItems()) {
+                if (itemById(item.getId()) != null) continue;
                 items.add(item);
                 actors.add(actor(item));
+                added++;
             }
             // The end of the list is a page that brought nothing new or carried no cursor; a
             // cursor equal to the one just asked cannot loop the reader through the same page.
@@ -980,11 +998,10 @@ public class NotificationsFragment extends BaseFragment
                 return kotlin.Unit.INSTANCE;
             }
             FileLog.e("notifications failed", error);
-            // A read that did not arrive is its own explicit state, not a blank list - but only
-            // while there is nothing to read: a page that failed with rows already on screen leaves
-            // them standing, the way a topic page does, and the next scroll asks again.
             if (items.isEmpty()) {
                 stateUi = SessionUi.stateForLoadFailure(error);
+            } else {
+                tail = PageTail.RETRY;
             }
             notifyRowsChanged();
             readEnded();
@@ -994,7 +1011,7 @@ public class NotificationsFragment extends BaseFragment
 
     /** Asks for the next page once the reader is within a few rows of the end of this one. */
     private void loadNextPageIfNeeded() {
-        if (listView == null || listView.getAdapter() == null || items.isEmpty() || !hasMore) {
+        if (tail != PageTail.NONE || listView == null || listView.getAdapter() == null || items.isEmpty() || !hasMore) {
             return;
         }
         LinearLayoutManager manager = (LinearLayoutManager) listView.getLayoutManager();
@@ -1082,6 +1099,7 @@ public class NotificationsFragment extends BaseFragment
         @Override
         public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
             Context context = parent.getContext();
+            if (PageTail.isTail(viewType)) return PageTail.create(context, viewType, resourceProvider);
             if (viewType == TYPE_KIND) {
                 org.telegram.ui.Cells.GraySectionCell cell =
                         new org.telegram.ui.Cells.GraySectionCell(context, resourceProvider);
@@ -1103,6 +1121,7 @@ public class NotificationsFragment extends BaseFragment
 
         @Override
         public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
+            if (PageTail.isTail(holder.getItemViewType())) return;
             if (holder.getItemViewType() == TYPE_KIND) {
                 ((org.telegram.ui.Cells.GraySectionCell) holder.itemView).setText(
                         KIND_LABELS[kind], "显示全部", view -> showKind(0));
@@ -1139,7 +1158,8 @@ public class NotificationsFragment extends BaseFragment
             if (position < rowsAbove()) {
                 return TYPE_KIND;
             }
-            return empty ? TYPE_NOTE : TYPE_NOTIFICATION;
+            if (empty) return TYPE_NOTE;
+            return position == rowsAbove() + items.size() ? tail.type : TYPE_NOTIFICATION;
         }
 
         @Override
@@ -1148,11 +1168,12 @@ public class NotificationsFragment extends BaseFragment
                 // The whole-page state view stands in for the list; no list row is drawn for it.
                 return 0;
             }
-            return rowsAbove() + (empty ? 1 : items.size());
+            return rowsAbove() + (empty ? 1 : items.size() + tail.count());
         }
 
         @Override
         public boolean isEnabled(RecyclerView.ViewHolder holder) {
+            if (PageTail.isTail(holder.getItemViewType())) return holder.getItemViewType() == PageTail.RETRY.type;
             if (stateUi != null) {
                 return SessionUi.hasAction(stateUi);
             }

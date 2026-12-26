@@ -52,6 +52,7 @@ import io.github.baba983.nativedo.feature.messages.data.PrivateMessageBox;
 import io.github.baba983.nativedo.topic.RowsAdapter;
 import io.github.baba983.nativedo.feature.topic.data.TopicReadMarks;
 import io.github.baba983.nativedo.messagecenter.MessageCenterChild;
+import io.github.baba983.nativedo.messagecenter.PageTail;
 import io.github.baba983.nativedo.sessionui.SessionUi;
 import io.github.baba983.nativedo.sessionui.SessionUiAction;
 import io.github.baba983.nativedo.sessionui.SessionUiState;
@@ -483,6 +484,7 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
         for (BoxPage page : pages) {
             if (page.loading) {
                 page.loading = false;
+                page.tail = PageTail.NONE;
                 page.loaded = false;
             }
             page.detachViews();
@@ -836,6 +838,7 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
         } else {
             page.page = 1;
             page.reachedTheEnd = isAll;
+            if (isAll || !overlaps) page.tail = PageTail.NONE;
         }
         page.seenIds.clear();
         page.seenIds.addAll(ids);
@@ -917,14 +920,16 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
         // cut every row at the band's edge instead.
         list.setClipToPadding(false);
         list.setOnItemClickListener((view, position) -> {
-            if (page.stateUi != null) {
+            if (view instanceof org.telegram.ui.Cells.TextSettingsCell) {
+                if (page.tail == PageTail.RETRY && position == page.items.size()) loadPage(page);
+            } else if (page.stateUi != null) {
                 onStateAction(page);
-            } else if (position >= 0 && position < page.items.size()) {
+            } else if (view instanceof DialogCell && position >= 0 && position < page.items.size()) {
                 open(page.items.get(position));
             }
         });
         list.setOnItemLongClickListener((view, position) -> {
-            if (page.stateUi != null || position < 0 || position >= page.items.size()
+            if (!(view instanceof DialogCell) || page.stateUi != null || position < 0 || position >= page.items.size()
                     || container == null || getParentActivity() == null) {
                 return false;
             }
@@ -950,7 +955,9 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
         list.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
             public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
-                loadNextPageIfNeeded(page);
+                recyclerView.post(() -> {
+                    if (recyclerView == page.listView) loadNextPageIfNeeded(page);
+                });
             }
         });
         page.listView = list;
@@ -1000,6 +1007,10 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
         }
         page.loaded = true;
         page.loading = true;
+        if (!page.items.isEmpty()) {
+            page.tail = PageTail.LOADING;
+            notifyRowsChanged(page);
+        }
         final int asked = page.page;
         final int epoch = loadEpoch;
         final String askedUsername = username;
@@ -1009,6 +1020,7 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
                 return kotlin.Unit.INSTANCE;
             }
             page.stateUi = null;
+            page.tail = PageTail.NONE;
             page.page = asked + 1;
             int added = 0;
             for (TopicSummary topic : loaded.getTopics()) {
@@ -1032,11 +1044,11 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
                 return kotlin.Unit.INSTANCE;
             }
             FileLog.e("private messages failed", error);
-            // A read that did not arrive is its own explicit state, not a blank list - but only
-            // while there is nothing to read: a page that failed with rows already on screen leaves
-            // them standing, and the next scroll asks again.
             if (page.items.isEmpty()) {
+                page.tail = PageTail.NONE;
                 page.stateUi = SessionUi.stateForLoadFailure(error);
+            } else {
+                page.tail = PageTail.RETRY;
             }
             notifyRowsChanged(page);
             readEnded(page);
@@ -1046,7 +1058,7 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
 
     /** Asks for the next page once the reader is within a few rows of the end of this one. */
     private void loadNextPageIfNeeded(BoxPage page) {
-        if (page.listView == null || page.listView.getAdapter() == null
+        if (page.tail != PageTail.NONE || page.listView == null || page.listView.getAdapter() == null
                 || page.items.isEmpty() || page.reachedTheEnd) {
             return;
         }
@@ -1278,6 +1290,7 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
         Parcelable layoutManagerState;
 
         boolean loading;
+        PageTail tail = PageTail.NONE;
         /** Whether the box holds nothing at all, which is its own row rather than a blank list. */
         boolean empty;
         /** Set once a read has been sent for this box: switching back to it does not re-read it. */
@@ -1315,6 +1328,7 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
             seenIds.clear();
             stateUi = null;
             loading = false;
+            tail = PageTail.NONE;
             empty = false;
             loaded = false;
             stale = false;
@@ -1395,6 +1409,7 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
             if (page.empty) {
                 return page.box;
             }
+            if (position == page.items.size()) return page.tail;
             TopicSummary topic = page.items.get(position);
             return Arrays.asList(topic, TopicReadMarks.INSTANCE.isReadInFull(topic.getId()));
         }
@@ -1403,6 +1418,7 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
         @Override
         public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
             Context context = parent.getContext();
+            if (PageTail.isTail(viewType)) return PageTail.create(context, viewType, resourceProvider);
             if (viewType == TYPE_NOTE || viewType == TYPE_STATE) {
                 TextInfoPrivacyCell cell = new TextInfoPrivacyCell(context, resourceProvider);
                 cell.setLayoutParams(new RecyclerView.LayoutParams(
@@ -1417,6 +1433,7 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
 
         @Override
         public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
+            if (PageTail.isTail(holder.getItemViewType())) return;
             if (holder.itemView instanceof TextInfoPrivacyCell) {
                 String text = page.stateUi != null
                         ? SessionUi.text(holder.itemView.getContext(), page.stateUi).toString()
@@ -1450,7 +1467,8 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
             if (page.stateUi != null) {
                 return TYPE_STATE;
             }
-            return page.empty ? TYPE_NOTE : TYPE_MESSAGE;
+            if (page.empty) return TYPE_NOTE;
+            return position == page.items.size() ? page.tail.type : TYPE_MESSAGE;
         }
 
         @Override
@@ -1458,11 +1476,12 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
             if (page.stateUi != null) {
                 return 1;
             }
-            return page.empty ? 1 : page.items.size();
+            return page.empty ? 1 : page.items.size() + page.tail.count();
         }
 
         @Override
         public boolean isEnabled(RecyclerView.ViewHolder holder) {
+            if (PageTail.isTail(holder.getItemViewType())) return holder.getItemViewType() == PageTail.RETRY.type;
             if (page.stateUi != null) {
                 return SessionUi.hasAction(page.stateUi);
             }

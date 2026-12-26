@@ -199,6 +199,14 @@ public class TopicListFragment extends BaseFragment
         if (tagItem != null) {
             tagItem.setIconColor(getThemedColor(selectedTag != null
                     ? Theme.key_featuredStickers_addButton : Theme.key_actionBarDefaultIcon));
+            String label = "标签筛选";
+            if (selectedTag != null) label += "，已选 #" + selectedTag.getName();
+            if (!sessionReady) label += "，等待登录确认";
+            else if (tagsLoading) label += "，正在加载";
+            else if (tagsFailure != null) label += SessionUi.action(tagsFailure) == SessionUiAction.Retry
+                    ? "，加载失败，查看重试选项" : "，" + SessionUi.text(tagItem.getContext(), tagsFailure);
+            else if (tags.isEmpty()) label += "，暂无可选标签";
+            tagItem.setContentDescription(label);
         }
     }
 
@@ -335,6 +343,10 @@ public class TopicListFragment extends BaseFragment
     private final List<CategorySummary> categories = new ArrayList<>();
     /** The site's tags, in its own order, read once for the tag dialog. */
     private final List<Tag> tags = new ArrayList<>();
+    private int tagsGeneration;
+    private boolean tagsLoading;
+    private SessionUiState tagsFailure;
+    private SearchPickerSheet tagSheet;
     /** The tag the list is filtered by, or null while it is not filtered by one. */
     private Tag selectedTag;
     /** The category a link opened this list on; null for the home list and its other feeds. */
@@ -2849,6 +2861,7 @@ public class TopicListFragment extends BaseFragment
     }
 
     private void stopSessionObservation() {
+        resetTags();
         if (sessionObserver != null) {
             SessionUi.cancel(sessionObserver);
             sessionObserver = null;
@@ -2869,6 +2882,10 @@ public class TopicListFragment extends BaseFragment
         sessionReady = state instanceof AppSessionState.Authenticated;
         updateHomeEntrances();
         if (identityChanged) {
+            resetTags();
+            // Keep an incoming link through the initial session gate, not a previous reader's filter.
+            if (wasAuthenticated) selectedTag = null;
+            updateTagActions();
             if (searchPanel != null) searchPanel.resetHistory();
             invalidateFeeds();
             notifyFeedsChanged();
@@ -3559,28 +3576,41 @@ public class TopicListFragment extends BaseFragment
         actionBar.setTitle(title.length() > 0 ? title.toString() : HOME_TITLE);
     }
 
-    /**
-     * The site's tags, for the tag dialog. A failure leaves the item opening nothing, which is what a
-     * site that could not be read can offer - the list itself is unaffected.
-     */
-    private void loadTags() {
-        if (!sessionReady) {
-            // The tag list is a session read; it waits with the feed until the identity is confirmed.
-            return;
+    private void resetTags() {
+        tagsGeneration++;
+        tagsLoading = false;
+        tagsFailure = null;
+        tags.clear();
+        if (tagSheet != null) {
+            tagSheet.dismiss();
+            tagSheet = null;
         }
-        final String identityAtRequest = SessionUi.identity(lastSessionState);
+    }
+
+    /** A tag request belongs to this view and this account, including after a switch back. */
+    private void loadTags() {
+        if (!sessionReady || tagsLoading) return;
+        final int generation = ++tagsGeneration;
+        tagsLoading = true;
+        tagsFailure = null;
+        updateTagIcon();
         DiscourseLoader.INSTANCE.tags(container,
                 loaded -> {
-                    // An answer that arrives after the reader changed must not fill this dialog.
-                    if (SessionUi.identity(lastSessionState).equals(identityAtRequest)) {
+                    if (generation == tagsGeneration) {
+                        tagsLoading = false;
                         tags.clear();
                         tags.addAll(loaded);
                         nameSelectedTag();
+                        updateTagIcon();
                     }
                     return kotlin.Unit.INSTANCE;
                 },
                 error -> {
-                    FileLog.e("topic list tags failed", error);
+                    if (generation == tagsGeneration) {
+                        tagsLoading = false;
+                        tagsFailure = SessionUi.stateForLoadFailure(error);
+                        updateTagIcon();
+                    }
                     return kotlin.Unit.INSTANCE;
                 });
     }
@@ -3606,10 +3636,33 @@ public class TopicListFragment extends BaseFragment
 
     /** The site's tags in a searchable sheet; the tag in hand is checked and can be dropped there. */
     private void pickTag() {
-        if (getParentActivity() == null || tags.isEmpty()) {
+        if (getParentActivity() == null || !sessionReady) return;
+        if (tagsFailure != null) {
+            SessionUiAction action = SessionUi.action(tagsFailure);
+            if (action != SessionUiAction.Retry) {
+                openRecovery(action == SessionUiAction.OpenVerification);
+                return;
+            }
+            final int generation = tagsGeneration;
+            org.telegram.ui.Components.BulletinFactory.of(this).createSimpleBulletin(
+                    org.telegram.messenger.R.raw.chats_infotip, "标签加载失败", "重试",
+                    org.telegram.ui.Components.Bulletin.DURATION_PROLONG, () -> {
+                        if (generation == tagsGeneration && !isFinished) loadTags();
+                    }).show();
             return;
         }
-        showDialog(SearchPickerSheet.forTags(this, tags, selectedTag, this::selectTag));
+        if (tagsLoading || (tags.isEmpty() && selectedTag == null)) {
+            org.telegram.ui.Components.BulletinFactory.of(this).createSimpleBulletin(
+                    org.telegram.messenger.R.raw.chats_infotip, tagsLoading ? "正在加载标签" : "暂无可选标签").show();
+            return;
+        }
+        final int generation = tagsGeneration;
+        tagSheet = SearchPickerSheet.forTags(this, new ArrayList<>(tags), selectedTag, tag -> {
+            if (generation == tagsGeneration) selectTag(tag);
+        });
+        showDialog(tagSheet, dialog -> {
+            if (tagSheet == dialog) tagSheet = null;
+        });
     }
 
     /** Picks a tag (or drops the one in hand) and reads the list again for it. */

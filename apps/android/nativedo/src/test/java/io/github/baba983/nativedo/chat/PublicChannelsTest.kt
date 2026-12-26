@@ -84,6 +84,42 @@ internal class PublicChannelsTest {
     }
 
     @Test
+    fun failedChannelPageKeepsRowsUntilAnExplicitRetryAtTheSameOffset() {
+        val path = "chat/api/channels.json"
+        val failed = java.util.concurrent.atomic.AtomicBoolean(false)
+        site.serveResponseByQuery(path) { line ->
+            val response = okhttp3.mockwebserver.MockResponse().setHeader("Content-Type", "application/json")
+            when {
+                "offset=0" in line -> response.setBody(harness.fixture("chat-channels.json"))
+                !failed.getAndSet(true) -> response.setResponseCode(500)
+                else -> response.setBody(manyChannels(1))
+            }
+        }
+        harness.bootApp()
+        harness.await("the home list") { harness.visibleFragmentName() == "TopicListFragment" }
+        val page = PublicChannelsFragment.create()
+        harness.present(page)
+        harness.await("the channel retry below both rows") {
+            page.listViewForTest()?.findViewHolderForAdapterPosition(2)?.itemView is org.telegram.ui.Cells.TextSettingsCell
+        }
+        val list = page.listViewForTest()!!
+        assertEquals(listOf("站点反馈", "闲聊"), rowNames(list))
+        harness.renderApp("channels-page-retry")
+        assertEquals(2, site.queriesFor(path).size)
+        val retry = list.findViewHolderForAdapterPosition(2)!!.itemView
+        assertTrue(retry.isEnabled && !list.longClickItem(retry, 2))
+        list.clickItem(retry, 2)
+        list.clickItem(retry, 2)
+        harness.await("a channel, not a footer, at position two") { rowNames(list).lastOrNull() == "频道 0" }
+        val queries = site.queriesFor(path)
+        assertEquals(3, queries.size)
+        assertTrue("offset=25" in queries[1])
+        assertEquals(queries[1], queries[2])
+        assertEquals(3, page.channelCount())
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
     fun theListShowsPublicChannelsAndARowOpensItsConversation() {
         site.serveJson("chat/api/channels.json", harness.fixture("chat-channels.json"))
         site.serveJson("chat/api/channels/71.json", harness.fixture("chat-channel.json"))

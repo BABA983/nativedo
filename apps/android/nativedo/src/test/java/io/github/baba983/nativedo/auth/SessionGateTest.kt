@@ -8,6 +8,7 @@ import io.github.baba983.nativedo.core.session.SessionExpiredReason
 import io.github.baba983.nativedo.core.session.SessionSnapshot
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
+import io.github.baba983.nativedo.harness.awaitNote
 import io.github.baba983.nativedo.harness.contentListOf
 import io.github.baba983.nativedo.harness.shadows.ShadowAnimatedFileNative
 import io.github.baba983.nativedo.harness.shadows.ShadowConnectionsManager
@@ -92,6 +93,88 @@ internal class SessionGateTest {
 
         println("gate: fragment = " + currentFragmentName())
         assertEquals("LoginWebViewFragment", currentFragmentName())
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun deviceCountdownUsesTheGrantDeadlineAndNeverRestartsPollingOnResume() {
+        containerWithNoSession()
+        val create = "user-api-key/device.json"
+        val poll = "user-api-key/device/poll.json"
+        site.serveJson(create, """{"device_code":"fake","user_code":"TEST-ONLY","verification_uri":"https://linux.do/login/device","expires_in":65,"interval":10}""")
+        site.serveJson(poll, """{"status":"access_denied"}""")
+        harness.bootApp()
+        harness.await("the login gate") { currentFragmentName() == "LoginWebViewFragment" }
+        var now = 100_000L
+        val fragment = io.github.baba983.nativedo.auth.device.DeviceLoginFragment { now }
+        harness.present(fragment)
+        fun actions() = viewsUnder(fragment.fragmentView)
+            .filterIsInstance<org.telegram.ui.Stories.recorder.ButtonWithCounterView>().filter { it.isShown }
+            .associateBy { it.contentDescription.toString() }
+        val open = "在系统浏览器中打开授权页"
+        val retry = "重新申请授权码"
+        harness.await("the grant") { open in actions() }
+        val browser = actions().getValue(open)
+        val copy = actions().getValue("复制授权码")
+        val count = org.robolectric.util.ReflectionHelpers.getField<org.telegram.ui.Components.AnimatedTextView.AnimatedTextDrawable>(browser, "countText")
+        assertEquals("1:05", count.text.toString())
+        now += 1_000
+        harness.idleClock(1050)
+        assertEquals("1:04", count.text.toString())
+        fragment.onPause()
+        now += 60_500
+        harness.idleClock(1050)
+        assertEquals("1:04", count.text.toString())
+        fragment.onResume()
+        assertEquals("0:04", count.text.toString())
+        harness.renderApp("device-login-countdown-resumed")
+        copy.performClick()
+        val clipboard = harness.activity.getSystemService(android.content.ClipboardManager::class.java)!!
+        val clip = clipboard.primaryClip!!
+        assertTrue(clip.description.extras!!.getBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE))
+        assertTrue(clip.getItemAt(0).text.toString() == "TEST-ONLY")
+        assertNull(org.telegram.ui.Components.Bulletin.getVisibleBulletin())
+        assertTrue(org.robolectric.shadows.ShadowLog.getLogsForTag("NativeDoDeviceLogin").none { "TEST-ONLY" in it.msg })
+        clipboard.clearPrimaryClip()
+        fragment.onPause()
+        now += 3500
+        fragment.onResume()
+        assertEquals(setOf(retry), actions().keys)
+        assertTrue(count.text.isNullOrEmpty())
+        copy.performClick()
+        browser.performClick()
+        assertNull(clipboard.primaryClip)
+        assertNull(org.robolectric.Shadows.shadowOf(harness.activity).nextStartedActivity)
+        assertEquals(1, site.queriesFor(create).size)
+        assertTrue(site.queriesFor(poll).isEmpty())
+
+        actions().getValue(retry).performClick()
+        harness.await("a foreground grant") { open in actions() }
+        now += 65_000
+        harness.idleClock(1050)
+        assertEquals(setOf(retry), actions().keys)
+        assertTrue(site.queriesFor(poll).isEmpty())
+
+        actions().getValue(retry).performClick()
+        harness.await("the next grant") { open in actions() }
+        org.robolectric.Shadows.shadowOf(harness.activity).removeSystemService(android.content.Context.CLIPBOARD_SERVICE)
+        copy.performClick()
+        harness.awaitNote("无法复制授权码")
+        harness.idleClock(350)
+        harness.renderApp("device-login-copy-failed")
+        harness.idleClock(10_100)
+        harness.await("denial removes both grant actions") { actions().keys == setOf(retry) }
+        assertTrue(count.text.isNullOrEmpty())
+        assertEquals(1, site.queriesFor(poll).size)
+        harness.renderApp("device-login-denied")
+
+        actions().getValue(retry).performClick()
+        harness.await("a grant to abandon") { open in actions() }
+        fragment.finishFragment(false)
+        now += 70_000
+        harness.idleClock(10_100)
+        assertEquals("1:05", count.text.toString())
+        assertEquals(1, site.queriesFor(poll).size)
         harness.assertNoTelegramSideEffects()
     }
 

@@ -4,8 +4,7 @@ import android.util.Log
 
 /**
  * Fixed event names and server statuses for `adb logcat -s NativeDoDeviceLogin`. It never records
- * the User API Key, the device code, cookies, or request bodies. The `user_code` may appear: it is
- * the short-lived code the reader is meant to see, and it is useless without a signed-in approval.
+ * the User API Key, the device code, the user code, cookies, or request bodies.
  */
 internal object DeviceLoginDiagnostics {
 

@@ -108,9 +108,10 @@ public class DiagnosticsFragment extends UniversalFragment {
             }
         } else if (item.id == COPY_CRASH) {
             String report = io.github.baba983.nativedo.diagnostics.CrashReports.latest(getContext());
-            if (report != null) {
-                org.telegram.messenger.AndroidUtilities.addToClipboard(report);
-                notice(false, "已复制", "最近一次闪退报告已复制，可以粘贴到问题描述里。");
+            if (report != null && org.telegram.messenger.AndroidUtilities.addToClipboard(report)) {
+                org.telegram.ui.Components.BulletinFactory.of(this).createCopyBulletin("闪退报告已复制").show();
+            } else {
+                notice(true, "复制失败", "无法复制闪退报告，请稍后重试。");
             }
         } else if (item.id == EXPORT) {
             busy = true;

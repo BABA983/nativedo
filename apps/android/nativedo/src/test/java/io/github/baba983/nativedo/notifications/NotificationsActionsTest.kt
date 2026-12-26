@@ -223,6 +223,60 @@ internal class NotificationsActionsTest {
         assertTrue("the badge's own page: $opened", opened.any { it.endsWith("/badges/12/warm?username=baba") })
     }
 
+    @Test
+    fun failedFilteredPageRetriesItsCursorWithoutOpeningARow() {
+        val failed = java.util.concurrent.atomic.AtomicBoolean(false)
+        val release = CountDownLatch(1)
+        site.serveResponseByQuery("notifications.json") { line ->
+            val response = MockResponse().setHeader("Content-Type", "application/json")
+            when {
+                "liked" !in line -> response.setBody(notificationsJson())
+                "before_id" !in line -> response.setBody(notificationsJson(hasMore = true))
+                !failed.getAndSet(true) -> response.setResponseCode(500)
+                else -> {
+                    release.await(30, TimeUnit.SECONDS)
+                    response.setBody(pageWithThirdNotification())
+                }
+            }
+        }
+        try {
+            harness.bootApp()
+            harness.await("the home list") { rowCount() == 2 }
+            presentNotifications()
+            pickKind("赞")
+            harness.await("retry below the kind header and two notifications") {
+                listView()?.findViewHolderForAdapterPosition(3)?.itemView is org.telegram.ui.Cells.TextSettingsCell
+            }
+            loadNextPage()
+            harness.renderApp("notifications-page-retry")
+            fun cursors() = site.queriesFor("notifications.json").filter { "before_id=" in it }
+            assertEquals(1, cursors().size)
+            val list = listView()!!
+            val retry = list.findViewHolderForAdapterPosition(3)!!.itemView
+            assertTrue(retry.isEnabled && !list.longClickItem(retry, 3))
+            list.clickItem(retry, 3)
+            list.clickItem(retry, 3)
+            harness.await("the one retry in flight") {
+                cursors().size == 2 && list.findViewHolderForAdapterPosition(3)?.itemView is org.telegram.ui.Cells.LoadingCell
+            }
+            assertEquals(2, notificationCells().size)
+            val loading = list.findViewHolderForAdapterPosition(3)!!.itemView
+            assertTrue(!loading.isEnabled && !list.longClickItem(loading, 3))
+            list.clickItem(loading, 3)
+            harness.drawApp()
+            harness.idleClock(100)
+            harness.renderApp("notifications-page-loading")
+            release.countDown()
+            harness.await("three notifications and no tail") { notificationCells().size == 3 && rowCount() == 4 }
+            assertEquals(listOf(cursors().first(), cursors().first()), cursors())
+            assertTrue("liked" in cursors().first() && "before_id=$BADGE_ID" in cursors().first())
+            assertEquals(0, markReadRequests())
+            harness.assertNoTelegramSideEffects()
+        } finally {
+            release.countDown()
+        }
+    }
+
     /**
      * One kind of notification. The failure modes: older pages asked without the kind, so others
      * slip in; rows and taps one off because of the kind's own row; a late answer for the list
@@ -243,7 +297,7 @@ internal class NotificationsActionsTest {
         harness.await("the topic list to load") { rowCount() == 2 }
         presentNotifications()
         pickKind("赞")
-        harness.await("two pages of likes under the kind's row") { rowCount() == 3 }
+        harness.await("two pages of likes under the kind's row") { rowCount() == 3 && notificationCells().size == 2 }
         harness.layoutApp()
         harness.renderApp("notifications-likes")
         assertEquals(listOf("话题甲" to "searcher · 回应了你的帖子", "话题甲" to "searcher · 赞了你的帖子"),
@@ -466,7 +520,7 @@ internal class NotificationsActionsTest {
         harness.bootApp()
         harness.await("the topic list to load") { rowCount() == 2 }
         presentNotifications()
-        assertEquals(2, rowCount())
+        assertEquals(2, notificationCells().size)
 
         allReadItem().performClick()
         harness.await("the all-read write to reach the site") { markReadRequests() >= 1 }
@@ -474,7 +528,7 @@ internal class NotificationsActionsTest {
         // A newer notification is already on the site and the list fetches it while the write is out.
         loadNextPage()
         releasePage.countDown()
-        harness.await("the newer notification to join the list") { rowCount() == 3 }
+        harness.await("the newer notification to join the list") { notificationCells().size == 3 }
         // The site rejects offset pagination outright; every page is asked for by the cursor
         // the previous page issued, and the first page by no cursor at all.
         val notificationQueries = site.queriesFor("notifications.json")
@@ -564,7 +618,7 @@ internal class NotificationsActionsTest {
 
     private fun presentNotifications() {
         harness.present(NotificationsFragment())
-        harness.await("the notifications to arrive") { rowCount() == 2 }
+        harness.await("the notifications to arrive") { notificationCells().size == 2 }
         harness.layoutApp()
     }
 

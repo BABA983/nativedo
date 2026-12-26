@@ -1,11 +1,18 @@
 package io.github.baba983.nativedo.diagnostics
 
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.DialogInterface
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
+import io.github.baba983.nativedo.harness.awaitNote
+import io.github.baba983.nativedo.harness.contentListOf
+import io.github.baba983.nativedo.harness.textsOf
 import io.github.baba983.nativedo.harness.shadows.ShadowAnimatedFileNative
 import io.github.baba983.nativedo.harness.shadows.ShadowConnectionsManager
 import io.github.baba983.nativedo.harness.shadows.ShadowIntro
@@ -17,6 +24,7 @@ import io.github.baba983.nativedo.harness.shadows.ShadowSQLiteCursor
 import io.github.baba983.nativedo.harness.shadows.ShadowSQLiteDatabase
 import io.github.baba983.nativedo.harness.shadows.ShadowSQLitePreparedStatement
 import io.github.baba983.nativedo.harness.shadows.ShadowUtilities
+import io.github.baba983.nativedo.topic.NoSystemClipboardNotice
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -30,6 +38,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 import org.telegram.messenger.ApplicationLoader
 import org.telegram.ui.ActionBar.AlertDialog
+import org.telegram.ui.Components.Bulletin
 
 /**
  * The crash record, from the crash to the report the reader can send. The failure modes: a crash
@@ -72,6 +81,92 @@ internal class CrashReportTest {
         site.stop()
     }
 
+    private fun bootWithCrash(): AlertDialog {
+        CrashReports.record(ApplicationLoader.applicationContext, "main", IllegalStateException("test crash"))
+        harness.bootApp()
+        harness.await("the crash prompt") { (ShadowDialog.getLatestDialog() as? AlertDialog)?.isShowing == true }
+        harness.layoutApp()
+        return ShadowDialog.getLatestDialog() as AlertDialog
+    }
+
+    private fun clickDiagnosticsCopy() {
+        harness.present(io.github.baba983.nativedo.settings.DiagnosticsFragment())
+        harness.layoutApp()
+        val list = checkNotNull(contentListOf(harness.activity))
+        list.scrollToPosition(list.adapter!!.itemCount - 1)
+        harness.layoutApp()
+        val row = (0 until list.childCount).map { list.getChildAt(it) }
+            .first { "复制最近一次闪退报告" in textsOf(it) }
+        list.clickItem(row, list.getChildAdapterPosition(row))
+    }
+
+    @Test
+    @Config(shadows = [NoSystemClipboardNotice::class])
+    fun promptAndDiagnosticsConfirmOnlyTheReportActuallyCopied() {
+        val prompt = bootWithCrash()
+        val clipboard = harness.activity.getSystemService(ClipboardManager::class.java)!!
+        val report = checkNotNull(CrashReports.latest(harness.activity))
+        prompt.getButton(DialogInterface.BUTTON_NEUTRAL).performClick()
+        val first = harness.awaitNote("闪退报告已复制")
+        assertTrue(clipboard.primaryClip!!.getItemAt(0).text.toString() == report)
+        harness.idleClock(400)
+        harness.renderApp("crash-prompt-copied")
+        clipboard.clearPrimaryClip()
+        clickDiagnosticsCopy()
+        assertTrue(first !== harness.awaitNote("闪退报告已复制"))
+        assertTrue(clipboard.primaryClip!!.getItemAt(0).text.toString() == report)
+        harness.idleClock(350)
+        harness.renderApp("diagnostics-crash-copied")
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun missingBrowserCopiesTheReportWithoutDuplicatingSystemFeedback() {
+        val prompt = bootWithCrash()
+        val app = org.robolectric.Shadows.shadowOf(org.robolectric.RuntimeEnvironment.getApplication())
+        app.checkActivities(true)
+        try {
+            prompt.getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+        } finally {
+            app.checkActivities(false)
+        }
+        harness.idleClock(400)
+        val clipboard = harness.activity.getSystemService(ClipboardManager::class.java)!!
+        assertTrue(clipboard.primaryClip!!.getItemAt(0).text.toString() == CrashReports.latest(harness.activity))
+        assertNull(Bulletin.getVisibleBulletin())
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    @Config(shadows = [NoSystemClipboardNotice::class])
+    fun blockedClipboardDoesNotClaimSuccessFromBrowserFallbackOrDiagnostics() {
+        val prompt = bootWithCrash()
+        val app = org.robolectric.Shadows.shadowOf(org.robolectric.RuntimeEnvironment.getApplication())
+        val context = ApplicationLoader.applicationContext
+        ApplicationLoader.applicationContext = object : ContextWrapper(context) {
+            override fun getSystemService(name: String): Any? {
+                if (name == Context.CLIPBOARD_SERVICE) throw SecurityException("Clipboard unavailable")
+                return super.getSystemService(name)
+            }
+        }
+        try {
+            app.checkActivities(true)
+            prompt.getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+            app.checkActivities(false)
+            harness.awaitNote("无法复制闪退报告")
+            harness.idleClock(400)
+            harness.renderApp("crash-fallback-copy-failed")
+            clickDiagnosticsCopy()
+            harness.awaitNote("复制失败")
+            harness.idleClock(350)
+            harness.renderApp("diagnostics-crash-copy-failed")
+        } finally {
+            app.checkActivities(false)
+            ApplicationLoader.applicationContext = context
+        }
+        harness.assertNoTelegramSideEffects()
+    }
+
     @Test
     fun aCrashIsOfferedOnceAsARedactedReport() {
         val context = ApplicationLoader.applicationContext
@@ -103,7 +198,6 @@ internal class CrashReportTest {
         assertEquals("GitHub's own bug template", "github.com", url.host)
         assertEquals("bug_report.yml", url.getQueryParameter("template"))
         val logs = url.getQueryParameter("logs")!!
-        println("crash report: logs =\n$logs")
         assertTrue("the exception and its cause", "Exception: java.lang.RuntimeException" in logs &&
             "Caused by: java.lang.IllegalStateException" in logs)
         assertTrue("with the frames that locate it", "CrashReportTest.aCrashIsOfferedOnceAsARedactedReport" in logs)

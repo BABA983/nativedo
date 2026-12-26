@@ -86,6 +86,64 @@ internal class BookmarksTest {
     }
 
     @Test
+    fun aFailedNextPageKeepsTheBookmarksAndWaitsForOneTapOnTheFooter() {
+        val route = "u/baba/bookmarks.json"
+        val release = java.util.concurrent.CountDownLatch(1)
+        val attempts = java.util.concurrent.atomic.AtomicInteger()
+        site.serveResponseByQuery(route) { path ->
+            val page = path.substringAfter("page=").substringBefore('&').toInt()
+            if (page == 1 && attempts.incrementAndGet() == 1) {
+                release.await(15, java.util.concurrent.TimeUnit.SECONDS)
+                return@serveResponseByQuery okhttp3.mockwebserver.MockResponse().setResponseCode(502)
+            }
+            val rows = if (page == 0) (1..20).joinToString { id ->
+                """{"id":$id,"topic_id":${300 + id},"title":"书签 $id"}"""
+            } else ""
+            okhttp3.mockwebserver.MockResponse().setHeader("Content-Type", "application/json")
+                .setBody("""{"bookmarks":[$rows]}""")
+        }
+        harness.bootApp()
+        harness.await("feed") { rowCount() == 2 }
+        harness.present(BookmarksFragment())
+        harness.await("first page") { rowCount() == 20 }
+        val list = contentListOf(harness.activity)!!
+        fun footer() = list.findViewHolderForAdapterPosition(20)?.itemView
+        try {
+            list.scrollToPosition(19)
+            harness.await("one loading row") { attempts.get() == 1 && rowCount() == 21 }
+            list.scrollToPosition(20)
+            harness.layoutApp()
+            val spinner = footer() as org.telegram.ui.Cells.LoadingCell
+            assertTrue(!list.longClickItem(spinner, 20))
+            list.clickItem(spinner, 20)
+            assertTrue(harness.visibleFragment() is BookmarksFragment)
+            // RadialProgressView advances its arc only when drawn.
+            repeat(20) { harness.frame(); harness.drawApp() }
+            harness.renderApp("bookmarks-more-loading")
+        } finally {
+            release.countDown()
+        }
+        harness.await("retry instead of the spinner") { footer() is org.telegram.ui.Cells.TextSettingsCell }
+        list.scrollBy(0, -100)
+        list.scrollToPosition(20)
+        harness.layoutApp()
+        harness.idleClock(400)
+        assertEquals(1, attempts.get())
+        assertEquals(21, rowCount())
+        assertTrue(list.findViewHolderForAdapterPosition(19)?.itemView is org.telegram.ui.Cells.DialogCell)
+        val retry = footer()!!
+        assertTrue(io.github.baba983.nativedo.harness.textsOf(retry).any { "点一下重试" in it })
+        assertTrue(!list.longClickItem(retry, 20))
+        harness.renderApp("bookmarks-more-failed")
+        list.clickItem(retry, 20)
+        list.clickItem(retry, 20)
+        harness.await("end of list without a footer") { rowCount() == 20 }
+        assertEquals(listOf("page=0&limit=20", "page=1&limit=20", "page=1&limit=20"), site.queriesFor(route))
+        assertTrue(site.recordedRequests.none { it.startsWith("DELETE") })
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
     fun thePostMenuBookmarksTheFloorAndOffersToTakeItBack() {
         site.serveTopic(TOPIC_ID) { post -> post.put("cooked", "<p>一行值得留下的文字。</p>") }
         site.serveJson("bookmarks.json", """{"success":"OK","id":41}""")
@@ -183,7 +241,9 @@ internal class BookmarksTest {
         harness.await("the site for the reader's own bookmarks") {
             site.requestPaths.contains("u/baba/bookmarks.json")
         }
-        harness.await("the bookmarks the site listed") { rowCount() == 2 }
+        harness.await("the bookmarks the site listed and the end of the list") {
+            site.queriesFor("u/baba/bookmarks.json").size == 2 && rowCount() == 2
+        }
         val asked = site.queriesFor("u/baba/bookmarks.json")
         println("bookmarks: asked $asked rows = " + rowCount())
         assertEquals(
@@ -295,7 +355,9 @@ internal class BookmarksTest {
      */
     @Test
     fun aBookmarkRemindsTheReaderAndTheReminderCanBeTakenBack() {
-        site.serveFixture("u/baba/bookmarks.json", "user-bookmarks.json")
+        site.serveJsonFor("u/baba/bookmarks.json") { path ->
+            if (path.contains("page=0")) harness.fixture("user-bookmarks.json") else """{"bookmarks":[]}"""
+        }
         site.serveJson("bookmarks/42.json", """{"success":"OK"}""")
         harness.bootApp()
         harness.await("the topic list to load") { rowCount() == 2 }

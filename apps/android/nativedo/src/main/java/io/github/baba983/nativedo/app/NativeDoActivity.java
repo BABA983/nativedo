@@ -1098,10 +1098,20 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
                     .setTitle("应用上次异常退出")
                     .setMessage("可以把这次闪退反馈给我们。报告只含应用版本、系统版本和出错的代码位置，网址、用户名、邮箱、IP 与 Cookie 已经脱敏；提交前你可以在 GitHub 上看到全部内容。")
                     .setPositiveButton("去反馈", (dialog, which) -> openCrashIssue(report))
-                    .setNeutralButton("复制报告", (dialog, which) -> AndroidUtilities.addToClipboard(report))
+                    .setNeutralButton("复制报告", (dialog, which) -> copyCrashReport(report))
                     .setNegativeButton("忽略", null)
                     .create().show();
         });
+    }
+
+    private void copyCrashReport(String report) {
+        // The session gate can still be replacing the first fragment when the prompt closes.
+        org.telegram.ui.Components.BulletinFactory factory = org.telegram.ui.Components.BulletinFactory.of(contentView, null);
+        if (AndroidUtilities.addToClipboard(report)) {
+            factory.createCopyBulletin("闪退报告已复制").show();
+        } else {
+            factory.createErrorBulletin("无法复制闪退报告，请在设置 → 诊断中重试").show();
+        }
     }
 
     /** GitHub's new-issue page in the system browser, where the reader is signed in to GitHub. */
@@ -1110,7 +1120,7 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
             startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW,
                     android.net.Uri.parse(io.github.baba983.nativedo.diagnostics.CrashReports.issueUrl(report))));
         } catch (Exception e) {
-            AndroidUtilities.addToClipboard(report);
+            copyCrashReport(report);
         }
     }
 

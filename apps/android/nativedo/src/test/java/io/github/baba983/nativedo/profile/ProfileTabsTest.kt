@@ -97,6 +97,50 @@ internal class ProfileTabsTest {
         site.stop()
     }
 
+    @Test
+    fun failedBookmarksAndBadgesRetryOnTheirOwnPageAndOnlySuccessCanSayEmpty() {
+        site.serveFixture("u/baba.json", "user-profile.json")
+        site.serveJson("user_actions.json", """{"user_actions":[]}""")
+        val routes = listOf("u/baba/bookmarks.json", "user-badges/baba.json")
+        routes.forEach { route ->
+            site.serveResponse(route) { okhttp3.mockwebserver.MockResponse().setResponseCode(502) }
+        }
+        harness.bootApp()
+        harness.await("feed") { listRowCount() == 2 }
+        val profile = ProfileFragment.forUser("baba", "Baba")
+        harness.present(profile)
+        harness.await("loaded profile") { site.requestPaths.contains("u/baba.json") && site.requestPaths.contains("user_actions.json") }
+        val media = awaitMedia(profile)
+        val outer = listView()!!
+        outer.scrollToPosition(field<Int>(profile, "mediaRow"))
+        harness.layoutApp()
+        harness.idleClock(300)
+        routes.forEachIndexed { index, route ->
+            media.tabStrip.tabsContainer.getChildAt(index + 3).performClick()
+            harness.idleClock(500)
+            harness.layoutApp()
+            val page = media.pager.viewPages[0] as ViewGroup
+            val empty = page.getChildAt(2) as org.telegram.ui.Components.EmptyTextProgressView
+            fun text() = io.github.baba983.nativedo.harness.textsOf(empty).joinToString()
+            harness.await("$route failed, not empty") { empty.isShown && empty.isClickable && "点一下重试" in text() }
+            assertEquals(1, site.queriesFor(route).size)
+            outer.requestLayout()
+            harness.layoutApp()
+            harness.idleClock(400)
+            if (index == 0) harness.renderApp("profile-bookmarks-retry") else harness.renderApp("profile-badges-retry")
+            assertTrue("$empty in $page, pager=${media.pager}, media=$media", empty.width > 0 && empty.height > 0)
+            site.serveResponse(route) {
+                okhttp3.mockwebserver.MockResponse().setHeader("Content-Type", "application/json")
+                    .setBody(if (index == 0) """{"bookmarks":[]}""" else """{"user_badges":[],"badges":[]}""")
+            }
+            empty.performClick()
+            val expected = if (index == 0) "还没有书签" else "还没有徽章"
+            harness.await("$expected only after a successful read") { empty.isShown && !empty.isClickable && expected in text() }
+            assertEquals(2, site.queriesFor(route).size)
+        }
+        harness.assertNoTelegramSideEffects()
+    }
+
     /**
      * The reader's own tab: the top-left button is the QR glyph (upstream's
      * ProfileActivity:2480-2491 with hasMainTabs) and it opens the QR screen for

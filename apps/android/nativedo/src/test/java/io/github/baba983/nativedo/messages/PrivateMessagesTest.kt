@@ -103,6 +103,42 @@ internal class PrivateMessagesTest {
     }
 
     @Test
+    fun failedInboxPageWaitsForATapAndRetriesOnlyThatPage() {
+        val path = "topics/private-messages/baba.json"
+        val failed = java.util.concurrent.atomic.AtomicBoolean(false)
+        site.serveResponseByQuery(path) { line ->
+            val response = okhttp3.mockwebserver.MockResponse().setHeader("Content-Type", "application/json")
+            when {
+                "page=0" in line -> response.setBody(harness.fixture("private-messages.json"))
+                !failed.getAndSet(true) -> response.setResponseCode(500)
+                else -> response.setBody(manyMessages(1))
+            }
+        }
+        harness.bootApp()
+        harness.await("the home list") { listRowCount() == 2 }
+        val page = PrivateMessagesFragment.create()
+        harness.present(page)
+        harness.await("the inbox retry below both messages") {
+            page.listView()?.findViewHolderForAdapterPosition(2)?.itemView is org.telegram.ui.Cells.TextSettingsCell
+        }
+        val list = page.listView()!!
+        val first = list.findViewHolderForAdapterPosition(0)!!.itemView as DialogCell
+        val title = first.nameLayout.text.toString()
+        harness.renderApp("pm-page-retry")
+        assertEquals(listOf("page=0", "page=1"), site.queriesFor(path))
+        val retry = list.findViewHolderForAdapterPosition(2)!!.itemView
+        assertTrue(retry.isEnabled && !list.longClickItem(retry, 2))
+        list.clickItem(retry, 2)
+        list.clickItem(retry, 2)
+        harness.await("the older private message") {
+            list.findViewHolderForAdapterPosition(2)?.itemView is DialogCell
+        }
+        assertEquals(title, (list.findViewHolderForAdapterPosition(0)!!.itemView as DialogCell).nameLayout.text.toString())
+        assertEquals(listOf("page=0", "page=1", "page=1"), site.queriesFor(path))
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
     fun theInboxListsTheSitesMessagesAndARowOpensItsTopic() {
         // The inbox is paged like a feed: its first page names a second, and the second is empty,
         // which is where the list ends.

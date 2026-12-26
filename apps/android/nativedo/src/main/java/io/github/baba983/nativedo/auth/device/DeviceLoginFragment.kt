@@ -1,7 +1,11 @@
 package io.github.baba983.nativedo.auth.device
 
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Typeface
+import android.os.PersistableBundle
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -15,8 +19,10 @@ import io.github.baba983.nativedo.app.NativeDoActivity
 import io.github.baba983.nativedo.core.di.AppContainer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import org.telegram.messenger.AndroidUtilities
@@ -25,6 +31,7 @@ import org.telegram.ui.ActionBar.ActionBar
 import org.telegram.ui.ActionBar.BaseFragment
 import org.telegram.ui.ActionBar.Theme
 import org.telegram.ui.Cells.TextInfoPrivacyCell
+import org.telegram.ui.Components.BulletinFactory
 import org.telegram.ui.Stories.recorder.ButtonWithCounterView
 
 /**
@@ -36,9 +43,10 @@ import org.telegram.ui.Stories.recorder.ButtonWithCounterView
  * ([enterAppWithStoredKey]) is what enters the app with it, so merely opening this screen
  * never switches the live credential.
  */
-class DeviceLoginFragment : BaseFragment() {
+class DeviceLoginFragment(private val now: () -> Long = System::currentTimeMillis) : BaseFragment() {
 
     private val fragmentScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var countdown: Job? = null
     private lateinit var container: AppContainer
     private lateinit var controller: DeviceLoginController
     private var state: DeviceLoginController.State = DeviceLoginController.State.Idle
@@ -68,6 +76,7 @@ class DeviceLoginFragment : BaseFragment() {
             keyStore = container.deviceKeyStore,
             loginKey = container.deviceLoginKey,
             clientId = container.deviceClientId,
+            now = now,
             scope = fragmentScope,
         )
 
@@ -132,10 +141,7 @@ class DeviceLoginFragment : BaseFragment() {
         fragmentView = root
 
         fragmentScope.launch {
-            controller.state.collect { newState ->
-                state = newState
-                render(newState)
-            }
+            controller.state.collect { render(it) }
         }
         fragmentScope.launch {
             controller.hasStoredKey.collect { hasKey ->
@@ -147,6 +153,10 @@ class DeviceLoginFragment : BaseFragment() {
     }
 
     private fun render(newState: DeviceLoginController.State) {
+        state = newState
+        countdown?.cancel()
+        codeView.text = ""
+        openButton.setCount("", false)
         openButton.visibility = View.GONE
         copyCodeButton.visibility = View.GONE
         enterButton.visibility = View.GONE
@@ -160,11 +170,12 @@ class DeviceLoginFragment : BaseFragment() {
                 statusView.text = "正在向 linux.do 申请授权码…"
             }
             is DeviceLoginController.State.Waiting -> {
-                statusView.text = "请在系统浏览器中确认以下授权码（10 分钟内有效）："
+                statusView.text = "请在倒计时结束前，在系统浏览器中确认以下授权码："
                 codeView.text = newState.userCode
                 codeView.visibility = View.VISIBLE
                 copyCodeButton.visibility = View.VISIBLE
                 openButton.visibility = View.VISIBLE
+                startCountdown()
             }
             is DeviceLoginController.State.Authorized -> {
                 val who = newState.username?.let { "@$it" } ?: "身份未返回"
@@ -215,15 +226,56 @@ class DeviceLoginFragment : BaseFragment() {
         }
     }
 
-    private fun copyUserCode() {
+    private fun startCountdown() {
+        countdown?.cancel()
         val waiting = state as? DeviceLoginController.State.Waiting ?: return
-        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-        clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("device user code", waiting.userCode))
-        statusView.text = "授权码已复制。打开授权页后粘贴到输入框即可。"
+        if (isPaused()) return
+        countdown = fragmentScope.launch {
+            while (true) {
+                val remaining = waiting.expiresAtMillis - now()
+                if (remaining <= 0) {
+                    expireGrant()
+                    return@launch
+                }
+                val seconds = (remaining + 999) / 1000
+                openButton.setCount("${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}", false)
+                delay((remaining - 1) % 1000 + 1)
+            }
+        }
+    }
+
+    private fun expireGrant() {
+        controller.cancel()
+        render(DeviceLoginController.State.Expired)
+    }
+
+    private fun activeGrant(): DeviceLoginController.State.Waiting? {
+        val waiting = state as? DeviceLoginController.State.Waiting ?: return null
+        if (isPaused()) return null
+        if (waiting.expiresAtMillis > now()) return waiting
+        expireGrant()
+        return null
+    }
+
+    private fun copyUserCode() {
+        val waiting = activeGrant() ?: return
+        val copied = try {
+            val clipboard = context.getSystemService(ClipboardManager::class.java)
+            val clip = ClipData.newPlainText("device user code", waiting.userCode)
+            clip.description.extras = PersistableBundle().apply {
+                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+            }
+            clipboard?.setPrimaryClip(clip) != null
+        } catch (_: RuntimeException) {
+            false
+        }
+        val factory = BulletinFactory.of(this)
+        if (copied) factory.createCopyBulletin("授权码已复制").show()
+        else factory.createErrorBulletin("无法复制授权码，请手动输入").show()
     }
 
     private fun openInBrowser() {
-        val waiting = state as? DeviceLoginController.State.Waiting ?: return
+        val waiting = activeGrant() ?: return
         // The reader's own default browser: it may already carry the site's login, and the
         // manual-code path there is copy/paste. The in-app browser is only the fallback when
         // no external browser answers.
@@ -249,7 +301,18 @@ class DeviceLoginFragment : BaseFragment() {
         return true
     }
 
+    override fun onResume() {
+        super.onResume()
+        startCountdown()
+    }
+
+    override fun onPause() {
+        countdown?.cancel()
+        super.onPause()
+    }
+
     override fun onFragmentDestroy() {
+        state = DeviceLoginController.State.Idle
         controller.cancel()
         fragmentScope.cancel()
         super.onFragmentDestroy()

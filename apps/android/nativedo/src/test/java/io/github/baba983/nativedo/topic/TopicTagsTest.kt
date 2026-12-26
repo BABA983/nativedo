@@ -85,6 +85,66 @@ internal class TopicTagsTest {
     }
 
     @Test
+    fun tagLoadingFailureAndEmptyAreDifferentAndOnlyFailureRetries() {
+        val release = java.util.concurrent.CountDownLatch(1)
+        site.serveResponse("tags.json") {
+            release.await(15, java.util.concurrent.TimeUnit.SECONDS)
+            okhttp3.mockwebserver.MockResponse().setResponseCode(502)
+        }
+        fun label() = menuItem(TopicListFragment.TAG_ITEM)?.contentDescription.toString()
+        try {
+            harness.bootApp()
+            harness.await("feed before tags") { rowCount() == 2 && "正在加载" in label() }
+            clickMenuItem(TopicListFragment.TAG_ITEM)
+            harness.awaitNote("正在加载标签")
+            harness.idleClock(300)
+            harness.renderApp("topic-tags-loading")
+            assertEquals(1, site.queriesFor("tags.json").size)
+        } finally {
+            release.countDown()
+        }
+        harness.await("failed tags, not an empty list") { "查看重试选项" in label() }
+        site.serveResponse("tags.json") {
+            okhttp3.mockwebserver.MockResponse().setHeader("Content-Type", "application/json").setBody("""{"tags":[]}""")
+        }
+        clickMenuItem(TopicListFragment.TAG_ITEM)
+        val note = harness.awaitNote("标签加载失败")
+        harness.idleClock(300)
+        harness.renderApp("topic-tags-retrying")
+        assertEquals(1, site.queriesFor("tags.json").size)
+        (note.layout as org.telegram.ui.Components.Bulletin.ButtonLayout).button.performClick()
+        harness.await("successful empty tags") { label() == "标签筛选，暂无可选标签" }
+        clickMenuItem(TopicListFragment.TAG_ITEM)
+        harness.awaitNote("暂无可选标签")
+        harness.idleClock(300)
+        harness.renderApp("topic-tags-empty")
+        assertEquals(2, site.queriesFor("tags.json").size)
+        assertEquals(2, rowCount())
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun aNewReaderDoesNotInheritThePreviousReadersTagSheet() {
+        site.serveFixture("tag/docker/13/l/latest.json", "tag-latest.json")
+        harness.bootApp()
+        harness.await("the tag menu") { menuItem(TopicListFragment.TAG_ITEM)?.contentDescription == "标签筛选" }
+        pickTag("#docker")
+        harness.await("the first reader's filtered feed") { rowCount() == 1 }
+        harness.idleClock(400)
+        openSheetRows()
+        val sheet = ShadowDialog.getLatestDialog() as SearchPickerSheet
+        site.serveJson("tags.json", """{"tags":[]}""")
+        kotlinx.coroutines.runBlocking {
+            NativeDo.container(harness.context).sessionCoordinator.completeLoginFromWebViewStaged("another")
+        }
+        harness.await("the old sheet dismissed and the new reader's empty result") {
+            !sheet.isShowing && menuItem(TopicListFragment.TAG_ITEM)?.contentDescription == "标签筛选，暂无可选标签"
+        }
+        assertEquals(2, site.queriesFor("tags.json").size)
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
     fun theBarOffersTheSitesTagsAndOneTagNarrowsTheFeedUntilItIsDropped() {
         harness.bootApp()
         harness.await("the topic list to load") { rowCount() == 2 }
@@ -333,6 +393,7 @@ internal class TopicTagsTest {
         val list = cell.parent as RecyclerListView
         list.clickItem(cell, list.getChildAdapterPosition(cell))
         harness.idle()
+        assertEquals("标签筛选，已选 $label", menuItem(TopicListFragment.TAG_ITEM)?.contentDescription)
     }
 
     /** Drops the tag in hand through the sheet section's own 清除. */
@@ -345,6 +406,7 @@ internal class TopicTagsTest {
             ?: throw AssertionError("the sheet offers no 清除")
         clear.performClick()
         harness.idle()
+        assertEquals("标签筛选", menuItem(TopicListFragment.TAG_ITEM)?.contentDescription)
     }
 
     /** Opens the sheet (the tags arrive over the network, so press until it opens) and reads its rows. */

@@ -722,7 +722,10 @@ internal class MessageCenterTest {
             capture("message-center-notifications-loading")
 
             release.countDown()
-            harness.await("the first page to land") { listRowCount() == 4 }
+            // This responder repeats the first page, including its cursor. No duplicate stable IDs.
+            harness.await("four distinct notifications after the repeated page") {
+                site.queriesFor("notifications.json").any { "before_id=4088" in it } && listRowCount() == 4
+            }
             harness.assertNoTelegramSideEffects()
         } finally {
             release.countDown()
