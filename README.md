@@ -163,8 +163,13 @@ python3 -m unittest discover -s scripts/tests -t scripts/tests
 ```
 
 `--verify` checks dependency stamps; an unstamped populated tree is unverified,
-not proof of a matching or mismatching pin. The CI jobs are in
-[ci.yml](.github/workflows/ci.yml).
+not proof of a matching or mismatching pin.
+
+[PR checks](.github/workflows/pr-checks.yml) run NativeDo lint, the Telegram hook guard
+and the Python tooling tests on every pull request, including docs-only changes. They
+need full Git history for the subtree pin, but do not download native dependencies or
+run Gradle. Start the [Android test and release workflow](.github/workflows/ci.yml)
+manually from the Actions tab.
 
 ## Acknowledgments
 

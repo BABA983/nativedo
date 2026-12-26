@@ -1,0 +1,28 @@
+name: PR checks
+
+# Lint follows local Markdown links, so even a target-only rename can break it.
+on: pull_request
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  repository:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The guard and tooling tests read the subtree merge and its pinned gitlinks.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: NativeDo lint
+        run: scripts/nativedo_lint.py
+      - name: Telegram hook guard
+        run: scripts/telegram-hook-guard.sh
+      - name: Repository tool tests
+        run: python3 -m unittest discover -s scripts/tests -t scripts/tests
