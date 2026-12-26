@@ -656,6 +656,38 @@ internal class ChatChannelTest {
     }
 
     /**
+     * The first window can land before the list has a size. No row is visible then, which is not the
+     * reader standing at the top: opening a channel must not read history nobody scrolled to.
+     */
+    @Test
+    fun aWindowThatLandsBeforeTheListIsLaidOutAsksForNoOlderPage() {
+        serveJoinedChannel()
+        val sizeless = java.util.concurrent.CountDownLatch(1)
+        site.serveJsonFor("chat/api/channels/71/messages.json") {
+            sizeless.await(10, java.util.concurrent.TimeUnit.SECONDS)
+            window(9001L, 25, past = true, future = false)
+        }
+        val fragment = openChannel(71L, "站点反馈")
+        val list = fragment.listViewForTest()
+        val height = list.layoutParams.height
+        list.layoutParams = list.layoutParams.apply { this.height = 0 }
+        harness.layoutApp()
+        assertEquals("the list has no size yet", 0, list.height)
+        sizeless.countDown()
+        harness.await("the window") { fragment.messageCount() == 25 }
+
+        list.layoutParams = list.layoutParams.apply { this.height = height }
+        harness.await("the newest message on screen") { cellOf(fragment, 9025L) != null }
+        harness.idleClock(300)
+        assertEquals(
+            "only the newest window was asked for",
+            emptyList<String>(),
+            site.queriesFor("chat/api/channels/71/messages.json").filter { it.contains("direction=past") },
+        )
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /**
      * A scroll into history whose older page is refused for the lost session must end in the login,
      * not in silence. The failure this pins: the older page's failure was dropped while rows were on
      * screen, so the reader kept scrolling a conversation that could not load further and was never

@@ -1922,7 +1922,9 @@ public class ChatChannelFragment extends BaseFragment {
             return;
         }
         LinearLayoutManager manager = (LinearLayoutManager) listView.getLayoutManager();
-        if (manager == null || manager.findFirstVisibleItemPosition() > LOAD_OLDER_THRESHOLD) {
+        // A list that is not laid out yet shows no row, which is not a reader at the top.
+        int first = manager == null ? RecyclerView.NO_POSITION : manager.findFirstVisibleItemPosition();
+        if (first == RecyclerView.NO_POSITION || first > LOAD_OLDER_THRESHOLD) {
             return;
         }
         loadMessages(chatMessages.get(0).getId(), "past", false);
