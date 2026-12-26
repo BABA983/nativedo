@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.pm.PackageInfo;
 import android.graphics.Canvas;
 import android.os.Bundle;
+import android.text.Editable;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -25,26 +26,32 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.ImageLocation;
 import org.telegram.messenger.browser.Browser;
+import org.telegram.messenger.utils.TextWatcherImpl;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.Cells.SettingsSearchCell;
 import org.telegram.ui.Components.AvatarDrawable;
 import org.telegram.ui.Components.BackupImageView;
 import org.telegram.ui.Components.CubicBezierInterpolator;
+import org.telegram.ui.Components.FragmentSearchField;
 import org.telegram.ui.Components.IconBackgroundColors;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.ProfileGooeyView;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.RecyclerListView;
+import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalRecyclerView;
 import org.telegram.ui.DialogsActivity;
 import org.telegram.ui.LiteModeSettingsActivity;
+import org.telegram.ui.ProfileActivity.SearchAdapter.SearchResult;
 import org.telegram.ui.SettingsActivity.SettingCell;
 import org.telegram.utils.glass.BaseFragmentSimpleGlass;
 
 import java.util.ArrayList;
+import java.util.Locale;
 
 import io.github.baba983.nativedo.app.NativeDo;
 import io.github.baba983.nativedo.app.NativeDoActivity;
@@ -154,6 +161,7 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
 
     private FrameLayout contentView;
     private UniversalRecyclerView listView;
+    private FragmentSearchField searchField;
     /** Upstream's fading band under the header, made from the fragment's own glass factory. */
     private View actionBarFadeView;
     private FrameLayout topView;
@@ -189,6 +197,9 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
                 }
                 if (contentView != null) {
                     contentView.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundGray));
+                }
+                if (searchField != null) {
+                    searchField.updateColors();
                 }
                 if (listView != null && listView.adapter != null) {
                     listView.adapter.update(false);
@@ -304,9 +315,29 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
         };
         contentView.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
 
+        if (!networkOnly) {
+            searchField = new FragmentSearchField(context, resourceProvider);
+            searchField.editText.setHint("搜索设置");
+            searchField.editText.addTextChangedListener(new TextWatcherImpl() {
+                @Override
+                public void afterTextChanged(Editable s) {
+                    if (!viewsAlive || searchField == null || searchField.editText.getText() != s) return;
+                    // Diff the rows so the focused editor stays attached between keystrokes.
+                    listView.adapter.update(true);
+                    listView.layoutManager.scrollToPositionWithOffset(0, 0);
+                }
+            });
+        }
         listView = new UniversalRecyclerView(this,
                 (items, adapter) -> fillItems(items),
-                (item, view, position, x, y) -> onClick(item),
+                (item, view, position, x, y) -> {
+                    // A delayed tap on a recycled result must never fall through to the underlying action.
+                    if (view instanceof SettingsSearchCell) {
+                        if (item.object instanceof SearchResult) selectResult((SearchResult) item.object);
+                    } else if (!(item.object instanceof SearchResult)) {
+                        onClick(item);
+                    }
+                },
                 (item, view, position, x, y) -> false);
         listView.setSections();
         listView.setSectionsDrawBackground(true);
@@ -425,6 +456,7 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
     @Override
     public void clearViews() {
         viewsAlive = false;
+        searchField = null;
         AndroidUtilities.cancelRunOnUIThread(refreshDohStatus);
         stopSessionObservation();
         super.clearViews();
@@ -820,8 +852,27 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
                     + "或返回后改用“浏览器授权登录”。"));
             return;
         }
-        items.add(UItem.asCustomShadow(topView, HEADER_HEIGHT_DP));
+        if (searchField == null) return; // The detached adapter may still receive a theme refresh.
+        String query = searchField.editText.getText().toString().trim().toLowerCase(Locale.ROOT);
+        items.add(query.isEmpty() ? UItem.asCustomShadow(topView, HEADER_HEIGHT_DP)
+                : UItem.asSpace(ActionBar.getCurrentActionBarHeight()));
+        items.add(UItem.asCustom(searchField, 48));
+        items.add(UItem.asShadow(null));
 
+        if (!query.isEmpty()) {
+            ArrayList<UItem> rows = new ArrayList<>();
+            fillSettingsRows(rows, context);
+            addSearchResults(items, rows, query);
+            return;
+        }
+        fillSettingsRows(items, context);
+        if (debugTools != null && debugTools.isAvailable()) {
+            debugTools.fillItems(items);
+        }
+        items.add(UItem.asCustomShadow(versionView));
+    }
+
+    private void fillSettingsRows(ArrayList<UItem> items, Context context) {
         items.add(UItem.asHeader("外观"));
         items.add(SettingCell.Factory.of(ROW_THEME,
                 IconBackgroundColors.ORANGE.top, IconBackgroundColors.ORANGE.bottom,
@@ -924,14 +975,56 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
                 IconBackgroundColors.GREEN.top, IconBackgroundColors.GREEN.bottom,
                 org.telegram.messenger.R.drawable.settings_data, "检查更新"));
         items.add(UItem.asShadow(null));
+    }
 
-        // The dev-tools section is only there in a debug build; in release debugTools is null and
-        // nothing is added.
-        if (debugTools != null && debugTools.isAvailable()) {
-            debugTools.fillItems(items);
+    // Project the current rows, not a second catalogue: account and DoH visibility can change
+    // while the reader is typing. Only the static result data and cell factory come from ProfileActivity;
+    // the factory binds setTextAndValueAndIcon without constructing Telegram's account/FAQ adapter.
+    private void addSearchResults(ArrayList<UItem> items, ArrayList<UItem> rows, String query) {
+        String section = "";
+        int start = items.size();
+        for (UItem row : rows) {
+            if (row.viewType == UniversalAdapter.VIEW_TYPE_HEADER) {
+                section = row.text.toString();
+            } else if (row.id > 0 && row.text != null && row.enabled) {
+                String title = row.text.toString();
+                if (!title.toLowerCase(Locale.ROOT).contains(query) && !section.contains(query)
+                        && (row.subtext == null || !row.subtext.toString().toLowerCase(Locale.ROOT).contains(query))) {
+                    continue;
+                }
+                int icon = row.iconResId != 0 ? row.iconResId : org.telegram.messenger.R.drawable.settings_chat;
+                SearchResult result = new SearchResult(row.id, title, null, "设置", section, icon, null);
+                items.add(SettingsSearchCell.Factory.of(title, result));
+            }
         }
+        if (items.size() == start) items.add(UItem.asShadow("未找到相关设置"));
+    }
 
-        items.add(UItem.asCustomShadow(versionView));
+    private void selectResult(SearchResult result) {
+        if (!viewsAlive || searchField == null) return;
+        AndroidUtilities.hideKeyboard(searchField.editText);
+        searchField.editText.clearFocus();
+        searchField.editText.setText("");
+        int position = listView.findPositionByItemId(result.guid);
+        if (position < 0) return;
+        UItem row = listView.adapter.getItem(position);
+        if (!TextUtils.equals(row.text, result.searchTitle)) return;
+        switch (row.id) {
+            case ROW_THEME:
+            case ROW_POWER:
+            case ROW_PRIVACY:
+            case ROW_NOTIFICATIONS:
+            case ROW_STORAGE:
+            case ROW_DEVICES:
+            case ROW_BROWSER_SETTINGS:
+            case ROW_DIAGNOSTICS:
+                onClick(row);
+                break;
+            default:
+                // Switches, logout, web links and other actions require a separate, deliberate tap.
+                listView.layoutManager.scrollToPositionWithOffset(position, ActionBar.getCurrentActionBarHeight());
+                listView.highlightRow(() -> listView.findPositionByItemId(result.guid));
+        }
     }
 
     private void fillNetworkItems(ArrayList<UItem> items, Context context) {

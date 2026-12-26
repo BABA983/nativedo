@@ -40,6 +40,8 @@ import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowToast
 import org.telegram.messenger.ApplicationLoader
 import org.telegram.ui.ActionBar.AlertDialog
+import org.telegram.ui.Cells.SettingsSearchCell
+import org.telegram.ui.Components.FragmentSearchField
 import org.telegram.ui.MainTabsLayout
 
 /**
@@ -96,6 +98,89 @@ internal class SettingsTabTest {
             .let { (it.get(null) as MutableMap<*, *>).clear() }
         NativeDo.setContainerFactory { context -> site.authenticatedContainer(context) }
         site.stop()
+    }
+
+    @Test
+    fun settingsSearchShowsLivePathsAndLocatesActionsWithoutRunningThem() {
+        val shell = harness.bootApp()
+        harness.await("the topic list") { currentFragmentName(shell) == "TopicListFragment" }
+        DohSettings.setEnabled(harness.activity, false)
+        tapTab(2)
+        harness.await("settings") { currentFragmentName(shell) == "SettingsFragment" }
+        harness.layoutApp()
+
+        fun list() = checkNotNull(contentListOf(harness.activity))
+        fun results() = viewsUnder(list()).filterIsInstance<SettingsSearchCell>()
+        fun settleResults() {
+            harness.layoutApp()
+            harness.idleClock(400) // UniversalRecyclerView animates removed rows after layout.
+            harness.layoutApp()
+        }
+        fun query(text: String) {
+            list().scrollToPosition(0)
+            harness.layoutApp()
+            val field = viewsUnder(list()).filterIsInstance<FragmentSearchField>().single()
+            field.editText.requestFocus()
+            field.editText.setText(text)
+            settleResults()
+        }
+        fun select(label: String) {
+            val cell = results().single { label in textsOf(it) }
+            list().clickItem(cell, list().getChildAdapterPosition(cell))
+            settleResults()
+        }
+
+        query("d")
+        val editor = viewsUnder(list()).filterIsInstance<FragmentSearchField>().single().editText
+        assertTrue("the first result refresh keeps keyboard focus", editor.isFocused)
+        editor.append("oh")
+        settleResults()
+        assertEquals("doh", editor.text.toString())
+        assertEquals(listOf("DoH 解析", "DoH 服务商"), results().map { textsOf(it).first() })
+        query("清除 DNS 缓存")
+        assertTrue("disabled DoH hides its actions", results().isEmpty())
+        assertTrue("there is an empty state", "未找到相关设置" in rowTexts())
+        harness.renderApp("settings-search-empty")
+        query(" doh ")
+        assertEquals(listOf("DoH 解析", "DoH 服务商"), results().map { textsOf(it).first() })
+        assertTrue(results().all { "设置 > 网络" in textsOf(it) })
+        harness.renderApp("settings-search-network")
+        select("DoH 解析")
+        assertFalse("locating a switch does not toggle it", DohSettings.isEnabled(harness.activity))
+        assertTrue(results().isEmpty() && "DoH 解析" in rowTexts())
+
+        query("账号")
+        val before = ShadowDialog.getLatestDialog()
+        select("退出登录")
+        assertSame("locating logout does not even ask to sign out", before, ShadowDialog.getLatestDialog())
+        assertTrue(container.cookieJar.hasAuthenticatedCookies())
+        assertTrue(results().isEmpty() && "退出登录" in rowTexts())
+        harness.renderApp("settings-search-located")
+        query("夜间模式")
+        assertTrue("设置 > 外观" in textsOf(results().single()))
+        select("主题")
+        harness.await("the appearance subpage") { currentFragmentName(shell) == "AppearanceFragment" }
+        back()
+        harness.await("settings again") { currentFragmentName(shell) == "SettingsFragment" }
+
+        query("账号")
+        assertTrue(results().any { "退出登录" in textsOf(it) })
+        site.serveResponse("session/current.json") {
+            okhttp3.mockwebserver.MockResponse().setResponseCode(401)
+                .setHeader("Content-Type", "application/json")
+                .setBody("""{"error_type":"not_logged_in","errors":["expired"]}""")
+        }
+        kotlinx.coroutines.runBlocking { runCatching { container.discourseApiClient.fetchCurrentUser() } }
+        harness.await("the same query to reflect expiry") {
+            harness.layoutApp()
+            results().any { "登录 linux.do" in textsOf(it) }
+        }
+        assertFalse(results().any { "退出登录" in textsOf(it) || "打开验证页" in textsOf(it) })
+        harness.renderApp("settings-search-expired")
+        query("")
+        assertTrue(results().isEmpty() && "外观" in rowTexts())
+        assertNoWrites()
+        harness.assertNoTelegramSideEffects()
     }
 
     @Test

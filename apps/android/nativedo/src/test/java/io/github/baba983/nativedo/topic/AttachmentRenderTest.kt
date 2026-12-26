@@ -3,6 +3,7 @@ package io.github.baba983.nativedo.topic
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.recyclerview.widget.RecyclerView
 import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
@@ -82,6 +83,35 @@ internal class AttachmentRenderTest {
     fun tearDown() {
         NativeDo.setContainerFactory { context -> site.authenticatedContainer(context) }
         site.stop()
+    }
+
+    @Test
+    fun accessibleFloorJumpsKeepTheExactTypedFloorEvenWhenTheTrackIsShorter() {
+        harness.bootApp()
+        harness.await("topics") { rowCount() == 2 }
+        val topic = TopicFragment.forTopic(TOPIC_ID, "楼层定位")
+        harness.present(topic)
+        harness.await("post") { laidOutCells().isNotEmpty() }
+        var target = 0
+        TopicNavigation.jump(topic, 150, 10000) { target = it }
+        harness.idleClock(600)
+        val dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog() as org.telegram.ui.ActionBar.AlertDialog
+        val root = dialog.window!!.decorView
+        val seek = checkNotNull(describedView(root, "第 150 层，共 10000 层"))
+        val field = describedView(root, "楼层号") as android.widget.EditText
+        field.setText("9876")
+        assertTrue(seek.performAccessibilityAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, null))
+        assertEquals("9877", field.text.toString())
+        assertTrue(seek.createAccessibilityNodeInfo().contentDescription.contains("9877"))
+        harness.renderComposite(".amp/in/artifacts/nativedo/floor-step.png")
+        field.setText("1")
+        seek.performAccessibilityAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD, null)
+        assertEquals("1", field.text.toString())
+        field.setText("10000")
+        seek.performAccessibilityAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, null)
+        assertEquals(0, target)
+        dialog.getButton(-1).performClick()
+        assertEquals(10000, target)
     }
 
     @Test

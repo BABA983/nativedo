@@ -26,9 +26,11 @@ import org.robolectric.util.ReflectionHelpers
 import org.telegram.messenger.AndroidUtilities.dp
 import org.telegram.messenger.ApplicationLoader
 import org.telegram.messenger.RichMessageLayout
+import org.telegram.ui.ActionBar.ActionBarMenuItem
 import org.telegram.ui.ActionBar.BaseFragment
 import org.telegram.ui.Cells.ChatMessageCell
 import org.telegram.ui.Cells.TextSelectionHelper
+import org.telegram.ui.Components.AnimatedTextView
 import org.telegram.ui.Components.ChatActivityEnterView
 
 @RunWith(RobolectricTestRunner::class)
@@ -111,6 +113,91 @@ internal class ArticleReaderHostTest {
         val line = part.layout.getLineForOffset(at)
         touch(action, part.x + part.layout.getPrimaryHorizontal(at),
             part.y + (part.layout.getLineTop(line) + part.layout.getLineBottom(line)) / 2f)
+    }
+
+    @Test fun localFindTracksTheRenderedLineAcrossReflowAndBackRestoresReading() {
+        val filler = "More lines for the reader. ".repeat(65)
+        val owner = topic("<p>Needle first</p><p>$filler</p><h2>Resume here</h2>" +
+            "<p><span class='spoiler'>privateWord</span><a href='/privateWord'>Public</a></p>" +
+            "<p>$filler <b>NEEDLE</b> second $filler</p>")
+        openReader(owner)
+        tap("目录")
+        tap("Resume here")
+        val reader = harness.topFragment() as ArticleReader
+        val start = page().scrollY
+        assertTrue(start > 0)
+        val requests = site.recordedRequests
+        val item = reader.actionBar.createMenu().getItem(1)
+        assertTrue(item.performClick())
+        harness.idleClock(500)
+        harness.layoutApp()
+        val field = item.searchField
+        assertTrue(field.isShown)
+        val count = views().filterIsInstance<AnimatedTextView>().single { it.isShown }
+        fun query(value: String) {
+            field.setText(value)
+            harness.idleClock(600)
+            harness.layoutApp()
+        }
+        fun marked() = layout().textBlocks.filterIsInstance<RichMessageLayout.Text>().filter { it.markPath != null }
+        fun checkSecond() {
+            assertEquals("2 / 2", count.text.toString())
+            val part = marked().single()
+            val line = part.layout.getLineForOffset(part.layout.text.indexOf("NEEDLE"))
+            val center = part.markPath.centerY
+            assertTrue(center >= part.layout.getLineTop(line) && center <= part.layout.getLineBottom(line))
+            val layer = (page().getChildAt(0) as ViewGroup).getChildAt(0)
+            val y = layer.top + (part.getY() + center) * layer.scaleY - page().scrollY
+            assertTrue("highlight is inside the viewport: $y", y > 0 && y < page().height)
+            assertFalse(views().single { it.contentDescription == "下一个" }.isEnabled)
+        }
+        query("privateWord")
+        assertEquals("0 / 0", count.text.toString())
+        assertTrue(marked().isEmpty())
+        harness.renderApp("reader-find-empty")
+        query("needle")
+        assertEquals("1 / 2", count.text.toString())
+        assertTrue(page().scrollY < start)
+        assertFalse(views().single { it.contentDescription == "上一个" }.isEnabled)
+        harness.renderApp("reader-find-first")
+        tap("下一个")
+        checkSecond()
+        val old = marked().single()
+        tap("放大字号")
+        assertNull(old.markPath)
+        checkSecond()
+        harness.renderApp("reader-find-second-resized")
+        tap("上一个")
+        assertTrue("Needle first" in marked().single().layout.text)
+        query("")
+        assertTrue(marked().isEmpty())
+        val restored = page().scrollY
+        assertTrue(restored > 0)
+        query("needle")
+        assertFalse(reader.onBackPressed(false))
+        assertTrue(field.isShown)
+        assertFalse(reader.onBackPressed(true))
+        harness.idleClock(600)
+        harness.layoutApp()
+        assertSame(reader, harness.visibleFragment())
+        assertFalse(field.isShown || count.isShown)
+        assertTrue(marked().isEmpty())
+        assertEquals(restored, page().scrollY)
+        assertEquals(requests, site.recordedRequests)
+        harness.renderApp("reader-find-restored")
+        touchText(MotionEvent.ACTION_DOWN, "Resume here", 2)
+        harness.idleClock(ViewConfiguration.getLongPressTimeout().toLong() + 100)
+        val selection = ReflectionHelpers.getField<TextSelectionHelper.ArticleTextSelectionHelper>(page().getChildAt(0), "selection")
+        assertTrue(selection.isInSelectionMode)
+        touchText(MotionEvent.ACTION_UP, "Resume here", 2)
+        val selected = selection.selectedTextPublic.toString()
+        item.performClick()
+        assertFalse(selection.isInSelectionMode)
+        assertTrue(field.text.isEmpty())
+        reader.actionBar.closeSearchField()
+        assertTrue(selection.isInSelectionMode)
+        assertEquals(selected, selection.selectedTextPublic.toString())
+        harness.assertNoTelegramSideEffects()
     }
 
     @Test fun selectionCrossesParagraphsAndReflowKeepsCodeCopyAndSiteLinksTouchable() {
@@ -197,6 +284,7 @@ internal class ArticleReaderHostTest {
         harness.renderApp("$name-local-link")
         tap("Markdown 预览")
         assertTrue(harness.visibleFragment() is ArticleReader)
+        assertFalse(tree(harness.topFragment()!!.actionBar).filterIsInstance<ActionBarMenuItem>().any { it.isSearchField })
         assertTrue(views().any { it.contentDescription?.contains("Strong Unsent") == true })
         assertTrue(layout().textBlocks.none {
             val text = it.layout.text as? Spanned ?: return@none false

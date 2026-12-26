@@ -9,7 +9,9 @@ import android.text.style.URLSpan
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -30,11 +32,14 @@ import org.telegram.messenger.RichMessageLayout
 import org.telegram.messenger.SharedConfig
 import org.telegram.messenger.browser.Browser
 import org.telegram.ui.ActionBar.ActionBar
+import org.telegram.ui.ActionBar.ActionBarMenuItem
 import org.telegram.ui.ActionBar.BaseFragment
 import org.telegram.ui.ActionBar.Theme
 import org.telegram.ui.Cells.ChatMessageCell
 import org.telegram.ui.Cells.TextSelectionHelper
+import org.telegram.ui.Components.AnimatedTextView
 import org.telegram.ui.Components.BulletinFactory
+import org.telegram.ui.Components.LinkPath
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
@@ -80,7 +85,7 @@ class ArticleReader private constructor(
         private fun page(post: Post, topicId: Long, base: String, html: String, draftPreview: Boolean = false): MessageObject {
             val doc = Jsoup.parseBodyFragment(html, base)
             // Stripping a spoiler's wrapper must not silently disclose it, including to TalkBack.
-            for (hidden in doc.select("spoiler, [data-spoiler]")) hidden.replaceWith(TextNode("［隐藏内容］"))
+            for (hidden in doc.select("spoiler, [data-spoiler], [hidden]")) hidden.replaceWith(TextNode("［隐藏内容］"))
             // The shared editor keeps image markup as a literal bang followed by a link.
             if (draftPreview) for (link in doc.select("a")) {
                 val prefix = link.previousSibling() as? TextNode ?: continue
@@ -110,15 +115,18 @@ class ArticleReader private constructor(
     private lateinit var prefs: android.content.SharedPreferences
     private var size = 18
     private var pending: Anchor? = null
+    private var beforeFind: Anchor? = null
+    private var find: Find? = null
 
     override fun createView(context: Context): View {
         actionBar.setTitle(title)
         actionBar.setBackButtonImage(R.drawable.ic_ab_back)
         actionBar.setActionBarMenuOnItemClick(object : ActionBar.ActionBarMenuOnItemClick() {
-            override fun onItemClick(id: Int) { if (id == -1) finishFragment() }
+            override fun onItemClick(id: Int) { if (id == -1 && onBackPressed(true)) finishFragment() }
         })
         prefs = context.getSharedPreferences("article-reader", Context.MODE_PRIVATE)
         if (positionKey != null) {
+            beforeFind = null
             size = prefs.getInt("size", 18).coerceIn(14, 26)
             pending = Anchor(prefs.getInt(positionKey, 0), prefs.getFloat("$positionKey:fraction", 0f))
         }
@@ -132,6 +140,7 @@ class ArticleReader private constructor(
         scroll = object : ScrollView(context) {
             override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
                 super.onLayout(changed, l, t, r, b)
+                if (beforeFind != null && (changed || pending != null)) find?.reflow()
                 pending?.let { scrollTo(0, article.offset(it)) }
                 pending = null
             }
@@ -160,7 +169,7 @@ class ArticleReader private constructor(
             contents.visibility = View.VISIBLE
         }
         fun resize(delta: Int) {
-            if (pending == null) pending = article.anchor()
+            if (pending == null) pending = beforeFind ?: article.anchor()
             size = (size + delta).coerceIn(14, 26)
             closeContents()
             article.requestLayout()
@@ -172,8 +181,141 @@ class ArticleReader private constructor(
             if (finishFragment(false)) action.run()
         }
         root.addView(footer, -1, dp(50f))
+        if (positionKey != null) {
+            val search = Find(context)
+            find = search
+            root.addView(search.panel, -1, dp(50f))
+            val item = actionBar.createMenu().addItem(1, R.drawable.msg_search)
+            item.contentDescription = "在文章中查找"
+            item.setIsSearchField(true)
+            item.setSearchFieldHint("在文章中查找")
+            item.setActionBarMenuItemSearchListener(object : ActionBarMenuItem.ActionBarMenuItemSearchListener() {
+                private var restoreSelection: (() -> Unit)? = null
+
+                override fun onSearchExpand() {
+                    closeContents()
+                    restoreSelection = article.suspendSelection()
+                    beforeFind = pending ?: article.anchor()
+                    tools.getChildAt(0).visibility = View.GONE
+                    footer.visibility = View.GONE
+                    search.panel.visibility = View.VISIBLE
+                    search.change("")
+                }
+
+                override fun onTextChanged(editText: EditText) {
+                    if (beforeFind != null) search.change(editText.text.toString())
+                }
+
+                override fun onSearchPressed(editText: EditText) = search.select(search.index + 1)
+
+                override fun onSearchCollapse() {
+                    search.change("")
+                    beforeFind = null
+                    item.searchField.setText("")
+                    tools.getChildAt(0).visibility = View.VISIBLE
+                    footer.visibility = View.VISIBLE
+                    search.panel.visibility = View.GONE
+                    restoreSelection?.invoke()
+                    restoreSelection = null
+                }
+            })
+        }
         fragmentView = root
         return root
+    }
+
+    override fun onBackPressed(invoked: Boolean): Boolean {
+        if (beforeFind == null) return super.onBackPressed(invoked)
+        if (invoked) actionBar.closeSearchField()
+        return false
+    }
+
+    private data class Hit(val part: RichMessageLayout.Text, val start: Int)
+
+    private inner class Find(context: Context) {
+        val panel = LinearLayout(context).apply { visibility = View.GONE }
+        private val count = AnimatedTextView(context, true, true, true).apply {
+            setTextSize(dp(15f).toFloat())
+            setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText))
+            setGravity(Gravity.LEFT)
+            setPadding(dp(18f), 0, 0, 0)
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            panel.addView(this, LinearLayout.LayoutParams(0, -1, 1f))
+        }
+        private val previous = arrow("上一个", R.drawable.msg_go_up, -1)
+        private val next = arrow("下一个", R.drawable.msg_go_down, 1)
+        private var query = ""
+        private val hits = ArrayList<Hit>()
+        private var original: LinkPath? = null
+        var index = -1
+            private set
+
+        private fun arrow(label: String, icon: Int, step: Int) = ImageView(panel.context).apply {
+            contentDescription = label
+            scaleType = ImageView.ScaleType.CENTER
+            setImageResource(icon)
+            setColorFilter(getThemedColor(Theme.key_windowBackgroundWhiteBlackText))
+            background = Theme.createSelectorDrawable(getThemedColor(Theme.key_listSelector), 1)
+            setOnClickListener { select(index + step) }
+            panel.addView(this, dp(48f), -1)
+        }
+
+        fun change(value: String, target: Int = 0) {
+            hits.getOrNull(index)?.part?.markPath = original
+            hits.clear()
+            index = -1
+            original = null
+            query = value
+            // RichMessageLayout collects only the visible blocks, in selection order. Never
+            // search the HTML, URLSpan targets, accessibility labels or a draft's source.
+            if (query.isNotBlank()) for (part in article.parts()) {
+                if (part !is RichMessageLayout.Text) continue
+                val text = part.layout.text.toString()
+                var start = text.indexOf(query, ignoreCase = true)
+                while (start >= 0) {
+                    hits.add(Hit(part, start))
+                    start = text.indexOf(query, start + query.length, ignoreCase = true)
+                }
+            }
+            select(if (hits.isEmpty()) -1 else target.coerceIn(hits.indices))
+        }
+
+        fun reflow() {
+            if (hits.getOrNull(index)?.part !in article.parts()) change(query, index) else reveal()
+        }
+
+        fun select(target: Int) {
+            if (hits.isNotEmpty() && target !in hits.indices) return
+            hits.getOrNull(index)?.part?.markPath = original
+            val hit = hits.getOrNull(target)
+            if (hit != null) {
+                index = target
+                original = hit.part.markPath
+                // Use Telegram's own mark layer so code, tables and RTL keep their transforms.
+                hit.part.markPath = LinkPath(true).apply {
+                    setAllowReset(false)
+                    original?.let { addPath(it) }
+                    setCurrentLayout(hit.part.layout, hit.start, 0f)
+                    hit.part.layout.getSelectionPath(hit.start, hit.start + query.length, this)
+                    setAllowReset(true)
+                }
+            }
+            val label = if (query.isBlank()) "输入关键词" else "${index + 1} / ${hits.size}"
+            count.setText(label, panel.isShown)
+            count.contentDescription = label
+            previous.isEnabled = index > 0
+            next.isEnabled = index < hits.lastIndex
+            previous.alpha = if (previous.isEnabled) 1f else .4f
+            next.alpha = if (next.isEnabled) 1f else .4f
+            article.refreshMark()
+            reveal()
+        }
+
+        private fun reveal() {
+            val hit = hits.getOrNull(index)
+            pending = if (hit == null) beforeFind else null
+            if (hit != null) article.reveal(hit) else pending?.let { scroll.scrollTo(0, article.offset(it)) }
+        }
     }
 
     private fun LinearLayout.button(label: String, description: String = label, click: () -> Unit) {
@@ -194,7 +336,7 @@ class ArticleReader private constructor(
     override fun onPause() {
         if (::article.isInitialized) article.selection.clear(true)
         if (positionKey != null && ::article.isInitialized) {
-            val anchor = pending ?: article.anchor()
+            val anchor = beforeFind ?: pending ?: article.anchor()
             prefs.edit().putInt(positionKey, anchor.block).putFloat("$positionKey:fraction", anchor.fraction)
                 .putInt("size", size).apply()
         }
@@ -248,7 +390,7 @@ class ArticleReader private constructor(
             val nextScale = size.toFloat() / SharedConfig.fontSize.coerceAtLeast(1)
             val logical = ((width - 2 * margin) / nextScale).toInt().coerceAtLeast(dp(80f))
             if (rich?.maxWidth != logical || scale != nextScale) {
-                if (rich != null && pending == null) pending = anchor()
+                if (rich != null && pending == null) pending = beforeFind ?: anchor()
                 selection.clear(true)
                 rich?.detach(body)
                 scale = nextScale
@@ -272,6 +414,26 @@ class ArticleReader private constructor(
 
         override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
             layer.layout(margin, margin, margin + layer.measuredWidth, margin + layer.measuredHeight)
+        }
+
+        fun parts() = rich?.textBlocks.orEmpty()
+
+        fun suspendSelection(): (() -> Unit)? {
+            if (!selection.isInSelectionMode) return null
+            val first = selection.startChildPosition
+            val last = selection.endChildPosition
+            val from = selection.startOffset
+            val to = selection.endOffset
+            selection.clear(true)
+            return { selection.selectChildRange(body, first, from, last, to) }
+        }
+
+        fun refreshMark() = body.invalidate()
+
+        fun reveal(hit: Hit) {
+            val layout = hit.part.layout
+            val y = hit.part.getY() + layout.getLineTop(layout.getLineForOffset(hit.start))
+            scroll.scrollTo(0, margin + (y * scale).roundToInt() - scroll.height / 3)
         }
 
         private fun bindBlocks(layout: RichMessageLayout) {
@@ -332,6 +494,7 @@ class ArticleReader private constructor(
 
             override fun onTouchEvent(event: MotionEvent): Boolean {
                 val layout = rich ?: return false
+                if (beforeFind != null) return true
                 if (selection.isInSelectionMode) {
                     if (!handles.checkOnTap(event)) handles.onTouchEvent(event)
                     val cancel = MotionEvent.obtain(event)

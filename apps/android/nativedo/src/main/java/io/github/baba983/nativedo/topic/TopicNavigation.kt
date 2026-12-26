@@ -23,6 +23,7 @@ import org.telegram.ui.Cells.SharedLinkCell
 import org.telegram.ui.Cells.SharedMediaSectionCell
 import org.telegram.ui.Cells.TextCell
 import org.telegram.ui.Components.EditTextBoldCursor
+import org.telegram.ui.Components.IntSeekBarAccessibilityDelegate
 import org.telegram.ui.Components.SeekBarView
 import org.telegram.ui.Components.TextStyleSpan
 import org.telegram.ui.Components.UItem
@@ -33,6 +34,7 @@ object TopicNavigation {
         val context = host.parentActivity ?: return
         val end = maxOf(1, current ?: 1, highest)
         val field = EditTextBoldCursor(context).apply {
+            contentDescription = "楼层号"
             inputType = InputType.TYPE_CLASS_NUMBER
             gravity = Gravity.CENTER
             setTextColor(Theme.getColor(Theme.key_dialogTextBlack))
@@ -42,6 +44,13 @@ object TopicNavigation {
         val seek = SeekBarView(context, host.resourceProvider).apply {
             setReportChanges(true)
             setDelegate { _, fraction -> field.setText((1 + Math.round(fraction * (end - 1))).toString()) }
+            // A long topic can have many more floors than pixels in the thumb's travel.
+            setAccessibilityDelegate(object : IntSeekBarAccessibilityDelegate() {
+                override fun getMinValue() = 1
+                override fun getMaxValue() = end
+                override fun getProgress() = (field.text.toString().toIntOrNull() ?: 1).coerceIn(1, end)
+                override fun setProgress(progress: Int) = field.setText(progress.toString())
+            })
         }
         val panel = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -57,6 +66,7 @@ object TopicNavigation {
         fun update() {
             val number = field.text.toString().toIntOrNull()?.takeIf { it in 1..end }
             dialog.getButton(-1)?.isEnabled = number != null
+            seek.contentDescription = if (number == null) "选择楼层" else "第 $number 层，共 $end 层"
             if (number != null && end > 1) seek.setProgress((number - 1f) / (end - 1))
         }
         field.addTextChangedListener(object : android.text.TextWatcher {
