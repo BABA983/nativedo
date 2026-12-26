@@ -12,10 +12,12 @@ import android.widget.TextView
 import io.github.baba983.nativedo.feature.chat.data.ChatAttachmentState
 import io.github.baba983.nativedo.feature.chat.data.StagedChatAttachment
 import org.telegram.messenger.AndroidUtilities
+import org.telegram.messenger.MediaController
 import org.telegram.messenger.R
 import org.telegram.ui.ActionBar.Theme
 import org.telegram.ui.Components.BackupImageView
 import org.telegram.ui.Components.RadialProgressView
+import org.telegram.ui.PhotoViewer
 
 /**
  * The chat composer's staged-file band: one chip per file the reader picked, above the field and
@@ -23,7 +25,7 @@ import org.telegram.ui.Components.RadialProgressView
  *
  * <p>It is a preview: picking is the attachment sheet's job ([ChatChannelFragment] opens it). A chip
  * carries the file's own thumbnail or document mark, the name the picker reported, and its upload
- * state; its remove button is the only action here. Nothing is sent from this band - the composer's
+ * state; images open read-only. Nothing is sent from this band - the composer's
  * own Send button is the one write.</p>
  */
 class ComposerAttachmentStrip(
@@ -39,6 +41,8 @@ class ComposerAttachmentStrip(
         gravity = Gravity.CENTER_VERTICAL
     }
     private val chips = LinkedHashMap<Long, Chip>()
+    private var staged = emptyList<StagedChatAttachment>()
+    private var previewing = emptyList<StagedChatAttachment>()
 
     init {
         isHorizontalScrollBarEnabled = false
@@ -53,6 +57,8 @@ class ComposerAttachmentStrip(
      * does not rebuild every thumbnail.
      */
     fun bind(items: List<StagedChatAttachment>) {
+        staged = items
+        if (previewing.any { it !in items }) PhotoViewer.getInstance().closePhoto(false, false)
         val live = items.map { it.id }.toSet()
         for (id in chips.keys.toList()) {
             if (id !in live) {
@@ -73,6 +79,35 @@ class ComposerAttachmentStrip(
             chip.bind(item)
         }
         visibility = if (items.isEmpty()) GONE else VISIBLE
+    }
+
+    private fun previewImage(item: StagedChatAttachment) {
+        if (!isShown) return
+        val activity = AndroidUtilities.findActivity(context) ?: return
+        // Copies can finish out of order. Resolve the tap in the live pick order, not chip creation order.
+        val images = staged.filter {
+            it.mimeType?.startsWith("image/") == true && it.file.isFile && it.file.canRead() && it.sizeBytes > 0
+        }
+        val index = images.indexOf(item)
+        if (index < 0 || activity.isFinishing || activity.isDestroyed) return
+        val viewer = PhotoViewer.getInstance()
+        if (viewer.isVisibleOrAnimating()) return
+        val entries = images.map {
+            MediaController.PhotoEntry(1, it.id.toInt(), 1L, it.file.absolutePath, 0, false, 0, 0, it.sizeBytes)
+        }
+        viewer.setParentActivity(activity, provider)
+        val titles = object : PhotoViewer.EmptyPhotoViewerProvider() {
+            override fun getTitleFor(index: Int) = images[index].name
+            override fun onClose() { previewing = emptyList() }
+        }
+        if (viewer.openPhotoForSelect(entries, index, PhotoViewer.SELECT_TYPE_NO_SELECT, false, titles, null)) {
+            previewing = images
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        if (previewing.isNotEmpty()) PhotoViewer.getInstance().closePhoto(false, false)
+        super.onDetachedFromWindow()
     }
 
     /** Re-reads the theme colors in place after a day/night switch. */
@@ -138,6 +173,9 @@ class ComposerAttachmentStrip(
 
             if (item.mimeType?.startsWith("image/") == true) {
                 thumbnail.setImage(item.file.absolutePath, "40_40", placeholder)
+                thumbnail.contentDescription = "预览图片 ${item.name}"
+                thumbnail.isFocusable = true
+                thumbnail.setOnClickListener { previewImage(item) }
             } else {
                 thumbnail.setImageDrawable(placeholder)
             }

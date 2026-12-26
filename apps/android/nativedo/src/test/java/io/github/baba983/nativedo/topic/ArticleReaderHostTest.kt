@@ -36,6 +36,7 @@ import org.telegram.ui.Cells.ChatMessageCell
 import org.telegram.ui.Cells.TextSelectionHelper
 import org.telegram.ui.Components.AnimatedTextView
 import org.telegram.ui.Components.ChatActivityEnterView
+import org.telegram.ui.Components.SeekBarView
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -346,6 +347,52 @@ internal class ArticleReaderHostTest {
         touchText(MotionEvent.ACTION_DOWN, "Related", 3)
         touchText(MotionEvent.ACTION_UP, "Related", 3)
         harness.await("native linked topic") { harness.visibleFragment() is TopicFragment && harness.visibleFragment() !== owner }
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test fun fontSliderKeepsTheSectionAndRestoresSingleStepSizes() {
+        val owner = topic((1..10).joinToString("") {
+            "<h2>Section $it</h2><p>${"A paragraph for long-form reading. ".repeat(10)}</p>"
+        })
+        openReader(owner)
+        tap("目录")
+        tap("Section 5")
+        fun bar() = views().filterIsInstance<SeekBarView>().single { it.isShown }
+        fun checkSize(size: Int) {
+            assertEquals((size - 14) / 12f, bar().progress, .01f)
+            assertTrue(views().filterIsInstance<TextView>().any { it.isShown && it.text.toString() == "$size" })
+            val heading = layout().blocks.filterIsInstance<RichMessageLayout.RichTextBlock>()
+                .single { it.text.layout.text.toString() == "Section 5" }
+            val layer = (page().getChildAt(0) as ViewGroup).getChildAt(0)
+            assertEquals(page().scrollY.toFloat(), layer.top + heading.currY * layer.scaleY, 4f)
+        }
+        fun seek(x: Float) {
+            val slider = bar()
+            val now = SystemClock.uptimeMillis()
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val event = MotionEvent.obtain(now, now, action, x, slider.height / 2f, 0)
+                slider.dispatchTouchEvent(event)
+                event.recycle()
+            }
+            harness.idleClock(300)
+            harness.layoutApp()
+        }
+        seek(1f)
+        checkSize(14)
+        val small = page().getChildAt(0).height
+        seek(bar().width - 1f)
+        checkSize(26)
+        assertTrue(page().getChildAt(0).height > small)
+        tap("缩小字号")
+        checkSize(24)
+        // SeekBarView centres a 24dp thumb on a tap and reserves 32dp for the selector.
+        seek(dp(12f) + (bar().width - dp(32f)) * 7f / 12f)
+        checkSize(21)
+        harness.renderApp("reader-font-slider")
+        harness.topFragment()!!.finishFragment()
+        harness.idleClock(600)
+        openReader(owner)
+        checkSize(21)
         harness.assertNoTelegramSideEffects()
     }
 

@@ -44,6 +44,7 @@ import org.telegram.ui.Cells.TextSelectionHelper
 import org.telegram.ui.Components.AnimatedTextView
 import org.telegram.ui.Components.BulletinFactory
 import org.telegram.ui.Components.LinkPath
+import org.telegram.ui.Components.SeekBarView
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
@@ -58,6 +59,9 @@ class ArticleReader private constructor(
         private const val FIND = 101
         private const val SITE = 102
         private const val SHARE = 103
+        private const val MIN_SIZE = 14
+        private const val MAX_SIZE = 26
+        private const val STEPS = MAX_SIZE - MIN_SIZE
 
         @JvmStatic fun canRead(post: Post?): Boolean = post != null && post.postNumber == 1 && !post.isDeleted &&
             post.cookedHtml.length >= 500 && Jsoup.parseBodyFragment(post.cookedHtml).text().length >= 500
@@ -135,7 +139,7 @@ class ArticleReader private constructor(
         prefs = context.getSharedPreferences("article-reader", Context.MODE_PRIVATE)
         if (positionKey != null) {
             beforeFind = null
-            size = prefs.getInt("size", 18).coerceIn(14, 26)
+            size = prefs.getInt("size", 18).coerceIn(MIN_SIZE, MAX_SIZE)
             pending = Anchor(prefs.getInt(positionKey, 0), prefs.getFloat("$positionKey:fraction", 0f))
         }
         val root = LinearLayout(context).apply {
@@ -176,14 +180,40 @@ class ArticleReader private constructor(
             scroll.visibility = View.GONE
             contents.visibility = View.VISIBLE
         }
-        fun resize(delta: Int) {
+        val sizeBar = SeekBarView(context, resourceProvider)
+        val value = TextView(context).apply {
+            gravity = Gravity.CENTER
+            textSize = 16f
+            setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteValueText))
+            text = size.toString()
+        }
+        fun syncThumb() = sizeBar.setProgress((size - MIN_SIZE).toFloat() / STEPS)
+        fun resize(target: Int) {
+            val next = target.coerceIn(MIN_SIZE, MAX_SIZE)
+            if (size == next) return
             if (pending == null) pending = beforeFind ?: article.anchor()
-            size = (size + delta).coerceIn(14, 26)
+            size = next
+            value.text = size.toString()
             closeContents()
             article.requestLayout()
         }
-        tools.button("A−", "缩小字号") { resize(-2) }
-        tools.button("A+", "放大字号") { resize(2) }
+        sizeBar.setReportChanges(true)
+        sizeBar.setSeparatorsCount(STEPS + 1)
+        sizeBar.setDelegate(object : SeekBarView.SeekBarViewDelegate {
+            override fun onSeekBarDrag(stop: Boolean, progress: Float) {
+                resize(MIN_SIZE + (progress * STEPS).roundToInt())
+                if (stop) syncThumb()
+            }
+            override fun getContentDescription() = "字号 $size"
+            override fun getStepsCount() = STEPS
+        })
+        sizeBar.addOnLayoutChangeListener { _, l, _, r, _, oldL, _, oldR, _ ->
+            if (r - l != oldR - oldL) syncThumb()
+        }
+        tools.button("A−", "缩小字号") { resize(size - 2); syncThumb() }
+        tools.addView(sizeBar, LinearLayout.LayoutParams(0, -1, 2f))
+        tools.addView(value, dp(28f), -1)
+        tools.button("A+", "放大字号") { resize(size + 2); syncThumb() }
         val footer = LinearLayout(context)
         for ((label, action) in actions) if (action != null) footer.button(label) {
             if (finishFragment(false)) action.run()

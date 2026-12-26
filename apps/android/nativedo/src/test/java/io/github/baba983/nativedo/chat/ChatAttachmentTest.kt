@@ -38,8 +38,11 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 import org.telegram.messenger.ApplicationLoader
+import org.telegram.ui.Components.BackupImageView
 import org.telegram.ui.Components.ChatActivityEnterView
+import org.telegram.ui.PhotoViewer
 
 /**
  * The chat screen's paperclip: a picked file is copied into the app's own cache and uploaded as the
@@ -510,6 +513,50 @@ internal class ChatAttachmentTest {
         assertFalse("and shows no preview", fragment.isAttachmentStripShownForTest())
         assertFalse("no upload follows a cancelled pick", site.requestPaths.contains("uploads.json"))
         assertFalse("no message follows a cancelled pick", site.requestPaths.contains("chat/71.json"))
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun stagedImagePreviewFollowsRemovalAndNeverUploadsOrSends() {
+        serveJoinedChannel()
+        site.serveJson("chat/api/channels/71/messages.json", harness.fixture("chat-messages.json"))
+        site.serveJson("uploads.json", uploadResponse(5211, "image.png"))
+        val fragment = openChannel()
+        harness.await("the messages") { fragment.messageCount() == 3 }
+        fragment.setComposerTextForTest("还没发送")
+        val names = listOf("removed.png", "note.txt", "first.png", "last.png")
+        names.forEachIndexed { i, name ->
+            fragment.attachMediaUri(contentUri(name, if (name == "note.txt") byteArrayOf(1) else imageBytes()), null)
+            harness.await("accepted $name") { fragment.stagedAttachmentStateForTest(i) == ChatAttachmentState.Uploaded }
+        }
+        awaitPhoto(fragment)
+        val strip = fragment.attachmentStripForTest()
+        val (removed, document, first, last) = descendants(strip).filterIsInstance<BackupImageView>()
+        assertFalse(document.isClickable)
+        assertTrue(descendants(strip).single { it.contentDescription == "移除附件 removed.png" }.performClick())
+        val viewer = PhotoViewer.getInstance()
+        removed.performClick()
+        assertFalse(viewer.isVisibleOrAnimating())
+        val copy = fragment.stagedAttachmentFileForTest(2)
+        assertTrue(last.performClick())
+        harness.idleClock(600)
+        harness.await("the selected local image in Telegram's viewer") {
+            PhotoViewer.isShowingImage(copy.absolutePath) && viewer.centerImage.bitmap != null
+        }
+        assertEquals(1, viewer.currentIndex)
+        assertEquals(PhotoViewer.SELECT_TYPE_NO_SELECT, ReflectionHelpers.getField<Int>(viewer, "sendPhotoType"))
+        harness.renderComposite(".amp/in/artifacts/nativedo/chat-attachment-preview.png")
+        viewer.closePhoto(false, false)
+        harness.idleClock(500)
+        assertEquals(names.drop(1), (0..2).map { fragment.stagedAttachmentNameForTest(it) })
+        assertTrue((0..2).all { fragment.stagedAttachmentStateForTest(it) == ChatAttachmentState.Uploaded })
+        assertTrue(copy.isFile)
+        assertTrue(fragment.stagedAttachmentFileForTest(1).delete())
+        first.performClick()
+        assertFalse("a missing copy must not open its neighbour", viewer.isVisibleOrAnimating())
+        assertEquals("还没发送", fragment.composerTextForTest())
+        assertEquals(4, site.requestPaths.count { it == "uploads.json" })
+        assertFalse(site.requestPaths.contains("chat/71.json"))
         harness.assertNoTelegramSideEffects()
     }
 
