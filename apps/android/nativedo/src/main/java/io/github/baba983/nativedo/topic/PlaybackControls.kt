@@ -109,10 +109,31 @@ internal class PlaybackControls(context: Context) : LinearLayout(context), Playe
         }
         addView(toggle, LayoutParams(dp(44f), dp(44f)))
         seek.setColors(Theme.multAlpha(accent, .3f), accent)
-        seek.setDelegate { _, progress ->
-            player?.let { if (it.duration > 0) it.seekTo((progress * it.duration).toLong()) }
-        }
+        seek.setReportChanges(true)
+        seek.setDelegate(object : SeekBarView.SeekBarViewDelegate {
+            override fun onSeekBarDrag(stop: Boolean, progress: Float) {
+                val current = player ?: return
+                if (current.duration <= 0) return
+                if (stop) current.seekTo((progress * current.duration).toLong())
+                update()
+            }
+
+            override fun onSeekBarPressed(pressed: Boolean) {
+                // On cancellation Telegram resets its dragging flag after this callback.
+                if (!pressed && isAttachedToWindow) post(tick)
+            }
+
+            override fun getContentDescription(): String {
+                val current = player ?: return if (loading) "加载中" else "未播放"
+                val total = current.duration
+                if (total <= 0) return "加载中"
+                val position = if (seek.isDragging) (seek.progress * total).toLong() else current.currentPosition
+                fun spoken(ms: Long) = "${ms / 60000} 分 ${ms / 1000 % 60} 秒"
+                return "已播放 ${spoken(position)}，共 ${spoken(total)}"
+            }
+        })
         addView(seek, LayoutParams(0, dp(44f), 1f))
+        time.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         time.setTextColor(Theme.getColor(Theme.key_chat_inAudioDurationText))
         time.textSize = 12f
         time.setPadding(0, 0, dp(6f), 0)
@@ -128,8 +149,10 @@ internal class PlaybackControls(context: Context) : LinearLayout(context), Playe
         val playing = current != null && current.playWhenReady
         icon.setPause(playing)
         toggle.contentDescription = if (loading) "取消播放" else if (playing) "暂停" else "播放"
-        val duration = current?.duration ?: 0
-        val position = (current?.currentPosition ?: 0).coerceAtMost(duration.coerceAtLeast(0))
+        val duration = (current?.duration ?: 0).coerceAtLeast(0)
+        seek.isEnabled = duration > 0
+        val position = if (seek.isDragging) (seek.progress * duration).toLong()
+            else (current?.currentPosition ?: 0).coerceIn(0, duration)
         if (!seek.isDragging) seek.setProgress(if (duration > 0) position.toFloat() / duration else 0f)
         seek.setBufferedProgress((current?.bufferedPercentage ?: 0) / 100f)
         time.text = when {

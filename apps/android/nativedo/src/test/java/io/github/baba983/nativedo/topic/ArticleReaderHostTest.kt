@@ -1,13 +1,17 @@
 package io.github.baba983.nativedo.topic
 
 import android.content.ClipboardManager
+import android.content.Intent
 import android.os.SystemClock
 import android.text.Spanned
 import android.text.style.URLSpan
+import android.view.ActionMode
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.widget.EditText
+import android.widget.PopupMenu
 import android.widget.ScrollView
 import android.widget.TextView
 import io.github.baba983.nativedo.app.NativeDo
@@ -96,6 +100,19 @@ internal class ArticleReaderHostTest {
     private fun page() = views().filterIsInstance<ScrollView>().single { it.isShown }
 
     private fun layout() = ReflectionHelpers.getField<RichMessageLayout>(page().getChildAt(0), "rich")
+
+    private fun selection() = ReflectionHelpers.getField<TextSelectionHelper.ArticleTextSelectionHelper>(page().getChildAt(0), "selection")
+
+    private fun selectionMenu(): Map<String, () -> Boolean> {
+        val callback = TextSelectionHelper::class.java.getDeclaredMethod("createActionCallback")
+            .apply { isAccessible = true }.invoke(selection()) as ActionMode.Callback
+        val menu = PopupMenu(harness.activity, page()).menu
+        callback.onCreateActionMode(null, menu)
+        callback.onPrepareActionMode(null, menu)
+        return (0 until menu.size()).map { menu.getItem(it) }.filter { it.isVisible }.associate { item ->
+            item.title.toString() to { callback.onActionItemClicked(null, item) }
+        }
+    }
 
     private fun touch(action: Int, x: Float, y: Float) {
         val scroll = page()
@@ -200,6 +217,103 @@ internal class ArticleReaderHostTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    @Test fun foldingDetailsUpdatesTheHostAndOnlyVisibleContentCanBeReadOrSelected() {
+        val owner = topic("<details><summary>Toggle</summary><h2>Inside</h2>" +
+            "<p><a href='/t/778899'>HiddenLink</a></p></details><h2>Outside</h2>" +
+            "<p>${"Further reading. ".repeat(45)}</p>")
+        openReader(owner)
+        fun toggle() {
+            touchText(MotionEvent.ACTION_DOWN, "Toggle", 2)
+            touchText(MotionEvent.ACTION_UP, "Toggle", 2)
+            harness.idleClock(500)
+            harness.layoutApp()
+        }
+        fun linkSpan(): URLSpan {
+            val text = layout().textBlocks.single { "HiddenLink" in it.layout.text }.layout.text as Spanned
+            return text.getSpans(0, text.length, URLSpan::class.java).single()
+        }
+        fun outside() = views().single { it.contentDescription?.contains("Outside") == true }
+        val span = linkSpan()
+        val height = page().getChildAt(0).height
+        val top = outside().top
+        assertTrue(views().any { it.contentDescription?.contains("HiddenLink") == true })
+        toggle()
+        assertFalse("HiddenLink" in layout().joinedText)
+        assertTrue(page().getChildAt(0).height < height)
+        assertTrue(outside().top < top)
+        assertFalse(views().any { it.contentDescription?.contains("HiddenLink") == true })
+        harness.renderApp("reader-details-collapsed")
+        val body = views().filterIsInstance<TextSelectionHelper.ArticleSelectableView>().single()
+        val end = layout().textBlocks.indexOfFirst { "Outside" in it.layout.text }
+        assertTrue(selection().selectChildRange(body, 0, 0, end, 7))
+        assertEquals("Toggle\nOutside", selection().selectedTextPublic.toString())
+        tap("目录")
+        assertFalse(views().any { it.isShown && it.contentDescription == "Inside" })
+        tap("回到开头")
+        val reader = harness.topFragment() as ArticleReader
+        reader.actionBar.openSearchField("HiddenLink", false)
+        harness.idleClock(500)
+        harness.layoutApp()
+        assertTrue(views().any { it.isShown && it.contentDescription == "0 / 0" })
+        reader.actionBar.closeSearchField()
+        harness.idleClock(500)
+        toggle()
+        assertSame(span, linkSpan())
+        assertEquals(height, page().getChildAt(0).height)
+        toggle()
+        tap("放大字号")
+        assertFalse("HiddenLink" in layout().joinedText)
+        toggle()
+        linkSpan()
+        assertEquals(1, views().count { it.contentDescription?.contains("HiddenLink") == true })
+        harness.renderApp("reader-details-reopened")
+        site.serveSinglePost(778899L) { it.put("cooked", "<p>Destination</p>") }
+        touchText(MotionEvent.ACTION_DOWN, "HiddenLink", 2)
+        touchText(MotionEvent.ACTION_UP, "HiddenLink", 2)
+        harness.await("reopened link") { harness.visibleFragment() is TopicFragment && harness.visibleFragment() !== owner }
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test fun selectionMenuFindsSharesAndSearchesTheSameParagraphRange() {
+        openReader(topic("<p>Alpha first</p><p>Bravo second</p><p>${"More reading. ".repeat(45)}</p>"))
+        val reader = harness.topFragment() as ArticleReader
+        val body = views().filterIsInstance<TextSelectionHelper.ArticleSelectableView>().single()
+        val selected = "first\nBravo"
+        val requests = site.recordedRequests
+        val item = reader.actionBar.createMenu().getItem(1)
+        assertTrue(selection().selectChildRange(body, 0, 6, 1, 5))
+        assertTrue(selectionMenu().getValue("在文章中查找")())
+        harness.idleClock(500)
+        harness.layoutApp()
+        assertEquals(selected, item.searchField.text.toString())
+        assertTrue(views().any { it.isShown && it.contentDescription == "1 / 1" })
+        assertEquals(2, layout().textBlocks.filterIsInstance<RichMessageLayout.Text>().count { it.markPath != null })
+        harness.renderApp("reader-selection-find")
+        tap("放大字号")
+        reader.actionBar.closeSearchField()
+        harness.idleClock(500)
+        harness.layoutApp()
+        assertEquals(selected, selection().selectedTextPublic.toString())
+        harness.renderApp("reader-selection-restored")
+        assertTrue(selectionMenu().getValue("分享选文")())
+        val chooser = org.robolectric.Shadows.shadowOf(harness.activity).nextStartedActivity
+        assertEquals(Intent.ACTION_CHOOSER, chooser.action)
+        val send = chooser.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!
+        assertEquals(Intent.ACTION_SEND, send.action)
+        assertEquals("text/plain", send.type)
+        assertEquals(selected, send.getStringExtra(Intent.EXTRA_TEXT))
+        assertEquals(requests, site.recordedRequests)
+        site.serveFixture("search.json", "search.json")
+        assertTrue(selection().selectChildRange(body, 0, 6, 1, 5))
+        assertTrue(selectionMenu().getValue("站内搜索")())
+        harness.await("site search") { harness.visibleFragment() is TopicListFragment }
+        harness.idleClock(600)
+        harness.layoutApp()
+        assertTrue(views().filterIsInstance<EditText>().any { it.text.toString() == selected })
+        harness.renderApp("reader-selection-site-search")
+        harness.assertNoTelegramSideEffects()
+    }
+
     @Test fun selectionCrossesParagraphsAndReflowKeepsCodeCopyAndSiteLinksTouchable() {
         val owner = topic("<p>Alpha first</p><p>Bravo second</p><p><a href='/t/778899'>Related topic</a></p>" +
             "<pre><code>echo hello</code></pre><p>${"Additional text for reading. ".repeat(25)}</p>")
@@ -294,6 +408,10 @@ internal class ArticleReaderHostTest {
         touchText(MotionEvent.ACTION_UP, "Unsent", 2)
         assertTrue(harness.visibleFragment() is ArticleReader)
         harness.renderApp("$name-markdown-preview")
+        val body = views().filterIsInstance<TextSelectionHelper.ArticleSelectableView>().single()
+        assertTrue(selection().selectChildRange(body, 0, 0, 0, 3))
+        val menu = selectionMenu()
+        assertFalse(listOf("在文章中查找", "站内搜索", "分享选文").any { it in menu })
         tap("继续编辑")
         assertSame(owner, harness.visibleFragment())
         assertEquals(draft, composer.editField!!.text.toString())

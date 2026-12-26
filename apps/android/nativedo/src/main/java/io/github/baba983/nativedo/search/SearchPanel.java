@@ -802,6 +802,15 @@ public class SearchPanel extends FrameLayout {
             // list invalidates its screen on every scrolled frame, 881-890).
             listView.addOnScrollListener(new RecyclerView.OnScrollListener() {
                 @Override
+                public void onScrollStateChanged(@NonNull RecyclerView recyclerView, int newState) {
+                    // SearchViewPager:317-323. The list shares the field's window token; hiding
+                    // the IME does not clear focus, change the query or drop the chips.
+                    if (!destroyed && newState == RecyclerView.SCROLL_STATE_DRAGGING && recyclerView.isShown()) {
+                        AndroidUtilities.hideKeyboard(recyclerView);
+                    }
+                }
+
+                @Override
                 public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
                     if (onScrolled != null) {
                         onScrolled.run();

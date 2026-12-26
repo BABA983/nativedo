@@ -99,6 +99,58 @@ internal class SearchTest {
         site.stop()
     }
 
+    // Robolectric 4.15's isActive() always returns false, even after showSoftInput. Telegram
+    // checks this before hiding the keyboard. Keep the shadow's own show/hide implementation.
+    @org.robolectric.annotation.Implements(android.view.inputmethod.InputMethodManager::class)
+    class ActiveIme : org.robolectric.shadows.ShadowInputMethodManager() {
+        @org.robolectric.annotation.Implementation
+        override fun isActive(): Boolean = isSoftInputVisible
+    }
+
+    @Test
+    @Config(shadows = [ActiveIme::class])
+    fun onlyDraggingEachResultsPageHidesTheKeyboardAndKeepsTheQueryAndChip() {
+        harness.bootApp()
+        harness.await("feed") { rowCount() == 2 }
+        openSearch()
+        pickAge("最近一周")
+        val field = searchField()!!.editText
+        val ime = field.context.getSystemService(android.view.inputmethod.InputMethodManager::class.java)!!
+        val keyboard = org.robolectric.Shadows.shadowOf(ime)
+        val panel = searchPanel()!!
+        for (page in 0 until SearchPanel.PAGE_COUNT) {
+            val query = when (page) {
+                SearchPanel.PAGE_CATEGORIES -> "开发"
+                SearchPanel.PAGE_TAGS -> "docker"
+                else -> QUERY
+            }
+            if (field.text.toString() != query) type(query)
+            if (page > 0) selectPage(page)
+            val list = panel.pageList(page)
+            harness.await("page $page has a result") { list.isShown && list.childCount > 0 }
+            ime.showSoftInput(field, 0)
+            list.scrollBy(0, AndroidUtilities.dp(12f))
+            harness.layoutApp()
+            assertTrue("layout and programmatic scroll keep the IME", keyboard.isSoftInputVisible)
+            val down = android.os.SystemClock.uptimeMillis()
+            fun touch(action: Int, time: Long, y: Float) {
+                val event = android.view.MotionEvent.obtain(down, down + time, action, list.width / 2f, y, 0)
+                list.dispatchTouchEvent(event)
+                event.recycle()
+            }
+            touch(android.view.MotionEvent.ACTION_DOWN, 0, list.height * .7f)
+            assertTrue("touch down alone is not a drag", keyboard.isSoftInputVisible)
+            touch(android.view.MotionEvent.ACTION_MOVE, 32, list.height * .4f)
+            assertEquals(androidx.recyclerview.widget.RecyclerView.SCROLL_STATE_DRAGGING, list.scrollState)
+            assertTrue("page $page hides the keyboard", !keyboard.isSoftInputVisible)
+            touch(android.view.MotionEvent.ACTION_CANCEL, 48, list.height * .4f)
+            assertEquals(query, field.text.toString())
+            assertEquals(1, chips().size)
+        }
+        harness.renderApp("search-drag-keeps-filter")
+        harness.assertNoTelegramSideEffects()
+    }
+
     @Test
     fun aSearchDrawsTheSitesHitsAndAPostHitOpensItsFloor() {
         harness.bootApp()

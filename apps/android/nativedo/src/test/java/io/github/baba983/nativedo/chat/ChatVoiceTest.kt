@@ -260,6 +260,42 @@ internal class ChatVoiceTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    @Test
+    fun previewingASeekDoesNotMoveThePlayerUntilRelease() {
+        serveJoinedChannel()
+        servePlayableClip()
+        site.serveJson("chat/api/channels/71/messages.json", harness.fixture("chat-messages-audio.json"))
+        val fragment = openChannel()
+        harness.await("the audio message") { fragment.messageCount() == 1 }
+        harness.layoutApp()
+        harness.drawApp()
+        val row = descendants(fragment.fragmentView).filterIsInstance<io.github.baba983.nativedo.topic.PlaybackControls>().single()
+        val seek = descendants(row).filterIsInstance<org.telegram.ui.Components.SeekBarView>().single()
+        assertFalse(seek.isEnabled)
+        rowButton(fragment, "播放").performClick()
+        harness.await("known duration") { harness.layoutApp(); seek.isEnabled }
+        val player = checkNotNull(row.player)
+        player.pause()
+        harness.idleClock(500)
+        val start = player.currentPosition
+        fun touch(action: Int, fraction: Float) {
+            val event = android.view.MotionEvent.obtain(0, 0, action, seek.width * fraction, seek.height / 2f, 0)
+            seek.dispatchTouchEvent(event)
+            event.recycle()
+        }
+        touch(android.view.MotionEvent.ACTION_DOWN, .05f)
+        touch(android.view.MotionEvent.ACTION_MOVE, .3f)
+        touch(android.view.MotionEvent.ACTION_MOVE, .7f)
+        assertEquals(start, player.currentPosition)
+        val spoken = seek.createAccessibilityNodeInfo().text.toString()
+        assertTrue(spoken, "共 60 分 0 秒" in spoken && "已播放 0 分" !in spoken)
+        harness.renderApp("audio-seek-preview")
+        touch(android.view.MotionEvent.ACTION_UP, .7f)
+        harness.idle()
+        assertTrue(player.currentPosition in 2_160_000L..3_060_000L)
+        harness.assertNoTelegramSideEffects()
+    }
+
     /**
      * Audio belongs to the app once it plays. The failure modes: leaving the channel cuts it off; the
      * strip on the next screen missing, naming the wrong thing or driving nothing; its tap opening
@@ -453,6 +489,9 @@ internal class ClockPlayer : androidx.media3.common.SimpleBasePlayer(android.os.
         update { setPlaylist(listOf(MediaItemData.Builder("clip").setMediaItem(items.single()).setDurationUs(3_600_000_000).build())) }
 
     override fun handlePrepare() = update { setPlaybackState(androidx.media3.common.Player.STATE_READY) }
+
+    override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int) =
+        update { setContentPositionMs(positionMs) }
 
     override fun handleSetPlayWhenReady(playWhenReady: Boolean) =
         update { setPlayWhenReady(playWhenReady, androidx.media3.common.Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) }

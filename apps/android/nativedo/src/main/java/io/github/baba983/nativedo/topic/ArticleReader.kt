@@ -1,12 +1,15 @@
 package io.github.baba983.nativedo.topic
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Canvas
+import android.os.Bundle
 import android.text.Spannable
 import android.text.SpannableStringBuilder
 import android.text.TextPaint
 import android.text.style.URLSpan
 import android.view.Gravity
+import android.view.Menu
 import android.view.MotionEvent
 import android.view.View
 import android.widget.EditText
@@ -20,6 +23,7 @@ import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.app.SiteLinks
 import io.github.baba983.nativedo.core.model.Post
 import io.github.baba983.nativedo.core.model.TopicDetail
+import io.github.baba983.nativedo.hooks.NativeDoHooks
 import org.jsoup.Jsoup
 import org.jsoup.nodes.TextNode
 import org.jsoup.safety.Cleaner
@@ -51,6 +55,10 @@ class ArticleReader private constructor(
     private val actions: List<Pair<String, Runnable?>>,
 ) : BaseFragment() {
     companion object {
+        private const val FIND = 101
+        private const val SITE = 102
+        private const val SHARE = 103
+
         @JvmStatic fun canRead(post: Post?): Boolean = post != null && post.postNumber == 1 && !post.isDeleted &&
             post.cookedHtml.length >= 500 && Jsoup.parseBodyFragment(post.cookedHtml).text().length >= 500
 
@@ -230,7 +238,7 @@ class ArticleReader private constructor(
         return false
     }
 
-    private data class Hit(val part: RichMessageLayout.Text, val start: Int)
+    private data class Hit(val part: RichMessageLayout.Text, val start: Int, val end: Int)
 
     private inner class Find(context: Context) {
         val panel = LinearLayout(context).apply { visibility = View.GONE }
@@ -245,8 +253,8 @@ class ArticleReader private constructor(
         private val previous = arrow("上一个", R.drawable.msg_go_up, -1)
         private val next = arrow("下一个", R.drawable.msg_go_down, 1)
         private var query = ""
-        private val hits = ArrayList<Hit>()
-        private var original: LinkPath? = null
+        private val hits = ArrayList<List<Hit>>()
+        private val originals = mutableMapOf<RichMessageLayout.Text, LinkPath?>()
         var index = -1
             private set
 
@@ -261,19 +269,27 @@ class ArticleReader private constructor(
         }
 
         fun change(value: String, target: Int = 0) {
-            hits.getOrNull(index)?.part?.markPath = original
             hits.clear()
             index = -1
-            original = null
             query = value
-            // RichMessageLayout collects only the visible blocks, in selection order. Never
-            // search the HTML, URLSpan targets, accessibility labels or a draft's source.
-            if (query.isNotBlank()) for (part in article.parts()) {
-                if (part !is RichMessageLayout.Text) continue
-                val text = part.layout.text.toString()
+            // The visible blocks are joined with the same newlines as the article selection.
+            val layout = article.rich
+            if (query.isNotBlank() && layout != null) {
+                val text = layout.joinedText.toString()
+                val offsets = layout.textBlockCharOffsets
                 var start = text.indexOf(query, ignoreCase = true)
                 while (start >= 0) {
-                    hits.add(Hit(part, start))
+                    val match = ArrayList<Hit>()
+                    val first = offsets.binarySearch(start).let { if (it >= 0) it else -it - 2 }
+                    for (i in first until offsets.size) {
+                        val offset = offsets[i]
+                        if (offset >= start + query.length) break
+                        val part = layout.textBlocks[i] as? RichMessageLayout.Text ?: continue
+                        val from = maxOf(0, start - offset)
+                        val to = minOf(part.layout.text.length, start + query.length - offset)
+                        if (from < to) match.add(Hit(part, from, to))
+                    }
+                    if (match.isNotEmpty()) hits.add(match)
                     start = text.indexOf(query, start + query.length, ignoreCase = true)
                 }
             }
@@ -281,22 +297,23 @@ class ArticleReader private constructor(
         }
 
         fun reflow() {
-            if (hits.getOrNull(index)?.part !in article.parts()) change(query, index) else reveal()
+            if (hits.getOrNull(index)?.first()?.part !in article.rich?.textBlocks.orEmpty()) change(query, index) else reveal()
         }
 
         fun select(target: Int) {
             if (hits.isNotEmpty() && target !in hits.indices) return
-            hits.getOrNull(index)?.part?.markPath = original
-            val hit = hits.getOrNull(target)
-            if (hit != null) {
-                index = target
-                original = hit.part.markPath
+            for ((part, original) in originals) part.markPath = original
+            originals.clear()
+            index = target
+            for (hit in hits.getOrNull(target).orEmpty()) {
+                val original = hit.part.markPath
+                originals[hit.part] = original
                 // Use Telegram's own mark layer so code, tables and RTL keep their transforms.
                 hit.part.markPath = LinkPath(true).apply {
                     setAllowReset(false)
                     original?.let { addPath(it) }
                     setCurrentLayout(hit.part.layout, hit.start, 0f)
-                    hit.part.layout.getSelectionPath(hit.start, hit.start + query.length, this)
+                    hit.part.layout.getSelectionPath(hit.start, hit.end, this)
                     setAllowReset(true)
                 }
             }
@@ -312,7 +329,7 @@ class ArticleReader private constructor(
         }
 
         private fun reveal() {
-            val hit = hits.getOrNull(index)
+            val hit = hits.getOrNull(index)?.first()
             pending = if (hit == null) beforeFind else null
             if (hit != null) article.reveal(hit) else pending?.let { scroll.scrollTo(0, article.offset(it)) }
         }
@@ -359,10 +376,47 @@ class ArticleReader private constructor(
     private inner class PageView(context: Context) : FrameLayout(context) {
         private val margin = dp(20f)
         private var scale = 1f
-        private var rich: RichMessageLayout? = null
+        var rich: RichMessageLayout? = null
+            private set
         private val layer = FrameLayout(context).apply { pivotX = 0f; pivotY = 0f }
         private val body = Body(context)
-        val selection = object : TextSelectionHelper.ArticleTextSelectionHelper() {
+        val selection = ReaderSelection()
+        private val handles = selection.getOverlayView(context)
+
+        inner class ReaderSelection : TextSelectionHelper.ArticleTextSelectionHelper(), NativeDoHooks.SelectionActions {
+            override fun addActions(menu: Menu) {
+                if (positionKey == null) return
+                menu.add(0, FIND, 6, "在文章中查找")
+                menu.add(0, SITE, 7, "站内搜索")
+                menu.add(0, SHARE, 8, "分享选文")
+            }
+
+            override fun performAction(id: Int): Boolean {
+                if (positionKey == null || id !in FIND..SHARE) return false
+                val activity = parentActivity ?: return true
+                if (isFinished || !isInSelectionMode) return true
+                val text = selectedTextPublic?.toString() ?: return true
+                if (text.isBlank()) return true
+                // onSearchExpand owns suspending the range so closing find can restore it.
+                if (id == FIND) {
+                    val item = actionBar.createMenu().getItem(1)
+                    actionBar.openSearchField(false)
+                    item.searchField.apply {
+                        setText(text)
+                        setSelection(length())
+                    }
+                    return true
+                }
+                clear(true)
+                if (id == SITE) {
+                    presentFragment(TopicListFragment(Bundle().apply { putString("selectedQuery", text) }))
+                } else {
+                    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+                    activity.startActivity(Intent.createChooser(send, "分享选文"))
+                }
+                return true
+            }
+
             override fun onTouchEvent(event: MotionEvent): Boolean {
                 if (event.actionMasked == MotionEvent.ACTION_DOWN) {
                     textArea.set(0, 0, body.width, body.height)
@@ -371,7 +425,6 @@ class ArticleReader private constructor(
                 return super.onTouchEvent(event)
             }
         }
-        private val handles = selection.getOverlayView(context)
 
         init {
             addView(layer)
@@ -416,8 +469,6 @@ class ArticleReader private constructor(
             layer.layout(margin, margin, margin + layer.measuredWidth, margin + layer.measuredHeight)
         }
 
-        fun parts() = rich?.textBlocks.orEmpty()
-
         fun suspendSelection(): (() -> Unit)? {
             if (!selection.isInSelectionMode) return null
             val first = selection.startChildPosition
@@ -436,16 +487,20 @@ class ArticleReader private constructor(
             scroll.scrollTo(0, margin + (y * scale).roundToInt() - scroll.height / 3)
         }
 
+        private inner class ReaderLink(private val source: URLSpan) : URLSpan(source.url) {
+            override fun updateDrawState(ds: TextPaint) = source.updateDrawState(ds)
+            override fun onClick(widget: View) = openLink(url)
+        }
+
         private fun bindBlocks(layout: RichMessageLayout) {
             // With no chat cell Telegram calls the span directly. Keep its styling and hit testing,
             // but never let the default URLSpan bypass NativeDo's internal routes.
             for (part in layout.textBlocks) {
                 val text = part.layout.text as? Spannable ?: continue
                 for (link in text.getSpans(0, text.length, URLSpan::class.java)) {
-                    if (positionKey != null) text.setSpan(object : URLSpan(link.url) {
-                        override fun updateDrawState(ds: TextPaint) = link.updateDrawState(ds)
-                        override fun onClick(widget: View) = openLink(link.url)
-                    }, text.getSpanStart(link), text.getSpanEnd(link), text.getSpanFlags(link))
+                    if (link is ReaderLink) continue
+                    if (positionKey != null) text.setSpan(ReaderLink(link),
+                        text.getSpanStart(link), text.getSpanEnd(link), text.getSpanFlags(link))
                     text.removeSpan(link)
                 }
             }
@@ -503,7 +558,14 @@ class ArticleReader private constructor(
                     cancel.recycle()
                 } else {
                     selection.onTouchEvent(event)
+                    // reposition() replaces joinedText, but without a chat cell it only invalidates.
+                    val visible = layout.joinedText
                     layout.onTouchEvent(event)
+                    if (layout.joinedText !== visible) {
+                        selection.clear(true)
+                        bindBlocks(layout)
+                        requestLayout()
+                    }
                 }
                 return true
             }
@@ -515,12 +577,13 @@ class ArticleReader private constructor(
                 R.string.ArticleHeading4, R.string.ArticleHeading5, R.string.ArticleHeading6)
             val blocks = rich?.blocks.orEmpty()
             blocks.forEachIndexed { index, block ->
-                if (block is RichMessageLayout.RichTextBlock && block.accessibilityLabelResId in headings) {
+                if (block.currVisible && block is RichMessageLayout.RichTextBlock && block.accessibilityLabelResId in headings) {
                     add(index to block.text.layout.text.toString())
                 }
             }
             if (this.size == 1) for (index in 5 until blocks.size step 5) {
                 val block = blocks[index] as? RichMessageLayout.RichTextBlock ?: continue
+                if (!block.currVisible) continue
                 add(index to block.text.layout.text.take(32).toString())
             }
         }
