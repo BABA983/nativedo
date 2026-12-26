@@ -2,6 +2,7 @@ package io.github.baba983.nativedo.settings;
 
 import android.content.Context;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.LinearLayout;
 
 import org.telegram.messenger.AndroidUtilities;
@@ -13,6 +14,7 @@ import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.RadioColorCell;
 import org.telegram.ui.Components.AlertsCreator;
+import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
@@ -21,6 +23,7 @@ import org.telegram.ui.web.AddressBarList;
 import org.telegram.ui.web.BrowserHistory;
 import org.telegram.ui.web.HistoryFragment;
 import org.telegram.ui.web.SearchEngine;
+import org.telegram.ui.web.WebBrowserSettings.WebsiteView;
 import org.telegram.ui.web.WebMetadataCache;
 
 import java.util.ArrayList;
@@ -33,7 +36,7 @@ public class BrowserSettingsFragment extends UniversalFragment {
 
     private static final int IN_APP = 1, CUSTOM_TAB = 2, EXTERNAL = 3, ADD = 4, CLEAR_DOMAINS = 5,
             SAVE = 6, HISTORY = 7, CLEAR_HISTORY = 8, CACHE = 9, SEARCH = 10, SUGGESTIONS = 11,
-            SERIF = 12, COLORS = 13, FIRST_DOMAIN = 100;
+            SERIF = 12, COLORS = 13;
     private final LinkOpenSettings settings = LinkOpenSettings.INSTANCE;
 
     /** Upstream's own browser-settings screen uses the simple glass header. */
@@ -83,11 +86,11 @@ public class BrowserSettingsFragment extends UniversalFragment {
 
         items.add(UItem.asHeader(mode == Mode.IN_APP ? "始终在外部打开" : "始终在内置浏览器打开"));
         items.add(UItem.asButton(ADD, "添加域名例外").accent());
-        int id = FIRST_DOMAIN;
-        for (String domain : new TreeSet<>(settings.exceptions(context))) {
-            items.add(UItem.asButton(id++, domain, "移除"));
+        TreeSet<String> domains = new TreeSet<>(settings.exceptions(context));
+        for (String domain : domains) {
+            items.add(WebsiteView.Factory.as(domain, null, 0));
         }
-        if (id > FIRST_DOMAIN) items.add(UItem.asButton(CLEAR_DOMAINS, "清空例外列表").red());
+        if (!domains.isEmpty()) items.add(UItem.asButton(CLEAR_DOMAINS, "清空例外列表").red());
         items.add(UItem.asShadow("域名和 www 前缀视为同一网站，不包含其他子域名。"));
 
         items.add(UItem.asHeader("内置浏览器"));
@@ -119,9 +122,16 @@ public class BrowserSettingsFragment extends UniversalFragment {
     @Override
     protected void onClick(UItem item, View view, int position, float x, float y) {
         Context context = getContext();
-        if (item.id >= FIRST_DOMAIN) {
-            settings.removeException(context, item.text.toString());
-        } else switch (item.id) {
+        if (item.instanceOf(WebsiteView.Factory.class)) {
+            String domain = item.text.toString();
+            ItemOptions.makeOptions((ViewGroup) fragmentView, view).setDimAlpha(40)
+                    .add(org.telegram.messenger.R.drawable.menu_delete_old, "移除", () -> {
+                        settings.removeException(context, domain);
+                        refresh();
+                    }).show();
+            return;
+        }
+        switch (item.id) {
             case IN_APP: settings.setMode(context, Mode.IN_APP); break;
             case CUSTOM_TAB: settings.setMode(context, Mode.CUSTOM_TAB); break;
             case EXTERNAL: settings.setMode(context, Mode.EXTERNAL); break;

@@ -45,11 +45,13 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.telegram.messenger.AndroidUtilities
 import org.telegram.messenger.ApplicationLoader
 import org.telegram.ui.ActionBar.BaseFragment
 import org.telegram.ui.Components.ChatActivityEnterView
 import org.telegram.ui.Components.EditTextBoldCursor
 import org.telegram.ui.Components.EmptyTextProgressView
+import org.telegram.ui.Components.ExtendedGridLayoutManager
 import org.telegram.ui.Components.RecyclerListView
 import org.telegram.ui.Components.SearchField
 import org.telegram.ui.Components.chat.ChatInputViewsContainer
@@ -251,6 +253,77 @@ internal class DiscourseGifPickerTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    /** A same-count query must not inherit spans; resizing and paging must use the active flow. */
+    @Test
+    fun providerDimensionsDriveResultRowsAcrossSearchResizeAndPaging() {
+        val screen = openScreen()
+        site.serveJsonFor("gifs/search.json") { request ->
+            val more = "pos=cursor" in request
+            val reverse = "q=reverse" in request
+            val results = JSONArray()
+            // Exactly 100 items exercises ExtendedGridLayoutManager's count == spanCount cache.
+            repeat(if (more) 1 else 100) { i ->
+                val kind = when {
+                    more -> "last"
+                    i % 4 == 2 -> "unknown"
+                    i % 4 == 3 -> "square"
+                    (i % 4 == 0) != reverse -> "wide"
+                    else -> "tall"
+                }
+                val format = JSONObject().put("url", "/gifs/$kind.png")
+                when (kind) {
+                    "wide" -> format.put("dims", JSONArray("[400,200]"))
+                    "tall" -> format.put("dims", JSONArray("[200,400]"))
+                    "square" -> format.put("dims", JSONArray("[200,200]"))
+                }
+                results.put(JSONObject().put("title", "$kind $i")
+                    .put("media_formats", JSONObject().put("gif", format)))
+            }
+            JSONObject().put("results", results).put("next", if (more) "" else "cursor").toString()
+        }
+        listOf("wide", "tall", "unknown", "square", "last").forEachIndexed { i, kind ->
+            site.serveImage("gifs/$kind.png", solidPng(64, Color.rgb(30 + i * 40, 120, 210 - i * 40)))
+        }
+        openGifPanel(screen)
+        val list = gifGrid(screen)!!
+        harness.await("the category wall") { harness.layoutApp(); list.adapter!!.itemCount == 2 }
+        val categories = list.layoutManager
+        assertFalse(categories is ExtendedGridLayoutManager)
+        clickGifCell(screen, "Happy")
+        harness.await("the first flow") { harness.layoutApp(); gifCellFor(screen, "wide 0") != null }
+        val first = list.layoutManager as ExtendedGridLayoutManager
+        assertTrue(first.getSpanSizeForItem(0) > first.getSpanSizeForItem(1))
+        gifSearch(screen)!!.searchEditText.setText("reverse")
+        harness.idleClock(700)
+        harness.await("same count with reversed dimensions") {
+            harness.layoutApp()
+            gifCellFor(screen, "tall 0") != null && gifCellFor(screen, "wide 1") != null
+        }
+        val flow = list.layoutManager as ExtendedGridLayoutManager
+        assertTrue(gifCellFor(screen, "tall 0")!!.width < gifCellFor(screen, "wide 1")!!.width)
+        harness.idleClock(500)
+        harness.renderComposite(".amp/in/artifacts/nativedo/gif-result-flow.png")
+
+        // Relayout the shipped list at landscape width, without recreating the fragment.
+        val width = AndroidUtilities.dp(500f)
+        list.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(list.height, View.MeasureSpec.EXACTLY))
+        list.layout(0, 0, width, list.measuredHeight)
+        assertEquals(100, flow.spanCount)
+        assertEquals("missing dimensions use a square", flow.getSpanSizeForItem(3), flow.getSpanSizeForItem(2))
+        assertTrue(flow.getSpanSizeForItem(0) < flow.getSpanSizeForItem(2))
+        list.scrollBy(0, AndroidUtilities.dp(10000f))
+        harness.await("the next provider page") { harness.layoutApp(); list.adapter!!.itemCount == 101 }
+        assertTrue(flow === list.layoutManager)
+        assertEquals(1, site.queriesFor("gifs/search.json").count { "pos=cursor" in it && "q=reverse" in it })
+        list.scrollBy(0, AndroidUtilities.dp(1000f))
+        clickGifCell(screen, "last 0")
+        assertEquals("\n![last 0](${site.url("gifs/last.png")})\n", screen.field.text.toString())
+        assertFalse(screen.gif.isOpen())
+        assertTrue(site.recordedRequests.none { it == "POST /posts.json" })
+        harness.assertNoTelegramSideEffects()
+    }
+
     @Test
     fun anEmptySearchIsAnEmptyStateAndClearingItRestoresTheCategories() {
         val screen = openScreen()
@@ -276,6 +349,7 @@ internal class DiscourseGifPickerTest {
         gifSearch(screen)!!.searchEditText.setText("")
         harness.idleClock(700)
         harness.await("the categories to return") { gifGrid(screen)!!.adapter!!.itemCount == 2 }
+        assertFalse(gifGrid(screen)!!.layoutManager is ExtendedGridLayoutManager)
         assertFalse("the restored categories are not an empty state", visible(gifEmpty(screen)))
         harness.assertNoTelegramSideEffects()
     }

@@ -44,10 +44,12 @@ import org.telegram.ui.ActionBar.Theme
 import org.telegram.ui.Components.BackupImageView
 import org.telegram.ui.Components.EditTextBoldCursor
 import org.telegram.ui.Components.EmptyTextProgressView
+import org.telegram.ui.Components.ExtendedGridLayoutManager
 import org.telegram.ui.Components.LayoutHelper
 import org.telegram.ui.Components.RecyclerListView
 import org.telegram.ui.Components.ScaleStateListAnimator
 import org.telegram.ui.Components.SearchField
+import org.telegram.ui.Components.Size
 import org.telegram.ui.Components.inset.InAppKeyboardInsetView
 import org.telegram.ui.Components.inset.WindowInsetsInAppController
 import org.telegram.ui.Components.inset.WindowInsetsProvider
@@ -150,6 +152,7 @@ class DiscourseGifPicker @JvmOverloads constructor(
     private val grid: RecyclerListView
     private val empty: EmptyTextProgressView
     private val adapter = GifAdapter()
+    private val categoryLayout = GridLayoutManager(context, COLUMNS)
 
     init {
         setBackgroundColor(Theme.getColor(Theme.key_chat_emojiPanelBackground, resourcesProvider))
@@ -182,15 +185,13 @@ class DiscourseGifPicker @JvmOverloads constructor(
         grid = object : RecyclerListView(context) {
             override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
                 super.onSizeChanged(w, h, oldw, oldh)
-                val manager = layoutManager as GridLayoutManager
-                manager.spanCount = maxOf(
+                categoryLayout.spanCount = maxOf(
                     2,
                     w / AndroidUtilities.dp(if (AndroidUtilities.isTablet()) 180f else 140f),
                 )
             }
         }
-        val gridManager = GridLayoutManager(context, COLUMNS)
-        grid.layoutManager = gridManager
+        grid.layoutManager = categoryLayout
         grid.adapter = adapter
         grid.isVerticalScrollBarEnabled = false
         grid.setInstantClick(true)
@@ -200,7 +201,7 @@ class DiscourseGifPicker @JvmOverloads constructor(
                 if (dy <= 0 || mode != Mode.SEARCH || loadingMore || nextPosition == null) {
                     return
                 }
-                val last = gridManager.findLastVisibleItemPosition()
+                val last = (grid.layoutManager as ExtendedGridLayoutManager).findLastVisibleItemPosition()
                 if (last >= adapter.itemCount - 2) {
                     loadMore()
                 }
@@ -468,9 +469,10 @@ class DiscourseGifPicker @JvmOverloads constructor(
         state = if (categories.isEmpty()) State.EMPTY else State.CONTENT
         resetSearchField()
         adapter.items.clear()
+        grid.layoutManager = categoryLayout
         categories.forEach { category -> adapter.items.add(Entry.Category(category)) }
         adapter.notifyDataSetChanged()
-        (grid.layoutManager as GridLayoutManager).scrollToPositionWithOffset(0, 0)
+        categoryLayout.scrollToPositionWithOffset(0, 0)
         updateEmptyState()
     }
 
@@ -484,6 +486,8 @@ class DiscourseGifPicker @JvmOverloads constructor(
 
     private fun applyQuery(text: String) {
         val trimmed = text.trim()
+        // The previous result page may still be visible during the debounce.
+        nextPosition = null
         query = trimmed
         if (trimmed.length < MIN_QUERY_LENGTH) {
             searchJob?.cancel()
@@ -535,6 +539,9 @@ class DiscourseGifPicker @JvmOverloads constructor(
             mode = Mode.SEARCH
             nextPosition = null
             adapter.items.clear()
+            // Upstream caches spans by count and width, not dimensions. Start a fresh flow for
+            // each query, but keep it (and its scroll anchor) when appending the next page.
+            grid.layoutManager = ResultLayout()
             adapter.notifyDataSetChanged()
             state = State.LOADING
             updateEmptyState()
@@ -727,6 +734,23 @@ class DiscourseGifPicker @JvmOverloads constructor(
                 if (entry.imageUrl == url) {
                     adapter.notifyItemChanged(index, url)
                 }
+            }
+        }
+    }
+
+    private inner class ResultLayout : ExtendedGridLayoutManager(context, 100, true) {
+        init {
+            spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
+                override fun getSpanSize(position: Int) = getSpanSizeForItem(position).coerceAtLeast(1)
+            }
+        }
+
+        override fun getSizeForItem(i: Int): Size {
+            val gif = (adapter.items[i] as Entry.Media).gif
+            return if (gif.width > 0 && gif.height > 0) {
+                Size(gif.width.toFloat(), gif.height.toFloat())
+            } else {
+                Size(100f, 100f)
             }
         }
     }

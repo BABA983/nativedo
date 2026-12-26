@@ -52,6 +52,7 @@ import org.telegram.messenger.ImageReceiver
 import org.telegram.messenger.FileLog
 import org.telegram.messenger.R
 import org.telegram.ui.ActionBar.ActionBarMenuSubItem
+import org.telegram.ui.ActionBar.AlertDialog
 import org.telegram.ui.ActionBar.BottomSheet
 import org.telegram.ui.ActionBar.Theme
 import org.telegram.ui.Cells.StickerSetNameCell
@@ -136,7 +137,9 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
     private val failedImages = HashSet<String>()
     private val pendingImages = HashSet<String>()
 
+    private var siteCategories: List<DiscourseEmojiCategory> = emptyList()
     private var categories: List<DiscourseEmojiCategory> = emptyList()
+    private var clearDialog: AlertDialog? = null
     private var preview: BottomSheet? = null
     private var followingGrid = false
     private var state = State.LOADING
@@ -496,6 +499,7 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
             return
         }
         preview?.dismiss()
+        clearDialog?.dismiss()
         stopBackspace()
         grid.stopScroll()
         generation++
@@ -527,6 +531,7 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
             return
         }
         preview?.dismiss()
+        clearDialog?.dismiss()
         stopBackspace()
         grid.stopScroll()
         destroyed = true
@@ -585,13 +590,14 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
                 },
             )
         }
+        siteCategories = built
         categories = withPersonalGroups(built)
         state = if (built.isEmpty()) State.EMPTY else State.LOADED
         if (built.isEmpty()) {
             showEmptyCatalog()
             return
         }
-        rebuildTabs(categories)
+        rebuildTabs()
         tabs.visibility = VISIBLE
         search.getSearchEditText()?.setText("")
         adapter.showCatalog()
@@ -615,6 +621,31 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
         }
     }
 
+    private fun refreshPersonalGroups() {
+        grid.stopScroll()
+        categories = withPersonalGroups(siteCategories)
+        rebuildTabs()
+        applySearch(search.getSearchEditText()?.text?.toString().orEmpty())
+    }
+
+    private fun confirmClearRecent() {
+        if (!isOpen() || clearDialog != null) return
+        val opened = generation
+        clearDialog = AlertDialog.Builder(context, resourcesProvider)
+            .setTitle(CLEAR_RECENT)
+            .setMessage("要清空此设备上最近使用的表情吗？收藏的表情会保留。")
+            .setPositiveButton(LocaleController.getString(R.string.ClearButton)) { _, _ ->
+                if (isOpen() && generation == opened && state == State.LOADED) {
+                    preferences().edit().remove(KEY_RECENT).apply()
+                    refreshPersonalGroups()
+                }
+            }
+            .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
+            .setOnDismissListener { clearDialog = null }
+            .show()
+        clearDialog?.redPositive()
+    }
+
     private fun showPreview(emoji: DiscourseEmoji) {
         if (!isOpen() || preview != null) return
         val sheet = BottomSheet(context, false)
@@ -633,10 +664,7 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
             if (!isOpen()) return@setOnClickListener
             val names = favorites()
             preferences().edit().putStringSet(favoritesKey, if (saved) names - emoji.name else names + emoji.name).apply()
-            grid.stopScroll()
-            categories = withPersonalGroups(categories.filterNot { it.id == FAVORITES_ID || it.id == RECENT_ID })
-            rebuildTabs(categories)
-            applySearch(search.getSearchEditText()?.text?.toString().orEmpty())
+            refreshPersonalGroups()
         }
         body.addView(action, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 52))
         sheet.setCustomView(body)
@@ -646,6 +674,7 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
     }
 
     private fun showEmptyCatalog() {
+        siteCategories = emptyList()
         categories = emptyList()
         state = State.EMPTY
         tabs.visibility = GONE
@@ -653,13 +682,16 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
         updateEmptyState()
     }
 
-    private fun rebuildTabs(built: List<DiscourseEmojiCategory>) {
+    // Site group names are arbitrary, including "recent". Only local groups precede the catalog.
+    private fun isPersonalGroup(index: Int) = index < categories.size - siteCategories.size
+
+    private fun rebuildTabs() {
         // A refreshed catalog replaces the strip: `removeTabs` clears the old ids, positions and
         // views, so a group the site added or dropped is drawn rather than the previous set being
         // kept because the strip was not empty.
         tabs.removeTabs()
-        built.forEachIndexed { index, category ->
-            tabs.addTextTab(index, categoryTabLabel(category))
+        categories.forEachIndexed { index, category ->
+            tabs.addTextTab(index, categoryTabLabel(index))
             // The group's readable name stays on the tab for a screen reader; what the reader sees
             // is the group's own icon (below), not the name.
             tabs.getTabsContainer().getChildAt(index)?.contentDescription = category.title
@@ -679,9 +711,10 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
      * description) for a screen reader; a group with no usable picture keeps its name as the tab's
      * text instead of an empty tab.
      */
-    private fun categoryTabLabel(category: DiscourseEmojiCategory): CharSequence {
+    private fun categoryTabLabel(index: Int): CharSequence {
+        val category = categories[index]
         val drawable: Drawable
-        if (category.id == RECENT_ID || category.id == FAVORITES_ID) {
+        if (isPersonalGroup(index)) {
             val size = AndroidUtilities.dp(CATEGORY_ICON_DP.toFloat())
             val icon = if (category.id == RECENT_ID) R.drawable.msg_emoji_recent else R.drawable.msg_fave
             drawable = context.getDrawable(icon)!!.mutate()
@@ -1065,7 +1098,18 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
         override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
             when (holder.itemViewType) {
                 0 -> (holder.itemView as EmojiCell).bind(items[position]!!)
-                1 -> (holder.itemView as StickerSetNameCell).setText(categories[sectionPositions.indexOf(position)].title, 0)
+                1 -> {
+                    val cell = holder.itemView as StickerSetNameCell
+                    val index = sectionPositions.indexOf(position)
+                    val category = categories[index]
+                    if (isPersonalGroup(index) && category.id == RECENT_ID) {
+                        cell.setText(category.title, R.drawable.msg_close, CLEAR_RECENT)
+                        cell.setOnIconClickListener { confirmClearRecent() }
+                    } else {
+                        cell.setOnIconClickListener(null)
+                        cell.setText(category.title, 0)
+                    }
+                }
             }
         }
     }
@@ -1078,6 +1122,7 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
         const val FAVORITES_ID = "local:favorites"
         const val RECENT_LIMIT = 24
         const val KEY_RECENT = "recent"
+        const val CLEAR_RECENT = "清空最近使用的表情"
         const val CELL_HEIGHT_DP = 48
         const val HEADER_HEIGHT_DP = 50
         const val TABS_HEIGHT_DP = 36

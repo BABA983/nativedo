@@ -47,8 +47,10 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
 import org.telegram.messenger.AndroidUtilities
 import org.telegram.messenger.ApplicationLoader
+import org.telegram.ui.ActionBar.AlertDialog
 import org.telegram.ui.ActionBar.BaseFragment
 import org.telegram.ui.ActionBar.Theme
 import org.telegram.ui.Components.BackupImageView
@@ -229,6 +231,64 @@ internal class DiscourseEmojiPickerTest {
         screen.picker.show()
         harness.layoutApp()
         assertEquals("one the site removed is gone", listOf(":joy:", ":joy:"), boundEmojiNames(screen))
+    }
+
+    /** A recycled header must not clear history; clearing history must not clear favorites or the draft. */
+    @Test
+    fun clearingDeviceRecentsRequiresConfirmationAndPreservesTheSiteCatalog() {
+        val screen = openScreen()
+        val prefs = harness.context.getSharedPreferences("nativedo_emoji", Context.MODE_PRIVATE)
+        val favorites = "favorites:${screen.container.baseUrl}"
+        prefs.edit().putString("recent", "joy").putStringSet(favorites, setOf("smile")).commit()
+        site.serveJson("emojis.json", catalog("recent" to listOf(
+            "smile" to imageUrl("smile"), "joy" to imageUrl("joy"))))
+        site.serveImage("emoji/smile.png", solidPng(Color.YELLOW, 64))
+        site.serveImage("emoji/joy.png", solidPng(Color.GREEN, 64))
+        screen.field.setText("still editing :joy:")
+        openPicker(screen)
+        val list = grid(screen)!!
+        fun clearIcon(root: View) = descendants(root).single {
+            it.visibility == View.VISIBLE && it.contentDescription == "清空最近使用的表情"
+        }
+        harness.await("favorites, local history and a site group also named recent") {
+            harness.layoutApp()
+            tabs(screen)?.tabsCount == 3 && list.findViewHolderForAdapterPosition(2) != null
+        }
+        // Reuse the same real header holder for the site group, even on a tall host display.
+        @Suppress("UNCHECKED_CAST")
+        val adapter = list.adapter as RecyclerView.Adapter<RecyclerView.ViewHolder>
+        val holder = adapter.createViewHolder(list, adapter.getItemViewType(2))
+        adapter.bindViewHolder(holder, 2)
+        val button = clearIcon(holder.itemView)
+        adapter.bindViewHolder(holder, 4)
+        assertFalse(visible(button))
+        assertFalse(button.hasOnClickListeners())
+
+        clearIcon(list).performClick()
+        harness.idleClock(400)
+        val dialog = ShadowDialog.getLatestDialog() as AlertDialog
+        harness.renderComposite(".amp/in/artifacts/nativedo/emoji-clear-confirm.png")
+        dialog.getButton(-2).performClick()
+        harness.idleClock(400)
+        assertEquals("joy", prefs.getString("recent", null))
+        clearIcon(list).performClick()
+        (ShadowDialog.getLatestDialog() as AlertDialog).getButton(-1).performClick()
+        harness.idleClock(400)
+        harness.layoutApp()
+        assertFalse(prefs.contains("recent"))
+        assertEquals(setOf("smile"), prefs.getStringSet(favorites, null))
+        assertEquals("still editing :joy:", screen.field.text.toString())
+        assertEquals(2, tabs(screen)!!.tabsCount)
+        assertEquals("收藏", tabView(screen, 0)!!.contentDescription)
+        assertEquals(listOf(":smile:", ":smile:", ":joy:"), boundEmojiNames(screen))
+        assertFalse(visible(empty(screen)))
+        harness.renderComposite(".amp/in/artifacts/nativedo/emoji-cleared.png")
+        screen.picker.dismiss()
+        screen.picker.show()
+        harness.layoutApp()
+        assertEquals(2, tabs(screen)!!.tabsCount)
+        assertTrue(descendants(list).none { visible(it) && it.contentDescription == "清空最近使用的表情" })
+        harness.assertNoTelegramSideEffects()
     }
 
     // ------------------------------------------------------------------ category + search
