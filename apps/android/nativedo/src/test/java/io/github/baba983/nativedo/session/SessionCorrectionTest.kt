@@ -216,6 +216,97 @@ internal class SessionCorrectionTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    /** The reader leaves while the page is still being asked who it is: the late answer is nobody's login. */
+    @Test
+    fun leavingWhileTheIdentityIsBeingReadCancelsTheCompletion() {
+        val web = openRecoveryPage()
+        finishWebPage(web, site.baseUrl)
+        completeVerification()
+        assertTrue("the page is being asked", identityWasRead(web))
+        val answer = shadowOf(web).lastEvaluatedJavascriptCallback!!
+
+        harness.activity.onBackPressed()
+        // Before the looper runs: the page is still closing, so nothing but the cancel stops this.
+        answer.onReceiveValue(CAROL)
+        harness.await("back to notifications") { harness.visibleFragmentName() == "NotificationsFragment" }
+        harness.idleClock(1_000)
+
+        assertEquals("the account did not change", "baba", signedInAs())
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /**
+     * The clearance that was already there when the page opened proves nothing, so a page that merely
+     * loads keeps waiting; the fresh clearance a solved challenge mints completes it without a tap.
+     */
+    @Test
+    fun onlyAFreshClearanceCompletesTheRecoveryByItself() {
+        val web = openRecoveryPage()
+        finishWebPage(web, site.baseUrl)
+        harness.idleClock(2_500)
+        assertFalse("an old clearance is not a solved challenge", identityWasRead(web))
+        assertEquals("LoginWebViewFragment", harness.visibleFragmentName())
+
+        site.seedSharedJarCookie("cf_clearance=fresh; Path=/")
+        harness.idleClock(1_000)
+        assertTrue("a fresh clearance, and only that, starts the completion", identityWasRead(web))
+        shadowOf(web).lastEvaluatedJavascriptCallback!!.onReceiveValue(CAROL)
+        harness.await("the recovered account") { signedInAs() == "carol" }
+        harness.await("the page to close") { harness.visibleFragmentName() == "NotificationsFragment" }
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /** Another site's page can say any name it likes: 完成验证 there must not even ask it. */
+    @Test
+    fun confirmingOnAnotherSitesPageNeverReadsItsIdentity() {
+        val web = openRecoveryPage()
+        finishWebPage(web, "https://example.com/")
+        completeVerification()
+        harness.idleClock(1_000)
+
+        assertFalse("a foreign page is never asked who the reader is", identityWasRead(web))
+        assertEquals("the page stays open", "LoginWebViewFragment", harness.visibleFragmentName())
+        assertEquals("baba", signedInAs())
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /** The page can leave the site between the question and the answer; that answer is not the site's. */
+    @Test
+    fun anIdentityReadAcrossANavigationOffTheSiteIsDropped() {
+        val web = openRecoveryPage()
+        finishWebPage(web, site.baseUrl)
+        completeVerification()
+        assertTrue("the page is being asked", identityWasRead(web))
+        val answer = shadowOf(web).lastEvaluatedJavascriptCallback!!
+
+        // The URL moves before the client's onPageStarted, which would cancel the read by itself.
+        web.loadUrl("https://example.com/")
+        answer.onReceiveValue(CAROL)
+        harness.idleClock(1_000)
+
+        assertEquals("baba", signedInAs())
+        assertEquals("LoginWebViewFragment", harness.visibleFragmentName())
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /** Chromium flushes cookies after the page finishes, so a token that is late is waited for. */
+    @Test
+    fun aTokenThatArrivesLateStillCompletesTheRecovery() {
+        val web = openRecoveryPage()
+        site.seedSharedJarCookie("_t=; Path=/; Max-Age=0")
+        finishWebPage(web, site.baseUrl)
+        completeVerification()
+        harness.idleClock(1_200)
+        assertFalse("there is no session to name yet", identityWasRead(web))
+
+        site.seedSharedJarCookie("_t=late-token; Path=/; HttpOnly")
+        harness.idleClock(1_000)
+        assertTrue("the token's arrival continues the completion", identityWasRead(web))
+        shadowOf(web).lastEvaluatedJavascriptCallback!!.onReceiveValue(CAROL)
+        harness.await("the recovered account") { signedInAs() == "carol" }
+        harness.assertNoTelegramSideEffects()
+    }
+
     // ------------------------------------------------------------------ expiry of an open tab
 
     /** An already-open notifications tab reaches the recovery state, and a staged login re-reads it. */
@@ -658,6 +749,31 @@ internal class SessionCorrectionTest {
         harness.present(fragment)
     }
 
+    /** The recovery WebView, reached the way a reader does: from a read the site challenged. */
+    private fun openRecoveryPage(): WebView {
+        site.serveResponse("notifications.json") {
+            MockResponse()
+                .setResponseCode(403)
+                .setHeader("cf-mitigated", "challenge")
+                .setHeader("Content-Type", "text/html")
+                .setBody("<html>challenge-platform</html>")
+        }
+        bootAndPresent(NotificationsFragment())
+        harness.await("the challenge state") { notificationState() != null }
+        clickNotificationState()
+        harness.await("the verification WebView") { harness.visibleFragmentName() == "LoginWebViewFragment" }
+        return webView().also { web ->
+            harness.await("the challenge page to load") { shadowOf(web).lastLoadedUrl != null }
+        }
+    }
+
+    /** Whether the last script the page ran was the one that asks it for the signed-in reader. */
+    private fun identityWasRead(web: WebView): Boolean =
+        shadowOf(web).lastEvaluatedJavascript?.contains("current-username") == true
+
+    private fun signedInAs(): String? =
+        (container.sessionCoordinator.sessionState.value as? AppSessionState.Authenticated)?.snapshot?.username
+
     private fun expireSession() {
         runBlocking { container.sessionCoordinator.markExpired(SessionExpiredReason.ServerLoggedOut) }
         harness.idle()
@@ -858,5 +974,8 @@ internal class SessionCorrectionTest {
 
     private companion object {
         const val FIXTURE_ROWS = 4
+
+        /** The page naming a different account, so an answer that is wrongly accepted shows. */
+        val CAROL: String = org.json.JSONObject.quote("""{"username":"carol","name":"Carol"}""")
     }
 }

@@ -331,6 +331,39 @@ internal class ChatChannelTest {
     }
 
     @Test
+    fun aDraftStaysWithItsAccountAndItsChannel() {
+        serveJoinedChannel()
+        site.serveJson("chat/api/channels/71/messages.json", harness.fixture("chat-messages.json"))
+        site.serveJson(
+            "chat/api/channels/72.json",
+            harness.fixture("chat-channel.json").replace("\"id\": 71", "\"id\": 72"),
+        )
+        site.serveJson("chat/api/channels/72/messages.json", harness.fixture("chat-messages.json"))
+        val fragment = openChannel(71L, "站点反馈")
+        harness.await("the messages") { fragment.messageCount() == 3 }
+        fragment.setComposerTextForTest("baba 的草稿")
+        val container = NativeDo.container(harness.context)
+
+        // The account changes under the open channel, and changes back.
+        kotlinx.coroutines.runBlocking {
+            container.sessionCoordinator.completeLoginFromWebViewStaged("carol", "Carol")
+        }
+        harness.await("the channel for the next account") { fragment.messageCount() == 3 }
+        assertEquals("the next account starts with an empty field", "", fragment.composerTextForTest())
+        fragment.setComposerTextForTest("carol 的草稿")
+        kotlinx.coroutines.runBlocking {
+            container.sessionCoordinator.completeLoginFromWebViewStaged("baba", "Baba")
+        }
+        harness.await("the first account's own draft") { fragment.composerTextForTest() == "baba 的草稿" }
+
+        val other = ChatChannelFragment.forChannel(72L, "另一个频道")
+        harness.present(other)
+        harness.await("the other channel") { other.messageCount() == 3 }
+        assertEquals("another channel never sees this draft", "", other.composerTextForTest())
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
     fun aSessionLostDuringCsrfAcquisitionNeverPostsTheOldDraft() {
         serveJoinedChannel()
         site.serveJson("chat/api/channels/71/messages.json", harness.fixture("chat-messages.json"))

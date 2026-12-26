@@ -3,8 +3,12 @@ package io.github.baba983.nativedo.core.session
 import android.content.Context
 import android.webkit.CookieManager
 import io.github.baba983.nativedo.core.di.AppContainer
+import io.github.baba983.nativedo.core.network.SessionRecoveryRequiredException
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import java.io.IOException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
@@ -81,6 +85,7 @@ internal class SharedCookieJarTest {
     fun aStaleInFlightResponseDoesNotOverwriteTheRotationAnotherParticipantWrote() {
         val container = container()
         jarCookie("_t=first; Path=/; HttpOnly")
+        jarCookie("_forum_session=live; Path=/; HttpOnly")
         site.serveJson("session/current.json", currentUser("baba", "Baba"))
         runBlocking { container.sessionCoordinator.start() }
         site.serveResponse("session/current.json") {
@@ -90,6 +95,7 @@ internal class SharedCookieJarTest {
                 .setResponseCode(200)
                 .setHeader("Content-Type", "application/json")
                 .setHeader("Set-Cookie", "_t=older-rotation; Path=/; HttpOnly")
+                .addHeader("Set-Cookie", "_forum_session=older; Path=/; HttpOnly")
                 .setBody(currentUser("baba", "Baba"))
         }
 
@@ -101,6 +107,11 @@ internal class SharedCookieJarTest {
             "the newer rotation survives the stale response",
             "second",
             container.cookieJar.authToken(),
+        )
+        assertEquals(
+            "the forum session is fenced with the token it belongs to",
+            "live",
+            container.cookieJar.currentCookieValue("_forum_session"),
         )
     }
 
@@ -175,6 +186,167 @@ internal class SharedCookieJarTest {
                 "m",
             ),
         )
+    }
+
+    /** The identity route failing is not an answer about the session: the homepage still names the reader. */
+    @Test
+    fun aFailedIdentityReadFallsBackToTheHomepage() {
+        val container = container()
+        jarCookie("_t=live; Path=/; HttpOnly")
+        site.serveResponse("session/current.json") { MockResponse().setResponseCode(503) }
+        serveHomepage("""<meta name="current-username" content="baba">""")
+
+        runBlocking { container.sessionCoordinator.start() }
+
+        val state = container.sessionCoordinator.sessionState.value
+        assertTrue("the homepage proves the session: $state", state is AppSessionState.Authenticated)
+        assertEquals("baba", (state as AppSessionState.Authenticated).snapshot.username)
+        assertEquals(SessionFreshness.Verified, state.freshness)
+        assertEquals("live", container.cookieJar.authToken())
+    }
+
+    /** The site saying "nobody" is a logout, and no other page may argue the reader back in. */
+    @Test
+    fun anExplicitNullUserEndsTheSession() {
+        val container = container()
+        jarCookie("_t=dead; Path=/; HttpOnly")
+        container.sessionStore.save(CACHED)
+        site.serveJson("session/current.json", """{"current_user":null}""")
+        serveHomepage("""<meta name="current-username" content="baba">""")
+
+        runBlocking { container.sessionCoordinator.start() }
+
+        assertEquals(
+            SessionExpiredReason.ServerLoggedOut,
+            (container.sessionCoordinator.sessionState.value as? AppSessionState.Expired)?.reason,
+        )
+        assertFalse("the dead token is gone", container.cookieJar.hasAuthenticatedCookies())
+        assertNull("so is the identity", container.sessionStore.snapshot())
+    }
+
+    /** An outage, or an answer that names nobody without saying so, proves nothing: nothing is dropped. */
+    @Test
+    fun anInconclusiveIdentityAnswerKeepsTheCookiesAndTheReader() {
+        val answers = mapOf(
+            "an empty object" to MockResponse().setBody("{}"),
+            "a user with no name" to MockResponse().setBody("""{"current_user":{"id":7}}"""),
+            "an outage" to MockResponse().setResponseCode(500),
+        )
+        serveHomepage("")
+        for ((answer, response) in answers) {
+            site.serveResponse("session/current.json") {
+                response.clone().setHeader("Content-Type", "application/json")
+            }
+            for (cached in listOf(null, CACHED)) {
+                val container = container()
+                jarCookie("_t=live; Path=/; HttpOnly")
+                container.sessionStore.clear()
+                cached?.let(container.sessionStore::save)
+
+                runBlocking { container.sessionCoordinator.start() }
+
+                val state = container.sessionCoordinator.sessionState.value
+                if (cached == null) {
+                    assertTrue(
+                        "$answer with no known reader asks for recovery: $state",
+                        state is AppSessionState.Expired && state.reason != SessionExpiredReason.ServerLoggedOut,
+                    )
+                } else {
+                    assertEquals(
+                        "$answer keeps the known reader, unverified",
+                        AppSessionState.Authenticated(cached, SessionFreshness.Cached),
+                        state,
+                    )
+                }
+                assertEquals("$answer keeps the token", "live", container.cookieJar.authToken())
+                assertEquals("$answer keeps the identity", cached, container.sessionStore.snapshot())
+            }
+        }
+    }
+
+    /** A challenge is the proxy talking, not the site: it may set its own cookies, never the session's. */
+    @Test
+    fun aChallengeResponseCannotWriteOrDeleteTheSessionCookies() {
+        val container = signedInContainer()
+        container.discourseApiClient.setChallengeRecovery { false }
+        site.serveResponse("latest.json") {
+            MockResponse()
+                .setResponseCode(403)
+                .setHeader("cf-mitigated", "challenge")
+                .setHeader("Set-Cookie", "_t=; Path=/; Max-Age=0")
+                .addHeader("Set-Cookie", "_forum_session=proxy; Path=/")
+                .addHeader("Set-Cookie", "__cf_bm=edge; Path=/")
+        }
+
+        val failure = runCatching { runBlocking { container.discourseApiClient.fetchLatestPage(0) } }
+            .exceptionOrNull()
+
+        assertTrue("$failure", failure is SessionRecoveryRequiredException && failure.challenge)
+        assertEquals("live", container.cookieJar.authToken())
+        assertEquals("live", container.cookieJar.currentCookieValue("_forum_session"))
+        assertEquals("the edge's own cookie applies", "edge", container.cookieJar.currentCookieValue("__cf_bm"))
+        assertTrue(container.sessionCoordinator.sessionState.value is AppSessionState.Authenticated)
+    }
+
+    /**
+     * The token is unchanged here, so the cookie fence cannot catch this one: only the generation the
+     * request started under says the rejection belongs to the login before this one.
+     */
+    @Test
+    fun aRejectionFromBeforeANewerLoginCannotExpireIt() {
+        val container = signedInContainer()
+        site.serveResponse("latest.json") {
+            runBlocking { container.sessionCoordinator.completeLoginFromWebViewStaged("carol", "Carol") }
+            MockResponse().setResponseCode(401)
+        }
+
+        val failure = runCatching { runBlocking { container.discourseApiClient.fetchLatestPage(0) } }
+            .exceptionOrNull()
+
+        assertTrue("the old request itself fails: $failure", failure is SessionLoggedOutException)
+        val state = container.sessionCoordinator.sessionState.value
+        assertEquals("carol", (state as? AppSessionState.Authenticated)?.snapshot?.username)
+        assertEquals("carol", container.sessionStore.snapshot()?.username)
+        assertEquals("live", container.cookieJar.authToken())
+    }
+
+    /** The browser logged out: a read that needs the session must not go out anonymous. */
+    @Test
+    fun anAuthenticatedReadWithoutATokenAsksForLoginInsteadOfGoingOut() {
+        val container = signedInContainer()
+        jarCookie("_t=; Path=/; Max-Age=0")
+        val events = mutableListOf<SessionEvent>()
+
+        val failure = runBlocking {
+            val collecting = launch(start = CoroutineStart.UNDISPATCHED) {
+                container.sessionCoordinator.events.toList(events)
+            }
+            val result = runCatching { container.discourseApiClient.fetchNewPage(0) }.exceptionOrNull()
+            kotlinx.coroutines.yield()
+            collecting.cancel()
+            result
+        }
+
+        assertTrue("$failure", failure is LoginRequiredException)
+        assertFalse("nothing was sent", site.requestPaths.contains("new.json"))
+        assertEquals(
+            SessionExpiredReason.CookieMissing,
+            (container.sessionCoordinator.sessionState.value as? AppSessionState.Expired)?.reason,
+        )
+        assertTrue("login is requested: $events", SessionEvent.LoginRequired in events)
+        assertEquals("the reader is remembered for it", "baba", container.sessionStore.snapshot()?.username)
+    }
+
+    /** Two live credentials would compete, so a browser login retires the device key's mode. */
+    @Test
+    fun aBrowserLoginSupersedesKeyMode() {
+        val container = container()
+        container.deviceKeyStore.setKeyModeEnabled(true)
+        jarCookie("_t=live; Path=/; HttpOnly")
+
+        runBlocking { container.sessionCoordinator.completeLoginFromWebViewStaged("baba", "Baba") }
+
+        assertFalse(container.deviceKeyStore.isKeyModeEnabled())
     }
 
     /**
@@ -290,6 +462,24 @@ internal class SharedCookieJarTest {
     private fun container(): AppContainer =
         AppContainer(RuntimeEnvironment.getApplication(), site.baseUrl, null, null)
 
+    /** A verified session whose auth cookies are both `live`. */
+    private fun signedInContainer(): AppContainer {
+        val container = container()
+        jarCookie("_t=live; Path=/; HttpOnly")
+        jarCookie("_forum_session=live; Path=/; HttpOnly")
+        site.serveJson("session/current.json", currentUser("baba", "Baba"))
+        runBlocking { container.sessionCoordinator.start() }
+        return container
+    }
+
+    private fun serveHomepage(head: String) {
+        site.serveResponse("") {
+            MockResponse()
+                .setHeader("Content-Type", "text/html; charset=utf-8")
+                .setBody("<html><head>$head</head><body></body></html>")
+        }
+    }
+
     private fun jarCookie(setCookieHeader: String) {
         CookieManager.getInstance().setCookie(site.baseUrl, setCookieHeader)
     }
@@ -306,4 +496,8 @@ internal class SharedCookieJarTest {
 
     private fun legacyPreferences() = RuntimeEnvironment.getApplication()
         .getSharedPreferences("nativedo.cookie_store", Context.MODE_PRIVATE)
+
+    private companion object {
+        val CACHED = SessionSnapshot("baba", "Baba", "", 1L)
+    }
 }

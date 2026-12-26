@@ -243,6 +243,40 @@ internal class InputDraftTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    /** The two unsent forms share one screen class and one account, but never a draft. */
+    @Test
+    fun aHalfWrittenTopicAndAHalfWrittenMessageNeverShareAForm() {
+        site.serveFixture("categories.json", "categories.json")
+        harness.bootApp()
+        harness.await("the topic list to load") { rowCount() == 2 }
+
+        writeForm(NewTopicFragment.create(), TITLE, BODY)
+        val message = NewTopicFragment.privateMessage("alice")
+        harness.present(message)
+        harness.await("the message form") { newTopicComposer() != null }
+        assertEquals("the message starts without the topic's title", "", message.titleField().text.toString())
+        assertEquals("and without its body", "", newTopicComposer()!!.getFieldText()?.toString().orEmpty())
+        writeForm(message, "私信标题", "私信正文")
+
+        val topic = NewTopicFragment.create()
+        harness.present(topic)
+        harness.await("the topic form") { newTopicComposer() != null }
+        assertEquals("the topic's title is its own", TITLE, topic.titleField().text.toString())
+        assertEquals("and so is its body", BODY, newTopicComposer()!!.getFieldText()?.toString().orEmpty())
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /** Presents [form] unless it already is, fills it in, and leaves it the way a reader does. */
+    private fun writeForm(form: NewTopicFragment, title: String, body: String) {
+        if (harness.visibleFragment() !== form) harness.present(form)
+        harness.await("the form") { newTopicComposer() != null }
+        form.titleField().setText(title)
+        newTopicComposer()!!.setFieldText(body)
+        harness.idle()
+        form.onPause()
+        harness.idle()
+    }
+
     /**
      * Selecting 回复 shows upstream's native reply strip above the field - never writing an @name
      * into it - and the answer the reader sends carries the target's floor number.
