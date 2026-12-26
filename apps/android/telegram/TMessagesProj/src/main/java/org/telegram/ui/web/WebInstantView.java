@@ -327,7 +327,7 @@ public class WebInstantView {
             return;
         }
 
-        Context context = LaunchActivity.instance;
+        Context context = io.github.baba983.nativedo.hooks.NativeDoHooks.parserContext(this, LaunchActivity.instance);
         if (context == null) context = ApplicationLoader.applicationContext;
 
         final Activity activity = AndroidUtilities.findActivity(context);
@@ -432,6 +432,7 @@ public class WebInstantView {
         });
         webViewContainer.addView(webView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
         final boolean[] done = new boolean[] { false };
+        io.github.baba983.nativedo.hooks.NativeDoHooks.parserAttached(this, webView, done);
         webView.addJavascriptInterface(new Object() {
             @Keep
             @JavascriptInterface

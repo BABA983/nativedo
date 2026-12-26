@@ -3,18 +3,34 @@ package io.github.baba983.nativedo.settings;
 import android.content.Context;
 import android.view.View;
 
-import org.telegram.ui.Cells.TextCheckCell;
+import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.MessagesController;
+import org.telegram.messenger.SharedConfig;
+import org.telegram.messenger.Utilities;
+import org.telegram.messenger.browser.Browser;
+import org.telegram.ui.ActionBar.AlertDialog;
+import org.telegram.ui.Components.AlertsCreator;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalFragment;
+import org.telegram.ui.web.BrowserHistory;
+import org.telegram.ui.web.HistoryFragment;
+import org.telegram.ui.web.SearchEngine;
+import org.telegram.ui.web.WebMetadataCache;
 
 import java.util.ArrayList;
+import java.util.TreeSet;
+
+import io.github.baba983.nativedo.settings.LinkOpenSettings.Mode;
 
 /** Local browser preference on upstream cells; no account settings or shared-cookie deletion. */
 public class BrowserSettingsFragment extends UniversalFragment {
 
-    private static final int ROW_OPEN_IN_APP = 1;
+    private static final int IN_APP = 1, CUSTOM_TAB = 2, EXTERNAL = 3, ADD = 4, CLEAR_DOMAINS = 5,
+            SAVE = 6, HISTORY = 7, CLEAR_HISTORY = 8, CACHE = 9, SEARCH = 10, SIZE = 11,
+            SERIF = 12, COLORS = 13, FIRST_DOMAIN = 100;
+    private final LinkOpenSettings settings = LinkOpenSettings.INSTANCE;
 
     /** Upstream's own browser-settings screen uses the simple glass header. */
     @Override
@@ -32,7 +48,18 @@ public class BrowserSettingsFragment extends UniversalFragment {
         final View view = super.createView(context);
         listView.setSections();
         listView.setSectionsDrawBackground(true);
+        BrowserHistory.getHistory(loaded -> refresh());
         return view;
+    }
+
+    private void refresh() {
+        if (listView != null && getContext() != null) listView.adapter.update(false);
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        refresh();
     }
 
     @Override
@@ -43,20 +70,123 @@ public class BrowserSettingsFragment extends UniversalFragment {
     @Override
     protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
         final Context context = getContext();
+        Mode mode = settings.mode(context);
+        items.add(UItem.asHeader("打开链接"));
+        items.add(UItem.asRadio(IN_APP, "内置浏览器").setChecked(mode == Mode.IN_APP));
+        items.add(UItem.asRadio(CUSTOM_TAB, "自定义标签页").setChecked(mode == Mode.CUSTOM_TAB));
+        items.add(UItem.asRadio(EXTERNAL, "外部浏览器").setChecked(mode == Mode.EXTERNAL));
+        items.add(UItem.asShadow("本站话题、版块等仍在应用内打开。"));
 
-        items.add(UItem.asRippleCheck(ROW_OPEN_IN_APP, "在应用内打开链接")
-                .setChecked(LinkOpenSettings.INSTANCE.isInApp(context)));
-        items.add(UItem.asShadow("关闭后普通链接交给系统的自定义标签页；本站话题链接仍在本应用内打开。"));
+        items.add(UItem.asHeader(mode == Mode.IN_APP ? "始终在外部打开" : "始终在内置浏览器打开"));
+        items.add(UItem.asButton(ADD, "添加域名例外").accent());
+        int id = FIRST_DOMAIN;
+        for (String domain : new TreeSet<>(settings.exceptions(context))) {
+            items.add(UItem.asButton(id++, domain, "移除"));
+        }
+        if (id > FIRST_DOMAIN) items.add(UItem.asButton(CLEAR_DOMAINS, "清空例外列表").red());
+        items.add(UItem.asShadow("域名和 www 前缀视为同一网站，不包含其他子域名。"));
+
+        items.add(UItem.asHeader("内置浏览器"));
+        items.add(UItem.asButton(SEARCH, "搜索引擎", SearchEngine.getCurrent().name));
+        items.add(UItem.asRippleCheck(COLORS, "跟随网页颜色").setChecked(SharedConfig.adaptableColorInBrowser));
+        items.add(UItem.asButton(SIZE, "阅读字号", String.valueOf(SharedConfig.ivFontSize)));
+        items.add(UItem.asRippleCheck(SERIF, "阅读时使用衬线字体").setChecked(serif(context)));
+        items.add(UItem.asShadow("地址栏的搜索建议由所选搜索引擎提供。阅读模式仅在本机提取正文，字体设置在新打开的阅读页面生效。"));
+
+        items.add(UItem.asHeader("隐私与存储"));
+        items.add(UItem.asRippleCheck(SAVE, "保存浏览历史").setChecked(settings.savesHistory(context)));
+        items.add(UItem.asButton(HISTORY, "查看浏览历史", BrowserHistory.historyLoaded
+                ? String.valueOf(BrowserHistory.getHistory().size()) : ""));
+        items.add(UItem.asButton(CLEAR_HISTORY, "清除浏览历史").red());
+        items.add(UItem.asButton(CACHE, "清除网站信息缓存"));
+        items.add(UItem.asShadow("关闭保存不会删除已有历史。网站信息缓存仅包含网站标题、图标和配色等，不会清除 Cookie、登录状态或共享的 WebView 数据。"));
+    }
+
+    private boolean serif(Context context) {
+        return context.getSharedPreferences("articles", Context.MODE_PRIVATE).getInt("font_type", 0) == 1;
     }
 
     @Override
     protected void onClick(UItem item, View view, int position, float x, float y) {
-        if (item.id == ROW_OPEN_IN_APP) {
-            // The reader's choice; the browser hook reads the same preference on the next link.
-            final boolean inApp = !LinkOpenSettings.INSTANCE.isInApp(getContext());
-            LinkOpenSettings.INSTANCE.setInApp(getContext(), inApp);
-            ((TextCheckCell) view).setChecked(inApp);
+        Context context = getContext();
+        if (item.id >= FIRST_DOMAIN) {
+            settings.removeException(context, item.text.toString());
+        } else switch (item.id) {
+            case IN_APP: settings.setMode(context, Mode.IN_APP); break;
+            case CUSTOM_TAB: settings.setMode(context, Mode.CUSTOM_TAB); break;
+            case EXTERNAL: settings.setMode(context, Mode.EXTERNAL); break;
+            case ADD:
+                AlertsCreator.showAddBrowserException(context, getResourceProvider(), settings.isInApp(context), domain -> {
+                    if (!settings.addException(context, domain)) {
+                        AlertsCreator.showSimpleAlert(this, "请输入有效域名，例如 example.com。");
+                    }
+                    refresh();
+                });
+                return;
+            case CLEAR_DOMAINS:
+                confirm("清空当前例外列表？", () -> settings.clearExceptions(context));
+                return;
+            case SEARCH:
+                ArrayList<SearchEngine> engines = SearchEngine.getSearchEngines();
+                String[] names = new String[engines.size()];
+                for (int i = 0; i < names.length; i++) names[i] = engines.get(i).name;
+                showDialog(new AlertDialog.Builder(context, getResourceProvider()).setTitle("搜索引擎")
+                        .setItems(names, (dialog, index) -> {
+                            SharedConfig.setSearchEngineType(index);
+                            refresh();
+                        }).create());
+                return;
+            case SIZE:
+                String[] sizes = new String[19];
+                for (int i = 0; i < sizes.length; i++) sizes[i] = String.valueOf(12 + i);
+                showDialog(new AlertDialog.Builder(context, getResourceProvider()).setTitle("阅读字号")
+                        .setItems(sizes, (dialog, index) -> {
+                            SharedConfig.ivFontSize = 12 + index;
+                            MessagesController.getGlobalMainSettings().edit().putInt("iv_font_size", SharedConfig.ivFontSize).apply();
+                            refresh();
+                        }).create());
+                return;
+            case SERIF:
+                context.getSharedPreferences("articles", Context.MODE_PRIVATE).edit()
+                        .putInt("font_type", serif(context) ? 0 : 1).apply();
+                break;
+            case COLORS: SharedConfig.toggleBrowserAdaptableColors(); break;
+            case SAVE: settings.setSaveHistory(context, !settings.savesHistory(context)); break;
+            case HISTORY:
+                presentFragment(new HistoryFragment(null, entry -> Browser.openUrl(context, entry.url)));
+                return;
+            case CLEAR_HISTORY:
+                confirm("清除内置浏览器的全部历史？", () -> {
+                    // Wait for the initial disk read so it cannot restore the cleared entries.
+                    if (BrowserHistory.getHistory(loaded -> clearHistory()) != null) clearHistory();
+                });
+                return;
+            case CACHE:
+                confirm("清除网站标题、图标和配色缓存？不会退出登录。", () -> {
+                    // Drain any pending metadata load/save first. Never touch the shared WebView profile.
+                    Utilities.globalQueue.postRunnable(() -> AndroidUtilities.runOnUIThread(() -> {
+                        WebMetadataCache cache = WebMetadataCache.getInstance();
+                        cache.clear();
+                        cache.save();
+                    }));
+                });
+                return;
+            default: return;
         }
+        refresh();
+    }
+
+    private void clearHistory() {
+        BrowserHistory.clearHistory();
+        refresh();
+    }
+
+    private void confirm(String message, Runnable action) {
+        showDialog(new AlertDialog.Builder(getContext(), getResourceProvider()).setTitle(message)
+                .setPositiveButton("清除", (dialog, which) -> {
+                    action.run();
+                    refresh();
+                }).setNegativeButton("取消", null).makeRed(AlertDialog.BUTTON_POSITIVE).create());
     }
 
     @Override

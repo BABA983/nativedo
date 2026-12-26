@@ -23523,7 +23523,7 @@ public class MessagesController extends BaseController implements NotificationCe
 
 
     public boolean isWebBrowserUseCustomTabs() {
-        return !isWebBrowserInAppEnabled() && (webBrowserSettings == null || webBrowserSettings.display_close_button);
+        return io.github.baba983.nativedo.hooks.NativeDoHooks.useCustomTabs(!isWebBrowserInAppEnabled() && (webBrowserSettings == null || webBrowserSettings.display_close_button));
     }
 
     public boolean isWebBrowserInAppEnabled() {

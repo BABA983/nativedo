@@ -773,29 +773,73 @@ public final class NativeDoHooks {
         return true;
     }
 
-    /**
-     * Whether a URL opens in the in-app browser.
-     *
-     * <p>Upstream decides this from {@code MessagesController.webBrowserSettings}, a
-     * server-delivered Telegram account setting. This client has no Telegram account, so those
-     * settings never arrive and upstream's default would be "outside the app" (custom tabs or the
-     * system browser). The chosen default here is the opposite: while this client's shell is
-     * hosting the app, every {@code http(s)} URL opens in the in-app browser unless the reader
-     * turned that off in the settings screen ({@link #setWebBrowserOpenInAppEnabled}); when it is
-     * off, upstream's custom-tabs branch takes the link instead. The upstream value still wins when
-     * it is true, so a real Telegram host keeps its own behavior.</p>
-     */
+    /** Installed by the application, never holds a screen. */
+    public interface BrowserPolicy {
+        boolean inApp(String domain);
+        boolean customTabs();
+        boolean saveHistory();
+        void openExternally(String domain);
+        org.telegram.ui.web.WebInstantView.Loader localReader(int account);
+    }
+
+    private static volatile BrowserPolicy browserPolicy;
+
+    public static void setBrowserPolicy(BrowserPolicy policy) {
+        browserPolicy = policy;
+    }
+
+    public static boolean useCustomTabs(boolean upstream) {
+        return currentHost() != null && browserPolicy != null ? browserPolicy.customTabs() : upstream;
+    }
+
+    public static boolean skipBrowserHistory() {
+        return browserPolicy != null && !browserPolicy.saveHistory();
+    }
+
+    public static boolean rememberExternalDomain(android.content.Context context, String domain, String original) {
+        if (!browserHostPresent(context) || browserPolicy == null) return false;
+        browserPolicy.openExternally(domain);
+        if (original != null && !original.equals(domain)) browserPolicy.openExternally(original);
+        return true;
+    }
+
+    public static org.telegram.ui.web.WebInstantView.Loader instantLoader(int account) {
+        // The app installs this once. A disappearing host must not turn a late load into tgnet.
+        return browserPolicy != null ? browserPolicy.localReader(account)
+                : new org.telegram.ui.web.WebInstantView.Loader(account);
+    }
+
+    public static void releaseInstantLoaders(org.telegram.ui.ArticleViewer.PageLayout[] pages) {
+        if (browserPolicy == null || pages == null) return;
+        for (org.telegram.ui.ArticleViewer.PageLayout page : pages) {
+            if (page != null && page.currentInstantLoader != null) {
+                page.currentInstantLoader.recycle();
+                page.currentInstantLoader = null;
+            }
+        }
+    }
+
+    /** A local extraction owns the hidden parser view, even if JavaScript never replies. */
+    public interface InstantParser {
+        android.content.Context context();
+        void attached(android.webkit.WebView parser, boolean[] done);
+    }
+
+    public static android.content.Context parserContext(Object extraction, android.content.Context upstream) {
+        return extraction instanceof InstantParser ? ((InstantParser) extraction).context() : upstream;
+    }
+
+    public static void parserAttached(Object extraction, android.webkit.WebView parser, boolean[] done) {
+        if (extraction instanceof InstantParser) ((InstantParser) extraction).attached(parser, done);
+    }
+
+    /** Only ordinary web addresses reach the local exception list; site routing happens first. */
     public static boolean isWebBrowserOpenInApp(String url, boolean upstream) {
-        if (upstream) {
-            return true;
-        }
-        boolean inApp = webBrowserOpenInApp;
-        if (!inApp || currentHost() == null || url == null) {
-            return false;
-        }
+        if (currentHost() == null || url == null) return upstream;
         android.net.Uri uri = android.net.Uri.parse(url);
         String scheme = uri.getScheme();
-        return scheme == null || "http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme);
+        if (scheme != null && !"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) return false;
+        return browserPolicy == null ? webBrowserOpenInApp : browserPolicy.inApp(scheme == null ? url : uri.getHost());
     }
 
     /** Local settings only: Telegram account settings and shared-cookie clearing are not hosted. */

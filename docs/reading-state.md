@@ -17,6 +17,13 @@ is disabled (`allowBackup="false"`, with explicit extraction rules excluding eve
 domain), so the shared cookie jar and WebView storage cannot enter a device backup or
 device-to-device transfer.
 
+The browser chooses in-app, Custom Tabs or external opening locally. Domain exceptions
+match a host and its `www` alias, not arbitrary subdomains. Turning history off stops
+new entries; clearing history and clearing site metadata are separate actions. Neither
+clears WebView storage or the shared login. Instant View extracts the current page's
+DOM in memory with a local parser. A failed, cancelled or superseded extraction leaves
+the page in the browser; there is no remote Telegram reader fallback.
+
 The [composition root](../apps/android/nativedo/src/main/java/io/github/baba983/nativedo/core/di/AppContainer.kt)
 shares this boundary with repositories and MessageBus. The device authorization
 flow produces a separate User API Key; entering the app with it is an explicit

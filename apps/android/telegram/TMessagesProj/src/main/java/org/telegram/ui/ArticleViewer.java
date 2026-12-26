@@ -4872,6 +4872,7 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
                     Browser.openInExternalBrowser(parentActivity, webPageUrl, false);
                 };
                 final Utilities.Callback<Boolean> restrict = waitForResume -> {
+                    if (io.github.baba983.nativedo.hooks.NativeDoHooks.rememberExternalDomain(parentActivity, domain, open_domain)) return;
                     MessagesController.getInstance(currentAccount).addWebBrowserException(domain, true);
                     if (!TextUtils.isEmpty(open_domain) && !TextUtils.equals(open_domain, domain)) {
                         MessagesController.getInstance(currentAccount).addWebBrowserException(open_domain, true);
@@ -6217,6 +6218,7 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
     }
 
     public void destroyArticleViewer() {
+        io.github.baba983.nativedo.hooks.NativeDoHooks.releaseInstantLoaders(pages);
         if (parentActivity == null || windowView == null) {
             return;
         }
@@ -15700,7 +15702,7 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
                 currentInstantLoader.recycle();
                 currentInstantLoader = null;
             }
-            currentInstantLoader = new WebInstantView.Loader(currentAccount);
+            currentInstantLoader = io.github.baba983.nativedo.hooks.NativeDoHooks.instantLoader(currentAccount);
             currentInstantLoader.start(getWebView());
             return currentInstantLoader;
         }

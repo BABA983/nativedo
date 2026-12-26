@@ -24,6 +24,7 @@ import io.github.baba983.nativedo.harness.shadows.ShadowSQLitePreparedStatement
 import io.github.baba983.nativedo.harness.shadows.ShadowUtilities
 import io.github.baba983.nativedo.hooks.NativeDoHooks
 import io.github.baba983.nativedo.settings.BrowserSettingsFragment
+import io.github.baba983.nativedo.settings.LinkOpenSettings
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -87,6 +88,8 @@ internal class PostLinkBrowserTest {
 
     @Before
     fun setUp() {
+        // The harness uses ApplicationLoader instead of NativeDoApplication.
+        LinkOpenSettings.load(org.robolectric.RuntimeEnvironment.getApplication())
         site.start()
         // The post's id and its floor number are deliberately different, neither of them the floor
         // index: a shared floor address has to come from the number (`t/<topic>/<number>`), so a
@@ -370,6 +373,107 @@ internal class PostLinkBrowserTest {
             DiscourseLinks.topicLink("https://linux.do/t/welcome-to-linux-do/101/3", base),
         )
         assertNull(DiscourseLinks.topicLink("https://evil.example.com/t/101/3", base))
+    }
+
+    // Failure modes: a host overflow waits forever on Telegram or on a missing JS callback;
+    // retry/cancel resurrects a dead page or attempts to cancel a nonexistent tgnet request.
+    @Test
+    fun localReadingFailureAndCancellationFinishWithoutTelegram() {
+        val sheet = openBrowser()
+        val pages = ArticleViewer::class.java.getDeclaredField("pages").apply { isAccessible = true }
+            .get(sheet.getArticleViewer()) as Array<*>
+        val page = pages[0] as ArticleViewer.PageLayout
+        val before = ShadowConnectionsManager.REQUEST_ATTEMPTS
+        openOverflow(webActionBar(sheet))
+        val loader = checkNotNull(page.currentInstantLoader)
+        harness.idleClock(16_000, slice = 1_000)
+        assertTrue(loader.isDone)
+        assertNull(loader.webPage)
+        loader.retryLocal(page.webView)
+        loader.cancel()
+        loader.recycle()
+        harness.idleClock(16_000, slice = 1_000)
+        assertTrue(loader.isDone)
+        assertNull(loader.webPage)
+        assertEquals(before, ShadowConnectionsManager.REQUEST_ATTEMPTS)
+        harness.assertNoTelegramSideEffects()
+    }
+
+    // Failure modes: the external choice still launches a custom tab, an exception matches a
+    // lookalike host, history keeps recording after opt-out, or cache cleanup signs the reader out.
+    @Test
+    fun browserSettingsControlRoutingHistoryAndIsolatedCache() {
+        harness.bootApp()
+        harness.await("feed") { rowCount() == 2 }
+        val settings = BrowserSettingsFragment()
+        harness.present(settings)
+        val list = settings.listView
+        fun tap(label: String) {
+            val adapter = list.adapter as org.telegram.ui.Components.UniversalAdapter
+            val position = (0 until adapter.itemCount).first { adapter.getItem(it).text?.toString() == label }
+            list.scrollToPosition(position)
+            harness.layoutApp()
+            list.clickItem(checkNotNull(list.layoutManager!!.findViewByPosition(position)), position)
+            harness.idleClock(400)
+        }
+        fun confirm() {
+            (ShadowDialog.getLatestDialog() as org.telegram.ui.ActionBar.AlertDialog)
+                .getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
+            harness.idleClock(400)
+        }
+        fun choose(index: Int) {
+            views(ShadowDialog.getLatestDialog().window!!.decorView)
+                .filterIsInstance<org.telegram.ui.ActionBar.AlertDialog.AlertDialogCell>()[index].performClick()
+            harness.idleClock(400)
+        }
+        tap("自定义标签页")
+        org.telegram.messenger.browser.Browser.openUrl(harness.activity, LINK)
+        val custom = org.robolectric.Shadows.shadowOf(harness.activity).nextStartedActivity
+        assertEquals(LINK, custom.dataString)
+        assertTrue(custom.hasExtra(org.telegram.messenger.support.customtabs.CustomTabsIntent.EXTRA_SESSION))
+        tap("外部浏览器")
+        LinkOpenSettings.load(harness.activity)
+        org.telegram.messenger.browser.Browser.openUrl(harness.activity, LINK)
+        val external = org.robolectric.Shadows.shadowOf(harness.activity).nextStartedActivity
+        assertEquals(LINK, external.dataString)
+        assertTrue(external.getBooleanExtra(android.provider.Browser.EXTRA_CREATE_NEW_TAB, false))
+        tap("添加域名例外")
+        views(ShadowDialog.getLatestDialog().window!!.decorView).filterIsInstance<android.widget.EditText>()
+            .single().setText("WWW.Example.COM")
+        confirm()
+        LinkOpenSettings.load(harness.activity)
+        assertTrue(NativeDoHooks.isWebBrowserOpenInApp(LINK, false))
+        assertFalse(NativeDoHooks.isWebBrowserOpenInApp("https://example.com.evil.test/", false))
+        harness.renderApp("browser-domain-exceptions")
+        tap("搜索引擎")
+        choose(1)
+        val engine = org.telegram.ui.web.SearchEngine.getSearchEngines()[1]
+        assertEquals(engine.getSearchURL("a b"), org.telegram.ui.web.SearchEngine.getCurrent().getSearchURL("a b"))
+        tap("阅读字号")
+        choose(6)
+        assertEquals(18, org.telegram.messenger.SharedConfig.ivFontSize)
+        BrowserHistory.pushHistory(historyEntry(LINK))
+        tap("保存浏览历史")
+        BrowserHistory.pushHistory(historyEntry(SECOND_LINK).apply { id = 2L })
+        assertEquals(listOf(LINK), BrowserHistory.getHistory().map { it.url })
+        tap("查看浏览历史")
+        harness.await("history") { harness.visibleFragment() is HistoryFragment }
+        harness.visibleFragment()!!.finishFragment()
+        harness.await("browser settings") { harness.visibleFragment() === settings }
+        tap("清除浏览历史")
+        confirm()
+        assertTrue(BrowserHistory.getHistory().isEmpty())
+        val cookies = android.webkit.CookieManager.getInstance()
+        cookies.setCookie(site.baseUrl, "_t=test-session")
+        val cache = WebMetadataCache.getInstance()
+        cache.save(WebMetadataCache.WebMetadata().apply { domain = "example.com" })
+        assertNotNull(cache.get("example.com"))
+        tap("清除网站信息缓存")
+        confirm()
+        harness.await("website metadata removed") { cache.get("example.com") == null }
+        assertTrue(cookies.getCookie(site.baseUrl)?.contains("_t=test-session") == true)
+        harness.renderApp("browser-reading-and-privacy")
+        harness.assertNoTelegramSideEffects()
     }
 
     private fun rowCount(): Int = contentRowCount(harness)

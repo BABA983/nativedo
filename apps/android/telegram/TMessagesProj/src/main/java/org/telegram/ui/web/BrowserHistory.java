@@ -116,6 +116,7 @@ public class BrowserHistory {
     }
 
     public static void pushHistory(BrowserHistory.Entry entry) {
+        if (io.github.baba983.nativedo.hooks.NativeDoHooks.skipBrowserHistory()) return;
         if (entry == null || entry.meta == null) return;
         preloadHistory();
         BrowserHistory.Entry existingEntry = historyById.get(entry.id);
