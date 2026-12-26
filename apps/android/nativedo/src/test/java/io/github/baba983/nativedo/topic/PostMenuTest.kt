@@ -196,10 +196,14 @@ internal class PostMenuTest {
         val menu = android.widget.PopupMenu(harness.activity, cell).menu
         callback.onCreateActionMode(null, menu)
         callback.onPrepareActionMode(null, menu)
+        val titles = (0 until menu.size()).map { menu.getItem(it).title.toString() }
+        assertTrue(titles.containsAll(listOf("话题内搜索", "站内搜索", "网页搜索", "分享选文", "翻译选文")))
         val quote = menu.findItem(org.telegram.messenger.R.id.menu_quote)
         assertTrue(quote.isVisible)
         callback.onActionItemClicked(null, quote)
         assertEquals("draft\n\n[quote=\"alice, post:7, topic:707\"]\nselected\n[/quote]\n\n", composer.fieldText.toString())
+        harness.layoutApp()
+        harness.idleClock(600)
         harness.renderApp("post-quote-reply")
         harness.assertNoTelegramSideEffects()
     }

@@ -769,6 +769,13 @@ public class TopicListFragment extends BaseFragment
         updateHomeEntrances();
         if (lastSessionState instanceof AppSessionState.Authenticated) {
             loadCurrentFeedAndExtras();
+            if (arguments != null && arguments.containsKey("selectedQuery")) {
+                String query = arguments.getString("selectedQuery");
+                arguments.remove("selectedQuery");
+                openSearchFromBar();
+                searchField.editText.setText(query);
+                searchField.editText.setSelection(searchField.editText.length());
+            }
         }
         return fragmentView;
     }

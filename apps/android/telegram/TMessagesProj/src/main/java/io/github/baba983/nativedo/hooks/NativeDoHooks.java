@@ -887,6 +887,19 @@ public final class NativeDoHooks {
         options.add(icon, text, action);
     }
 
+    public interface SelectionActions {
+        void addActions(android.view.Menu menu);
+        boolean performAction(int id);
+    }
+
+    public static void extendSelection(Object helper, android.view.Menu menu) {
+        if (helper instanceof SelectionActions) ((SelectionActions) helper).addActions(menu);
+    }
+
+    public static boolean selectionAction(Object helper, int id) {
+        return helper instanceof SelectionActions && ((SelectionActions) helper).performAction(id);
+    }
+
     /**
      * The seam for upstream's mention panel ({@code org.telegram.ui.Components.MentionsContainerView}).
      *

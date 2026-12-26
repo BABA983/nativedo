@@ -249,11 +249,31 @@ abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCe
                     return
                 }
             }
+            // Match the actual attribution span, not another link to the same floor in this post.
+            if (owner is TopicFragment) {
+                for (block in message.richLayout?.blocks.orEmpty()) {
+                    if (block !is org.telegram.messenger.RichMessageLayout.RichQuoteBlock) continue
+                    val author = block.author?.layout?.text as? Spanned ?: continue
+                    if (author.getSpanStart(url) >= 0) {
+                        val source = io.github.baba983.nativedo.app.SiteLinks.screenFor(target,
+                            io.github.baba983.nativedo.app.NativeDo.container(owner.parentActivity).baseUrl)
+                        if (source is TopicFragment) {
+                            source.highlightQuoteOnOpen(block.text.layout.text.toString())
+                            owner.presentFragment(source)
+                            return
+                        }
+                    }
+                }
+            }
             return openLink(target)
         }
         cell.resetPressedLink(-1)
         ItemOptions.makeOptions(owner, cell)
             .add(R.drawable.msg_openin, "打开链接") { openLink(target) }
+            .add(R.drawable.msg_share, "分享链接") {
+                val share = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, target)
+                owner.parentActivity?.startActivity(Intent.createChooser(share, "分享链接"))
+            }
             .add(R.drawable.msg_link, "复制链接") {
                 AndroidUtilities.addToClipboard(target)
                 BulletinFactory.of(owner).createCopyBulletin("链接已复制").show()

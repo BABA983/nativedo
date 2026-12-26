@@ -498,6 +498,28 @@ internal class ChatMediaTest {
     }
 
     @Test
+    fun quoteOnlyTheSelectedChatWordsIntoTheDraft() {
+        val fragment = openChannel(messagesJson(chatMessageJson(9001, "<p>before selected after</p>")))
+        fragment.setComposerTextForTest("draft")
+        val cell = cellOf(fragment, 9001)
+        val helper = cell.delegate.textSelectionHelper
+        helper.isRich = true
+        helper.select(cell, 7, 15)
+        val callback = org.telegram.ui.Cells.TextSelectionHelper::class.java.getDeclaredMethod("createActionCallback")
+            .apply { isAccessible = true }.invoke(helper) as android.view.ActionMode.Callback
+        val menu = android.widget.PopupMenu(harness.activity, cell).menu
+        callback.onCreateActionMode(null, menu)
+        callback.onPrepareActionMode(null, menu)
+        val quote = menu.findItem(org.telegram.messenger.R.id.menu_quote)
+        assertTrue(quote.isVisible)
+        callback.onActionItemClicked(null, quote)
+        assertEquals("draft\n\n> selected\n\n", fragment.composerTextForTest())
+        harness.idleClock(350)
+        harness.renderApp("chat-selected-quote")
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
     fun longPressSelectsRichTextAndRepliesWithoutReplacingTheDraft() {
         val fragment = openChannel(messagesJson(chatMessageJson(9001, "<p>请看 <b>这里</b></p>")))
         val cell = cellOf(fragment, 9001)

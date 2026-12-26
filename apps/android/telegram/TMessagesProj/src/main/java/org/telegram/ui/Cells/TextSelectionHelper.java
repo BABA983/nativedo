@@ -1588,6 +1588,7 @@ public abstract class TextSelectionHelper<Cell extends TextSelectionHelper.Selec
                 menu.add(Menu.NONE, android.R.id.cut, 3, android.R.string.cut);
                 menu.add(Menu.NONE, android.R.id.paste, 4, android.R.string.paste);
                 menu.add(Menu.NONE, android.R.id.selectAll, 5, android.R.string.selectAll);
+                io.github.baba983.nativedo.hooks.NativeDoHooks.extendSelection(TextSelectionHelper.this, menu);
                 return true;
             }
 
@@ -1662,6 +1663,7 @@ public abstract class TextSelectionHelper<Cell extends TextSelectionHelper.Selec
                     return true;
                 }
                 int itemId = item.getItemId();
+                if (io.github.baba983.nativedo.hooks.NativeDoHooks.selectionAction(TextSelectionHelper.this, itemId)) return true;
                 if (itemId == android.R.id.copy) {
                     copyText();
                     return true;

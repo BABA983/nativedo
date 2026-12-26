@@ -401,7 +401,22 @@ public class ChatChannelFragment extends BaseFragment {
         contentView.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundGray));
 
         listView = new PostListView(context);
-        selection = new TextSelectionHelper.ChatListTextSelectionHelper();
+        selection = new io.github.baba983.nativedo.topic.SiteTextSelection(this, this::messageLink, null) {
+            @Override protected boolean canShowQuote() {
+                if (getSelectedCell() == null || !isComposerShown() || sending || hasVoiceTake() || editingMessageId != null) return false;
+                MessageObject target = getSelectedCell().getMessageObject();
+                return bubbles.contains(target) && !isPending(target);
+            }
+
+            @Override protected void onQuoteClick(MessageObject message, int start, int end, CharSequence text) {
+                if (!canShowQuote() || android.text.TextUtils.isEmpty(text)) return;
+                int cursor = Math.max(0, composer.getCursorPosition());
+                String quote = (cursor == 0 ? "" : "\n\n") + "> " + text.toString().replace("\n", "\n> ") + "\n\n";
+                clear(true);
+                composer.replaceWithText(cursor, 0, quote, true);
+                replyTo(message);
+            }
+        };
         selection.setParentView(listView);
         listView.setTextSelectionHelper(selection);
         selection.setCallback(new TextSelectionHelper.Callback() {

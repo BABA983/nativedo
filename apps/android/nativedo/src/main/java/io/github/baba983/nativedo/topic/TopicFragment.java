@@ -29,6 +29,7 @@ import org.telegram.ui.ActionBar.EdgeToEdgeSupportMode;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.ChatMessageCell;
 import org.telegram.ui.Components.ChatActivityEnterView;
+import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RadialProgressView;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.SizeNotifierFrameLayout;
@@ -364,6 +365,12 @@ public class TopicFragment extends BaseFragment
     private final MessageSelection picks = new MessageSelection(this, this::pickableId, this::textOfPicked);
     /** The floor the reader was sent to by name, so its landing is lit; 0 when none is. */
     private int litFloor;
+    private String quotedText;
+
+    void highlightQuoteOnOpen(String text) {
+        quotedText = text;
+    }
+
     /** ChatActivity's {@code returnToMessageId}: where a tapped quote was, for the arrow to go back to. */
     private int returnFloor;
     /**
@@ -1431,7 +1438,13 @@ public class TopicFragment extends BaseFragment
         // Upstream's selection, wired the way ChatActivity wires it: the overlay is a child of the
         // content view, the message list is its parent (that is where a handle's coordinates are
         // computed from), and the callback ends a sliding gesture that the selection supersedes.
-        textSelectionHelper = new org.telegram.ui.Cells.TextSelectionHelper.ChatListTextSelectionHelper() {
+        textSelectionHelper = new SiteTextSelection(this, message -> {
+            int floor = floorOf(message);
+            return floor < 0 ? null : postUrl(floor);
+        }, query -> {
+            if (topicSearch == null) openTopicSearchFromMenu();
+            if (topicSearch != null) searchItem.getSearchField().setText(query);
+        }) {
             @Override
             protected boolean canShowQuote() {
                 if (composer == null || editFloor >= 0 || getSelectedCell() == null
@@ -2578,14 +2591,23 @@ public class TopicFragment extends BaseFragment
 
     /** ChatActivity lights the message it was asked for; the row exists only after the next layout. */
     private void lightRowOnceLaidOut(int index) {
+        String quote = quotedText;
+        quotedText = null;
+        MessageObject target = bubbles.get(index);
         listView.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
             @Override
             public void onLayoutChange(View view, int left, int top, int right, int bottom,
                     int oldLeft, int oldTop, int oldRight, int oldBottom) {
                 view.removeOnLayoutChangeListener(this);
                 View row = ((RecyclerView) view).getLayoutManager().findViewByPosition(index);
-                if (row instanceof ChatMessageCell) {
-                    ((ChatMessageCell) row).setHighlightedAnimated();
+                if (row instanceof ChatMessageCell cell && cell.getMessageObject() == target) {
+                    if (quote != null && target.richLayout != null) {
+                        String body = target.richLayout.joinedText.toString();
+                        int start = body.indexOf(quote);
+                        if (start >= 0 && start == body.lastIndexOf(quote)
+                                && cell.setHighlightedText(quote, true, start, true)) return;
+                    }
+                    cell.setHighlightedAnimated();
                 }
             }
         });
@@ -5954,6 +5976,15 @@ public class TopicFragment extends BaseFragment
         if (scrim instanceof ChatMessageCell && hasSelectableText((ChatMessageCell) scrim)) {
             actions.add(new DiscourseReactionUi.Action(org.telegram.messenger.R.drawable.msg_select, "选择文本",
                     () -> startTextSelection((ChatMessageCell) scrim)));
+            android.content.SharedPreferences prefs = scrim.getContext().getSharedPreferences("nativedo_settings", 0);
+            if (!prefs.getBoolean("selection_hint_shown", false) && fragmentView instanceof android.widget.FrameLayout host) {
+                prefs.edit().putBoolean("selection_hint_shown", true).apply();
+                org.telegram.ui.Components.TextSelectionHint hint = new org.telegram.ui.Components.TextSelectionHint(
+                        host.getContext(), getResourceProvider());
+                host.addView(hint, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, 56, Gravity.BOTTOM | Gravity.LEFT,
+                        8, 0, 8, 8 + bottomInputHeight() / AndroidUtilities.density));
+                hint.show();
+            }
         }
         if (scrim instanceof ChatMessageCell) {
             actions.add(new DiscourseReactionUi.Action(org.telegram.messenger.R.drawable.msg_select, "选择",
