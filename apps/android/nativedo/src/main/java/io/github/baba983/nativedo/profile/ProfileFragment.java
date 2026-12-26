@@ -60,6 +60,7 @@ import org.telegram.ui.Components.AvatarDrawable;
 import org.telegram.ui.Components.BackupImageView;
 import org.telegram.ui.Components.EmptyTextProgressView;
 import org.telegram.ui.Components.FlickerLoadingView;
+import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.ProfileButtonsGlass;
 import org.telegram.ui.Components.ProfileGooeyView;
@@ -100,6 +101,8 @@ import io.github.baba983.nativedo.feature.profile.data.ProfileFeedRepository;
 import io.github.baba983.nativedo.sessionui.SessionUi;
 import io.github.baba983.nativedo.sessionui.SessionUiAction;
 import io.github.baba983.nativedo.sessionui.SessionUiState;
+import io.github.baba983.nativedo.settings.PreferencesFragment;
+import io.github.baba983.nativedo.settings.PreferencesLoader;
 import io.github.baba983.nativedo.topic.DiscourseAvatars;
 import io.github.baba983.nativedo.topic.DiscourseLoader;
 import io.github.baba983.nativedo.topic.DiscourseRows;
@@ -206,6 +209,9 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
     /** The site's own action state, which the buttons flip after a successful write. */
     private boolean isFollowed;
     private boolean isMuted;
+    private boolean isIgnored;
+    private boolean savingLevel;
+    private ItemOptions profileMenu;
     private boolean ownProfile;
     /** The gesture bar the list has to clear; the shell forwards it, this screen pads its end. */
     private int bottomInset;
@@ -822,7 +828,8 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         lastSessionState = container.getSessionCoordinator().getSessionState().getValue();
         observeSession();
         if (lastSessionState instanceof AppSessionState.Authenticated) {
-            loadProfile(false);
+            // Another user's cached level may predate a privacy edit or an expired ignore.
+            loadProfile(!hasMainTabs);
         }
         ViewCompat.requestApplyInsets(frameLayout);
         org.telegram.messenger.NotificationCenter.getGlobalInstance().addObserver(
@@ -863,18 +870,23 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
                         org.telegram.messenger.R.drawable.ic_ab_other, resourceProvider);
         overflowItem.setContentDescription(
                 org.telegram.messenger.LocaleController.getString(org.telegram.messenger.R.string.AccDescrMoreOptions));
-        overflowItem.addSubItem(MENU_ITEM_SHARE_PROFILE, org.telegram.messenger.R.drawable.msg_share, "分享个人主页");
-        overflowItem.addSubItem(MENU_ITEM_COPY_PROFILE_LINK, org.telegram.messenger.R.drawable.msg_link2, "复制链接");
+        if (hasMainTabs) {
+            overflowItem.addSubItem(MENU_ITEM_SHARE_PROFILE, R.drawable.msg_share, "分享个人主页");
+            overflowItem.addSubItem(MENU_ITEM_COPY_PROFILE_LINK, R.drawable.msg_link2, "复制链接");
+        }
         simpleActionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
+                if (id == MENU_ITEM_OVERFLOW) {
+                    showProfileMenu(overflowItem);
+                    return;
+                }
                 if (id == MENU_ITEM_SHARE_PROFILE) {
                     shareProfile();
                     return;
                 }
                 if (id == MENU_ITEM_COPY_PROFILE_LINK) {
-                    AndroidUtilities.addToClipboard(profileUrl());
-                    showBulletin("链接已复制", true);
+                    copyProfileLink();
                     return;
                 }
                 if (id != -1) {
@@ -898,6 +910,47 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         actionBar.setVisibility(View.INVISIBLE);
     }
 
+    private void copyProfileLink() {
+        AndroidUtilities.addToClipboard(profileUrl());
+        showBulletin("链接已复制", true);
+    }
+
+    private void showProfileMenu(View anchor) {
+        if (profileMenu != null && profileMenu.isShown()) {
+            return;
+        }
+        profileMenu = ItemOptions.makeOptions(this, anchor)
+                .add(R.drawable.msg_share, "分享个人主页", this::shareProfile)
+                .add(R.drawable.msg_link2, "复制链接", this::copyProfileLink);
+        if (canChangeLevel() && profile.getCanIgnoreUser()) {
+            final int epoch = loadEpoch;
+            final boolean lift = isIgnored;
+            profileMenu.add(R.drawable.msg_block, lift ? "取消忽略" : "忽略用户", !lift, () -> {
+                if (epoch != loadEpoch || !canChangeLevel() || lift != isIgnored) {
+                    return;
+                }
+                if (lift) {
+                    PreferencesFragment.confirmLift(this, username(), "取消忽略",
+                            () -> changeIgnore(epoch, null));
+                } else {
+                    PreferencesFragment.chooseIgnoreDuration(this, username(),
+                            until -> changeIgnore(epoch, until));
+                }
+            });
+        }
+        profileMenu.show();
+    }
+
+    private void invalidateProfileActions() {
+        loadEpoch++;
+        savingLevel = false;
+        dismissCurrentDialog();
+        if (profileMenu != null) {
+            profileMenu.dismiss();
+            profileMenu = null;
+        }
+    }
+
     /**
      * The tab host rebuilds a page's views (a theme switch) without destroying the fragment: the
      * observer belongs to the views, so it is dropped here and started again from
@@ -906,7 +959,8 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
     @Override
     public void clearViews() {
         stopSessionObservation();
-        loadEpoch++;
+        invalidateProfileActions();
+        profile = null;
         deferredUntilFlightEnd.clear();
         super.clearViews();
     }
@@ -916,7 +970,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         org.telegram.messenger.NotificationCenter.getGlobalInstance().removeObserver(
                 themeObserver, org.telegram.messenger.NotificationCenter.needSetDayNightTheme);
         stopSessionObservation();
-        loadEpoch++;
+        invalidateProfileActions();
         deferredUntilFlightEnd.clear();
         transitionAnimationInProgress = false;
         // A flight torn down mid-way (the host destroyed) must not leave the topic's header
@@ -953,7 +1007,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         boolean identityChanged = !SessionUi.identity(lastSessionState).equals(SessionUi.identity(state));
         lastSessionState = state;
         if (identityChanged) {
-            loadEpoch++;
+            invalidateProfileActions();
             resetForReload();
         }
         if (state instanceof AppSessionState.Authenticated) {
@@ -1075,7 +1129,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
             return;
         }
         lastSessionState = now;
-        loadEpoch++;
+        invalidateProfileActions();
         stateUi = null;
         resetForReload();
         if (isRootProfile()) {
@@ -1213,6 +1267,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
             profile = loaded;
             isFollowed = loaded.isFollowed();
             isMuted = loaded.getMuted();
+            isIgnored = loaded.getIgnored();
             ownProfile = isOwnProfile();
             avatarUser = DiscourseAvatars.INSTANCE.user(
                     loaded.getUsername(),
@@ -1623,8 +1678,8 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
             actionsView.set(ProfileActionsView.KEY_UNFOLLOW, loaded.getCanFollow() && isFollowed);
             // The mute action is only offered when the site says the reader may mute this user;
             // setNotifications also gives it its Mute/Unmute label from the current state.
-            actionsView.set(ProfileActionsView.KEY_NOTIFICATION, loaded.getCanMuteUser());
-            if (loaded.getCanMuteUser()) {
+            actionsView.set(ProfileActionsView.KEY_NOTIFICATION, loaded.getCanMuteUser() && !isIgnored);
+            if (loaded.getCanMuteUser() && !isIgnored) {
                 actionsView.setNotifications(!isMuted);
             }
             actionsView.set(ProfileActionsView.KEY_SHARE, true);
@@ -1654,7 +1709,10 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
                 setFollow(false);
                 break;
             case ProfileActionsView.KEY_NOTIFICATION:
-                setMuted(!isMuted);
+                // Both mute and normal erase an ignore, even from a queued tap on the old row.
+                if (canChangeLevel() && profile.getCanMuteUser() && !isIgnored) {
+                    setLevel(isMuted ? "normal" : "mute", null, isMuted ? "已取消静音" : "已静音");
+                }
                 break;
             case ProfileActionsView.KEY_SHARE:
                 shareProfile();
@@ -1689,20 +1747,40 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         });
     }
 
-    private void setMuted(boolean muted) {
-        if (container == null || profile == null) {
+    private boolean canChangeLevel() {
+        return profile != null && !ownProfile && !savingLevel && stateUi == null
+                && lastSessionState instanceof AppSessionState.Authenticated && getParentActivity() != null;
+    }
+
+    private void changeIgnore(int epoch, String until) {
+        boolean lift = until == null;
+        if (epoch != loadEpoch || !canChangeLevel() || !profile.getCanIgnoreUser() || lift != isIgnored) {
             return;
         }
-        ProfileLoader.INSTANCE.setMuted(container, username(), muted, () -> {
-            isMuted = muted;
-            if (actionsView != null) {
-                actionsView.setNotifications(!isMuted);
+        setLevel(lift ? "normal" : "ignore", until, lift ? "已取消忽略" : "已忽略");
+    }
+
+    private void setLevel(String level, String until, String success) {
+        final int epoch = loadEpoch;
+        savingLevel = true;
+        PreferencesLoader.INSTANCE.setUserLevel(container, username(), level, until, () -> {
+            if (epoch == loadEpoch) {
+                savingLevel = false;
+                isIgnored = level.equals("ignore");
+                isMuted = level.equals("mute");
+                buildActions(profile);
+                if (!isPaused()) {
+                    showBulletin(success, true);
+                }
             }
-            showBulletin(muted ? "已静音" : "已取消静音", true);
             return kotlin.Unit.INSTANCE;
         }, error -> {
-            FileLog.e("mute failed", error);
-            showBulletin("操作失败，请重试", false);
+            if (epoch == loadEpoch) {
+                savingLevel = false;
+                if (!isPaused()) {
+                    PreferencesFragment.showSaveFailure(this, error);
+                }
+            }
             return kotlin.Unit.INSTANCE;
         });
     }

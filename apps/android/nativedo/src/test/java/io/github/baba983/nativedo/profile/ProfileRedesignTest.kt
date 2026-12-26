@@ -5,7 +5,10 @@ import android.view.ViewGroup
 import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
+import io.github.baba983.nativedo.harness.clickMenuItem
 import io.github.baba983.nativedo.harness.contentRowCount
+import io.github.baba983.nativedo.harness.latestItemOptionsMenu
+import io.github.baba983.nativedo.harness.menuItemLabels
 import io.github.baba983.nativedo.harness.shadows.ShadowAnimatedFileNative
 import io.github.baba983.nativedo.harness.shadows.ShadowConnectionsManager
 import io.github.baba983.nativedo.harness.shadows.ShadowIntro
@@ -28,7 +31,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 import org.telegram.messenger.ApplicationLoader
+import org.telegram.ui.ActionBar.AlertDialog
 import org.telegram.ui.Cells.TextDetailCell
 import org.telegram.ui.Components.RecyclerListView
 import org.telegram.ui.Components.ScrollSlidingTextTabStrip
@@ -263,6 +268,109 @@ internal class ProfileRedesignTest {
             profile.hasAction(ProfileActionsView.KEY_UNFOLLOW) && !profile.hasAction(ProfileActionsView.KEY_FOLLOW)
         }
         harness.assertNoTelegramSideEffects()
+    }
+
+    // A refused ignore must leave mute available; an accepted one must block even a stale mute
+    // click, since both mute and normal erase the ignore. Lifting it requires confirmation.
+    @Test
+    fun profileIgnoreRefusalRetryAndConfirmedLift() {
+        val path = "u/momo199412/notification_level.json"
+        site.serveResponse(path) {
+            if (site.requestBodiesFor(path).size == 1) {
+                okhttp3.mockwebserver.MockResponse().setResponseCode(422).setBody("""{"errors":["不能忽略"]}""")
+            } else okhttp3.mockwebserver.MockResponse().setBody("""{"success":"OK"}""")
+        }
+        val profile = openIgnoreProfile(allowed = true, ignored = false)
+        fun chooseDuration() {
+            val menu = openProfileMenu(profile)
+            harness.renderComposite(".amp/in/artifacts/nativedo/profile-ignore-menu.png")
+            clickMenuItem(menu, "忽略用户")
+            val dialog = profileDialog()
+            harness.renderComposite(".amp/in/artifacts/nativedo/profile-ignore-duration.png")
+            val first = findView(dialog.window!!.decorView, AlertDialog.AlertDialogCell::class.java)!!
+            assertEquals("两周", findView(first, android.widget.TextView::class.java)!!.text.toString())
+            first.performClick()
+            harness.idleClock(350)
+        }
+        chooseDuration()
+        harness.await("the refused write") { site.requestBodiesFor(path).size == 1 }
+        val failure = profileDialog()
+        harness.renderComposite(".amp/in/artifacts/nativedo/profile-ignore-refused.png")
+        assertTrue(profile.hasAction(ProfileActionsView.KEY_NOTIFICATION))
+        failure.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
+        chooseDuration()
+        harness.await("ignore replaces mute") { !profile.hasAction(ProfileActionsView.KEY_NOTIFICATION) }
+        assertEquals("csrf-token-demo", site.csrfHeaderFor(path))
+        assertEquals(2, site.recordedRequests.count { it == "PUT /$path" })
+        val body = java.net.URLDecoder.decode(site.requestBodiesFor(path).last(), "UTF-8")
+        assertTrue(body.startsWith("notification_level=ignore&expiring_at="))
+        val until = java.time.Instant.parse(body.substringAfter("expiring_at=")).toEpochMilli()
+        assertTrue(abs(until - System.currentTimeMillis() - 14 * 86_400_000L) < 60_000L)
+        profile.onActionClicked(ProfileActionsView.KEY_NOTIFICATION, 0f, 0f)
+        clickMenuItem(openProfileMenu(profile), "取消忽略")
+        profileDialog().getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick()
+        harness.idleClock(350)
+        assertEquals(2, site.requestBodiesFor(path).size)
+        clickMenuItem(openProfileMenu(profile), "取消忽略")
+        val lift = profileDialog()
+        harness.renderComposite(".amp/in/artifacts/nativedo/profile-ignore-lift.png")
+        lift.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
+        harness.await("mute returns after a confirmed lift") { profile.hasAction(ProfileActionsView.KEY_NOTIFICATION) }
+        assertEquals("notification_level=normal", site.requestBodiesFor(path).last())
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun ignoredTargetWithoutPermissionCannotBeMutedOrIgnored() {
+        val profile = openIgnoreProfile(allowed = false, ignored = true)
+        assertFalse(profile.hasAction(ProfileActionsView.KEY_NOTIFICATION))
+        val menu = openProfileMenu(profile)
+        assertEquals(listOf("分享个人主页", "复制链接"), menuItemLabels(menu))
+        clickMenuItem(menu, "复制链接")
+        harness.idleClock(350)
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun aLiftPromptCannotWriteAfterLeavingTheProfile() {
+        val profile = openIgnoreProfile(allowed = true, ignored = true)
+        val menu = openProfileMenu(profile)
+        harness.renderComposite(".amp/in/artifacts/nativedo/profile-ignored-menu.png")
+        clickMenuItem(menu, "取消忽略")
+        val prompt = profileDialog()
+        val confirm = prompt.getButton(android.content.DialogInterface.BUTTON_POSITIVE)
+        profile.finishFragment(false)
+        harness.await("back to the feed") { harness.visibleFragment() !is ProfileFragment }
+        assertFalse(prompt.isShowing)
+        confirm.performClick()
+        harness.idleClock(500)
+        assertTrue(site.requestBodiesFor("u/momo199412/notification_level.json").isEmpty())
+        harness.assertNoTelegramSideEffects()
+    }
+
+    private fun openIgnoreProfile(allowed: Boolean, ignored: Boolean): ProfileFragment {
+        val payload = JSONObject(otherUserProfileJson(true, false, true))
+        payload.getJSONObject("user").put("can_ignore_user", allowed).put("ignored", ignored).put("muted", !ignored)
+        site.serveJson("u/momo199412.json", payload.toString())
+        harness.bootApp()
+        harness.await("the topic list") { listRowCount() == 2 }
+        val profile = ProfileFragment.forUser("momo199412", "momo")
+        harness.present(profile)
+        harness.await("profile actions") { actionsReady() }
+        return profile
+    }
+
+    private fun openProfileMenu(profile: ProfileFragment): List<org.telegram.ui.ActionBar.ActionBarMenuSubItem> {
+        harness.layoutApp()
+        profile.simpleActionBar!!.menu!!.getItem(10)!!.performClick()
+        harness.idleClock(400)
+        return latestItemOptionsMenu(harness.activity)
+    }
+
+    private fun profileDialog(): AlertDialog {
+        harness.await("profile dialog") { ShadowDialog.getLatestDialog()?.isShowing == true }
+        harness.idleClock(350)
+        return ShadowDialog.getLatestDialog() as AlertDialog
     }
 
     /**

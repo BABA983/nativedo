@@ -329,29 +329,30 @@ public class PreferencesFragment extends BaseFragment {
             return;
         }
         if (item.id >= ROW_IGNORED_USER && item.object2 instanceof String) {
-            confirmLift((String) item.object2, "取消忽略");
+            String target = (String) item.object2;
+            confirmLift(this, target, "取消忽略", () -> setUserLevel(target, "normal", null));
             return;
         }
         if (item.id >= ROW_MUTED_USER && item.object2 instanceof String) {
-            confirmLift((String) item.object2, "取消屏蔽");
+            String target = (String) item.object2;
+            confirmLift(this, target, "取消屏蔽", () -> setUserLevel(target, "normal", null));
             return;
         }
         switch (item.id) {
             case ROW_ADD_MUTED:
-                askUsername("屏蔽用户", target -> setUserLevel(target, "mute", null));
+                askUsername("屏蔽用户", target -> {
+                    for (String ignored : preferences.getIgnoredUsernames()) {
+                        if (ignored.equalsIgnoreCase(target)) {
+                            confirmLift(this, target, "取消忽略并屏蔽", () -> setUserLevel(target, "mute", null));
+                            return;
+                        }
+                    }
+                    setUserLevel(target, "mute", null);
+                });
                 break;
             case ROW_ADD_IGNORED:
-                askUsername("忽略用户", target -> {
-                    if (getParentActivity() == null) {
-                        return;
-                    }
-                    AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
-                    builder.setTitle("忽略 " + target + " 多久");
-                    builder.setItems(IGNORE_LABELS, (dialog, which) ->
-                            setUserLevel(target, "ignore", expiringAt(IGNORE_DAYS[which])));
-                    builder.setNegativeButton("取消", null);
-                    showDialog(builder.create());
-                });
+                askUsername("忽略用户", target -> chooseIgnoreDuration(this, target,
+                        until -> setUserLevel(target, "ignore", until)));
                 break;
             case ROW_LIKE_FREQUENCY:
                 chooseField("点赞通知", "like_notification_frequency", LIKE_FREQUENCY_VALUES,
@@ -446,16 +447,27 @@ public class PreferencesFragment extends BaseFragment {
         showDialog(builder.create());
     }
 
-    private void confirmLift(String target, String action) {
-        if (getParentActivity() == null) {
+    public static void chooseIgnoreDuration(BaseFragment host, String target, java.util.function.Consumer<String> onChosen) {
+        if (host.getParentActivity() == null) {
             return;
         }
-        AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
+        AlertDialog.Builder builder = new AlertDialog.Builder(host.getParentActivity());
+        builder.setTitle("忽略 " + target + " 多久");
+        builder.setItems(IGNORE_LABELS, (dialog, which) -> onChosen.accept(expiringAt(IGNORE_DAYS[which])));
+        builder.setNegativeButton("取消", null);
+        host.showDialog(builder.create());
+    }
+
+    public static void confirmLift(BaseFragment host, String target, String action, Runnable onConfirmed) {
+        if (host.getParentActivity() == null) {
+            return;
+        }
+        AlertDialog.Builder builder = new AlertDialog.Builder(host.getParentActivity());
         builder.setTitle(action);
         builder.setMessage(action + " " + target + "？");
-        builder.setPositiveButton(action, (dialog, which) -> setUserLevel(target, "normal", null));
+        builder.setPositiveButton(action, (dialog, which) -> onConfirmed.run());
         builder.setNegativeButton("取消", null);
-        showDialog(builder.create());
+        host.showDialog(builder.create());
     }
 
     /** The site refuses to revoke this app's own session, so the current row asks nothing. */
@@ -572,14 +584,18 @@ public class PreferencesFragment extends BaseFragment {
 
     /** The site's own message when it refused the write, a plain one otherwise. */
     private void showSaveFailure(Throwable error) {
-        if (getParentActivity() == null) {
+        showSaveFailure(this, error);
+    }
+
+    public static void showSaveFailure(BaseFragment host, Throwable error) {
+        if (host.getParentActivity() == null) {
             return;
         }
-        AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
+        AlertDialog.Builder builder = new AlertDialog.Builder(host.getParentActivity());
         builder.setTitle("没能保存");
         builder.setMessage(io.github.baba983.nativedo.topic.TopicLoadFailure.textOf(error));
         builder.setPositiveButton("确定", null);
-        showDialog(builder.create());
+        host.showDialog(builder.create());
     }
 
     @Override

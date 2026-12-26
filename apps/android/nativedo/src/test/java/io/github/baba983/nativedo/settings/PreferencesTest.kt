@@ -213,6 +213,17 @@ internal class PreferencesTest {
         assertTrue("the ignored list sits after the muted one",
             texts.indexOf("spam_user") > texts.indexOf("屏蔽用户"))
 
+        // A mute would silently erase the ignore even when the username is typed in another case.
+        clickRow("屏蔽用户")
+        typeIntoDialog("@Spam_User")
+        harness.await("confirmation before replacing an ignore") {
+            (ShadowDialog.getLatestDialog() as? AlertDialog)?.isShowing == true
+        }
+        (ShadowDialog.getLatestDialog() as AlertDialog).getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick()
+        harness.idleClock(350)
+        assertTrue(site.requestBodiesFor("u/Spam_User/notification_level.json").isEmpty())
+        assertEquals(2, site.requestBodiesFor("u/spam_user/notification_level.json").size)
+
         clickRow("noisy_user")
         harness.await("the lift prompt") { (ShadowDialog.getLatestDialog() as? AlertDialog)?.isShowing == true }
         (ShadowDialog.getLatestDialog() as AlertDialog).getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()

@@ -108,19 +108,4 @@ object ProfileLoader {
                 .onFailure(onFailed)
         }
     }
-
-    /** Mutes or unmutes: `PUT /u/{username}/notification_level.json`. */
-    fun setMuted(
-        container: AppContainer,
-        username: String,
-        muted: Boolean,
-        onDone: () -> Unit,
-        onFailed: (Throwable) -> Unit,
-    ) {
-        scope.launch {
-            extras(container).setMuted(username, muted)
-                .onSuccess { onDone() }
-                .onFailure(onFailed)
-        }
-    }
 }

@@ -6,9 +6,8 @@ import io.github.baba983.nativedo.core.network.DiscourseApiClient
 
 /**
  * The profile's extras: the stats block of `/u/{username}/summary.json`, the badge list of
- * `/user-badges/{username}.json`, and the two write actions the profile's action row offers -
- * `follow` (`PUT|DELETE /follow/{username}`, the discourse-follow plugin's own routes) and the
- * site's notification level (`PUT /u/{username}/notification_level.json`).
+ * `/user-badges/{username}.json`, and the discourse-follow plugin's `PUT|DELETE /follow/{username}`.
+ * Notification levels use the same write as the privacy screen.
  */
 class ProfileExtrasRepository(
     private val client: DiscourseApiClient,
@@ -27,14 +26,6 @@ class ProfileExtrasRepository(
     /** Follows or unfollows; the caller re-reads the profile afterwards for the site's own state. */
     suspend fun setFollow(username: String, follow: Boolean): Result<Unit> = runCatching {
         client.setUserFollow(username = username, follow = follow)
-    }
-
-    /**
-     * Mutes or unmutes: Discourse's `notification_level` is `mute` while the reader muted the
-     * user and `normal` to hand them back to the ordinary rules.
-     */
-    suspend fun setMuted(username: String, muted: Boolean): Result<Unit> = runCatching {
-        client.setUserNotificationLevel(username = username, level = if (muted) "mute" else "normal")
     }
 
     companion object {
