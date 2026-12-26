@@ -2164,6 +2164,7 @@ public class TopicFragment extends BaseFragment
         }
         if (detail != null) {
             topicDetail = detail;
+            if (getParentActivity() != null) DiscourseReactionPicker.remember(getParentActivity(), container, detail.getValidReactions());
         }
         // The site's own count of this root's replies, from the root the site answered with: never a
         // fabricated count, and never the page's launch-time copy once the site has a newer one.
@@ -3010,6 +3011,7 @@ public class TopicFragment extends BaseFragment
             failureView.setVisibility(View.GONE);
         }
         topicDetail = detail;
+        if (getParentActivity() != null) DiscourseReactionPicker.remember(getParentActivity(), container, detail.getValidReactions());
         nextTopicNavigationStarted = false;
         bindNextTopicCandidate(detail.getSuggestedTopics(), detail.getId());
         topicBookmarked = detail.getBookmarked();
@@ -5701,6 +5703,15 @@ public class TopicFragment extends BaseFragment
                 return kotlin.Unit.INSTANCE;
             }
             chosenReactions.remove(postId);
+            int floor = floorOfPost(postId);
+            if (floor >= 0 && listView != null && topicDetail != null && !onSite.isEmpty() && onSite.equals(latest)) {
+                for (int i = 0; i < listView.getChildCount(); i++) {
+                    if (listView.getChildAt(i) instanceof ChatMessageCell cell && floorOf(cell.getMessageObject()) == floor) {
+                        DiscourseReactionUi.animateReaction(cell, container, onSite, topicDetail.getEmojiCatalog());
+                        break;
+                    }
+                }
+            }
             drawReactions(postId, answered);
             return kotlin.Unit.INSTANCE;
         }, error -> {
@@ -5744,8 +5755,10 @@ public class TopicFragment extends BaseFragment
             return;
         }
         java.util.List<String> allowed = topicDetail == null ? null : topicDetail.getValidReactions();
+        String reaction = DiscourseReactionUi.quickReaction(cell.getContext(), container, allowed);
+        if (reaction == null) return;
         cell.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
-        toggleReaction(floors.get(floor).getId(), allowed == null || allowed.isEmpty() ? "heart" : allowed.get(0));
+        toggleReaction(floors.get(floor).getId(), reaction);
     }
 
     /** Puts "@name " at the composer's cursor, the way ChatActivity's mention action fills the field. */

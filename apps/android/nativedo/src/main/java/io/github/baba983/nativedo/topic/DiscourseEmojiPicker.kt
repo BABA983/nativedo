@@ -51,6 +51,8 @@ import org.telegram.messenger.Utilities
 import org.telegram.messenger.ImageReceiver
 import org.telegram.messenger.FileLog
 import org.telegram.messenger.R
+import org.telegram.ui.ActionBar.ActionBarMenuSubItem
+import org.telegram.ui.ActionBar.BottomSheet
 import org.telegram.ui.ActionBar.Theme
 import org.telegram.ui.Cells.StickerSetNameCell
 import org.telegram.ui.Components.BackupImageView
@@ -135,6 +137,8 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
     private val pendingImages = HashSet<String>()
 
     private var categories: List<DiscourseEmojiCategory> = emptyList()
+    private var preview: BottomSheet? = null
+    private var followingGrid = false
     private var state = State.LOADING
     private var generation = 0
     private var destroyed = false
@@ -215,7 +219,7 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
         )
         tabs.setDelegate(object : ScrollSlidingTextTabStrip.ScrollSlidingTabStripDelegate {
             override fun onPageSelected(page: Int, forward: Boolean) {
-                showCategoryAt(page)
+                if (!followingGrid) showCategoryAt(page)
             }
 
             override fun onPageScrolled(progress: Float) {
@@ -259,8 +263,21 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
                 if (dy == 0 || categoryScrolling || !adapter.browsing) return
                 val first = gridManager.findFirstVisibleItemPosition()
                 val index = adapter.sectionPositions.indexOfLast { it <= first }
-                if (index >= 0 && index != tabs.currentTabId) tabs.selectTabWithId(index, 1f)
+                if (index >= 0 && index != tabs.currentTabId) {
+                    // Drive the strip's own animated indicator without seeking the grid in return.
+                    followingGrid = true
+                    try {
+                        tabs.scrollTo(index, index, tabs.tabsContainer.getChildAt(index))
+                    } finally {
+                        followingGrid = false
+                    }
+                }
             }
+        })
+        grid.setOnItemLongClickListener(RecyclerListView.OnItemLongClickListener { _, position ->
+            val emoji = adapter.items.getOrNull(position) ?: return@OnItemLongClickListener false
+            showPreview(emoji)
+            true
         })
         grid.setOnItemClickListener(object : RecyclerListView.OnItemClickListener {
             override fun onItemClick(view: View, position: Int) {
@@ -478,6 +495,7 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
         if (destroyed) {
             return
         }
+        preview?.dismiss()
         stopBackspace()
         grid.stopScroll()
         generation++
@@ -508,6 +526,7 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
         if (destroyed) {
             return
         }
+        preview?.dismiss()
         stopBackspace()
         grid.stopScroll()
         destroyed = true
@@ -566,11 +585,7 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
                 },
             )
         }
-        val known = built.flatMap { it.emojis }.associateBy { it.name }
-        val recent = recentNames().mapNotNull(known::get)
-        categories = if (recent.isEmpty()) built else {
-            listOf(DiscourseEmojiCategory(RECENT_ID, LocaleController.getString(R.string.RecentlyUsed), recent)) + built
-        }
+        categories = withPersonalGroups(built)
         state = if (built.isEmpty()) State.EMPTY else State.LOADED
         if (built.isEmpty()) {
             showEmptyCatalog()
@@ -582,6 +597,52 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
         adapter.showCatalog()
         (grid.layoutManager as GridLayoutManager).scrollToPositionWithOffset(0, 0)
         updateEmptyState()
+    }
+
+    private val favoritesKey get() = "favorites:${container.baseUrl}"
+
+    private fun favorites() = preferences().getStringSet(favoritesKey, emptySet()).orEmpty()
+
+    private fun withPersonalGroups(built: List<DiscourseEmojiCategory>): List<DiscourseEmojiCategory> {
+        val known = built.flatMap { it.emojis }.associateBy { it.name }
+        val recent = recentNames().mapNotNull(known::get)
+        val saved = favorites()
+        val favorites = known.values.filter { it.name in saved }
+        return buildList {
+            if (favorites.isNotEmpty()) add(DiscourseEmojiCategory(FAVORITES_ID, "收藏", favorites))
+            if (recent.isNotEmpty()) add(DiscourseEmojiCategory(RECENT_ID, LocaleController.getString(R.string.RecentlyUsed), recent))
+            addAll(built)
+        }
+    }
+
+    private fun showPreview(emoji: DiscourseEmoji) {
+        if (!isOpen() || preview != null) return
+        val sheet = BottomSheet(context, false)
+        val body = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        sheet.setTitle(":${emoji.name}:")
+        val picture = ReactionPicture(context, 112)
+        picture.bind(container, emoji.name, emoji.url)
+        body.addView(picture, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 140))
+        val saved = emoji.name in favorites()
+        val action = ActionBarMenuSubItem(context, false, false, resourcesProvider)
+        val label = if (saved) "取消收藏" else "收藏表情"
+        action.setTextAndIcon(label, if (saved) R.drawable.msg_unfave else R.drawable.msg_fave)
+        action.contentDescription = label
+        action.setOnClickListener {
+            sheet.dismiss()
+            if (!isOpen()) return@setOnClickListener
+            val names = favorites()
+            preferences().edit().putStringSet(favoritesKey, if (saved) names - emoji.name else names + emoji.name).apply()
+            grid.stopScroll()
+            categories = withPersonalGroups(categories.filterNot { it.id == FAVORITES_ID || it.id == RECENT_ID })
+            rebuildTabs(categories)
+            applySearch(search.getSearchEditText()?.text?.toString().orEmpty())
+        }
+        body.addView(action, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 52))
+        sheet.setCustomView(body)
+        sheet.setOnDismissListener(Runnable { if (preview === sheet) preview = null })
+        preview = sheet
+        sheet.show()
     }
 
     private fun showEmptyCatalog() {
@@ -620,9 +681,10 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
      */
     private fun categoryTabLabel(category: DiscourseEmojiCategory): CharSequence {
         val drawable: Drawable
-        if (category.id == RECENT_ID) {
+        if (category.id == RECENT_ID || category.id == FAVORITES_ID) {
             val size = AndroidUtilities.dp(CATEGORY_ICON_DP.toFloat())
-            drawable = context.getDrawable(R.drawable.msg_emoji_recent)!!.mutate()
+            val icon = if (category.id == RECENT_ID) R.drawable.msg_emoji_recent else R.drawable.msg_fave
+            drawable = context.getDrawable(icon)!!.mutate()
             drawable.setBounds(0, 0, size, size)
             drawable.colorFilter = PorterDuffColorFilter(
                 Theme.getColor(Theme.key_chat_emojiPanelIcon, resourcesProvider), PorterDuff.Mode.SRC_IN)
@@ -945,7 +1007,9 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
 
     private class EmojiHolder(view: View) : RecyclerView.ViewHolder(view)
 
-    private inner class GridAdapter : RecyclerView.Adapter<EmojiHolder>() {
+    private inner class GridAdapter : RecyclerListView.SelectionAdapter() {
+
+        override fun isEnabled(holder: RecyclerView.ViewHolder) = holder.itemView is EmojiCell
 
         val items = ArrayList<DiscourseEmoji?>()
         val sectionPositions = ArrayList<Int>()
@@ -998,7 +1062,7 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
             }.apply { layoutParams = RecyclerView.LayoutParams(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT) },
         )
 
-        override fun onBindViewHolder(holder: EmojiHolder, position: Int) {
+        override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
             when (holder.itemViewType) {
                 0 -> (holder.itemView as EmojiCell).bind(items[position]!!)
                 1 -> (holder.itemView as StickerSetNameCell).setText(categories[sectionPositions.indexOf(position)].title, 0)
@@ -1011,6 +1075,7 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
 
         /** The section of emoji used last: three rows of the narrowest grid. */
         const val RECENT_ID = "recent"
+        const val FAVORITES_ID = "local:favorites"
         const val RECENT_LIMIT = 24
         const val KEY_RECENT = "recent"
         const val CELL_HEIGHT_DP = 48

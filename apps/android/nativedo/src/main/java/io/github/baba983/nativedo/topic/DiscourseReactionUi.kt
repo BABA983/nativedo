@@ -59,6 +59,43 @@ import org.telegram.ui.Components.RecyclerListView
  */
 object DiscourseReactionUi {
 
+    @JvmStatic
+    fun quickReaction(context: Context, container: AppContainer, allowed: List<String>?): String? =
+        DiscourseReactionPicker.resolve(context, container, allowed)?.also(::prepareIcon)
+
+    // The bubble looks up its icon synchronously even when the picker has never been opened.
+    private fun prepareIcon(id: String) {
+        DiscourseReactionEmoji.registerFallbackBlocking(
+            DiscourseReactions.emoticonOf(id), PostReactionRendering.fallbackLabel(id), id,
+        )
+    }
+
+    /** Call only for an accepted add/change, not a removal, retry or server refresh. */
+    @JvmStatic
+    fun animateReaction(cell: View, container: AppContainer, id: String, catalog: Map<String, String>) {
+        val root = cell.rootView as? ViewGroup ?: return
+        val rect = android.graphics.Rect()
+        if (!cell.isAttachedToWindow || !cell.getGlobalVisibleRect(rect)) return
+        val side = AndroidUtilities.dp(68f)
+        val picture = ReactionPicture(cell.context, 56)
+        picture.bind(container, id, catalog[id])
+        picture.background = Theme.createRoundRectDrawable(side / 2, Theme.getColor(Theme.key_dialogBackground))
+        picture.scaleX = .35f
+        picture.scaleY = .35f
+        val x = rect.centerX() - side / 2
+        val y = rect.centerY() - side / 2
+        val spec = View.MeasureSpec.makeMeasureSpec(side, View.MeasureSpec.EXACTLY)
+        picture.measure(spec, spec)
+        picture.layout(x, y, x + side, y + side)
+        root.overlay.add(picture)
+        picture.animate().scaleX(1f).scaleY(1f).translationY(-side * .35f)
+            .setInterpolator(android.view.animation.OvershootInterpolator()).setDuration(220).withEndAction {
+                picture.animate().alpha(0f).translationY(-side * 1.1f)
+                    .setInterpolator(android.view.animation.AccelerateInterpolator()).setDuration(260)
+                    .withEndAction { root.overlay.remove(picture) }.start()
+            }.start()
+    }
+
     /** One ordinary row of the post menu: its icon, its label and what a tap does. */
     class Action @JvmOverloads constructor(
         @JvmField val iconRes: Int,
@@ -136,7 +173,14 @@ object DiscourseReactionUi {
         // inherits that narrowness.
         val menuMinimumWidth = AndroidUtilities.dp(200f)
         popupLayout.setMinimumWidth(menuMinimumWidth)
-        for ((index, action) in actions.withIndex()) {
+        val allowed = reactions.filter(String::isNotBlank).distinct()
+        val rows = if (message != null && post != null && allowed.isNotEmpty()) {
+            listOf(Action(org.telegram.messenger.R.drawable.msg_reactions, "全部反应", Runnable {
+                DiscourseReactionPicker.show(fragment, container, "全部反应", allowed, emojiCatalog,
+                    post.currentUserReaction) { id -> if (id != null && id in allowed) onPick(id) }
+            })) + actions
+        } else actions
+        for ((index, action) in rows.withIndex()) {
             val row = ActionBarMenuSubItem(activity, false, false, rp)
             row.setMinimumWidth(menuMinimumWidth)
             row.setPadding(AndroidUtilities.dp(18f), 0, AndroidUtilities.dp(18f), 0)
@@ -153,7 +197,7 @@ object DiscourseReactionUi {
             row.setSelectorColor(
                 Theme.multAlpha(Theme.getColor(Theme.key_actionBarDefaultSubmenuItem, rp), 0.12f),
             )
-            row.updateSelectorBackground(index == 0, index == actions.size - 1, AndroidUtilities.dp(12f))
+            row.updateSelectorBackground(index == 0, index == rows.size - 1, AndroidUtilities.dp(12f))
             row.setOnClickListener({
                 action.run.run()
                 dismissOpenMenu(popupHolder[0])
@@ -182,7 +226,6 @@ object DiscourseReactionUi {
             }
         }
 
-        val allowed = reactions.distinct()
         var rail: ReactionsContainerLayout? = null
         var chat: TLRPC.TL_channelFull? = null
         if (message != null && post != null && allowed.isNotEmpty()) {
@@ -190,12 +233,7 @@ object DiscourseReactionUi {
             // picker is built: upstream's setMessage keeps only the reactions present in it, so a
             // missing entry is a chip that never appears. The site's own icons are fetched later;
             // here each reaction gets a drawn fallback so the list is complete on the first frame.
-            for (id in allowed) {
-                val emoticon = DiscourseReactions.emoticonOf(id)
-                DiscourseReactionEmoji.registerFallbackBlocking(
-                    emoticon, PostReactionRendering.fallbackLabel(id), id,
-                )
-            }
+            allowed.forEach(::prepareIcon)
             chat = TLRPC.TL_channelFull().apply {
                 available_reactions = TLRPC.TL_chatReactionsSome().also { some ->
                     some.reactions = ArrayList(allowed.map { id ->

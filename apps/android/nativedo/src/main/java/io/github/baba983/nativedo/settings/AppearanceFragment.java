@@ -36,6 +36,8 @@ import org.telegram.ui.ThemeActivity;
 import java.util.ArrayList;
 import java.util.Collections;
 
+import io.github.baba983.nativedo.topic.DiscourseReactionPicker;
+
 /**
  * The appearance page: the theme list, the accent colours and night mode, built from upstream's
  * own cells.
@@ -52,6 +54,7 @@ public class AppearanceFragment extends BaseFragment {
 
     private static final int ROW_NIGHT = 1;
     private static final int ROW_PHOTO = 2;
+    private static final int ROW_QUICK_REACTION = 3;
     /** ThemeActivity's own text-size range. */
     private static final int MIN_FONT_SIZE = 12;
     private static final int MAX_FONT_SIZE = 30;
@@ -140,6 +143,8 @@ public class AppearanceFragment extends BaseFragment {
                     items.add(UItem.asCustom(backgroundsScroll, 88));
                     items.add(UItem.asButton(ROW_PHOTO, "从相册选择图片", isPhotoBackground() ? "使用中" : null));
                     items.add(UItem.asShadow("背景只保存在本机，跟随当前主题。"));
+                    items.add(UItem.asButton(ROW_QUICK_REACTION, "双击反应", DiscourseReactionPicker.label(context)));
+                    items.add(UItem.asShadow("打开帖子后可选择站点允许的反应。帖子和聊天共用此设置，不可用时双击不发送。"));
                     items.add(UItem.asHeader("夜间模式"));
                     items.add(UItem.asButton(ROW_NIGHT, "自动夜间模式", nightModeName()));
                     items.add(UItem.asShadow(null));
@@ -147,6 +152,8 @@ public class AppearanceFragment extends BaseFragment {
                 (item, view, position, x, y) -> {
                     if (item.id == ROW_NIGHT) {
                         presentFragment(new ThemeActivity(ThemeActivity.THEME_TYPE_NIGHT));
+                    } else if (item.id == ROW_QUICK_REACTION) {
+                        DiscourseReactionPicker.configure(this, () -> listView.adapter.update(true));
                     } else if (item.id == ROW_PHOTO) {
                         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                         intent.addCategory(Intent.CATEGORY_OPENABLE);

@@ -479,8 +479,11 @@ public class ChatChannelFragment extends BaseFragment {
         listView.setDoubleTapListener(cell -> {
             int index = bubbles.indexOf(cell.getMessageObject());
             if (picks.isActive() || index < 0 || isOwn(chatMessages.get(index))) return;
+            String reaction = io.github.baba983.nativedo.topic.DiscourseReactionUi.quickReaction(
+                    cell.getContext(), container, CHANNEL_QUICK_REACTIONS);
+            if (reaction == null) return;
             cell.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
-            toggleReaction(cell.getMessageObject(), "heart");
+            toggleReaction(cell.getMessageObject(), reaction);
         });
         listView.setTapListener(cell -> {
             // After the tap is over, so its release cannot land in the menu.
@@ -2676,6 +2679,17 @@ public class ChatChannelFragment extends BaseFragment {
         final int epoch = loadEpoch;
         ChatLoader.write(container, channelId, id, kind, value, add, () -> {
             if (epoch != loadEpoch || isFinished) return kotlin.Unit.INSTANCE;
+            if (add && kind.equals("react") && listView != null) {
+                for (int i = 0; i < listView.getChildCount(); i++) {
+                    if (!(listView.getChildAt(i) instanceof ChatMessageCell cell)) continue;
+                    int index = bubbles.indexOf(cell.getMessageObject());
+                    if (index >= 0 && chatMessages.get(index).getId() == id) {
+                        io.github.baba983.nativedo.topic.DiscourseReactionUi.animateReaction(
+                                cell, container, value, ChatRows.emojiCatalog(container));
+                        break;
+                    }
+                }
+            }
             sending = false;
             updateComposerVisibility();
             if (done != null) done.run();
