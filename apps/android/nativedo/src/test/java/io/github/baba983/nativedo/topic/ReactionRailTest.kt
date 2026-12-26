@@ -559,8 +559,7 @@ internal class ReactionRailTest {
         fun holderAt(position: Int): ReactionsContainerLayout.ReactionHolderView? =
             list.findViewHolderForAdapterPosition(position)?.itemView
                 as? ReactionsContainerLayout.ReactionHolderView
-        harness.await("the chosen chip to be bound") { holderAt(1) != null }
-        val chosen = holderAt(1)!!
+        val chosen = holderAt(1) ?: throw AssertionError("the rail drew no chosen chip")
         val other = (0 until TEN_REACTIONS.size)
             .mapNotNull { holderAt(it) }
             .firstOrNull { it !== chosen }
@@ -748,7 +747,7 @@ internal class ReactionRailTest {
             harness.idleUpstreamQueues()
             // Let the chip's own enter scale animation reach its end on the frame clock.
             harness.idleClock(200)
-            if (onScreenChipsShowTheirIcon(rail)) return
+            if (!rail.recyclerListView.hasPendingAdapterUpdates() && onScreenChipsShowTheirIcon(rail)) return
             // The picture can land on a worker upstream owns that Robolectric does not pause (a
             // DispatchQueuePriority runs on a plain thread pool), so real time has to pass too.
             java.util.concurrent.locks.LockSupport.parkNanos(1_000_000L)
@@ -1006,18 +1005,24 @@ internal class ReactionRailTest {
      * Lays the real popup window's root out the way the window manager does: the screen's width, the
      * screen as height bound. The rail then takes its own production layout params, including its
      * height - the test never sizes the reaction list itself.
+     *
+     * <p>The rail takes its late pictures as a whole new list, and answers to no position until it
+     * is laid out again. When they land in the last idle here, that layout is still owed: a device
+     * does it on the next frame, before anyone can touch a chip.</p>
      */
     private fun layoutPopup(root: View) {
         val width = org.telegram.messenger.AndroidUtilities.displaySize.x
         val height = org.telegram.messenger.AndroidUtilities.displaySize.y
-        repeat(2) {
+        val list = findRail(root)?.recyclerListView
+        var passes = 0
+        do {
             root.measure(
                 View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.AT_MOST),
             )
             root.layout(0, 0, root.measuredWidth, root.measuredHeight)
             harness.idle()
-        }
+        } while (++passes < 2 || (passes < 10 && list?.hasPendingAdapterUpdates() == true))
     }
 
     private fun findRail(view: View): ReactionsContainerLayout? {
