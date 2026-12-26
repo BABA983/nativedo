@@ -47,6 +47,7 @@ import org.telegram.ui.ArticleViewer
 import org.telegram.ui.Cells.ChatMessageCell
 import org.telegram.ui.Components.RecyclerListView
 import org.telegram.ui.LaunchActivity
+import org.telegram.ui.web.AddressBarList
 import org.telegram.ui.web.BrowserHistory
 import org.telegram.ui.web.HistoryFragment
 import org.telegram.ui.web.WebActionBar
@@ -421,11 +422,8 @@ internal class PostLinkBrowserTest {
                 .getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
             harness.idleClock(400)
         }
-        fun choose(index: Int) {
-            views(ShadowDialog.getLatestDialog().window!!.decorView)
-                .filterIsInstance<org.telegram.ui.ActionBar.AlertDialog.AlertDialogCell>()[index].performClick()
-            harness.idleClock(400)
-        }
+        fun engines() = views(ShadowDialog.getLatestDialog().window!!.decorView)
+            .filterIsInstance<org.telegram.ui.Cells.RadioColorCell>()
         tap("自定义标签页")
         org.telegram.messenger.browser.Browser.openUrl(harness.activity, LINK)
         val custom = org.robolectric.Shadows.shadowOf(harness.activity).nextStartedActivity
@@ -446,14 +444,36 @@ internal class PostLinkBrowserTest {
         assertFalse(NativeDoHooks.isWebBrowserOpenInApp("https://example.com.evil.test/", false))
         harness.renderApp("browser-domain-exceptions")
         tap("搜索引擎")
-        choose(1)
+        engines()[1].performClick()
+        harness.idleClock(400)
         val engine = org.telegram.ui.web.SearchEngine.getSearchEngines()[1]
         assertEquals(engine.getSearchURL("a b"), org.telegram.ui.web.SearchEngine.getCurrent().getSearchURL("a b"))
-        tap("阅读字号")
-        choose(6)
-        assertEquals(18, org.telegram.messenger.SharedConfig.ivFontSize)
+        tap("搜索引擎")
+        assertEquals(listOf(1), engines().indices.filter { engines()[it].isChecked })
+        harness.renderComposite(".amp/in/artifacts/browser-engine.png")
+        ShadowDialog.getLatestDialog().dismiss()
+        harness.idleClock(400)
+        assertNull(NativeDoHooks.browserSuggestionInput("draft"))
+        tap("地址栏搜索建议")
+        LinkOpenSettings.load(harness.activity)
+        assertEquals("draft", NativeDoHooks.browserSuggestionInput("draft"))
+        val chatSize = org.telegram.messenger.SharedConfig.fontSize
+        val slider = views(list).filterIsInstance<org.telegram.ui.Cells.SlideIntChooseView>().single()
+        val seek = views(slider).filterIsInstance<org.telegram.ui.Components.SeekBarView>().single()
+        for ((fraction, expected) in listOf(0f to 12, 1f to 30, 1f / 3 to 18)) {
+            seek.delegate.onSeekBarDrag(true, fraction)
+            assertEquals(expected, org.telegram.messenger.SharedConfig.ivFontSize)
+        }
+        assertEquals(chatSize, org.telegram.messenger.SharedConfig.fontSize)
+        AddressBarList.pushRecentSearch(harness.activity, "saved")
         BrowserHistory.pushHistory(historyEntry(LINK))
         tap("保存浏览历史")
+        LinkOpenSettings.load(harness.activity)
+        AddressBarList.pushRecentSearch(harness.activity, "private")
+        assertEquals(listOf("saved"), AddressBarList.getRecentSearches(harness.activity))
+        assertEquals("draft", NativeDoHooks.browserSuggestionInput("draft"))
+        tap("地址栏搜索建议")
+        assertNull(NativeDoHooks.browserSuggestionInput("draft"))
         BrowserHistory.pushHistory(historyEntry(SECOND_LINK).apply { id = 2L })
         assertEquals(listOf(LINK), BrowserHistory.getHistory().map { it.url })
         tap("查看浏览历史")
@@ -463,6 +483,7 @@ internal class PostLinkBrowserTest {
         tap("清除浏览历史")
         confirm()
         assertTrue(BrowserHistory.getHistory().isEmpty())
+        assertTrue(AddressBarList.getRecentSearches(harness.activity).isEmpty())
         val cookies = android.webkit.CookieManager.getInstance()
         cookies.setCookie(site.baseUrl, "_t=test-session")
         val cache = WebMetadataCache.getInstance()

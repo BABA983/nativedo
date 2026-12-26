@@ -403,6 +403,7 @@ public class AddressBarList extends FrameLayout {
 
     private AsyncTask<String, Void, String> lastTask;
     public void setInput(String input) {
+        input = io.github.baba983.nativedo.hooks.NativeDoHooks.browserSuggestionInput(input);
         if (lastTask != null) {
             lastTask.cancel(true);
             lastTask = null;
@@ -1015,6 +1016,7 @@ public class AddressBarList extends FrameLayout {
     }
 
     public static void pushRecentSearch(Context context, String query) {
+        if (io.github.baba983.nativedo.hooks.NativeDoHooks.skipBrowserHistory()) return;
         final SharedPreferences pref = context.getSharedPreferences("webhistory", Activity.MODE_PRIVATE);
         final String json = pref.getString("queries_json", null);
         final ArrayList<QueryEntry> entries = new ArrayList<>();

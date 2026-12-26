@@ -12,6 +12,7 @@ object LinkOpenSettings {
     private const val KEY_OPEN_IN_APP = "open_links_in_app"
     private const val EXTERNAL = "browser_external"
     private const val HISTORY = "browser_save_history"
+    private const val SUGGESTIONS = "browser_search_suggestions"
     private const val ALWAYS_INTERNAL = "browser_internal_domains"
     private const val ALWAYS_EXTERNAL = "browser_external_domains"
 
@@ -38,6 +39,7 @@ object LinkOpenSettings {
 
             override fun customTabs() = mode(appContext) == Mode.CUSTOM_TAB
             override fun saveHistory() = savesHistory(appContext)
+            override fun searchSuggestions() = suggestsSearches(appContext)
             override fun localReader(account: Int) = BrowserInstantLoader(account)
             override fun openExternally(domain: String?) {
                 val host = normalize(domain) ?: return
@@ -73,6 +75,11 @@ object LinkOpenSettings {
 
     fun setSaveHistory(context: Context, enabled: Boolean) =
         prefs(context).edit().putBoolean(HISTORY, enabled).apply()
+
+    fun suggestsSearches(context: Context) = prefs(context).getBoolean(SUGGESTIONS, false)
+
+    fun setSearchSuggestions(context: Context, enabled: Boolean) =
+        prefs(context).edit().putBoolean(SUGGESTIONS, enabled).apply()
 
     // Match exact DNS names (including their www alias), never arbitrary URL substrings.
     private fun normalize(domain: String?): String? = try {

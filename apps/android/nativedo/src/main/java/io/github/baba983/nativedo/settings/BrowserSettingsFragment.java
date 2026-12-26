@@ -2,6 +2,7 @@ package io.github.baba983.nativedo.settings;
 
 import android.content.Context;
 import android.view.View;
+import android.widget.LinearLayout;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.MessagesController;
@@ -9,11 +10,14 @@ import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.Utilities;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.ui.ActionBar.AlertDialog;
+import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.Cells.RadioColorCell;
 import org.telegram.ui.Components.AlertsCreator;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalFragment;
+import org.telegram.ui.web.AddressBarList;
 import org.telegram.ui.web.BrowserHistory;
 import org.telegram.ui.web.HistoryFragment;
 import org.telegram.ui.web.SearchEngine;
@@ -28,7 +32,7 @@ import io.github.baba983.nativedo.settings.LinkOpenSettings.Mode;
 public class BrowserSettingsFragment extends UniversalFragment {
 
     private static final int IN_APP = 1, CUSTOM_TAB = 2, EXTERNAL = 3, ADD = 4, CLEAR_DOMAINS = 5,
-            SAVE = 6, HISTORY = 7, CLEAR_HISTORY = 8, CACHE = 9, SEARCH = 10, SIZE = 11,
+            SAVE = 6, HISTORY = 7, CLEAR_HISTORY = 8, CACHE = 9, SEARCH = 10, SUGGESTIONS = 11,
             SERIF = 12, COLORS = 13, FIRST_DOMAIN = 100;
     private final LinkOpenSettings settings = LinkOpenSettings.INSTANCE;
 
@@ -88,10 +92,16 @@ public class BrowserSettingsFragment extends UniversalFragment {
 
         items.add(UItem.asHeader("内置浏览器"));
         items.add(UItem.asButton(SEARCH, "搜索引擎", SearchEngine.getCurrent().name));
+        items.add(UItem.asRippleCheck(SUGGESTIONS, "地址栏搜索建议").setChecked(settings.suggestsSearches(context)));
+        items.add(UItem.asShadow("开启后，输入的地址或关键词会在提交前发送给所选搜索引擎。"));
         items.add(UItem.asRippleCheck(COLORS, "跟随网页颜色").setChecked(SharedConfig.adaptableColorInBrowser));
-        items.add(UItem.asButton(SIZE, "阅读字号", String.valueOf(SharedConfig.ivFontSize)));
+        items.add(UItem.asHeader("阅读字号"));
+        items.add(UItem.asIntSlideView(0, 12, SharedConfig.ivFontSize, 30, String::valueOf, size -> {
+            SharedConfig.ivFontSize = size;
+            MessagesController.getGlobalMainSettings().edit().putInt("iv_font_size", size).apply();
+        }));
         items.add(UItem.asRippleCheck(SERIF, "阅读时使用衬线字体").setChecked(serif(context)));
-        items.add(UItem.asShadow("地址栏的搜索建议由所选搜索引擎提供。阅读模式仅在本机提取正文，字体设置在新打开的阅读页面生效。"));
+        items.add(UItem.asShadow("阅读模式仅在本机提取正文，字体设置在新打开的阅读页面生效。"));
 
         items.add(UItem.asHeader("隐私与存储"));
         items.add(UItem.asRippleCheck(SAVE, "保存浏览历史").setChecked(settings.savesHistory(context)));
@@ -99,7 +109,7 @@ public class BrowserSettingsFragment extends UniversalFragment {
                 ? String.valueOf(BrowserHistory.getHistory().size()) : ""));
         items.add(UItem.asButton(CLEAR_HISTORY, "清除浏览历史").red());
         items.add(UItem.asButton(CACHE, "清除网站信息缓存"));
-        items.add(UItem.asShadow("关闭保存不会删除已有历史。网站信息缓存仅包含网站标题、图标和配色等，不会清除 Cookie、登录状态或共享的 WebView 数据。"));
+        items.add(UItem.asShadow("浏览历史包括访问的网页和地址栏搜索词。关闭保存不会删除已有历史。清除历史或网站信息缓存不会退出登录。"));
     }
 
     private boolean serif(Context context) {
@@ -128,24 +138,25 @@ public class BrowserSettingsFragment extends UniversalFragment {
                 return;
             case SEARCH:
                 ArrayList<SearchEngine> engines = SearchEngine.getSearchEngines();
-                String[] names = new String[engines.size()];
-                for (int i = 0; i < names.length; i++) names[i] = engines.get(i).name;
-                showDialog(new AlertDialog.Builder(context, getResourceProvider()).setTitle("搜索引擎")
-                        .setItems(names, (dialog, index) -> {
-                            SharedConfig.setSearchEngineType(index);
-                            refresh();
-                        }).create());
+                LinearLayout choices = new LinearLayout(context);
+                choices.setOrientation(LinearLayout.VERTICAL);
+                AlertDialog dialog = new AlertDialog.Builder(context, getResourceProvider())
+                        .setTitle("搜索引擎").setView(choices).create();
+                for (int i = 0; i < engines.size(); i++) {
+                    int index = i;
+                    RadioColorCell cell = new RadioColorCell(context, getResourceProvider());
+                    cell.setTextAndValue(engines.get(i).name, engines.get(i) == SearchEngine.getCurrent());
+                    cell.setBackground(Theme.createSelectorDrawable(getThemedColor(Theme.key_listSelector)));
+                    cell.setOnClickListener(v -> {
+                        SharedConfig.setSearchEngineType(index);
+                        dialog.dismiss();
+                        refresh();
+                    });
+                    choices.addView(cell);
+                }
+                showDialog(dialog);
                 return;
-            case SIZE:
-                String[] sizes = new String[19];
-                for (int i = 0; i < sizes.length; i++) sizes[i] = String.valueOf(12 + i);
-                showDialog(new AlertDialog.Builder(context, getResourceProvider()).setTitle("阅读字号")
-                        .setItems(sizes, (dialog, index) -> {
-                            SharedConfig.ivFontSize = 12 + index;
-                            MessagesController.getGlobalMainSettings().edit().putInt("iv_font_size", SharedConfig.ivFontSize).apply();
-                            refresh();
-                        }).create());
-                return;
+            case SUGGESTIONS: settings.setSearchSuggestions(context, !settings.suggestsSearches(context)); break;
             case SERIF:
                 context.getSharedPreferences("articles", Context.MODE_PRIVATE).edit()
                         .putInt("font_type", serif(context) ? 0 : 1).apply();
@@ -156,7 +167,8 @@ public class BrowserSettingsFragment extends UniversalFragment {
                 presentFragment(new HistoryFragment(null, entry -> Browser.openUrl(context, entry.url)));
                 return;
             case CLEAR_HISTORY:
-                confirm("清除内置浏览器的全部历史？", () -> {
+                confirm("清除全部网页访问记录和地址栏搜索词？", () -> {
+                    AddressBarList.clearRecentSearches(context);
                     // Wait for the initial disk read so it cannot restore the cleared entries.
                     if (BrowserHistory.getHistory(loaded -> clearHistory()) != null) clearHistory();
                 });

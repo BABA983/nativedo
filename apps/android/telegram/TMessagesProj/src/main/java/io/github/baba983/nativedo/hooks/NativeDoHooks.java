@@ -778,6 +778,7 @@ public final class NativeDoHooks {
         boolean inApp(String domain);
         boolean customTabs();
         boolean saveHistory();
+        boolean searchSuggestions();
         void openExternally(String domain);
         org.telegram.ui.web.WebInstantView.Loader localReader(int account);
     }
@@ -794,6 +795,10 @@ public final class NativeDoHooks {
 
     public static boolean skipBrowserHistory() {
         return browserPolicy != null && !browserPolicy.saveHistory();
+    }
+
+    public static String browserSuggestionInput(String input) {
+        return browserPolicy == null || browserPolicy.searchSuggestions() ? input : null;
     }
 
     public static boolean rememberExternalDomain(android.content.Context context, String domain, String original) {

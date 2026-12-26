@@ -116,6 +116,7 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
     private static final int ROW_LEADERBOARD = 32;
     private static final int ROW_CONNECT = 33;
     private static final int ROW_INVITE = 34;
+    private static final int ROW_BROWSER_SETTINGS = 35;
 
     /** Upstream's header block: a 120dp avatar container and the two titles, 200dp minus the 12dp
      * the list adds above it ({@code SettingsActivity.fillItems}'s {@code asCustomShadow(topView,
@@ -847,6 +848,9 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
                 IconBackgroundColors.CYAN.top, IconBackgroundColors.CYAN.bottom,
                 org.telegram.messenger.R.drawable.settings_folders, "默认首页",
                 "启动时打开「" + HomeFeedSettings.label(HomeFeedSettings.feed(context)) + "」"));
+        items.add(SettingCell.Factory.of(ROW_BROWSER_SETTINGS,
+                IconBackgroundColors.CYAN.top, IconBackgroundColors.CYAN.bottom,
+                org.telegram.messenger.R.drawable.msg_openin, "浏览器设置", "链接打开方式、搜索与浏览历史"));
         items.add(SettingCell.Factory.of(ROW_DEFAULT_LINKS,
                 IconBackgroundColors.BLUE.top, IconBackgroundColors.BLUE.bottom,
                 org.telegram.messenger.R.drawable.msg_link, "默认打开 linux.do 链接", "在系统设置里允许，其他应用里的链接就会打开这里"));
@@ -854,7 +858,7 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
                 .setChecked(SystemNotifications.isOn(context)));
         items.add(UItem.asRippleCheck(ROW_OPEN_IN_APP, "在应用内打开链接")
                 .setChecked(LinkOpenSettings.INSTANCE.isInApp(context)));
-        items.add(UItem.asShadow("系统通知在离开应用后约每 15 分钟检查一次，系统省电时会更晚。默认首页在下次打开应用时生效。关闭“在应用内打开链接”后，普通链接交给系统的自定义标签页；本站的话题、版块、标签、聊天和个人主页仍在本应用内打开。"));
+        items.add(UItem.asShadow("系统通知在离开应用后约每 15 分钟检查一次，系统省电时会更晚。默认首页在下次打开应用时生效。可在浏览器设置中选择打开方式和域名例外。本站的话题、版块、标签、聊天和个人主页仍在本应用内打开。"));
 
         fillNetworkItems(items, context);
 
@@ -1046,6 +1050,8 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
             presentFragment(new PreferencesFragment(PreferencesFragment.MODE_DEVICES));
         } else if (item.id == ROW_HOME_FEED) {
             chooseHomeFeed();
+        } else if (item.id == ROW_BROWSER_SETTINGS) {
+            presentFragment(new BrowserSettingsFragment());
         } else if (item.id == ROW_DEFAULT_LINKS) {
             openDefaultLinkSettings();
         } else if (item.id == ROW_DIAGNOSTICS) {

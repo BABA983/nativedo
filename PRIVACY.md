@@ -5,7 +5,7 @@ notice describes what the app stores and sends. It is about the app, not about t
 linux.do service; the forum's own privacy policy governs the data your account has
 on the server.
 
-_Last updated: 2026-12-23._
+_Last updated: 2026-12-26._
 
 ## What stays on your device
 
@@ -18,6 +18,8 @@ _Last updated: 2026-12-23._
   theme, link-opening and notification choices, drafts, topic read positions,
   recently used emoji, and caches for
   categories, emoji, SVG sprites and read content.
+- **In-app browser history.** Browser settings let you stop saving visits and
+  address-bar searches, or clear both without removing login cookies.
 - **Diagnostics.** The optional session diagnostics and the app's log lines are
   local. Session diagnostics include fixed events, status codes, resolver choice,
   address family and connection failure categories, never IP addresses, exception
@@ -60,6 +62,9 @@ device backup or a device-to-device transfer.
   third party that hosts the file; NativeDo does not add analytics or tracking
   parameters.
 - If you open an external link, the browser or the in-app browser loads that site.
+- The in-app browser sends submitted searches to your selected search engine.
+  If you enable search suggestions (off by default), the engine also receives
+  address-bar text as you type, independently of whether you save history.
 - If you enable encrypted DNS, the provider you select receives DNS queries. For
   `linux.do`, `ldstatic.com` and their subdomains, NativeDo asks for the shared
   `cloudflare-ech.com` HTTPS record and, when needed, its addresses. If resolution
