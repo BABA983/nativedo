@@ -22,14 +22,10 @@ import org.telegram.ui.Components.chat.ChatInputViewsContainer
 import org.telegram.ui.Components.inset.WindowInsetsStateHolder
 
 /**
- * Site input tools shared by reply and new-topic screens; their owner forwards lifecycle/insets.
- *
- * <p>The same tools own this client's hold-to-record microphone when the screen hands in the
- * composer's own delegate (see [ComposerVoiceController]): a forum post records and uploads a voice
- * attachment the way it attaches a file, and the screen only makes its empty microphone visible.
- * A screen that hands in no delegate - the chat binds its own host directly - gets no voice here.</p>
+ * Site input tools and Telegram voice editor shared by replies, new topics and chat.
+ * Their owner forwards lifecycle and insets.
  */
-class DiscourseComposerTools @JvmOverloads constructor(
+class DiscourseComposerTools(
     fragment: BaseFragment,
     container: AppContainer,
     private val composer: ChatActivityEnterView,
@@ -37,21 +33,12 @@ class DiscourseComposerTools @JvmOverloads constructor(
     inputInsets: WindowInsetsStateHolder,
     glassHost: GlassPanelHost,
     topicId: Long?,
-    recordDelegate: DiscourseComposerDelegate? = null,
+    recordDelegate: DiscourseComposerDelegate,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    /**
-     * The composer's own voice band, or null when the screen offered no recording delegate. Its
-     * microphone is the composer's empty mic; a screen reads [isVoiceReady] to decide whether that
-     * microphone is offered at all.
-     */
-    val voice: ComposerVoiceController? = recordDelegate?.let { delegate ->
-        fragment.parentActivity?.let { activity ->
-            ComposerVoiceController(
-                activity, container, composer, delegate, inputViews, fragment.resourceProvider,
-            )
-        }
+    val voice: ComposerVoiceController? = fragment.parentActivity?.let { activity ->
+        ComposerVoiceController(activity, container, composer, recordDelegate, inputViews, fragment.resourceProvider)
     }
     private val picker = DiscourseEmojiPicker(composer.context, container, fragment.resourceProvider)
     private val gifPicker = DiscourseGifPicker(composer.context, container, fragment.resourceProvider)

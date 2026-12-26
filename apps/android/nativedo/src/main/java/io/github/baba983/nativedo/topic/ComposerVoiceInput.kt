@@ -7,7 +7,6 @@ import android.content.Context
 import android.os.SystemClock
 import android.view.MotionEvent
 import androidx.core.app.ActivityCompat
-import io.github.baba983.nativedo.core.media.AndroidVoiceRecorder
 import io.github.baba983.nativedo.core.media.VoiceRecorder
 import io.github.baba983.nativedo.core.media.VoiceRecording
 import io.github.baba983.nativedo.core.media.VoiceRecordingFeedback
@@ -28,7 +27,6 @@ class ComposerVoiceInput internal constructor(
     private val onRecorded: (VoiceRecording) -> Unit,
     private val captureAllowed: () -> Boolean,
     private val onCaptureOpened: () -> Unit = {},
-    private val useVoiceEditor: Boolean = true,
     private val onEditorCreated: (RecordedAudioPlayerView, Runnable) -> Unit = { _, _ -> },
     private val onSendRequested: () -> Unit = {},
     private val onResumeRequested: (() -> Unit)? = null,
@@ -83,7 +81,7 @@ class ComposerVoiceInput internal constructor(
 
     override fun onComposerRecordStop(send: Int) {
         if (send == 0) discardActive() else if (recorder != null) completeActive()
-        else if (paused && useVoiceEditor) onSendRequested()
+        else if (paused) onSendRequested()
     }
 
     override fun onComposerRecordTogglePause() {
@@ -109,7 +107,7 @@ class ComposerVoiceInput internal constructor(
         onEditorCreated(editor, clear)
 
     override fun onComposerVoiceSend(): Boolean {
-        if (!useVoiceEditor || (!paused && recorder == null && composerRef.get()?.hasAudioToSend() != true)) return false
+        if (!paused && recorder == null && composerRef.get()?.hasAudioToSend() != true) return false
         if (recorder != null) completeActive() else onSendRequested()
         return true
     }
@@ -128,7 +126,7 @@ class ComposerVoiceInput internal constructor(
 
     override fun mapRecordInterfaceState(state: Int): Int =
         if (state == ChatActivityEnterView.RECORD_STATE_SENDING) {
-            if (useVoiceEditor && paused) ChatActivityEnterView.RECORD_STATE_PREPARING
+            if (paused) ChatActivityEnterView.RECORD_STATE_PREPARING
             else ChatActivityEnterView.RECORD_STATE_CANCEL
         } else state
 
@@ -172,7 +170,7 @@ class ComposerVoiceInput internal constructor(
             feedback.onRecordingDiscarded()
             return
         }
-        paused = useVoiceEditor
+        paused = true
         if (finished == null) {
             feedback.onRecordingFailed("续录未保存，之前的录音已保留")
             return
@@ -197,14 +195,6 @@ class ComposerVoiceInput internal constructor(
 
     companion object {
         const val RECORD_PERMISSION_REQUEST_CODE = 0x4E44
-
-        /** Chat retains its existing review/upload contract rather than adopting the forum editor. */
-        @JvmStatic
-        fun bind(activity: Activity, composer: ChatActivityEnterView, delegate: DiscourseComposerDelegate,
-                 feedback: VoiceRecordingFeedback, onRecorded: (VoiceRecording) -> Unit,
-                 captureAllowed: () -> Boolean = { true }): ComposerVoiceInput =
-            ComposerVoiceInput(activity, composer, delegate, feedback, { AndroidVoiceRecorder(it) },
-                onRecorded, captureAllowed, useVoiceEditor = false)
     }
 
     init { delegate.setRecordHost(this) }

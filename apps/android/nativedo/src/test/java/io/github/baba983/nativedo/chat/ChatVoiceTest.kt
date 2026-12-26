@@ -105,13 +105,16 @@ internal class ChatVoiceTest {
         harness.await("the messages") { fragment.messageCount() == 3 }
 
         val take = pendingTake()
-        fragment.attachPendingRecordingForTest(take)
-        assertEquals("the finished take becomes the review band",
-            ComposerVoicePanelState.REVIEW, fragment.voicePanelForTest().state)
-
-        fragment.sendPendingRecordingForTest()
+        val voice = fragment.voiceControllerForTest()
+        voice.attachPendingRecordingForTest(take)
+        val composer = descendants(fragment.fragmentView).filterIsInstance<org.telegram.ui.Components.ChatActivityEnterView>().single()
+        assertTrue("the finished take enters the composer editor", composer.hasAudioToSend())
+        harness.idleClock(500)
+        harness.layoutApp()
+        harness.renderApp("chat-voice-review")
+        assertTrue("the composer sends the reviewed take", composer.sendButtonInternal.performClick())
         harness.await("the accepted voice write and its targeted readback") {
-            fragment.pendingRecordingForTest() == null &&
+            voice.pendingForTest() == null &&
                 fragment.chatMessageForTest(0)?.let { it.id == 4711L && it.uploads.singleOrNull()?.extension == "m4a" } == true
         }
 
@@ -126,8 +129,8 @@ internal class ChatVoiceTest {
         assertTrue("the readback asked for the accepted id",
             site.queriesFor("chat/api/channels/71/messages.json").any { it.contains("target_message_id=4711") })
         assertFalse("the take is spent", take.file.exists())
-        assertNull("no take is kept after an accepted write", fragment.pendingRecordingForTest())
-        assertEquals("the band is away", ComposerVoicePanelState.HIDDEN, fragment.voicePanelForTest().state)
+        assertNull("no take is kept after an accepted write", voice.pendingForTest())
+        assertFalse("the editor is away", composer.hasAudioToSend())
         harness.assertNoTelegramSideEffects()
     }
 
@@ -143,16 +146,17 @@ internal class ChatVoiceTest {
         harness.await("the messages") { fragment.messageCount() == 3 }
 
         val take = pendingTake()
-        fragment.attachPendingRecordingForTest(take)
-        fragment.sendPendingRecordingForTest()
-        harness.await("the refused upload's error band") {
-            fragment.voicePanelForTest().state == ComposerVoicePanelState.ERROR
+        val voice = fragment.voiceControllerForTest()
+        voice.attachPendingRecordingForTest(take)
+        voice.send()
+        harness.await("the refused upload") {
+            site.requestPaths.contains("uploads.json") && !voice.isUploadingForTest()
         }
 
         assertTrue("the take is kept for a retry", take.file.exists())
-        assertNotNull("the take is still pending", fragment.pendingRecordingForTest())
-        assertEquals("the band says the write failed",
-            ComposerVoicePanelState.ERROR, fragment.voicePanelForTest().state)
+        assertNotNull("the take is still pending", voice.pendingForTest())
+        harness.idleClock(300)
+        harness.renderApp("chat-voice-refused")
         assertFalse("no message follows a refused upload", site.requestPaths.contains("chat/71.json"))
         harness.assertNoTelegramSideEffects()
     }
@@ -177,23 +181,24 @@ internal class ChatVoiceTest {
         harness.await("the messages") { fragment.messageCount() == 3 }
 
         val take = pendingTake()
-        fragment.attachPendingRecordingForTest(take)
-        fragment.sendPendingRecordingForTest()
-        harness.await("the refused message write's error band") {
-            fragment.voicePanelForTest().state == ComposerVoicePanelState.ERROR
+        val voice = fragment.voiceControllerForTest()
+        voice.attachPendingRecordingForTest(take)
+        voice.send()
+        harness.await("the refused message write") {
+            site.requestPaths.contains("chat/71.json") && !voice.isUploadingForTest()
         }
 
         assertEquals("the clip was uploaded once", 1, site.requestPaths.count { it == "uploads.json" })
         assertEquals("the refused write is not replayed by itself", 1,
             site.requestPaths.count { it == "chat/71.json" })
-        assertNotNull("the take is kept", fragment.pendingRecordingForTest())
+        assertNotNull("the take is kept", voice.pendingForTest())
 
         // The site accepts the retry: the same upload id is referenced, and the clip is not uploaded
         // a second time.
         accepted.set(true)
-        fragment.sendPendingRecordingForTest()
+        voice.send()
         harness.await("the accepted retry") {
-            site.requestPaths.count { it == "chat/71.json" } == 2 && fragment.pendingRecordingForTest() == null
+            site.requestPaths.count { it == "chat/71.json" } == 2 && voice.pendingForTest() == null
         }
 
         assertEquals("the retry does not upload the clip twice", 1,
@@ -213,7 +218,8 @@ internal class ChatVoiceTest {
         harness.await("the messages") { fragment.messageCount() == 3 }
 
         val take = pendingTake()
-        fragment.attachPendingRecordingForTest(take)
+        val voice = fragment.voiceControllerForTest()
+        voice.attachPendingRecordingForTest(take)
         assertTrue("the take exists before the change", take.file.exists())
 
         val container = NativeDo.container(harness.context)
@@ -225,9 +231,8 @@ internal class ChatVoiceTest {
         harness.await("the expired-session state") { fragment.stateForTest() != null }
         harness.idleClock(200)
 
-        assertNull("a stale take is dropped on a session change", fragment.pendingRecordingForTest())
+        assertNull("a stale take is dropped on a session change", voice.pendingForTest())
         assertFalse("its private file goes with it", take.file.exists())
-        assertEquals("the band is away", ComposerVoicePanelState.HIDDEN, fragment.voicePanelForTest().state)
         harness.assertNoTelegramSideEffects()
     }
 
@@ -426,12 +431,6 @@ internal class ChatVoiceTest {
     }
 }
 
-/** The voice band's states, read without depending on the panel's own enum from Java tests. */
-private object ComposerVoicePanelState {
-    val HIDDEN = io.github.baba983.nativedo.topic.ComposerVoicePanel.State.Hidden
-    val REVIEW = io.github.baba983.nativedo.topic.ComposerVoicePanel.State.Review
-    val ERROR = io.github.baba983.nativedo.topic.ComposerVoicePanel.State.Error
-}
 
 /** A long track (the harness's clock leaps while it idles) whose position follows the clock while it plays. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)

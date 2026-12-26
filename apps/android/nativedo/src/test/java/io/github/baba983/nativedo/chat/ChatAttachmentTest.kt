@@ -524,19 +524,20 @@ internal class ChatAttachmentTest {
             fragment.stagedAttachmentStateForTest(0) == ChatAttachmentState.Uploaded
         }
 
-        fragment.attachPendingRecordingForTest(pendingTake())
-        fragment.sendPendingRecordingForTest()
+        val voice = fragment.voiceControllerForTest()
+        voice.attachPendingRecordingForTest(pendingTake())
+        voice.send()
         harness.idleClock(300)
 
         assertFalse("the conflicting voice write never went out", site.requestPaths.contains("chat/71.json"))
-        assertNotNull("the take is kept for its own send", fragment.pendingRecordingForTest())
+        assertNotNull("the take is kept for its own send", voice.pendingForTest())
         assertEquals("the attachment is still staged", 1, fragment.stagedAttachmentCountForTest())
         assertEquals("and the take was not uploaded beside it", 1, site.requestPaths.count { it == "uploads.json" })
 
         // The other direction: a finished take refuses a new pick rather than mixing the two.
-        fragment.cancelPendingRecordingForTest()
+        voice.cancel()
         fragment.removeStagedAttachmentForTest(0)
-        fragment.attachPendingRecordingForTest(pendingTake())
+        voice.attachPendingRecordingForTest(pendingTake())
         val released = AtomicBoolean(false)
         fragment.attachMediaUri(contentUri("second.png", imageBytes()), Runnable { released.set(true) })
         harness.idleClock(300)

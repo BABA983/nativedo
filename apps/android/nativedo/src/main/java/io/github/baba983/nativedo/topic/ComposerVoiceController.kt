@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Context
 import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
+import io.github.baba983.nativedo.chat.ChatLoader
 import io.github.baba983.nativedo.core.di.AppContainer
 import io.github.baba983.nativedo.core.media.AndroidVoiceRecorder
 import io.github.baba983.nativedo.core.media.PickedMedia
@@ -26,7 +27,7 @@ import org.telegram.ui.Components.ChatActivityEnterView
 import org.telegram.ui.Components.RecordedAudioPlayerView
 import org.telegram.ui.Components.chat.ChatInputViewsContainer
 
-/** Telegram's voice editor backed by local AAC segments and Discourse uploads, never a post. */
+/** Telegram's editor over local AAC. Forum uploads insert markup; chat sends an upload id. */
 class ComposerVoiceController internal constructor(
     activity: Activity,
     private val container: AppContainer,
@@ -35,6 +36,17 @@ class ComposerVoiceController internal constructor(
     private val inputViews: ChatInputViewsContainer,
     provider: Theme.ResourcesProvider?,
 ) : VoiceRecordingFeedback {
+    interface Chat {
+        val channelId: Long
+        val replyTargetId: Long?
+        fun canSendVoice(): Boolean
+        fun onVoiceAccepted(messageId: Long)
+    }
+
+    private val chat = delegate as? Chat
+    private var uploadedId: Long? = null
+    val hasTake: Boolean get() = pending != null || input.isRecording
+
     private val bulletins = BulletinFactory.of(inputViews, provider)
     private val files = VoiceRecordingEditor()
     private var editor: RecordedAudioPlayerView? = null
@@ -53,7 +65,7 @@ class ComposerVoiceController internal constructor(
     private val input = ComposerVoiceInput(
         activity, composer, delegate, this,
         { recorderFactoryForTest?.invoke(it) ?: AndroidVoiceRecorder(it) },
-        { onRecorded(it) }, { !uploading && !editing && !disposed && sessionUsername().isNotEmpty() },
+        { onRecorded(it) }, { !uploading && !editing && !disposed && sessionUsername().isNotEmpty() && chat?.canSendVoice() != false },
         onCaptureOpened = {
             takeGeneration = sessionGeneration()
             takeAccount = sessionUsername()
@@ -92,8 +104,10 @@ class ComposerVoiceController internal constructor(
 
     fun onPause() {
         input.onPause()
-        editor?.setPlaying(false)
+        pausePlayback()
     }
+
+    fun pausePlayback() { editor?.setPlaying(false) }
 
     fun onDestroy() {
         disposed = true
@@ -198,6 +212,7 @@ class ComposerVoiceController internal constructor(
                     editing = false
                     result.fold({ edited ->
                         source.file.delete()
+                        uploadedId = null
                         pending = edited
                         done()
                     }, {
@@ -212,7 +227,7 @@ class ComposerVoiceController internal constructor(
     }
 
     fun send() {
-        if (pending == null || uploading || editing || disposed) return
+        if (pending == null || uploading || editing || disposed || chat?.canSendVoice() == false) return
         if (!stillOwned()) { cancel(); return }
         mergeSegments { trimSelection { upload() } }
     }
@@ -223,6 +238,40 @@ class ComposerVoiceController internal constructor(
         uploading = true
         editor?.setPlaying(false)
         val ticket = ++operation
+        if (chat != null) {
+            val reply = chat.replyTargetId
+            fun current(): Boolean {
+                if (ticket != operation || pending !== recording) return false
+                if (stillOwned()) return true
+                cancel()
+                return false
+            }
+            fun failed(error: Throwable) {
+                if (!current()) return
+                uploading = false
+                bulletins.createSimpleBulletin(R.raw.error, "语音发送失败，录音已保留", "重试", Runnable {
+                    if (current()) send()
+                }).show()
+            }
+            fun write(id: Long) {
+                if (!current()) return
+                uploadedId = id
+                if (!chat.canSendVoice()) {
+                    uploading = false
+                    return
+                }
+                ChatLoader.send(container, chat.channelId, "", reply, { messageId ->
+                    if (current()) {
+                        discardFiles()
+                        clearEditor?.run()
+                        chat.onVoiceAccepted(messageId)
+                    }
+                }, ::failed, listOf(id))
+            }
+            uploadedId?.let(::write) ?: ChatLoader.uploadVoice(container, recording.file, recording.mimeType,
+                {}, { write(it.id) }, ::failed)
+            return
+        }
         DiscourseLoader.uploadReplyMedia(container,
             PickedMedia(recording.file, recording.name, recording.mimeType),
             { markup ->
@@ -252,6 +301,7 @@ class ComposerVoiceController internal constructor(
         pending?.file?.delete()
         extraSegment?.file?.delete()
         pending = null
+        uploadedId = null
         extraSegment = null
         uploading = false
         editing = false

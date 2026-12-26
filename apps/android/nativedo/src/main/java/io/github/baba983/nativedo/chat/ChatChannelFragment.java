@@ -13,7 +13,6 @@ import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.accessibility.AccessibilityNodeInfo;
 
 import androidx.annotation.NonNull;
 import androidx.core.view.ViewCompat;
@@ -66,8 +65,6 @@ import io.github.baba983.nativedo.core.model.ChatChannel;
 import io.github.baba983.nativedo.core.model.ChatMessage;
 import io.github.baba983.nativedo.feature.chat.data.ChatOutgoing;
 import io.github.baba983.nativedo.core.model.ChatMessagePage;
-import io.github.baba983.nativedo.core.media.VoiceRecording;
-import io.github.baba983.nativedo.core.media.VoiceRecordingFeedback;
 import io.github.baba983.nativedo.core.presence.TypingPresenceController;
 import io.github.baba983.nativedo.core.session.AppSessionState;
 import io.github.baba983.nativedo.core.session.SessionSnapshot;
@@ -90,8 +87,7 @@ import org.telegram.ui.Components.ItemOptions;
 import io.github.baba983.nativedo.topic.DiscourseAvatars;
 import io.github.baba983.nativedo.topic.DiscourseComposerDelegate;
 import io.github.baba983.nativedo.topic.DiscourseComposerTools;
-import io.github.baba983.nativedo.topic.ComposerVoiceInput;
-import io.github.baba983.nativedo.topic.ComposerVoicePanel;
+import io.github.baba983.nativedo.topic.ComposerVoiceController;
 import io.github.baba983.nativedo.topic.DiscourseImageBridge;
 import io.github.baba983.nativedo.topic.DiscourseLoader;
 import io.github.baba983.nativedo.topic.DiscourseRows;
@@ -217,18 +213,6 @@ public class ChatChannelFragment extends BaseFragment {
      * the composer exists.
      */
     private DiscourseComposerDelegate composerDelegate;
-    /** This client's hold-to-record microphone over the composer's mic affordance. */
-    private ComposerVoiceInput voiceInput;
-    /** The local take preview. */
-    private io.github.baba983.nativedo.core.media.MediaPlayerVoiceRecordingPreview voicePreview;
-    /** The voice band over the composer: live recording, the finished take, and its retry. */
-    private ComposerVoicePanel voicePanel;
-    /** The finished take awaiting send, or null. Kept across a failed upload/send for a retry. */
-    private VoiceRecording pendingRecording;
-    /** The upload id the site already accepted for [pendingRecording]; a retry reuses it. */
-    private Long pendingUploadId;
-    /** True while the take is on its way to the site (upload or send), so no second capture starts. */
-    private boolean uploadingVoice;
     private TypingPresenceController typingController;
     private String typingSubtitle = "";
     /** Upstream's animated typing dots before the header's typing line, while it is shown. */
@@ -270,8 +254,6 @@ public class ChatChannelFragment extends BaseFragment {
      */
     private static final int FLOATING_DATE_HIDE_DELAY_MS = 500;
 
-    /** How long a short-tap hold hint stays up before the voice band puts itself away. */
-    private static final int HOLD_HINT_MILLIS = 1_200;
     /** The deferred fade armed by a scroll; cancelled on idle and on destroy. */
     private final Runnable floatingDateHide = () -> {
         if (!isFinished) {
@@ -614,19 +596,8 @@ public class ChatChannelFragment extends BaseFragment {
         // A channel has no topic, so the tools are given a null topic (an @mention carries no
         // invented topic context).
         composerTools = new DiscourseComposerTools(
-                this, container, composer, inputViews, inputInsets, glassHost, null);
+                this, container, composer, inputViews, inputInsets, glassHost, null, composerDelegate);
 
-        // The voice band floats over the composer's own band, above the mic it answers to. It is
-        // hidden until a capture starts and never a list row, so it cannot reach the adapter.
-        voicePanel = new ComposerVoicePanel(context, resourceProvider);
-        voicePanel.setVisibility(View.GONE);
-        contentView.addView(voicePanel, LayoutHelper.createFrame(
-                LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT,
-                Gravity.BOTTOM, 0, 0, 0, 0));
-        bindVoiceInput();
-
-        // The staged files sit on the same band the voice panel uses, above the field they will be
-        // sent with. A chip is a preview and its remove; the composer's own Send is the write.
         attachmentStrip = new ComposerAttachmentStrip(context, resourceProvider);
         attachmentStrip.setVisibility(View.GONE);
         attachmentStrip.setOnRemove(id -> {
@@ -740,7 +711,6 @@ public class ChatChannelFragment extends BaseFragment {
         view.setAllowStickersAndGifs(false, false, false);
         composerDelegate = new SendDelegate();
         view.setDelegate(composerDelegate);
-        installRecordAccessibility(view);
         view.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
             updateComposerActions();
             if (inputViews != null) {
@@ -757,131 +727,6 @@ public class ChatChannelFragment extends BaseFragment {
         return view;
     }
 
-    // ---------------------------------------------------------------------------------------------
-    // Voice recording
-    // ---------------------------------------------------------------------------------------------
-
-    /**
-     * Binds this client's hold-to-record microphone to the composer's own delegate. The delegate
-     * carries upstream's touch gesture in and forwards it here; no process-wide table is involved.
-     * The recording feedback is the voice band, and [captureAllowed] keeps a hold from starting
-     * while a send, an upload or a recovery is in flight.
-     */
-    private void bindVoiceInput() {
-        if (composer == null || composerDelegate == null || getParentActivity() == null) {
-            return;
-        }
-        voicePreview = new io.github.baba983.nativedo.core.media.MediaPlayerVoiceRecordingPreview();
-        voiceInput = ComposerVoiceInput.bind(
-                getParentActivity(),
-                composer,
-                composerDelegate,
-                voiceFeedback(),
-                recording -> {
-                    onRecordingFinished(recording);
-                    return kotlin.Unit.INSTANCE;
-                },
-                () -> !uploadingVoice && !sending && !joining && stagedAttachments.isEmpty()
-                        && lastSessionState instanceof AppSessionState.Authenticated);
-        installVoicePanelActions();
-    }
-
-    /** The band's own recording feedback; the panel draws, the input drives it. */
-    private VoiceRecordingFeedback voiceFeedback() {
-        return new VoiceRecordingFeedback() {
-            @Override
-            public void onHoldHint() {
-                showVoicePanel();
-                if (voicePanel == null) {
-                    return;
-                }
-                voicePanel.showHoldHint();
-                voicePanel.postDelayed(() -> {
-                    if (voicePanel != null && voicePanel.getState() == ComposerVoicePanel.State.Recording
-                            && voiceInput != null && !voiceInput.isRecording()) {
-                        voicePanel.hide();
-                    }
-                }, HOLD_HINT_MILLIS);
-            }
-
-            @Override
-            public void onRecordingStarted() {
-                cellDelegate.pausePlayback();
-                showVoicePanel();
-                if (voicePanel != null) voicePanel.showRecording();
-            }
-
-            @Override
-            public void onRecordingTick(long durationMillis) {
-                if (voicePanel != null) voicePanel.updateRecording(durationMillis);
-            }
-
-            @Override
-            public void onRecordingFinished() {
-                if (voicePanel != null) voicePanel.hide();
-            }
-
-            @Override
-            public void onRecordingDiscarded() {
-                if (voicePanel != null) voicePanel.hide();
-            }
-
-            @Override
-            public void onRecordingFailed(String message) {
-                if (voicePanel != null) voicePanel.showFailure(message == null ? "无法开始录音" : message);
-                showVoicePanel();
-            }
-
-            @Override
-            public void onPermissionRequired() {
-                // The permission prompt is the feedback; the band says nothing extra.
-            }
-        };
-    }
-
-    /**
-     * A finished local take: it becomes the review band, never a message. The reader checks it,
-     * plays it back, and either sends it (uploaded as `chat-composer`, then referenced by
-     * `upload_ids`) or throws it away. Nothing reaches the site until Send.
-     */
-    private void onRecordingFinished(VoiceRecording recording) {
-        pendingRecording = recording;
-        pendingUploadId = null;
-        if (voicePanel != null) {
-            voicePanel.showReview(recording.getDurationMillis());
-        }
-        showVoicePanel();
-    }
-
-    private void showVoicePanel() {
-        if (voicePanel == null) {
-            return;
-        }
-        voicePanel.setVisibility(View.VISIBLE);
-        positionVoicePanel();
-    }
-
-    /** The band sits on top of the composer's own band, above the mic it answers to. */
-    private void positionVoicePanel() {
-        if (voicePanel == null || !(voicePanel.getLayoutParams() instanceof android.widget.FrameLayout.LayoutParams)) {
-            return;
-        }
-        android.widget.FrameLayout.LayoutParams params =
-                (android.widget.FrameLayout.LayoutParams) voicePanel.getLayoutParams();
-        boolean composerShown = inputViews != null && inputViews.getVisibility() == View.VISIBLE;
-        int bottom = (composerShown ? composerHeight : 0) + bottomInset();
-        if (params.bottomMargin != bottom) {
-            params.bottomMargin = bottom;
-            voicePanel.setLayoutParams(params);
-        }
-        positionAttachmentStrip();
-    }
-
-    /**
-     * The staged-file band sits on the composer's own band, and above the voice panel when that one
-     * is up. A file and a take never share a write, but the two views can still be on screen
-     * together for the moment a session change takes them down.
-     */
     private void positionAttachmentStrip() {
         if (attachmentStrip == null
                 || !(attachmentStrip.getLayoutParams() instanceof android.widget.FrameLayout.LayoutParams)) {
@@ -894,199 +739,10 @@ public class ChatChannelFragment extends BaseFragment {
         if (composerShown && inputViews.getHeight() > 0) {
             bottom = Math.round(contentView.getHeight() - inputViews.getY() - inputViews.getInputBubbleTop());
         }
-        if (voicePanel != null && voicePanel.getVisibility() == View.VISIBLE) {
-            int height = voicePanel.getHeight();
-            bottom += height > 0 ? height : AndroidUtilities.dp(56);
-        }
         if (params.bottomMargin != bottom) {
             params.bottomMargin = bottom;
             attachmentStrip.setLayoutParams(params);
         }
-    }
-
-    /** Wires the band's presses: play/pause the take, send it, discard it, retry a failed write. */
-    private void installVoicePanelActions() {
-        if (voicePanel == null) {
-            return;
-        }
-        voicePanel.setOnPlayPause(this::toggleTakePreview);
-        voicePanel.setOnSend(this::sendPendingRecording);
-        voicePanel.setOnCancel(this::cancelPendingRecording);
-        voicePanel.setOnRetry(this::sendPendingRecording);
-    }
-
-    private void toggleTakePreview() {
-        if (pendingRecording == null || voicePreview == null) {
-            return;
-        }
-        if (voicePreview.getPlaying() != null) {
-            voicePreview.stop();
-            if (voicePanel != null) voicePanel.setPlaying(false);
-            return;
-        }
-        cellDelegate.pausePlayback();
-        voicePreview.play(pendingRecording.getFile());
-        if (voicePanel != null) voicePanel.setPlaying(voicePreview.getPlaying() != null);
-    }
-
-    /**
-     * Sends the finished take. An upload the site already accepted is reused on a retry (a failed
-     * message write must not upload the clip twice); a fresh take is uploaded first, as the site's
-     * `chat-composer` kind, and the accepted id goes on the message write. The write is never
-     * replayed by the client: an accepted id is read back through [loadMessages], and a readback
-     * that fails keeps the message rather than resending it.
-     */
-    private void sendPendingRecording() {
-        if (container == null || pendingRecording == null || uploadingVoice || sending
-                || channel == null || !channel.getCanPost() || !stagedAttachments.isEmpty()) {
-            // A staged file is its own message: the take waits rather than riding the same write.
-            return;
-        }
-        final VoiceRecording recording = pendingRecording;
-        final int epoch = loadEpoch;
-        uploadingVoice = true;
-        stopTakePreview();
-        if (voicePanel != null) voicePanel.showBusy("正在发送语音…");
-        showVoicePanel();
-        if (pendingUploadId != null) {
-            sendRecordingUpload(recording, pendingUploadId, epoch);
-            return;
-        }
-        ChatLoader.INSTANCE.uploadVoice(
-                container,
-                recording.getFile(),
-                recording.getMimeType(),
-                progress -> kotlin.Unit.INSTANCE,
-                uploaded -> {
-                    if (epoch != loadEpoch) {
-                        return kotlin.Unit.INSTANCE;
-                    }
-                    pendingUploadId = uploaded.getId();
-                    sendRecordingUpload(recording, uploaded.getId(), epoch);
-                    return kotlin.Unit.INSTANCE;
-                },
-                error -> {
-                    if (epoch != loadEpoch) {
-                        return kotlin.Unit.INSTANCE;
-                    }
-                    onVoiceWriteFailed(error);
-                    return kotlin.Unit.INSTANCE;
-                });
-    }
-
-    private void sendRecordingUpload(VoiceRecording recording, long uploadId, int epoch) {
-        final Long inReplyTo = replyTargetId;
-        ChatLoader.INSTANCE.send(
-                container,
-                channelId,
-                "",
-                inReplyTo,
-                acceptedId -> {
-                    if (epoch != loadEpoch) {
-                        return kotlin.Unit.INSTANCE;
-                    }
-                    onVoiceAccepted(recording, acceptedId);
-                    return kotlin.Unit.INSTANCE;
-                },
-                error -> {
-                    if (epoch != loadEpoch) {
-                        return kotlin.Unit.INSTANCE;
-                    }
-                    onVoiceWriteFailed(error);
-                    return kotlin.Unit.INSTANCE;
-                },
-                java.util.Collections.singletonList(uploadId));
-    }
-
-    /** The site accepted the write: the take is spent, the composer clears, the message is read back. */
-    private void onVoiceAccepted(VoiceRecording recording, long acceptedId) {
-        uploadingVoice = false;
-        recording.getFile().delete();
-        pendingRecording = null;
-        pendingUploadId = null;
-        if (voicePanel != null) voicePanel.hide();
-        if (composer != null) composer.setFieldText("");
-        clearReplyTarget();
-        saveDraft();
-        updateComposerVisibility();
-        // Read the cooked result around the accepted id; a past cursor excludes its anchor.
-        loadMessages(acceptedId, null, true, true);
-    }
-
-    /** A failed upload or write: the take is kept and the retry is offered; nothing is resent. */
-    private void onVoiceWriteFailed(Throwable error) {
-        uploadingVoice = false;
-        FileLog.e("chat voice send failed", error);
-        if (voicePanel != null) {
-            voicePanel.showError("语音发送失败");
-        }
-        showVoicePanel();
-    }
-
-    /** The reader threw the take away: the private file goes with it. */
-    private void cancelPendingRecording() {
-        stopTakePreview();
-        if (pendingRecording != null) {
-            pendingRecording.getFile().delete();
-        }
-        pendingRecording = null;
-        pendingUploadId = null;
-        uploadingVoice = false;
-        if (voicePanel != null) voicePanel.hide();
-    }
-
-    private void stopTakePreview() {
-        if (voicePreview != null) {
-            voicePreview.stop();
-        }
-        if (voicePanel != null) voicePanel.setPlaying(false);
-    }
-
-    /**
-     * Drops every voice activity a screen change must not carry across: a live capture, a pending
-     * take, its preview, and any in-flight upload's result (the epoch fence covers that). A screen
-     * calls this on pause, on destroy and on any session change, so a stale screen's recording never
-     * lands in a new draft.
-     */
-    private void cancelVoice() {
-        cellDelegate.cancelLoading();
-        if (voiceInput != null) {
-            voiceInput.cancelCapture();
-        }
-        stopTakePreview();
-        if (pendingRecording != null) {
-            pendingRecording.getFile().delete();
-        }
-        pendingRecording = null;
-        pendingUploadId = null;
-        uploadingVoice = false;
-        if (voicePanel != null) voicePanel.hide();
-    }
-
-    /**
-     * The microphone is a touch-only affordance; a screen reader needs an alternative. The mic's
-     * own click action toggles a capture (one activation starts, the next finishes and delivers),
-     * which is the same flow without the hold.
-     */
-    private void installRecordAccessibility(ChatActivityEnterView view) {
-        View mic = view.getAudioVideoButtonContainer();
-        if (mic == null) {
-            return;
-        }
-        mic.setContentDescription("按住录音");
-        View.AccessibilityDelegate delegate = new View.AccessibilityDelegate() {
-            @Override
-            public boolean performAccessibilityAction(View host, int action, android.os.Bundle args) {
-                if (action == AccessibilityNodeInfo.ACTION_CLICK) {
-                    if (voiceInput != null) {
-                        voiceInput.toggleFromAccessibility();
-                    }
-                    return true;
-                }
-                return super.performAccessibilityAction(host, action, args);
-            }
-        };
-        mic.setAccessibilityDelegate(delegate);
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -1096,6 +752,10 @@ public class ChatChannelFragment extends BaseFragment {
     @Override
     public void clearViews() {
         saveDraft();
+        if (composerTools != null) {
+            composerTools.onDestroy();
+            composerTools = null;
+        }
         stopSessionObservation();
         closeLiveHolder();
         stopTyping();
@@ -1129,11 +789,6 @@ public class ChatChannelFragment extends BaseFragment {
         // A live capture or a playing take does not survive the screen going to the background: the
         // recorder is released and the playback stops. A finished take that has not been sent is
         // kept, so a transient pause does not throw away a message the reader just recorded.
-        if (voiceInput != null) voiceInput.onPause();
-        stopTakePreview();
-        if (voicePanel != null && voicePanel.getState() == ComposerVoicePanel.State.Recording) {
-            voicePanel.hide();
-        }
         if (composer != null) composer.onPause();
         super.onPause();
     }
@@ -1173,9 +828,7 @@ public class ChatChannelFragment extends BaseFragment {
     public void onRequestPermissionsResultFragment(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResultFragment(requestCode, permissions, grantResults);
         if (attachSheet != null) attachSheet.onRequestPermissionsResultFragment(requestCode, permissions, grantResults);
-        if (requestCode == ComposerVoiceInput.RECORD_PERMISSION_REQUEST_CODE && voiceInput != null) {
-            voiceInput.onPermissionResult();
-        }
+        if (composerTools != null) composerTools.onPermissionResult(requestCode);
     }
 
     @Override
@@ -1210,16 +863,10 @@ public class ChatChannelFragment extends BaseFragment {
         if (container != null) container.getChatOutbox().listen(outgoingListener, null);
         // The screen is gone: a live capture, a pending take and any playback go with it, and the
         // recording host releases only its own delegate binding.
-        cancelVoice();
+        cellDelegate.cancelLoading();
         // The staged copies are this screen's private files; nothing else can send them.
         attachmentStrip = null;
         discardStagedAttachments();
-        if (voiceInput != null) {
-            voiceInput.onDestroy();
-            voiceInput = null;
-        }
-        voicePreview = null;
-        voicePanel = null;
         if (composerTools != null) {
             composerTools.onDestroy();
             composerTools = null;
@@ -1262,7 +909,8 @@ public class ChatChannelFragment extends BaseFragment {
             // A capture, a pending take or a playback belongs to the account it started under: an
             // account switch cancels all of it rather than letting a stale take land in the new
             // reader's draft. A staged file and its upload ids are the same kind of private state.
-            cancelVoice();
+            cellDelegate.cancelLoading();
+            if (voice() != null) voice().cancel();
             closeAttachmentSheet();
             discardStagedAttachments();
             sending = false;
@@ -2282,8 +1930,7 @@ public class ChatChannelFragment extends BaseFragment {
     }
 
     private boolean canPickAttachment() {
-        if (getParentActivity() == null || container == null || sending || uploadingVoice
-                || pendingRecording != null) {
+        if (getParentActivity() == null || container == null || sending || hasVoiceTake()) {
             return false;
         }
         if (stagedAttachments.occupied() >= MAX_STAGED_ATTACHMENTS) {
@@ -2353,7 +2000,7 @@ public class ChatChannelFragment extends BaseFragment {
             }
             return;
         }
-        if (sending || uploadingVoice || pendingRecording != null) {
+        if (sending || hasVoiceTake()) {
             release(releasePermission);
             showError("暂时无法添加附件", new java.io.IOException("请先发送或取消当前的语音消息"));
             return;
@@ -2528,7 +2175,7 @@ public class ChatChannelFragment extends BaseFragment {
         if (message.isEmpty() && !hasAttachments) {
             return;
         }
-        if (uploadingVoice || pendingRecording != null) {
+        if (hasVoiceTake()) {
             // A take and a file are two different writes; the reader finishes one first.
             showError("暂时无法发送", new java.io.IOException("请先发送或取消当前的语音消息"));
             return;
@@ -2880,9 +2527,7 @@ public class ChatChannelFragment extends BaseFragment {
         // when the text is empty; that press is the only write.
         composer.setForceShowSendButton(!stagedAttachments.isEmpty(), false);
         composer.checkSendButton(false);
-        if (voicePanel != null) {
-            positionVoicePanel();
-        }
+        positionAttachmentStrip();
     }
 
     private void onSwipeReply(ChatMessageCell cell) {
@@ -3570,43 +3215,8 @@ public class ChatChannelFragment extends BaseFragment {
         return listView;
     }
 
-    /** The voice band, so a test can read the state it is showing. */
-    ComposerVoicePanel voicePanelForTest() {
-        return voicePanel;
-    }
-
-    /** The hold-to-record host, so a test can drive its gesture without a device microphone. */
-    ComposerVoiceInput voiceInputForTest() {
-        return voiceInput;
-    }
-
-    /**
-     * Puts a finished local take into the review band, the way a completed capture would. A host
-     * test uses this because a JVM has no microphone to record with; the send/retry wire is the
-     * same either way.
-     */
-    void attachPendingRecordingForTest(VoiceRecording recording) {
-        onRecordingFinished(recording);
-    }
-
-    /** The take awaiting send, so a test can tell a kept take from a discarded one. */
-    VoiceRecording pendingRecordingForTest() {
-        return pendingRecording;
-    }
-
-    /** The send the band's own button performs, for a host test that has no touch to dispatch. */
-    void sendPendingRecordingForTest() {
-        sendPendingRecording();
-    }
-
-    /** The discard the band's own cancel performs. */
-    void cancelPendingRecordingForTest() {
-        cancelPendingRecording();
-    }
-
-    /** True while a take is on its way to the site. */
-    boolean isUploadingVoiceForTest() {
-        return uploadingVoice;
+    ComposerVoiceController voiceControllerForTest() {
+        return voice();
     }
 
     /** The floating date capsule, so a test can read the day it names and its fade. */
@@ -3938,7 +3548,7 @@ public class ChatChannelFragment extends BaseFragment {
             return audioSourceOf(channelId, title == null ? "" : title, author, sent == null ? 0L : sent.getId());
         }
 
-        @Override protected void beforePlayback() { stopTakePreview(); }
+        @Override protected void beforePlayback() { if (voice() != null) voice().pausePlayback(); }
 
         @Override protected void resolveAudio(String url,
                 kotlin.jvm.functions.Function1<? super java.io.File, kotlin.Unit> ready,
@@ -4157,7 +3767,33 @@ public class ChatChannelFragment extends BaseFragment {
         return !isFinished && !isPaused() && container != null && epoch == loadEpoch && isLastFragment();
     }
 
-    private class SendDelegate extends DiscourseComposerDelegate {
+    private ComposerVoiceController voice() {
+        return composerTools == null ? null : composerTools.getVoice();
+    }
+
+    private boolean hasVoiceTake() {
+        return voice() != null && voice().getHasTake();
+    }
+
+    private class SendDelegate extends DiscourseComposerDelegate implements ComposerVoiceController.Chat {
+        @Override public long getChannelId() { return channelId; }
+        @Override public Long getReplyTargetId() { return replyTargetId; }
+
+        @Override
+        public boolean canSendVoice() {
+            return !sending && !joining && stagedAttachments.isEmpty() && channel != null
+                    && channel.getCanPost() && lastSessionState instanceof AppSessionState.Authenticated;
+        }
+
+        @Override
+        public void onVoiceAccepted(long messageId) {
+            composer.setFieldText("");
+            clearReplyTarget();
+            saveDraft();
+            updateComposerVisibility();
+            loadMessages(messageId, null, true, true);
+        }
+
         @Override
         public void onMessageSend(CharSequence message, boolean notify, int scheduleDate,
                 int scheduleRepeatPeriod, long payStars) {

@@ -508,6 +508,18 @@ followed by failed readback remains accepted: offer reload, do not replay a dele
 or chat send. Notification counts come from bootstrap/MessageBus, not guessed local
 decrements; slow readback must not override newer bus state or another account.
 
+Chat reserves each of its four attachment slots before copying from the picker. A
+slow provider cannot reorder the preview or the submitted upload IDs. Each copy
+has a unique local path; only the original display name goes on the wire. Telegram
+loads the thumbnail from that path, without a second network request. Send waits
+for the reader to try again if a copy or upload is still in progress.
+
+Chat and forum composers share Telegram's recording editor. The forum inserts
+audio markup into the draft; chat sends an upload ID only on explicit confirmation.
+A refused chat write keeps the take and its accepted upload ID for a manual retry.
+Trimming or extending the take invalidates that ID. Switching accounts or leaving
+the screen discards the take; pausing alone stops playback without deleting it.
+
 While the app is away there is no push gateway, so a periodic system job
 ([SystemNotifications](../apps/android/nativedo/src/main/java/io/github/baba983/nativedo/notifications/SystemNotifications.kt))
 reads the newest notifications about every 15 minutes, the platform's shortest period, and
