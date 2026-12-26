@@ -3,7 +3,6 @@ package io.github.baba983.nativedo.settings;
 import android.content.Context;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.LinearLayout;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.MessagesController;
@@ -11,8 +10,6 @@ import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.Utilities;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.ui.ActionBar.AlertDialog;
-import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.Cells.RadioColorCell;
 import org.telegram.ui.Components.AlertsCreator;
 import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.RecyclerListView;
@@ -148,23 +145,17 @@ public class BrowserSettingsFragment extends UniversalFragment {
                 return;
             case SEARCH:
                 ArrayList<SearchEngine> engines = SearchEngine.getSearchEngines();
-                LinearLayout choices = new LinearLayout(context);
-                choices.setOrientation(LinearLayout.VERTICAL);
-                AlertDialog dialog = new AlertDialog.Builder(context, getResourceProvider())
-                        .setTitle("搜索引擎").setView(choices).create();
-                for (int i = 0; i < engines.size(); i++) {
-                    int index = i;
-                    RadioColorCell cell = new RadioColorCell(context, getResourceProvider());
-                    cell.setTextAndValue(engines.get(i).name, engines.get(i) == SearchEngine.getCurrent());
-                    cell.setBackground(Theme.createSelectorDrawable(getThemedColor(Theme.key_listSelector)));
-                    cell.setOnClickListener(v -> {
-                        SharedConfig.setSearchEngineType(index);
-                        dialog.dismiss();
-                        refresh();
-                    });
-                    choices.addView(cell);
+                if (engines.isEmpty()) {
+                    AlertsCreator.showSimpleAlert(this, "当前仅可使用默认搜索引擎。");
+                    return;
                 }
-                showDialog(dialog);
+                String[] names = new String[engines.size()];
+                for (int i = 0; i < engines.size(); i++) names[i] = engines.get(i).name;
+                showDialog(AlertsCreator.createSingleChoiceDialog(getParentActivity(), names, "搜索引擎",
+                        engines.indexOf(SearchEngine.getCurrent()), (dialog, index) -> {
+                            SharedConfig.setSearchEngineType(index);
+                            refresh();
+                        }));
                 return;
             case SUGGESTIONS: settings.setSearchSuggestions(context, !settings.suggestsSearches(context)); break;
             case SERIF:

@@ -393,6 +393,12 @@ internal class SettingsTabTest {
             confirmButton(ShadowDialog.getLatestDialog() as AlertDialog, "更新")
             harness.await("the download") { site.requestPaths.any { it == "slow.apk" } }
             val downloading = ShadowDialog.getLatestDialog() as AlertDialog
+            val settings = currentFragment(shell) as SettingsFragment
+            settings.onPause()
+            harness.idleClock(250)
+            settings.onResume()
+            assertTrue("backgrounding is not cancellation", downloading.isShowing)
+            assertEquals(1, site.requestPaths.count { it == "slow.apk" })
             harness.renderComposite(".amp/in/artifacts/nativedo/update-downloading.png")
             confirmButton(downloading, "取消")
             harness.await("the dialog closed") { !downloading.isShowing }
@@ -615,6 +621,9 @@ internal class SettingsTabTest {
     fun returningToVerificationRetainsItsPageAndSingleFinishButton() {
         val shell = openVerificationFromSettings()
         val fragment = currentFragment(shell) as org.telegram.ui.ActionBar.BaseFragment
+        assertFalse(viewsUnder(fragment.fragmentView).any {
+            it.contentDescription == "浏览器授权登录" || it.contentDescription == "使用设备码登录"
+        })
         val web = verificationWebView()
         shell.present(io.github.baba983.nativedo.settings.SettingsFragment())
         harness.await("settings above verification") { currentFragmentName(shell) == "SettingsFragment" }

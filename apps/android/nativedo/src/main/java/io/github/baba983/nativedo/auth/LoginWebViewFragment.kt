@@ -34,6 +34,7 @@ import org.telegram.ui.Components.Bulletin
 import org.telegram.ui.Components.BulletinFactory
 import org.telegram.ui.Components.LayoutHelper
 import org.telegram.ui.Components.LineProgressView
+import org.telegram.ui.Stories.recorder.ButtonWithCounterView
 import org.telegram.messenger.browser.Browser
 import org.telegram.messenger.AndroidUtilities
 import kotlinx.coroutines.Dispatchers
@@ -134,72 +135,23 @@ class LoginWebViewFragment @JvmOverloads constructor(
             startClearanceWatch(loginWebView)
         }
         if (!recoveryMode) {
-            // The device-code alternative, offered where the reader actually is: approve in
-            // any signed-in browser and enter with the returned key, no password form here.
-            // Decorative only: a failure here must never take the login page itself down.
-            runCatching {
-            val browserLoginButton = android.widget.Button(context).apply {
-                text = "浏览器授权登录"
-                textSize = 15f
-                isAllCaps = false
-                setTextColor(Theme.getColor(Theme.key_featuredStickers_buttonText))
-                background = android.graphics.drawable.GradientDrawable().apply {
-                    cornerRadius = AndroidUtilities.dp(24f).toFloat()
-                    setColor(Theme.getColor(Theme.key_featuredStickers_addButton))
+            fun loginButton(label: String, bottom: Float, neutral: Boolean, action: () -> Unit) {
+                val button = ButtonWithCounterView(context, resourceProvider).setRound().apply {
+                    if (neutral) setNeutral()
+                    setUseWrapContent(true)
+                    setPadding(AndroidUtilities.dp(24f), 0, AndroidUtilities.dp(24f), 0)
+                    setText(label, false)
+                    setOnClickListener { action() }
                 }
-                setPadding(
-                    AndroidUtilities.dp(24f),
-                    AndroidUtilities.dp(10f),
-                    AndroidUtilities.dp(24f),
-                    AndroidUtilities.dp(10f),
-                )
-                setOnClickListener {
-                    startBrowserAuthLogin()
-                }
-            }
-            root.addView(
-                browserLoginButton,
-                LayoutHelper.createFrame(
-                    LayoutHelper.WRAP_CONTENT,
-                    LayoutHelper.WRAP_CONTENT,
-                    android.view.Gravity.BOTTOM or android.view.Gravity.CENTER_HORIZONTAL,
+                root.addView(button, LayoutHelper.createFrame(
+                    LayoutHelper.WRAP_CONTENT, 48, android.view.Gravity.BOTTOM or android.view.Gravity.CENTER_HORIZONTAL,
                 ).apply {
-                    bottomMargin = AndroidUtilities.navigationBarHeight + AndroidUtilities.dp(76f)
-                },
-            )
-            browserLoginButton.bringToFront()
-            val deviceLoginButton = android.widget.Button(context).apply {
-                text = "使用设备码登录"
-                textSize = 15f
-                isAllCaps = false
-                setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText))
-                background = android.graphics.drawable.GradientDrawable().apply {
-                    cornerRadius = AndroidUtilities.dp(24f).toFloat()
-                    setColor(Theme.getColor(Theme.key_windowBackgroundWhite))
-                }
-                setPadding(
-                    AndroidUtilities.dp(24f),
-                    AndroidUtilities.dp(10f),
-                    AndroidUtilities.dp(24f),
-                    AndroidUtilities.dp(10f),
-                )
-                setOnClickListener {
-                    presentFragment(io.github.baba983.nativedo.auth.device.DeviceLoginFragment())
-                }
+                    bottomMargin = AndroidUtilities.navigationBarHeight + AndroidUtilities.dp(bottom)
+                })
             }
-            root.addView(
-                deviceLoginButton,
-                LayoutHelper.createFrame(
-                    LayoutHelper.WRAP_CONTENT,
-                    LayoutHelper.WRAP_CONTENT,
-                    android.view.Gravity.BOTTOM or android.view.Gravity.CENTER_HORIZONTAL,
-                ).apply {
-                    bottomMargin = AndroidUtilities.navigationBarHeight + AndroidUtilities.dp(16f)
-                },
-            )
-            deviceLoginButton.bringToFront()
-            }.onFailure { error ->
-                org.telegram.messenger.FileLog.e("device login button failed", error)
+            loginButton("浏览器授权登录", 76f, false, ::startBrowserAuthLogin)
+            loginButton("使用设备码登录", 16f, true) {
+                presentFragment(io.github.baba983.nativedo.auth.device.DeviceLoginFragment())
             }
         }
         fragmentView = root

@@ -457,8 +457,21 @@ internal class PostLinkBrowserTest {
         tap("搜索引擎")
         assertEquals(listOf(1), engines().indices.filter { engines()[it].isChecked })
         harness.renderComposite(".amp/in/artifacts/browser-engine.png")
+        confirm()
+        assertEquals(engine, org.telegram.ui.web.SearchEngine.getCurrent())
+        val available = org.telegram.ui.web.SearchEngine.getSearchEngines()
+        val saved = available.toList()
+        try {
+            available.clear()
+            tap("搜索引擎")
+            assertTrue(ShadowDialog.getLatestDialog().isShowing)
+            assertTrue(engines().isEmpty())
+        } finally {
+            available.addAll(saved)
+        }
         ShadowDialog.getLatestDialog().dismiss()
         harness.idleClock(400)
+        assertEquals(engine, org.telegram.ui.web.SearchEngine.getCurrent())
         assertNull(NativeDoHooks.browserSuggestionInput("draft"))
         tap("地址栏搜索建议")
         LinkOpenSettings.load(harness.activity)

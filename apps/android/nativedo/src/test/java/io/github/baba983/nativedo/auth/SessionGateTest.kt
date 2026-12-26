@@ -191,8 +191,13 @@ internal class SessionGateTest {
         site.serveJson(poll, """{"status":"expired_token"}""")
         harness.bootApp()
         harness.await("the login gate") { currentFragmentName() == "LoginWebViewFragment" }
-        val fragment = io.github.baba983.nativedo.auth.device.DeviceLoginFragment()
-        harness.present(fragment)
+        harness.idleClock(600)
+        val gate = viewsUnder((currentFragment() as LoginWebViewFragment).fragmentView)
+        assertTrue(gate.any { it.isShown && it.isClickable && it.contentDescription == "浏览器授权登录" })
+        harness.renderApp("login-alternatives")
+        gate.single { it.contentDescription == "使用设备码登录" }.performClick()
+        harness.await("the device screen") { currentFragmentName() == "DeviceLoginFragment" }
+        val fragment = currentFragment() as io.github.baba983.nativedo.auth.device.DeviceLoginFragment
         fun actions() = viewsUnder(fragment.fragmentView)
             .filterIsInstance<org.telegram.ui.Stories.recorder.ButtonWithCounterView>().filter { it.isShown }
             .associateBy { it.contentDescription.toString() }
