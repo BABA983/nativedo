@@ -13,7 +13,8 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import io.github.baba983.nativedo.app.NativeDo
 import org.telegram.messenger.AndroidUtilities.dp
 import org.telegram.ui.ActionBar.Theme
-import org.telegram.ui.Components.PlayPauseDrawable
+import org.telegram.ui.Components.MediaActionDrawable
+import org.telegram.ui.Components.RadialProgress2
 import org.telegram.ui.Components.SeekBarView
 import org.telegram.ui.Components.SeekBarWaveform
 import org.telegram.ui.Stories.recorder.FfmpegAudioWaveformLoader
@@ -32,8 +33,22 @@ internal fun mediaPlayer(context: Context) = ExoPlayer.Builder(context)
 /** The in-bubble audio row. */
 internal class PlaybackControls(context: Context) : LinearLayout(context), Player.Listener {
     private val accent = Theme.getColor(Theme.key_chat_inAudioSeekbarFill)
-    private val icon = PlayPauseDrawable(28)
-    private val toggle = ImageButton(context)
+    private val toggle = object : ImageButton(context) {
+        val ring = RadialProgress2(this).apply {
+            setColorKeys(Theme.key_chat_inLoader, Theme.key_chat_inLoaderSelected,
+                Theme.key_chat_inMediaIcon, Theme.key_chat_inMediaIconSelected)
+        }
+
+        override fun setPressed(pressed: Boolean) {
+            super.setPressed(pressed)
+            ring.setPressed(pressed, false)
+        }
+
+        override fun onDraw(canvas: android.graphics.Canvas) {
+            ring.setProgressRect(0, 0, width, height)
+            ring.draw(canvas)
+        }
+    }
     private var loader: FfmpegAudioWaveformLoader? = null
     private var wave: SeekBarWaveform? = null
     private val seek = object : SeekBarView(context) {
@@ -99,10 +114,7 @@ internal class PlaybackControls(context: Context) : LinearLayout(context), Playe
     init {
         gravity = Gravity.CENTER_VERTICAL
         isClickable = true
-        icon.setParent(toggle)
-        icon.setColor(Theme.getColor(Theme.key_chat_inMediaIcon))
-        toggle.setImageDrawable(icon)
-        toggle.background = Theme.createCircleDrawable(dp(44f), Theme.getColor(Theme.key_chat_inLoader))
+        toggle.background = null
         toggle.setOnClickListener {
             val current = player
             if (current == null) start?.invoke() else current.playWhenReady = !current.playWhenReady
@@ -147,7 +159,13 @@ internal class PlaybackControls(context: Context) : LinearLayout(context), Playe
         removeCallbacks(tick)
         val current = player
         val playing = current != null && current.playWhenReady
-        icon.setPause(playing)
+        // Resolution has no byte count. ChatMessageCell's cancel arc needs no percentage.
+        val icon = when {
+            loading -> MediaActionDrawable.ICON_CANCEL
+            playing -> MediaActionDrawable.ICON_PAUSE
+            else -> MediaActionDrawable.ICON_PLAY
+        }
+        toggle.ring.setIcon(icon, true, isAttachedToWindow && !loading && toggle.ring.icon != MediaActionDrawable.ICON_CANCEL)
         toggle.contentDescription = if (loading) "取消播放" else if (playing) "暂停" else "播放"
         val duration = (current?.duration ?: 0).coerceAtLeast(0)
         seek.isEnabled = duration > 0
@@ -170,11 +188,13 @@ internal class PlaybackControls(context: Context) : LinearLayout(context), Playe
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        toggle.ring.onAttachedToWindow()
         shown?.invoke(true)
         update()
     }
 
     override fun onDetachedFromWindow() {
+        toggle.ring.onDetachedFromWindow()
         loader?.destroy()
         loader = null
         removeCallbacks(tick)

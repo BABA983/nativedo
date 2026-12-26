@@ -97,6 +97,45 @@ internal class TopicBodyFidelityTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    @Test
+    fun tableAudioChangesSpeedOnTheSameDialogPlayerAndClosesWithItsMenu() {
+        SiteAudio.get().playerForTest = { io.github.baba983.nativedo.chat.ClockPlayer() }
+        open("<table><tr><td>歌曲</td><td><audio controls src='/uploads/song.mp3'></audio></td></tr></table>")
+        val post = cell()
+        assertTrue(allViews(post).none { it is PlaybackControls })
+        val table = post.messageObject.messageOwner.rich_message.blocks.filterIsInstance<TL_iv.pageBlockTable>().single()
+        val text = TableModel.readStyledText(table.rows.single().cells[1]) as Spanned
+        val link = text.getSpans(0, text.length, URLSpanReplacement::class.java).single()
+        post.delegate.didPressUrl(post, link, false)
+        harness.idleClock(350)
+        val dialog = checkNotNull(harness.visibleFragment()?.visibleDialog)
+        val controls = allViews(checkNotNull(dialog.window).decorView)
+            .filterIsInstance<androidx.media3.ui.PlayerControlView>().single()
+        val player = checkNotNull(controls.player)
+        assertTrue(player.playWhenReady)
+        val button = allViews(controls).filterIsInstance<org.telegram.ui.ActionBar.ActionBarMenuItem>().single()
+        player.pause()
+        for (speed in listOf(1.5f, 2f, 1f, 1.5f)) {
+            assertTrue(button.performClick())
+            assertSame(player, controls.player)
+            assertFalse(player.playWhenReady)
+            assertEquals(speed, player.playbackParameters.speed, .001f)
+        }
+        assertTrue(button.contentDescription.contains("1.5"))
+        harness.idleClock(350)
+        harness.renderComposite(".amp/in/artifacts/nativedo/audio-dialog-speed.png")
+        assertTrue(button.performLongClick())
+        harness.idleClock(350)
+        assertTrue(button.isSubMenuShowing)
+        harness.renderComposite(".amp/in/artifacts/nativedo/audio-dialog-speed-slider.png")
+        dialog.dismiss()
+        harness.idleClock(500)
+        assertFalse(button.isSubMenuShowing)
+        assertNull(controls.player)
+        assertTrue((player as io.github.baba983.nativedo.chat.ClockPlayer).released)
+        harness.assertNoTelegramSideEffects()
+    }
+
     /**
      * A post's audio follows the reader out of the topic. The failure modes: the strip drawn over the
      * first post or the message center's rows; the wrong post named; and a tap that does not come

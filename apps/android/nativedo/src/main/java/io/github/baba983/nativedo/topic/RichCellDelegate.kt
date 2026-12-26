@@ -9,7 +9,9 @@ import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.CharacterStyle
 import android.text.style.URLSpan
+import android.view.Gravity
 import android.view.LayoutInflater
+import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.TextView
 import androidx.media3.common.AudioAttributes
@@ -28,6 +30,8 @@ import org.telegram.messenger.R
 import org.telegram.messenger.Utilities
 import org.telegram.tgnet.TLRPC
 import org.telegram.tgnet.tl.TL_iv
+import org.telegram.ui.ActionBar.ActionBarMenuItem
+import org.telegram.ui.ActionBar.ActionBarMenuSlider
 import org.telegram.ui.ActionBar.AlertDialog
 import org.telegram.ui.ActionBar.BaseFragment
 import org.telegram.ui.ActionBar.Theme
@@ -35,6 +39,7 @@ import org.telegram.ui.Cells.ChatMessageCell
 import org.telegram.ui.Components.BulletinFactory
 import org.telegram.ui.Components.ItemOptions
 import org.telegram.ui.Components.RecyclerListView
+import org.telegram.ui.Components.SpeedIconDrawable
 import org.telegram.ui.Components.URLSpanMono
 import org.telegram.utils.code.highlight.CodeHighlighting
 
@@ -173,6 +178,7 @@ abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCe
         }
     }
 
+    // A table cell can carry an audio link but not a RichAudioBlock.
     private fun playAudio(target: String) {
         val activity = owner.parentActivity ?: return
         pausePlayback()
@@ -189,17 +195,22 @@ abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCe
             setBufferedColor(Theme.multAlpha(accent, 0.35f))
             setUnplayedColor(Theme.multAlpha(gray, 0.25f))
         }
+        val speed = ActionBarMenuItem(activity, null, 0, accent)
+        val size = AndroidUtilities.dp(44f)
+        controls.addView(speed, FrameLayout.LayoutParams(size, size, Gravity.END or Gravity.CENTER_VERTICAL))
         val dialog = AlertDialog.Builder(activity).setTitle("播放音频")
             .setView(controls, 56).setNegativeButton("关闭", null).create()
         if (owner.showDialog(dialog) {
+            speed.closeSubMenu()
             val player = controls.player
             controls.player = null
             player?.release()
             if (audioDialog === dialog) audioDialog = null
         } == null) return
         audioDialog = dialog
-        val audio = mediaPlayer(activity)
+        val audio = SiteAudio.get().playerForTest?.invoke() ?: mediaPlayer(activity)
         controls.player = audio
+        bindSpeed(speed, controls, accent)
         audio.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 dialog.dismiss()
@@ -210,6 +221,50 @@ abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCe
         audio.setMediaItem(MediaItem.fromUri(target))
         audio.prepare()
         audio.play()
+    }
+
+    private fun bindSpeed(button: ActionBarMenuItem, controls: PlayerControlView, accent: Int) {
+        val icon = SpeedIconDrawable(true).apply { setColor(accent) }
+        button.setIcon(icon)
+        button.setLongClickEnabled(false)
+        button.setShowSubmenuByMove(false)
+        fun showSpeed(speed: Float, animated: Boolean) {
+            icon.setValue(speed, animated)
+            button.contentDescription = "播放速度 ${SpeedIconDrawable.formatNumber(speed)} 倍，长按调整"
+        }
+        fun changeSpeed(speed: Float) {
+            val player = controls.player ?: return
+            player.setPlaybackSpeed(speed)
+            showSpeed(player.playbackParameters.speed, true)
+        }
+        showSpeed(controls.player!!.playbackParameters.speed, false)
+        button.setOnClickListener {
+            val speed = controls.player?.playbackParameters?.speed ?: return@setOnClickListener
+            changeSpeed(when {
+                speed <= 1.1f -> 1.5f
+                speed <= 1.6f -> 2f
+                else -> 1f
+            })
+        }
+        val slider = ActionBarMenuSlider.SpeedSlider(button.context, null)
+        slider.setRoundRadiusDp(6f)
+        slider.setDrawShadow(true)
+        slider.setOnValueChange { value, _ -> changeSpeed(slider.getSpeed(value)) }
+        val speeds = floatArrayOf(.5f, 1f, 1.2f, 1.5f, 1.7f, 2f)
+        val icons = intArrayOf(R.drawable.msg_speed_slow, R.drawable.msg_speed_normal, R.drawable.msg_speed_medium,
+            R.drawable.msg_speed_fast, R.drawable.msg_speed_veryfast, R.drawable.msg_speed_superfast)
+        speeds.forEachIndexed { index, speed ->
+            button.addSubItem(index, icons[index], "${SpeedIconDrawable.formatNumber(speed)} 倍")
+        }
+        button.setDelegate { changeSpeed(speeds[it]) }
+        button.setOnLongClickListener {
+            val player = controls.player ?: return@setOnLongClickListener false
+            slider.setSpeed(player.playbackParameters.speed, false)
+            slider.setBackgroundColor(Theme.getColor(Theme.key_actionBarDefaultSubmenuBackground))
+            button.setDimMenu(.15f)
+            button.toggleSubMenu(slider, null)
+            true
+        }
     }
 
     override fun didPressUrl(cell: ChatMessageCell, url: CharacterStyle, longPress: Boolean) {

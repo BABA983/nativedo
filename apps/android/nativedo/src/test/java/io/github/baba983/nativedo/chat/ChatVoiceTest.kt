@@ -31,6 +31,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.telegram.messenger.ApplicationLoader
+import org.telegram.ui.Components.MediaActionDrawable
+import org.telegram.ui.Components.RadialProgress2
 
 /**
  * The chat screen's voice flow: a finished local take uploaded as the site's `chat-composer` kind
@@ -257,6 +259,51 @@ internal class ChatVoiceTest {
         }
         harness.idleClock(500)
         assertEquals("a late download cannot start after pause", "播放", row.contentDescription)
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun cancellingAReceivedVoiceLoadRestoresPlayWithoutStartingTheLateClip() {
+        serveJoinedChannel()
+        val path = "uploads/default/original/2X/9/voice-1.m4a"
+        val release = java.util.concurrent.CountDownLatch(1)
+        site.serveResponse(path) {
+            release.await(15, java.util.concurrent.TimeUnit.SECONDS)
+            MockResponse().setHeader("Content-Type", "audio/mp4").setBody("clip")
+        }
+        io.github.baba983.nativedo.topic.SiteAudio.get().playerForTest = ::ClockPlayer
+        site.serveJson("chat/api/channels/71/messages.json", harness.fixture("chat-messages-audio.json"))
+        val fragment = openChannel()
+        harness.await("the audio message") { fragment.messageCount() == 1 }
+        harness.layoutApp()
+        harness.drawApp()
+        val button = rowButton(fragment, "播放")
+        val ring = org.robolectric.util.ReflectionHelpers.getField<RadialProgress2>(button, "ring")
+        val row = button.parent as io.github.baba983.nativedo.topic.PlaybackControls
+        val time = descendants(row).filterIsInstance<android.widget.TextView>().single { it.text == "--:--" }
+        try {
+            button.performClick()
+            harness.await("the outstanding voice request") { path in site.requestPaths }
+            assertEquals(MediaActionDrawable.ICON_CANCEL, ring.icon)
+            assertEquals("取消播放", button.contentDescription)
+            assertEquals("加载中", time.text.toString())
+            harness.renderApp("audio-loading-cancel")
+            button.performClick()
+            assertEquals(MediaActionDrawable.ICON_PLAY, ring.icon)
+            assertEquals("播放", button.contentDescription)
+            assertEquals("--:--", time.text.toString())
+            harness.renderApp("audio-cancelled")
+        } finally {
+            release.countDown()
+        }
+        val cache = org.telegram.messenger.FileLoader.getDirectory(org.telegram.messenger.FileLoader.MEDIA_DIR_CACHE)
+        harness.await("the cancelled request to finish caching") {
+            File(cache, "chat-audio").listFiles()?.any { it.name.endsWith("-voice-1.m4a") && it.length() == 4L } == true
+        }
+        harness.idleClock(500)
+        assertNull(row.player)
+        assertNull(strip())
         harness.assertNoTelegramSideEffects()
     }
 
@@ -502,5 +549,8 @@ internal class ClockPlayer : androidx.media3.common.SimpleBasePlayer(android.os.
     override fun handleSetAudioAttributes(attributes: androidx.media3.common.AudioAttributes, handleAudioFocus: Boolean) =
         update { setAudioAttributes(attributes) }
 
-    override fun handleRelease() = update { }
+    var released = false
+        private set
+
+    override fun handleRelease() = update { released = true }
 }
