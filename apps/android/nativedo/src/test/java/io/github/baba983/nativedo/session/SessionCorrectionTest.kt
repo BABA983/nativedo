@@ -482,6 +482,9 @@ internal class SessionCorrectionTest {
      */
     @Test
     fun aDifferentAccountCompletionReloadsTheFailedPageExactlyOnce() {
+        // The only page: with a cursor the short list pages on by itself, past the row count awaited below.
+        val onlyPage = org.json.JSONObject(harness.fixture("notifications.json"))
+            .apply { remove("load_more_notifications") }.toString()
         val challenged = java.util.concurrent.atomic.AtomicBoolean(false)
         site.serveResponse("notifications.json") {
             if (!challenged.getAndSet(true)) {
@@ -493,7 +496,7 @@ internal class SessionCorrectionTest {
             } else {
                 MockResponse()
                     .setHeader("Content-Type", "application/json")
-                    .setBody(harness.fixture("notifications.json"))
+                    .setBody(onlyPage)
             }
         }
         bootAndPresent(NotificationsFragment())

@@ -89,7 +89,7 @@ internal class PreferencesTest {
         val shell = bootToSettings()
         clickNamedRow("资料可见性与私信")
         harness.await("the privacy preferences") { currentFragmentName(shell) == "PreferencesFragment" }
-        harness.layoutApp()
+        harness.await("the site's values") { harness.layoutApp(); checkRow("隐藏公开资料与在线状态") != null }
         val before = checkRow("隐藏公开资料与在线状态")
             ?: throw AssertionError("the privacy screen draws no visibility switch")
         assertFalse("the switch starts from the site's own value", before.isChecked)
@@ -149,7 +149,7 @@ internal class PreferencesTest {
         val shell = bootToSettings()
         clickNamedRow("点赞、提及与跟踪")
         harness.await("the notification preferences") { currentFragmentName(shell) == "PreferencesFragment" }
-        harness.layoutApp()
+        harness.await("the site's values") { harness.layoutApp(); "活动摘要" in rowTexts() }
         site.serveResponse("u/baba.json") {
             MockResponse().setHeader("Content-Type", "application/json").setBody("""{"success":"OK"}""")
         }
