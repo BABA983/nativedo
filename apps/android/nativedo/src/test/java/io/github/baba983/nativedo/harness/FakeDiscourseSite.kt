@@ -104,6 +104,17 @@ internal class FakeDiscourseSite {
         csrfHeaders[path.trimStart('/')]
     }
 
+    /** No missing page at either edge: text tools should not have to compete with a retry bulletin. */
+    fun serveSinglePost(topicId: Long, mutate: (org.json.JSONObject) -> Unit) {
+        val base = org.json.JSONObject(repoFile("fixtures/discourse/topic-detail.json").readText())
+        val stream = base.getJSONObject("post_stream")
+        val post = stream.getJSONArray("posts").getJSONObject(0).put("post_number", 1)
+        mutate(post)
+        stream.put("stream", org.json.JSONArray().put(post.getLong("id")))
+        base.put("posts_count", 1).put("highest_post_number", 1)
+        serveJson("t/$topicId.json", base.toString())
+    }
+
     /** Serves a topic whose first post the caller can shape: body, reactions, anything. */
     fun serveTopic(topicId: Long, mutate: (org.json.JSONObject) -> Unit) {
         val base = org.json.JSONObject(repoFile("fixtures/discourse/topic-detail.json").readText())

@@ -11,6 +11,7 @@ import android.text.SpanWatcher
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import io.github.baba983.nativedo.core.di.AppContainer
 import io.github.baba983.nativedo.core.model.MentionCandidate
 import io.github.baba983.nativedo.core.model.Post
 import io.github.baba983.nativedo.feature.topic.data.TopicMentionRepository
@@ -24,9 +25,10 @@ import org.telegram.ui.ActionBar.BaseFragment
 import org.telegram.ui.ActionBar.Theme
 import org.telegram.ui.Components.ChatActivityEnterView
 import org.telegram.ui.Components.EditTextCaption
+import org.telegram.ui.Components.TextStyleSpan
 
 /**
- * The `@mention` or `#hashtag` token under the cursor: where it starts, where the cursor is inside
+ * The `@mention`, `#hashtag` or `:emoji` token under the cursor: where it starts, where the cursor is inside
  * it, where the run a pick replaces ends, and the prefix typed so far.
  */
 internal data class MentionToken(
@@ -64,7 +66,7 @@ private fun isHashtagBoundary(ch: Char): Boolean =
  * spaces, so what follows a `#` in it is the reader's sentence, never the rest of a slug.
  */
 private fun isTokenTail(trigger: Char, ch: Char): Boolean =
-    isMentionChar(ch) || trigger == '#' && ch == ':'
+    isMentionChar(ch) || trigger == '#' && ch == ':' || trigger == ':' && ch == '+'
 
 /**
  * The token [cursor] sits in, or null when the cursor is not inside one. Only the cursor's
@@ -72,6 +74,15 @@ private fun isTokenTail(trigger: Char, ch: Char): Boolean =
  */
 internal fun mentionTokenAt(text: CharSequence, cursor: Int): MentionToken? {
     if (cursor <= 0 || cursor > text.length) return null
+    var colon = cursor - 1
+    while (colon >= 0 && isTokenTail(':', text[colon])) colon--
+    if (colon >= 0 && text[colon] == ':' && colon + 1 < cursor &&
+        (colon == 0 || isMentionBoundary(text[colon - 1]) || text[colon - 1] in "，。！？、：")) {
+        var end = cursor
+        while (end < text.length && isTokenTail(':', text[end])) end++
+        if (text.getOrNull(end) == ':' || protectedRanges(text).any { it.first < end && it.last >= colon }) return null
+        return MentionToken(':', colon, cursor, end, text.subSequence(colon + 1, cursor).toString())
+    }
     var start = cursor - 1
     while (start >= 0) {
         val ch = text[start]
@@ -79,7 +90,7 @@ internal fun mentionTokenAt(text: CharSequence, cursor: Int): MentionToken? {
         if (!isHashtagChar(ch)) return null
         start--
     }
-    if (start < 0) return null
+    if (start < 0 || protectedRanges(text).any { start in it }) return null
     val trigger = text[start]
     val query = text.subSequence(start + 1, cursor)
     if (trigger == '@') {
@@ -113,6 +124,7 @@ internal fun mentionInsertion(text: CharSequence, token: MentionToken, username:
     if (text.subSequence(token.cursor, token.end).any { !isTokenTail(token.trigger, it) }) return null
     val cleaned = username.trim().removePrefix(token.trigger.toString())
     if (cleaned.isEmpty()) return null
+    if (token.trigger == ':') return ":$cleaned:"
     val needsSpace = token.end >= text.length || !text[token.end].isWhitespace()
     return "${token.trigger}$cleaned" + if (needsSpace) " " else ""
 }
@@ -214,6 +226,17 @@ class DiscourseMentions internal constructor(
     private var queryJob: Job? = null
     private var token: MentionToken? = null
     private var local: List<MentionCandidate> = emptyList()
+    private var shortcodes: ComposerShortcodes? = null
+
+    internal fun enableShortcodes(container: AppContainer) {
+        shortcodes = ComposerShortcodes(field, container, scope, panel) {
+            if (token?.trigger == ':') {
+                lastState = null
+                schedule()
+            }
+        }
+        shortcodes?.render()
+    }
 
     /** Set while this class rewrites the field itself, so the watchers do not re-enter. */
     private var applying = false
@@ -231,12 +254,15 @@ class DiscourseMentions internal constructor(
     private var lastState: Pair<String, Int>? = null
 
     private val watcher = object : TextWatcher {
-        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {
+            shortcodes?.beforeChange(s, start, count, after)
+        }
         override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
         override fun afterTextChanged(s: Editable?) {
             if (applying) return
             ensureSelectionWatcher()
             if (paused || destroyed) return
+            if (s != null) shortcodes?.afterChange(s)
             schedule()
         }
     }
@@ -246,9 +272,22 @@ class DiscourseMentions internal constructor(
      * move it without typing; a text watcher alone sees neither. Selection is a span pair, so a
      * {@link SpanWatcher} on the same editable sees the caret land wherever it lands.
      */
-    private val selectionWatcher = object : SpanWatcher {
-        override fun onSpanAdded(text: Spannable, what: Any, start: Int, end: Int) {}
-        override fun onSpanRemoved(text: Spannable, what: Any, start: Int, end: Int) {}
+    private val selectionWatcher = object : SpanWatcher, android.text.NoCopySpan {
+        override fun onSpanAdded(text: Spannable, what: Any, start: Int, end: Int) {
+            if (what === Selection.SELECTION_END && !applying) schedule() else styleChanged(what)
+        }
+
+        override fun onSpanRemoved(text: Spannable, what: Any, start: Int, end: Int) {
+            if (!paused && !destroyed && !applying) shortcodes?.spanRemoved()
+            styleChanged(what)
+        }
+
+        private fun styleChanged(what: Any) {
+            if (what !is TextStyleSpan || paused || destroyed || applying) return
+            shortcodes?.render()
+            lastState = null
+            schedule()
+        }
         override fun onSpanChanged(
             text: Spannable,
             what: Any,
@@ -259,8 +298,9 @@ class DiscourseMentions internal constructor(
         ) {
             if (applying || paused || destroyed) return
             if (what === Selection.SELECTION_START || what === Selection.SELECTION_END) {
+                if (what === Selection.SELECTION_END) shortcodes?.selectionChanged()
                 schedule()
-            }
+            } else styleChanged(what)
         }
     }
 
@@ -304,7 +344,11 @@ class DiscourseMentions internal constructor(
         if (paused || destroyed) return
         val editable = field.text ?: return
         val cursor = field.selectionStart
-        if (cursor < 0 || cursor > editable.length) return
+        if (cursor !in 0..editable.length || field.selectionEnd != cursor) {
+            lastState = null
+            if (token != null) dismiss()
+            return
+        }
         val state = editable.toString() to cursor
         if (state == lastState) return
         lastState = state
@@ -322,6 +366,11 @@ class DiscourseMentions internal constructor(
 
         if (next == null) {
             panel.hide()
+            return
+        }
+
+        if (next.trigger == ':') {
+            panel.submit(shortcodes?.candidates(next.query).orEmpty(), shortcodes)
             return
         }
 
@@ -359,19 +408,27 @@ class DiscourseMentions internal constructor(
     /** A candidate was picked: only the token under the caret is rewritten. */
     private fun apply(candidate: MentionCandidate) {
         val editable = field.text ?: return
-        val current = mentionTokenAt(editable, field.selectionStart) ?: token ?: return
+        if (field.selectionStart != field.selectionEnd) return
+        val current = mentionTokenAt(editable, field.selectionStart) ?: return
+        if (current != token || !panel.isShowing) return
         // A row still on its way out belongs to the token it was offered for, not to a new one.
         if ((current.trigger == '#') != candidate.hashtagKind.isNotEmpty()) return
+        if (current.trigger == ':' && !candidate.username.startsWith(current.query, true)) return
         val insertion = mentionInsertion(editable, current, candidate.username) ?: return
         generation++
         queryJob?.cancel()
         queryJob = null
         token = null
         applying = true
-        editable.replace(current.start, current.end, insertion)
-        field.setSelection(current.start + insertion.length)
-        applying = false
-        panel.hide()
+        try {
+            editable.replace(current.start, current.end, insertion)
+            field.setSelection((current.start + insertion.length).coerceAtMost(editable.length))
+            shortcodes?.render()
+        } finally {
+            lastState = null
+            applying = false
+            panel.hide()
+        }
     }
 
     /** The reader left the token, dismissed the panel, or the screen is going away. */
@@ -399,6 +456,7 @@ class DiscourseMentions internal constructor(
      */
     fun onResume() {
         paused = false
+        shortcodes?.render()
         lastState = null
         schedule()
     }

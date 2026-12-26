@@ -48,6 +48,7 @@ class DiscourseComposerTools(
     )!!
 
     init {
+        mentions.enableShortcodes(container)
         mentions.panel().setBackgroundDrawable(glassHost.createPanel(
             mentions.panel(), BlurredBackgroundProviderImpl.bottomPanelChatActivity(fragment.resourceProvider),
         ))

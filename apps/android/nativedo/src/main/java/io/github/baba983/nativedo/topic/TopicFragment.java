@@ -1649,7 +1649,7 @@ public class TopicFragment extends BaseFragment
                         if (composer != null) composer.setFieldText(applied);
                         saveDraft();
                     }
-                }, this::insertPollRaw, raw == null ? "" : raw.toString());
+                }, this::insertPollRaw, DiscourseComposerMarkdown.raw(raw));
         attachSheet.init();
         showDialog(attachSheet);
     }
@@ -6741,7 +6741,7 @@ public class TopicFragment extends BaseFragment
             return "";
         }
         CharSequence text = composer.getFieldText();
-        return text == null ? "" : text.toString();
+        return DiscourseComposerMarkdown.raw(text);
     }
 
     /** Puts [text] into the field without letting the restore be written back as a reply draft. */
@@ -7479,7 +7479,7 @@ public class TopicFragment extends BaseFragment
 
         @Override
         public void onMessageSend(CharSequence message, boolean notify, int scheduleDate, int scheduleRepeatPeriod, long payStars) {
-            String raw = message == null ? "" : message.toString().trim();
+            String raw = DiscourseComposerMarkdown.raw(message).trim();
             if (!raw.isEmpty()) {
                 if (editFloor >= 0) {
                     // The field is the post being edited, not a reply: this press sends an edit.

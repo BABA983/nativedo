@@ -57,6 +57,7 @@ public class DiscourseMentionsAdapter extends MentionsAdapter {
     private final DiscourseMentionsPanel panel;
 
     private final List<MentionCandidate> items = new ArrayList<>();
+    private ComposerShortcodes shortcodes;
     /** Per row, the peer upstream's cell binds; exactly one is non-null, and neither for a hashtag. */
     private final List<TLRPC.User> users = new ArrayList<>();
     private final List<TLRPC.Chat> chats = new ArrayList<>();
@@ -103,13 +104,18 @@ public class DiscourseMentionsAdapter extends MentionsAdapter {
      * draws its title and the {@code @} the site would insert.
      */
     public void submit(@NonNull List<MentionCandidate> next) {
+        submit(next, null);
+    }
+
+    void submit(@NonNull List<MentionCandidate> next, ComposerShortcodes shortcodes) {
+        this.shortcodes = shortcodes;
         items.clear();
         items.addAll(next);
         users.clear();
         chats.clear();
         String baseUrl = panel.mentionBaseUrl();
         for (MentionCandidate candidate : next) {
-            if (!candidate.getHashtagKind().isEmpty()) {
+            if (shortcodes != null || !candidate.getHashtagKind().isEmpty()) {
                 users.add(null);
                 chats.add(null);
             } else if (candidate.isGroup()) {
@@ -200,6 +206,19 @@ public class DiscourseMentionsAdapter extends MentionsAdapter {
         MentionCell cell = (MentionCell) holder.itemView;
         cell.setIsDarkTheme(panel.mentionIsDarkTheme());
         cell.setDivider(false);
+        org.telegram.ui.Components.BackupImageView avatar =
+                (org.telegram.ui.Components.BackupImageView) cell.getChildAt(0);
+        avatar.setRoundRadius(org.telegram.messenger.AndroidUtilities.dp(shortcodes == null ? 14 : 0));
+        if (shortcodes != null) {
+            MentionCandidate emoji = items.get(position);
+            cell.setText(emoji.getDisplayName());
+            android.graphics.Bitmap image = shortcodes.bitmap(emoji.getUsername());
+            if (image != null) {
+                avatar.setImageBitmap(image);
+                avatar.setVisibility(android.view.View.VISIBLE);
+            }
+            return;
+        }
         TLRPC.User user = position >= 0 && position < users.size() ? users.get(position) : null;
         if (user != null) {
             cell.setUser(user);
@@ -207,8 +226,6 @@ public class DiscourseMentionsAdapter extends MentionsAdapter {
             if (location != null) {
                 // MentionCell's first child is its upstream avatar view; the synthetic peer's
                 // account photo ask cannot carry the local animation location.
-                org.telegram.ui.Components.BackupImageView avatar =
-                        (org.telegram.ui.Components.BackupImageView) cell.getChildAt(0);
                 avatar.setImage(location, "50_50", avatar.getImageReceiver().getDrawable(), user);
             }
             return;

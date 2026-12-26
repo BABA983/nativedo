@@ -86,6 +86,7 @@ import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.ItemOptions;
 import io.github.baba983.nativedo.topic.DiscourseAvatars;
 import io.github.baba983.nativedo.topic.DiscourseComposerDelegate;
+import io.github.baba983.nativedo.topic.DiscourseComposerMarkdown;
 import io.github.baba983.nativedo.topic.DiscourseComposerTools;
 import io.github.baba983.nativedo.topic.ComposerVoiceController;
 import io.github.baba983.nativedo.topic.DiscourseImageBridge;
@@ -2180,7 +2181,7 @@ public class ChatChannelFragment extends BaseFragment {
         if (container == null || sending || channel == null || !channel.getCanPost()) {
             return;
         }
-        String message = text == null ? "" : text.toString().trim();
+        String message = DiscourseComposerMarkdown.raw(text).trim();
         if (stagedAttachments.isPreparing()) {
             if (composer != null && text != null) composer.setFieldText(text);
             showError("暂时无法发送", new java.io.IOException("请等待附件准备完成"));
@@ -2643,7 +2644,7 @@ public class ChatChannelFragment extends BaseFragment {
         replyTargetId = null;
         editingMessageId = message.getId();
         composer.setFieldText(message.getMessage());
-        replyPanel.show("编辑消息", excerptOf(message), () -> jumpToMessage(message.getId()));
+        replyPanel.showEdit("编辑消息", excerptOf(message), () -> jumpToMessage(message.getId()));
         composer.setFieldFocused();
         AndroidUtilities.showKeyboard(composer.getEditField());
     }
@@ -2856,7 +2857,7 @@ public class ChatChannelFragment extends BaseFragment {
             return;
         }
         String raw = sendingText != null ? sendingText : composer == null || composer.getFieldText() == null
-                ? "" : composer.getFieldText().toString();
+                ? "" : DiscourseComposerMarkdown.raw(composer.getFieldText());
         container.getChatDraftStore().save(draftOwner,
                 new io.github.baba983.nativedo.feature.chat.data.ChatDraft(raw, replyTargetId));
     }
@@ -3336,7 +3337,7 @@ public class ChatChannelFragment extends BaseFragment {
         if (composer == null || composer.getFieldText() == null) {
             return "";
         }
-        return composer.getFieldText().toString();
+        return DiscourseComposerMarkdown.raw(composer.getFieldText());
     }
 
     ChatChannel channelForTest() {

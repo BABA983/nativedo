@@ -102,7 +102,11 @@ public class DiscourseMentionsPanel extends MentionsContainerView implements Nat
 
     /** Shows the ordered candidates, or hides the panel when there are none. */
     public void submit(List<MentionCandidate> candidates) {
-        adapter().submit(candidates);
+        submit(candidates, null);
+    }
+
+    void submit(List<MentionCandidate> candidates, ComposerShortcodes shortcodes) {
+        adapter().submit(candidates, shortcodes);
         updateVisibility(!candidates.isEmpty());
         refreshRows();
     }

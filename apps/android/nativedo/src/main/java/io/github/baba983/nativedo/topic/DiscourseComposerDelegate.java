@@ -119,6 +119,9 @@ public abstract class DiscourseComposerDelegate
 
     @Override
     public void onTextSpansChanged(CharSequence text) {
+        // Formatting is an edit even when no characters changed. Reuse the owner's draft path
+        // without sending a new typing/presence announcement for a selection menu action.
+        onTextChanged(text, false, true);
     }
 
     @Override

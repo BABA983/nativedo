@@ -322,7 +322,7 @@ public class NewTopicFragment extends BaseFragment {
         final io.github.baba983.nativedo.app.SharedContent taken = shared;
         shared = null;
         CharSequence written = composer.getFieldText();
-        StringBuilder raw = new StringBuilder(written == null ? "" : written);
+        StringBuilder raw = new StringBuilder(DiscourseComposerMarkdown.raw(written));
         String text = taken.getText();
         if (titleField.length() == 0) {
             titleField.setText(taken.getTitle());
@@ -532,7 +532,7 @@ public class NewTopicFragment extends BaseFragment {
                         if (composer != null) composer.setFieldText(applied);
                         saveDraft();
                     }
-                }, this::insertPollRaw, raw == null ? "" : raw.toString());
+                }, this::insertPollRaw, DiscourseComposerMarkdown.raw(raw));
         attachSheet.init();
         showDialog(attachSheet);
     }
@@ -852,7 +852,7 @@ public class NewTopicFragment extends BaseFragment {
         }
         String title = titleField == null ? "" : titleField.getText().toString();
         String raw = sendingRaw != null ? sendingRaw : composer == null || composer.getFieldText() == null
-                ? "" : composer.getFieldText().toString();
+                ? "" : DiscourseComposerMarkdown.raw(composer.getFieldText());
         if (privateMessageMode) {
             String recipients = recipientsField == null ? "" : recipientsField.getText().toString();
             PrivateMessageDraft draft = new PrivateMessageDraft(title, recipients, raw);
@@ -1177,7 +1177,7 @@ public class NewTopicFragment extends BaseFragment {
             return;
         }
         String title = titleField == null ? "" : titleField.getText().toString().trim();
-        String raw = message == null ? "" : message.toString().trim();
+        String raw = DiscourseComposerMarkdown.raw(message).trim();
         if (raw.isEmpty()) {
             return;
         }

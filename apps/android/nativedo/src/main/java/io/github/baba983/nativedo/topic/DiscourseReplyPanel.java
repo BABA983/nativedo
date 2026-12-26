@@ -78,7 +78,7 @@ public final class DiscourseReplyPanel {
 
     /** Shows the strip for a post the reader is answering; a tap on it runs [onJump]. */
     public void show(CharSequence name, CharSequence text, Runnable onJump) {
-        show(name, text, onJump, CANCEL_REPLY);
+        show(name, text, onJump, false);
     }
 
     /**
@@ -87,14 +87,20 @@ public final class DiscourseReplyPanel {
      * close reads its own wording per mode ({@code AccDescrCancelEdit} while editing,
      * {@code AccDescrCancelReply} while replying; ChatActivity 14799/15051).
      */
-    void showEdit(CharSequence label) {
-        show(label, "", null, CANCEL_EDIT);
+    public void showEdit(CharSequence label) {
+        showEdit(label, "", null);
     }
 
-    private void show(CharSequence name, CharSequence text, Runnable onJump, CharSequence cancelLabel) {
+    public void showEdit(CharSequence label, CharSequence excerpt, Runnable onJump) {
+        show(label, excerpt, onJump, true);
+    }
+
+    private void show(CharSequence name, CharSequence text, Runnable onJump, boolean editing) {
         jumpAction = onJump;
-        close.setContentDescription(cancelLabel);
-        reply.current().icon.setImageResource(org.telegram.messenger.R.drawable.ic_ab_reply);
+        close.setContentDescription(editing ? CANCEL_EDIT : CANCEL_REPLY);
+        reply.setClickable(onJump != null);
+        reply.current().icon.setImageResource(editing
+                ? org.telegram.messenger.R.drawable.group_edit : org.telegram.messenger.R.drawable.ic_ab_reply);
         reply.current().name.setText(name);
         reply.current().obj.setText(text);
         composer.showTopView(true, false);
