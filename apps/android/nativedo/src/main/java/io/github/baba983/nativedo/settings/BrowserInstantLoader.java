@@ -10,6 +10,7 @@ import android.webkit.WebView;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.ui.ArticleViewer;
 import org.telegram.ui.web.BotWebViewContainer.MyWebView;
 import org.telegram.ui.web.WebInstantView;
 
@@ -120,7 +121,11 @@ final class BrowserInstantLoader extends WebInstantView.Loader {
             pending = null;
         }
         if (page != null) {
-            WebInstantView.recycle(page);
+            // Opening Instant View transfers this snapshot to the sheet's history. The sheet
+            // recycles it on pop or destruction even if the underlying document reloads first.
+            if (ArticleViewer.activeSheets.stream().noneMatch(viewer -> viewer.pagesStack.contains(page))) {
+                WebInstantView.recycle(page);
+            }
             page = null;
         }
     }

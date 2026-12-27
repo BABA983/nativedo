@@ -559,7 +559,7 @@ public class Browser {
         if (tabs != null && tabs.tryReopenTab(url) != null) {
             return true;
         }
-        BaseFragment fragment = LaunchActivity.getSafeLastFragment();
+        BaseFragment fragment = io.github.baba983.nativedo.hooks.NativeDoHooks.getSafeLastFragment(context);
         if (fragment != null && fragment.getArticleViewer() != null) {
             fragment.getArticleViewer().open(url, progress);
             return true;

@@ -6245,7 +6245,7 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
         }
         parentActivity = null;
         parentFragment = null;
-        Instance = null;
+        Instance = io.github.baba983.nativedo.hooks.NativeDoHooks.remainingArticleViewer(Instance, this);
     }
 
     public boolean isVisible() {
@@ -15702,7 +15702,7 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
                 currentInstantLoader.recycle();
                 currentInstantLoader = null;
             }
-            currentInstantLoader = io.github.baba983.nativedo.hooks.NativeDoHooks.instantLoader(currentAccount);
+            currentInstantLoader = io.github.baba983.nativedo.hooks.NativeDoHooks.instantLoader(currentAccount, this);
             currentInstantLoader.start(getWebView());
             return currentInstantLoader;
         }

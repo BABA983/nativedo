@@ -896,6 +896,14 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
         if (activeInstanceCount == 0) {
             releaseSharedViewers();
         }
+        // makeSheet creates independent viewers outside both the singleton and fragment stack.
+        // release() removes them from activeSheets; minimized tabs already left it. Check the
+        // current attachment, not the context captured before a tab moved to another window.
+        for (ArticleViewer viewer : new ArrayList<>(ArticleViewer.activeSheets)) {
+            if (viewer.sheet.fragment != null && viewer.sheet.fragment.getParentActivity() == this) {
+                viewer.sheet.dismissInstant();
+            }
+        }
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.needSetDayNightTheme);
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.needCheckSystemBarColors);
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.didSetNewTheme);

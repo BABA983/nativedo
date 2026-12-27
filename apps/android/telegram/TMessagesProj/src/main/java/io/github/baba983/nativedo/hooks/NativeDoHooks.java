@@ -537,6 +537,13 @@ public final class NativeDoHooks {
     }
 
     public static void invalidateWebRequests(android.webkit.WebView source) {
+        // Main-frame navigation replaces the document even when URL and progress are unchanged.
+        java.lang.ref.WeakReference<org.telegram.ui.ArticleViewer.PageLayout> owner = readerPages.remove(source);
+        org.telegram.ui.ArticleViewer.PageLayout page = owner == null ? null : owner.get();
+        if (page != null && page.getWebView() == source && page.currentInstantLoader != null) {
+            page.currentInstantLoader.recycle();
+            page.currentInstantLoader = null;
+        }
         android.app.Activity host = org.telegram.messenger.AndroidUtilities.findActivity(source.getContext());
         if (host instanceof WebRequestHost) ((WebRequestHost) host).invalidateWebRequests(source);
     }
@@ -686,6 +693,19 @@ public final class NativeDoHooks {
     public static org.telegram.ui.ActionBar.BaseFragment getSafeLastFragment() {
         BrowserHost host = currentHost();
         return host == null ? null : host.getSafeLastFragment();
+    }
+
+    public static org.telegram.ui.ActionBar.BaseFragment getSafeLastFragment(android.content.Context context) {
+        BrowserHost host = hostFor(context);
+        if (host != null) return host.getSafeLastFragment();
+        // LaunchActivity's own fallback is the global shell, never a substitute for a dead owner.
+        return org.telegram.ui.LaunchActivity.instance == null ? null : org.telegram.ui.LaunchActivity.getSafeLastFragment();
+    }
+
+    public static org.telegram.ui.ActionBar.BaseFragment getLastFragment(android.content.Context context) {
+        BrowserHost host = hostFor(context);
+        if (host != null) return host.getLastFragment();
+        return org.telegram.ui.LaunchActivity.instance == null ? null : org.telegram.ui.LaunchActivity.getLastFragment();
     }
 
     /** Sheets belong to the activity that opened them, not Telegram's absent LaunchActivity. */
@@ -844,10 +864,21 @@ public final class NativeDoHooks {
         return true;
     }
 
-    public static org.telegram.ui.web.WebInstantView.Loader instantLoader(int account) {
+    /** Dismissing an independent sheet must not orphan the shared viewer in another window. */
+    public static org.telegram.ui.ArticleViewer remainingArticleViewer(org.telegram.ui.ArticleViewer singleton,
+                                                                       org.telegram.ui.ArticleViewer destroyed) {
+        return singleton == destroyed ? null : singleton;
+    }
+
+    // UI thread only. A page owns its WebView, so neither side may be retained here.
+    private static final java.util.WeakHashMap<android.webkit.WebView,
+            java.lang.ref.WeakReference<org.telegram.ui.ArticleViewer.PageLayout>> readerPages = new java.util.WeakHashMap<>();
+
+    public static org.telegram.ui.web.WebInstantView.Loader instantLoader(int account, org.telegram.ui.ArticleViewer.PageLayout page) {
         // The app installs this once. A disappearing host must not turn a late load into tgnet.
-        return browserPolicy != null ? browserPolicy.localReader(account)
-                : new org.telegram.ui.web.WebInstantView.Loader(account);
+        if (browserPolicy == null) return new org.telegram.ui.web.WebInstantView.Loader(account);
+        readerPages.put(page.getWebView(), new java.lang.ref.WeakReference<>(page));
+        return browserPolicy.localReader(account);
     }
 
     public static void releaseInstantLoaders(org.telegram.ui.ArticleViewer.PageLayout[] pages) {

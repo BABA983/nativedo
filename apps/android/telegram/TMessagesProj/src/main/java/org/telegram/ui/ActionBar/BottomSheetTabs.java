@@ -98,7 +98,7 @@ public class BottomSheetTabs extends FrameLayout {
     }
 
     public void openTab(WebTabData tab) {
-        BaseFragment lastFragment = LaunchActivity.getLastFragment();
+        BaseFragment lastFragment = io.github.baba983.nativedo.hooks.NativeDoHooks.getLastFragment(getContext());
         if (lastFragment == null || lastFragment.getParentActivity() == null) return;
         if (lastFragment instanceof ChatActivity) {
             if (((ChatActivity) lastFragment).getChatActivityEnterView() != null) {

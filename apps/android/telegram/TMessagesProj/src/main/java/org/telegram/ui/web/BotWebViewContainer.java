@@ -4676,7 +4676,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                     final String fromUrl = getUrl();
                     if (MessagesController.getInstance(UserConfig.selectedAccount).isWebBrowserInAppEnabled()) {
                         if (botWebViewContainer == null) return false;
-                        BaseFragment lastFragment = LaunchActivity.getSafeLastFragment();
+                        BaseFragment lastFragment = io.github.baba983.nativedo.hooks.NativeDoHooks.getSafeLastFragment(view.getContext());
                         if (lastFragment == null) return false;
                         if (lastFragment.getParentLayout() instanceof ActionBarLayout) {
                             lastFragment = ((ActionBarLayout) lastFragment.getParentLayout()).getSheetFragment();

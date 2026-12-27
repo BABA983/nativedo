@@ -127,7 +127,9 @@ internal class PostLinkBrowserTest {
         // Browser transitions hold NotificationCenter.doOnIdle, including the next test's load.
         harness.idleClock(600)
         // A still-started shell would count as a second visible window in the next test.
-        runCatching { harness.activity }.getOrNull()?.let { android.app.Instrumentation().callActivityOnStop(it) }
+        runCatching { harness.activity }.getOrNull()?.takeUnless { it.isDestroyed }?.let {
+            android.app.Instrumentation().callActivityOnStop(it)
+        }
         site.stop()
         // Upstream's browser history is process-wide; a page this test visited must not put the
         // History row in front of the next one. clearHistory is safe when nothing was loaded.
@@ -577,6 +579,101 @@ internal class PostLinkBrowserTest {
         system(android.content.pm.PackageManager.PERMISSION_GRANTED)
         assertEquals(listOf(false, false, true, false), answers)
         harness.assertNoTelegramSideEffects()
+    }
+
+    // A second shell owns the global fragment, not links or popups from the first shell.
+    @Test
+    fun linksAndPopupsStayInTheirOriginatingWindow() {
+        val first = harness.bootApp()
+        harness.await("feed") { rowCount() == 2 }
+        val layout = NativeDoHooks.getSafeLastFragment().parentLayout as ActionBarLayout
+        val second = org.robolectric.Robolectric.buildActivity(first.javaClass).setup().visible()
+        try {
+            harness.await("second shell") { NativeDoHooks.getSafeLastFragment()?.parentActivity === second.get() }
+            val other = NativeDoHooks.getSafeLastFragment().parentLayout as ActionBarLayout
+            assertTrue(org.telegram.messenger.browser.Browser.openInTelegramBrowser(first, LINK, null))
+            harness.idleClock(800)
+            val fragment = checkNotNull(layout.getSheetFragment(false))
+            val sheet = fragment.sheetsStack.single() as ArticleViewer.Sheet
+            val web: android.webkit.WebView = checkNotNull(sheet.articleViewer.lastWebView)
+            val transport = web.WebViewTransport()
+            val reply = android.os.Handler(android.os.Looper.getMainLooper()).obtainMessage(1, transport)
+            assertTrue(org.robolectric.Shadows.shadowOf(web).webChromeClient.onCreateWindow(web, false, true, reply))
+            val popup = fragment.sheetsStack.last() as ArticleViewer.Sheet
+            assertTrue(popup !== sheet)
+            assertSame(popup.articleViewer.lastWebView, transport.webView)
+            assertTrue(other.getSheetFragment(false)?.sheetsStack.isNullOrEmpty())
+            harness.idleClock(800)
+        } finally {
+            second.pause().stop().destroy()
+        }
+        assertEquals(2, layout.getSheetFragment(false).sheetsStack.size)
+    }
+
+    @Test
+    fun destroyingTheWindowReleasesItsIndependentSheetAndWebView() {
+        val sheet = openBrowser()
+        val viewer = sheet.articleViewer
+        val web: android.webkit.WebView = checkNotNull(viewer.lastWebView)
+        harness.activity.onConfigurationChanged(android.content.res.Configuration(harness.activity.resources.configuration).apply {
+            orientation = android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        })
+        assertFalse(org.robolectric.Shadows.shadowOf(web).wasDestroyCalled())
+        val loader = checkNotNull(viewer.pages[0].loadInstant())
+        assertTrue(viewer in ArticleViewer.activeSheets)
+        destroyWindow()
+        assertFalse(viewer in ArticleViewer.activeSheets)
+        assertTrue(viewer.pagesStack.isEmpty())
+        assertTrue(org.robolectric.Shadows.shadowOf(web).wasDestroyCalled())
+        assertNull(viewer.pages[0].currentInstantLoader)
+        assertTrue(loader.isDone)
+    }
+
+    @Test
+    fun minimizedWebViewBelongsToItsTabUntilClosed() {
+        val sheet = openBrowser()
+        val web: android.webkit.WebView = checkNotNull(sheet.articleViewer.lastWebView)
+        val tabs = checkNotNull(NativeDoHooks.getBottomSheetTabs(harness.activity))
+        // Use the overlay's ownership handoff without the device-only hardware preview capture.
+        val tab = sheet.saveState()
+        tabs.pushTab(tab)
+        sheet.release()
+        try {
+            destroyWindow()
+            assertTrue(tab in tabs.getTabs())
+            assertFalse(org.robolectric.Shadows.shadowOf(web).wasDestroyCalled())
+        } finally {
+            tabs.removeTab(tab, true)
+        }
+        assertTrue(org.robolectric.Shadows.shadowOf(web).wasDestroyCalled())
+    }
+
+    private fun destroyWindow() {
+        android.app.Instrumentation().apply {
+            callActivityOnPause(harness.activity)
+            callActivityOnStop(harness.activity)
+            callActivityOnDestroy(harness.activity)
+        }
+    }
+
+    @Test
+    fun sameAddressReloadRetiresTheReaderBeforeOldJavascriptReturns() {
+        val page = openBrowser().articleViewer.pages[0]
+        val web: android.webkit.WebView = checkNotNull(page.webView)
+        val shadow = org.robolectric.Shadows.shadowOf(web)
+        val old = checkNotNull(page.loadInstant())
+        val reply = checkNotNull(shadow.lastEvaluatedJavascriptCallback)
+        assertFalse(old.isDone)
+        shadow.webViewClient.onPageStarted(web, LINK, null)
+        assertTrue(old.isDone)
+        assertNull(page.currentInstantLoader)
+        val fresh = checkNotNull(page.loadInstant())
+        assertTrue(fresh !== old)
+        reply.onReceiveValue("\"<html>previous document</html>\"")
+        assertNull(old.webPage)
+        assertSame(fresh, page.currentInstantLoader)
+        assertFalse(fresh.isDone)
+        fresh.cancel()
     }
 
     // Failure modes: a host overflow waits forever on Telegram or on a missing JS callback;
