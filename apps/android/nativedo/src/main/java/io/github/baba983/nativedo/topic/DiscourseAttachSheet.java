@@ -5,6 +5,7 @@
 package io.github.baba983.nativedo.topic;
 
 import android.content.Context;
+import android.content.Intent;
 import android.net.Uri;
 import android.text.SpannableStringBuilder;
 import android.widget.EditText;
@@ -16,6 +17,7 @@ import org.telegram.messenger.MediaController;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.VideoEditedInfo;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
@@ -111,8 +113,8 @@ public class DiscourseAttachSheet extends ChatAttachAlert
     private int selectionStart, selectionEnd;
     private Bulletin richUndo;
     private boolean applied;
-    /** The refusal a video the reader edited in the editor gets, while it is up. */
-    private AlertDialog editedVideoRefusal;
+    private AlertDialog editRefusal;
+    private boolean awaitingPicker;
 
     /**
      * @param host         the screen hosting the sheet; upstream uses it for the activity and the
@@ -136,6 +138,57 @@ public class DiscourseAttachSheet extends ChatAttachAlert
         // system-file entry. Upstream's Telegram send never runs because the delegate is this.
         setDelegate((ChatAttachViewDelegate) this);
         setDocumentsDelegate(this);
+        // Like ChatActivity, request the initial snapshot even when no permission result is due.
+        getPhotoLayout().loadGalleryPhotos();
+        // The gallery recomputes these rows on every selection change, including in preview.
+        selectedMenuItem.setSubMenuDelegate(new ActionBarMenuItem.ActionBarSubMenuItemDelegate() {
+            @Override
+            public void onShowSubMenu() {
+                selectedMenuItem.hideSubItem(ChatAttachAlertPhotoLayout.group);
+                selectedMenuItem.hideSubItem(ChatAttachAlertPhotoLayout.quality);
+            }
+
+            @Override
+            public void onHideSubMenu() {
+            }
+        });
+        selectedMenuItem.setDelegate(id -> {
+            if (destroyed || isDismissed()) return;
+            if (id == ChatAttachAlertPhotoLayout.open_in) {
+                // Upstream launches ACTION_PICK with request 1, owned by Telegram's ChatActivity.
+                if (getCurrentAttachLayout() == getPhotoLayout() && getPhotoLayout().getSelectedItemsCount() == 0) {
+                    dismiss(true);
+                    listener.onAttachAction(Action.GALLERY);
+                }
+            } else {
+                actionBar.getActionBarMenuOnItemClick().onItemClick(id);
+            }
+        });
+    }
+
+    /** The activity forwards results to its current top screen, not necessarily the picker owner. */
+    public void openPicker(BaseFragment owner, int requestCode, String mimeType) {
+        if (owner != getBaseFragment() || awaitingPicker) return;
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType(mimeType);
+        try {
+            owner.startActivityForResult(intent, requestCode);
+            awaitingPicker = true;
+        } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
+            BulletinFactory.of(owner).createSimpleBulletin(org.telegram.messenger.R.raw.error,
+                    "无法打开系统文件选择器", true).show();
+        }
+    }
+
+    @Nullable
+    public Uri takePickerResult(int resultCode, @Nullable Intent data) {
+        if (!awaitingPicker) return null;
+        awaitingPicker = false;
+        if (resultCode != android.app.Activity.RESULT_OK || data == null
+                || (ownsDraft != null && !ownsDraft.getAsBoolean())) return null;
+        Uri uri = data.getData();
+        return uri != null && "content".equals(uri.getScheme()) ? uri : null;
     }
 
     /**
@@ -240,7 +293,7 @@ public class DiscourseAttachSheet extends ChatAttachAlert
      */
     @Override
     public void dismissInternal() {
-        dismissEditedVideoRefusal();
+        dismissEditRefusal();
         super.dismissInternal();
         if (!destroyed) {
             onDestroy();
@@ -256,7 +309,7 @@ public class DiscourseAttachSheet extends ChatAttachAlert
     @Override
     public void onPause() {
         if (!destroyed) {
-            dismissEditedVideoRefusal();
+            dismissEditRefusal();
             if (!isDismissed() && articleRows != null
                     && getCurrentAttachLayout() instanceof ChatAttachAlertRichLayout) {
                 onRichAttachPersistDraft(articleRows);
@@ -392,7 +445,7 @@ public class DiscourseAttachSheet extends ChatAttachAlert
     // ------------------------------------------------------ ChatAttachViewDelegate
 
     /**
-     * The alert's own done action. Action 7 is the gallery's exit: the reader's selected device
+     * The gallery's Done (7) and Send as file (4) both attach the exact selected bytes: device
      * images become local URIs for the screen's upload path, then the sheet closes. Every other
      * button is Telegram's and is not run - this sheet has no Telegram send.
      *
@@ -404,18 +457,20 @@ public class DiscourseAttachSheet extends ChatAttachAlert
     @Override
     public void didPressedButton(int button, boolean arg, boolean notify, int scheduleDate,
             int scheduleRepeatPeriod, long effectId, boolean invertMedia, boolean forceDocument, long payStars) {
-        if (button != 7) {
+        if (destroyed || isDismissed() || (button != 7 && button != 4)) {
             return;
         }
         List<MediaController.PhotoEntry> selection = selectedPhotoEntries();
         if (hasEditedVideo(selection)) {
-            // The alert marked its send button as pressed before handing the action over; this
-            // refusal hands nothing over, so the button must work again once the videos are gone.
-            setButtonPressed(false);
-            showEditedVideoRefusal();
+            showEditRefusal("无法上传已编辑的视频", "这个视频在编辑器里做过修剪、裁剪、涂画或滤镜，附件上传只能发送原文件。"
+                    + "请取消选择这个视频，或改选未编辑的视频。");
             return;
         }
         List<Uri> picked = photoUris(selection);
+        if (picked == null) {
+            showEditRefusal("无法上传已编辑的图片", "未找到编辑后的图片，原图不会上传。请重新编辑或取消选择这张图片。");
+            return;
+        }
         if (!picked.isEmpty()) {
             listener.onAttachUris(picked);
         }
@@ -481,12 +536,29 @@ public class DiscourseAttachSheet extends ChatAttachAlert
     }
 
     /** Those entries as local URIs for the screen's upload path, in the same order. */
+    @Nullable
     private List<Uri> photoUris(List<MediaController.PhotoEntry> entries) {
         List<Uri> uris = new ArrayList<>();
         for (MediaController.PhotoEntry photo : entries) {
-            String path = photo.imagePath != null ? photo.imagePath : photo.path;
-            if (path != null && !path.isEmpty()) {
-                uris.add(Uri.fromFile(new File(path)));
+            boolean editedStill = !photo.isVideo && (photo.imagePath != null || photo.isCropped || photo.isPainted
+                    || photo.isFiltered || !isEmptyCrop(photo.cropState) || photo.savedFilterState != null
+                    || photo.paintPath != null || photo.filterPath != null || photo.fullPaintPath != null
+                    || photo.croppedPaintPath != null || (photo.mediaEntities != null && !photo.mediaEntities.isEmpty())
+                    || (photo.croppedMediaEntities != null && !photo.croppedMediaEntities.isEmpty()));
+            if (editedStill) {
+                if (photo.imagePath == null || photo.imagePath.isEmpty()) return null;
+                File output = new File(photo.imagePath);
+                try {
+                    if (!output.isFile() || !output.canRead() || output.length() == 0
+                            || (photo.path != null && output.getCanonicalFile().equals(new File(photo.path).getCanonicalFile()))) {
+                        return null;
+                    }
+                } catch (java.io.IOException | SecurityException unreadable) {
+                    return null;
+                }
+                uris.add(Uri.fromFile(output));
+            } else if (photo.path != null && !photo.path.isEmpty()) {
+                uris.add(Uri.fromFile(new File(photo.path)));
             }
         }
         return uris;
@@ -519,7 +591,9 @@ public class DiscourseAttachSheet extends ChatAttachAlert
             return false;
         }
         // The editor's own marks on the entry: a crop, a filter or paint it applied.
-        if (photo.isCropped || photo.isFiltered || photo.isPainted) {
+        if (photo.isCropped || photo.isFiltered || photo.isPainted || photo.savedFilterState != null
+                || photo.paintPath != null || photo.coverPath != null || photo.isMuted
+                || (photo.mediaEntities != null && !photo.mediaEntities.isEmpty())) {
             return true;
         }
         if (!isEmptyCrop(photo.cropState)) {
@@ -561,12 +635,13 @@ public class DiscourseAttachSheet extends ChatAttachAlert
     }
 
     /**
-     * Says why an edited video cannot be attached, over the sheet the reader chose it in. It stays
+     * Says why edited media cannot be attached, over the sheet the reader chose it in. It stays
      * up until the reader dismisses it; the sheet, the selection and the draft are untouched, so
      * unselecting the video and pressing Done again is all it takes.
      */
-    private void showEditedVideoRefusal() {
-        if (editedVideoRefusal != null && editedVideoRefusal.isShowing()) {
+    private void showEditRefusal(String title, String message) {
+        setButtonPressed(false);
+        if (editRefusal != null && editRefusal.isShowing()) {
             return;
         }
         Context context = getContext();
@@ -574,24 +649,23 @@ public class DiscourseAttachSheet extends ChatAttachAlert
             return;
         }
         AlertDialog refusal = new AlertDialog.Builder(context, resourcesProvider)
-                .setTitle("无法上传已编辑的视频")
-                .setMessage("这个视频在编辑器里做过修剪、裁剪、涂画或滤镜，附件上传只能发送原文件。"
-                        + "请取消选择这个视频，或改选未编辑的视频。")
+                .setTitle(title)
+                .setMessage(message)
                 .setPositiveButton("好", null)
                 .create();
         refusal.setOnDismissListener(dialog -> {
-            if (editedVideoRefusal == dialog) {
-                editedVideoRefusal = null;
+            if (editRefusal == dialog) {
+                editRefusal = null;
             }
         });
-        editedVideoRefusal = refusal;
+        editRefusal = refusal;
         refusal.show();
     }
 
     /** The refusal is this sheet's own window: it never outlives the sheet or its screen. */
-    private void dismissEditedVideoRefusal() {
-        AlertDialog refusal = editedVideoRefusal;
-        editedVideoRefusal = null;
+    private void dismissEditRefusal() {
+        AlertDialog refusal = editRefusal;
+        editRefusal = null;
         if (refusal != null && refusal.isShowing()) {
             refusal.dismiss();
         }

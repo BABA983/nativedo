@@ -6,12 +6,17 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
 import android.view.ViewAnimationUtils;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.webkit.ValueCallback;
+import android.webkit.PermissionRequest;
+import android.webkit.WebChromeClient;
+import android.webkit.WebView;
 import android.window.BackEvent;
 import android.window.OnBackAnimationCallback;
 import android.window.OnBackInvokedCallback;
@@ -21,6 +26,7 @@ import android.widget.ImageView;
 
 import androidx.annotation.NonNull;
 import androidx.core.graphics.ColorUtils;
+import androidx.core.util.Consumer;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 
@@ -29,6 +35,7 @@ import org.telegram.messenger.AnimationNotificationsLocker;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.NotificationCenter;
+import org.telegram.messenger.browser.Browser;
 import org.telegram.ui.ActionBar.ActionBarLayout;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.BottomSheetTabs;
@@ -67,7 +74,17 @@ import io.github.baba983.nativedo.sessionui.SessionUi;
  * own {@code MainTabsActivity}.</p>
  */
 public class NativeDoActivity extends Activity implements NotificationCenter.NotificationCenterDelegate,
-        INavigationLayout.INavigationLayoutDelegate {
+        INavigationLayout.INavigationLayoutDelegate, NativeDoHooks.WebRequestHost {
+
+    private static final int WEB_PICK = 0x4e60, WEB_GRANT = 0x4e61;
+    private WebView requestingPage;
+    private String requestingUrl;
+    private ValueCallback<Uri[]> webFiles;
+    private boolean multipleFiles;
+    private Consumer<Boolean> webGrant;
+    private java.lang.ref.WeakReference<PermissionRequest> webPrompt = new java.lang.ref.WeakReference<>(null);
+    private java.lang.ref.WeakReference<WebView> promptPage = new java.lang.ref.WeakReference<>(null);
+    private static java.lang.ref.WeakReference<NativeDoActivity> tabsOwner = new java.lang.ref.WeakReference<>(null);
 
     private ActionBarLayout actionBarLayout;
     /** The per-activity sheet stack LaunchActivity normally owns. */
@@ -862,6 +879,7 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
     protected void onDestroy() {
         // The gate's answer may still be on its way; from here on it lands on a dead shell.
         destroyed = true;
+        finishWebRequest(null, false);
         stopSessionObservation();
         // LaunchActivity:6856-6861. The shell count is decremented first, so the shared viewers
         // are released only when this was the last one: a configuration change's replacement
@@ -931,9 +949,129 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
         }
     }
 
+    // Unlike LaunchActivity's process-wide broadcast, a picker must never answer a second tab.
+    private boolean currentPage(WebView view) {
+        if (destroyed || view == null || !view.isAttachedToWindow() || browserHost == null) return false;
+        BaseFragment top = browserHost.getSafeLastFragment();
+        if (top == null || !(top.getParentLayout() instanceof ActionBarLayout layout)) return false;
+        BaseFragment fragment = layout.getSheetFragment(false);
+        if (fragment == null || !(fragment.getLastSheet() instanceof ArticleViewer.Sheet)) return false;
+        ArticleViewer.Sheet sheet = (ArticleViewer.Sheet) fragment.getLastSheet();
+        return sheet.isShown() && sheet.getArticleViewer().getLastWebView() == view;
+    }
+
+    @Override
+    public void chooseWebFiles(WebView source, ValueCallback<Uri[]> result, WebChromeClient.FileChooserParams params) {
+        if (webFiles != null || webGrant != null || !currentPage(source)) {
+            result.onReceiveValue(null);
+            return;
+        }
+        requestingPage = source;
+        requestingUrl = source.getUrl();
+        webFiles = result;
+        try {
+            Intent intent = params.createIntent();
+            multipleFiles = params.getMode() == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE;
+            intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multipleFiles);
+            startActivityForResult(intent, WEB_PICK);
+        } catch (RuntimeException unavailable) {
+            finishWebRequest(null, false);
+        }
+    }
+
+    @Override
+    public boolean blockWebPermission(WebView source, PermissionRequest request) {
+        Uri origin = request.getOrigin();
+        Uri page = source.getUrl() == null ? Uri.EMPTY : Uri.parse(source.getUrl());
+        String[] resources = request.getResources();
+        boolean supported = resources.length == 1 || resources.length == 2;
+        for (String resource : resources) {
+            supported &= PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)
+                    || PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource);
+        }
+        // Telegram labels its prompt with the top page. Never show that label for an iframe
+        // from a different origin, or transfer the prompt to a newly navigated document.
+        if (!supported || webGrant != null || !currentPage(source) || !"https".equals(page.getScheme())
+                || !"https".equals(origin.getScheme()) || page.getHost() == null
+                || !page.getHost().equalsIgnoreCase(origin.getHost())
+                || (page.getPort() == -1 ? 443 : page.getPort()) != (origin.getPort() == -1 ? 443 : origin.getPort())) {
+            request.deny();
+            return true;
+        }
+        webPrompt = new java.lang.ref.WeakReference<>(request);
+        promptPage = new java.lang.ref.WeakReference<>(source);
+        return false;
+    }
+
+    @Override
+    public void cancelWebPermission(PermissionRequest request) {
+        if (webPrompt.get() != request) return;
+        webPrompt.clear();
+        promptPage.clear();
+        if (webGrant != null) webGrant = ignored -> {};
+    }
+
+    @Override
+    public void requestWebPermissions(WebView source, String[] permissions, Consumer<Boolean> result) {
+        // The site's own Telegram permission dialog has already been accepted. Never add a
+        // device permission just because a web page asks for it.
+        if (webFiles != null || webGrant != null || !currentPage(source) || promptPage.get() != source
+                || webPrompt.get() == null || !android.webkit.URLUtil.isHttpsUrl(source.getUrl())) {
+            result.accept(false);
+            return;
+        }
+        boolean granted = true;
+        for (String permission : permissions) {
+            if (!android.Manifest.permission.RECORD_AUDIO.equals(permission) && !android.Manifest.permission.CAMERA.equals(permission)) {
+                result.accept(false);
+                return;
+            }
+            granted &= checkSelfPermission(permission) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+        }
+        if (granted) {
+            result.accept(true);
+            return;
+        }
+        requestingPage = source;
+        requestingUrl = source.getUrl();
+        webGrant = result;
+        try {
+            requestPermissions(permissions, WEB_GRANT);
+        } catch (RuntimeException denied) {
+            finishWebRequest(null, false);
+        }
+    }
+
+    @Override
+    public void invalidateWebRequests(WebView source) {
+        // Reserve the request code until Android returns, even for a reload of the same URL.
+        if (source == promptPage.get()) promptPage.clear();
+        if (source == requestingPage) requestingPage = null;
+    }
+
+    private void finishWebRequest(Uri[] files, boolean granted) {
+        boolean valid = currentPage(requestingPage) && java.util.Objects.equals(requestingUrl, requestingPage.getUrl());
+        ValueCallback<Uri[]> picker = webFiles;
+        Consumer<Boolean> grant = webGrant;
+        requestingPage = null;
+        requestingUrl = null;
+        webFiles = null;
+        webGrant = null;
+        if (picker != null) picker.onReceiveValue(valid ? files : null);
+        if (grant != null) grant.accept(valid && granted);
+    }
+
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == WEB_GRANT) {
+            if (webGrant != null) {
+                boolean allowed = permissions.length > 0 && grantResults.length == permissions.length;
+                for (int result : grantResults) allowed &= result == android.content.pm.PackageManager.PERMISSION_GRANTED;
+                finishWebRequest(null, allowed);
+            }
+            return;
+        }
         // LaunchActivity forwards to the top fragment; ViewPagerActivity forwards to its active tab.
         BaseFragment fragment = actionBarLayout == null ? null : actionBarLayout.getLastFragment();
         if (fragment != null) {
@@ -1072,6 +1210,10 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
     @Override
     protected void onStart() {
         super.onStart();
+        if (NativeDoHooks.useCustomTabs(false)) {
+            Browser.bindCustomTabsService(this);
+            tabsOwner = new java.lang.ref.WeakReference<>(this);
+        }
         NativeDo.container(this).getMessageBusSession().onForeground();
         io.github.baba983.nativedo.notifications.SystemNotifications.onForeground();
         NativeDo.container(this).getBrowserClearanceRefresher().onForeground();
@@ -1127,6 +1269,13 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
     @Override
     protected void onStop() {
         super.onStop();
+        if (tabsOwner.get() == this) {
+            Browser.unbindCustomTabsService(this);
+            tabsOwner.clear();
+        }
+        if (PhotoViewer.hasInstance() && PhotoViewer.getInstance().getParentActivity() == this) {
+            PhotoViewer.getInstance().onStop();
+        }
         NativeDo.container(this).getMessageBusSession().onBackground();
         io.github.baba983.nativedo.notifications.SystemNotifications.onBackground(this);
         // No foreground service keeps audio alive behind other apps; the strip resumes it on return.
@@ -1141,6 +1290,24 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
     @Override
     protected void onActivityResult(int requestCode, int resultCode, android.content.Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == WEB_PICK) {
+            if (webFiles == null) return;
+            ArrayList<Uri> files = new ArrayList<>();
+            if (resultCode == RESULT_OK && data != null) {
+                android.content.ClipData clip = data.getClipData();
+                if (clip == null) files.add(data.getData());
+                else for (int i = 0; i < clip.getItemCount(); i++) files.add(clip.getItemAt(i).getUri());
+            }
+            for (Uri file : files) {
+                if (file == null || !"content".equals(file.getScheme()) || file.getAuthority() == null
+                        || file.getAuthority().startsWith(getPackageName())) {
+                    finishWebRequest(null, false);
+                    return;
+                }
+            }
+            finishWebRequest(files.isEmpty() || (!multipleFiles && files.size() > 1) ? null : files.toArray(new Uri[0]), false);
+            return;
+        }
         java.util.List<BaseFragment> stack = actionBarLayout.getFragmentStack();
         if (!stack.isEmpty()) {
             stack.get(stack.size() - 1).onActivityResultFragment(requestCode, resultCode, data);

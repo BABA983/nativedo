@@ -48,6 +48,7 @@ import org.robolectric.shadows.ShadowEnvironment
 import org.telegram.messenger.ApplicationLoader
 import org.telegram.messenger.MediaController
 import org.telegram.messenger.VideoEditedInfo
+import org.telegram.ui.ActionBar.ActionBarMenuItem
 import org.telegram.ui.ActionBar.AlertDialog
 import org.telegram.ui.Components.ChatActivityEnterView
 import org.telegram.ui.Components.ChatAttachAlert
@@ -154,7 +155,113 @@ internal class AttachSheetTest {
         // the open animation to its end so the capture is the settled sheet, not a frame of it.
         harness.idleClock(SETTLE_MS)
         captureSheet(sheet, "attach-sheet-default")
+        val actions = viewsUnder(sheet.window!!.decorView).filter { it.isShown }.mapNotNull { it.contentDescription?.toString() }
+        assertTrue("gallery access remains available", actions.contains("允许访问"))
+        assertFalse("the sheet has no camera", actions.any { it.contains("打开相机") })
         harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun galleryOpenInUsesTheOwnersImagePickerAndConsumesCancellation() {
+        site.serveJson("uploads.json", harness.fixture("upload-response.json"))
+        val composer = openTopicWithComposer()
+        val host = harness.visibleFragment() as TopicFragment
+        val activity = shadowOf(harness.activity)
+        val sheet = openSheetFromPaperclip()
+        galleryMenu(sheet).getSubItem(ChatAttachAlertPhotoLayout.open_in).performClick()
+        val cancelled = activity.nextStartedActivityForResult ?: error("no gallery picker")
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT, cancelled.intent.action)
+        assertEquals("image/*", cancelled.intent.type)
+        assertTrue(cancelled.intent.hasCategory(Intent.CATEGORY_OPENABLE))
+        assertTrue(cancelled.requestCode != 1 && sheet.isDismissed)
+        activity.receiveResult(cancelled.intent, Activity.RESULT_CANCELED, null)
+        val stale = Uri.parse("content://io.github.baba983.nativedo.test/stale.png")
+        shadowOf(harness.activity.contentResolver).registerInputStream(stale, transparentPng().inputStream())
+        host.onActivityResultFragment(cancelled.requestCode, Activity.RESULT_OK, Intent().setData(stale))
+        harness.idleClock(SETTLE_MS)
+        assertTrue(composer.fieldText.isNullOrEmpty())
+        assertFalse(site.requestPaths.contains("uploads.json"))
+
+        galleryMenu(openSheetFromPaperclip()).getSubItem(ChatAttachAlertPhotoLayout.open_in).performClick()
+        val picker = activity.nextStartedActivityForResult ?: error("no second gallery picker")
+        host.onActivityResultFragment(1, Activity.RESULT_OK, Intent().setData(stale))
+        answerPicker(picker.intent, "picked.png", transparentPng())
+        harness.await("the selected image in the reply") { !composer.fieldText.isNullOrEmpty() }
+        assertEquals(1, site.requestPaths.count { it == "uploads.json" })
+        assertEquals("picked.png", filePart(site.requestBytesFor("uploads.json")!!).first)
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun newTopicGalleryOpenInAttachesToTheBodyWithoutPosting() {
+        site.serveJson("uploads.json", harness.fixture("upload-response.json"))
+        harness.bootApp()
+        harness.await("the topic list") { rowCount() == 2 }
+        harness.present(NewTopicFragment.create())
+        harness.await("the new topic composer") { composer() != null }
+        val body = composer()!!
+        galleryMenu(openSheetFromPaperclip()).getSubItem(ChatAttachAlertPhotoLayout.open_in).performClick()
+        val picker = shadowOf(harness.activity).nextStartedActivityForResult ?: error("no gallery picker")
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT, picker.intent.action)
+        assertEquals("image/*", picker.intent.type)
+        answerPicker(picker.intent, "new-topic.png", transparentPng())
+        harness.await("the uploaded image in the body") { body.fieldText?.contains("upload://") == true }
+        assertFalse(site.recordedRequests.contains("POST /posts.json"))
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun sendAsFilesKeepsOrderAndNeverFallsBackToAnUnredactedStill() {
+        site.serveJson("uploads.json", harness.fixture("upload-response.json"))
+        val composer = openTopicWithComposer()
+        val sheet = openSheetFromPaperclip()
+        val privatePhoto = selectedStill(writeCachePng("private.png").path)
+        privatePhoto.isPainted = true
+        ChatAttachAlertPhotoLayout.selectedPhotos[8] = MediaController.PhotoEntry(
+            0, 8, 0L, writeCachePng("first.png").path, 0, false, 0, 0, 0L,
+        )
+        ChatAttachAlertPhotoLayout.selectedPhotosOrder.add(0, 8)
+        galleryMenu(sheet).getSubItem(ChatAttachAlertPhotoLayout.compress).performClick()
+        harness.idleClock(SETTLE_MS)
+        val refusal = ShadowDialog.getLatestDialog() as AlertDialog
+        assertTrue(shownText().any { it.contains("已编辑的图片") })
+        captureDialog(refusal, "attachment-navigation/gallery-missing-edit")
+        assertTrue(sheet.isShowing && composer.fieldText.isNullOrEmpty())
+        assertFalse(site.requestPaths.contains("uploads.json"))
+        refusal.getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+        harness.idleClock(SETTLE_MS)
+
+        val edited = writeCachePng("redacted.png").apply { writeBytes(stillPng(72, 48)) }
+        privatePhoto.imagePath = edited.path
+        galleryMenu(sheet).getSubItem(ChatAttachAlertPhotoLayout.compress).performClick()
+        harness.await("both files in order") { site.requestBodiesFor("uploads.json").size == 2 }
+        assertTrue(site.requestBodiesFor("uploads.json").first().contains("filename=\"first.png\""))
+        val part = filePart(site.requestBytesFor("uploads.json")!!)
+        assertEquals("redacted.png", part.first)
+        assertArrayEquals(edited.readBytes(), part.second)
+        assertTrue(sheet.isDismissed)
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /** Feed the grid's selection change to the real header and open its own overflow overlay. */
+    private fun galleryMenu(sheet: DiscourseAttachSheet): ActionBarMenuItem {
+        sheet.updateCountButton(0)
+        layoutSheet(sheet)
+        (field(sheet, "headerMoreItem") as View).performClick()
+        settleSheet(sheet)
+        val menu = field(sheet, "selectedMenuItem") as ActionBarMenuItem
+        val empty = ChatAttachAlertPhotoLayout.selectedPhotosOrder.isEmpty()
+        assertFalse(menu.isSubItemVisible(ChatAttachAlertPhotoLayout.group))
+        assertFalse(menu.isSubItemVisible(ChatAttachAlertPhotoLayout.quality))
+        val item = if (empty) ChatAttachAlertPhotoLayout.open_in else ChatAttachAlertPhotoLayout.compress
+        assertTrue(menu.getSubItem(item).isShown)
+        val name = when {
+            !empty -> "gallery-as-files"
+            sheet.baseFragment is NewTopicFragment -> "new-topic-gallery-open-in"
+            else -> "gallery-open-in"
+        }
+        captureSheet(sheet, "attachment-navigation/$name")
+        return menu
     }
 
     /**

@@ -707,6 +707,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
     }
 
     private void runWithPermissions(String[] permissions, Consumer<Boolean> callback) {
+        if (io.github.baba983.nativedo.hooks.NativeDoHooks.requestWebPermissions(parentActivity, webView, permissions, callback)) return;
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
             callback.accept(true);
         } else {
@@ -4375,6 +4376,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
 
                 @Override
                 public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                    io.github.baba983.nativedo.hooks.NativeDoHooks.invalidateWebRequests(view);
                     if (bot && botWebViewContainer != null) {
                         botWebViewContainer.documentGeneration++;
                     }
@@ -4768,6 +4770,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                         d("onShowFileChooser: no container, false");
                         return false;
                     }
+                    if (io.github.baba983.nativedo.hooks.NativeDoHooks.chooseWebFiles(activity, webView, filePathCallback, fileChooserParams)) return true;
 
                     if (botWebViewContainer.mFilePathCallback != null) {
                         botWebViewContainer.mFilePathCallback.onReceiveValue(null);
@@ -4844,6 +4847,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
 
                 @Override
                 public void onPermissionRequest(PermissionRequest request) {
+                    if (io.github.baba983.nativedo.hooks.NativeDoHooks.blockWebPermission(MyWebView.this, request)) return;
                     if (lastPermissionsDialog != null){
                         lastPermissionsDialog.dismiss();
                         lastPermissionsDialog = null;
@@ -4969,6 +4973,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
 
                 @Override
                 public void onPermissionRequestCanceled(PermissionRequest request) {
+                    io.github.baba983.nativedo.hooks.NativeDoHooks.cancelWebPermission(MyWebView.this, request);
                     if (lastPermissionsDialog != null) {
                         d("onPermissionRequestCanceled: dialog.dismiss");
                         lastPermissionsDialog.dismiss();

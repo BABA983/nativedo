@@ -30,6 +30,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -53,6 +54,20 @@ import org.telegram.ui.web.HistoryFragment
 import org.telegram.ui.web.WebActionBar
 import org.telegram.ui.web.WebMetadataCache
 
+// Robolectric has no Chromium geolocation database. Without this, Telegram catches
+// UnsupportedOperationException before addView and leaves its WebView unattached.
+@org.robolectric.annotation.Implements(android.webkit.GeolocationPermissions::class)
+internal class ShadowBrowserLocations {
+    companion object {
+        @JvmStatic @org.robolectric.annotation.Implementation
+        fun getInstance(): android.webkit.GeolocationPermissions =
+            org.robolectric.shadow.api.Shadow.newInstanceOf(android.webkit.GeolocationPermissions::class.java)
+    }
+
+    @org.robolectric.annotation.Implementation
+    fun clearAll() = Unit
+}
+
 /**
  * A link in a post, pressed while this shell hosts the app.
  *
@@ -69,6 +84,7 @@ import org.telegram.ui.web.WebMetadataCache
     instrumentedPackages = ["org.telegram"],
     qualifiers = "w411dp-h914dp-xxhdpi",
     shadows = [
+        ShadowBrowserLocations::class,
         ShadowConnectionsManager::class,
         ShadowNativeByteBuffer::class,
         ShadowUtilities::class,
@@ -426,6 +442,124 @@ internal class PostLinkBrowserTest {
         assertNull(DiscourseLinks.topicLink("https://evil.example.com/t/101/3", base))
     }
 
+    @Test
+    fun onlyTheForegroundCustomTabOwnerReleasesItsBrowserConnection() {
+        val browser = org.telegram.messenger.browser.Browser::class.java
+        val provider = browser.getDeclaredField("customTabsPackageToBind").apply { isAccessible = true }
+        val saved = provider.get(null)
+        provider.set(null, "example.browser")
+        val first = harness.bootApp()
+        val app = org.robolectric.Shadows.shadowOf(first.application)
+        fun bindings() = app.boundServiceConnections.filterIsInstance<org.telegram.messenger.support.customtabs.CustomTabsServiceConnection>()
+        val instrumentation = android.app.Instrumentation()
+        try {
+            assertTrue(bindings().isEmpty())
+            instrumentation.callActivityOnStop(first)
+            LinkOpenSettings.setMode(first, LinkOpenSettings.Mode.CUSTOM_TAB)
+            instrumentation.callActivityOnStart(first)
+            val original = bindings().single()
+            val second = org.robolectric.Robolectric.buildActivity(first.javaClass).create().start()
+            try {
+                val replacement = bindings().single()
+                assertTrue(replacement !== original)
+                instrumentation.callActivityOnStop(first)
+                assertSame(replacement, bindings().single())
+            } finally {
+                second.stop().destroy()
+            }
+            assertTrue(bindings().isEmpty())
+        } finally {
+            provider.set(null, saved)
+            LinkOpenSettings.setMode(first, LinkOpenSettings.Mode.IN_APP)
+            instrumentation.callActivityOnStart(first)
+        }
+    }
+
+    @Test
+    fun browserPickerCompletesOnlyTheRequestingPage() {
+        val web = checkNotNull(openBrowser().articleViewer.lastWebView)
+        val client = org.robolectric.Shadows.shadowOf(web as android.webkit.WebView).webChromeClient
+        val host = org.robolectric.Shadows.shadowOf(harness.activity)
+        val picked = android.net.Uri.parse("content://example.com/photo")
+        val replies = mutableListOf<List<android.net.Uri>?>()
+        fun choose(): android.content.Intent {
+            val params = object : android.webkit.WebChromeClient.FileChooserParams() {
+                override fun getMode() = MODE_OPEN_MULTIPLE
+                override fun getAcceptTypes() = arrayOf("image/*")
+                override fun isCaptureEnabled() = false
+                override fun getTitle() = null
+                override fun getFilenameHint() = null
+                override fun createIntent() = android.content.Intent(android.content.Intent.ACTION_GET_CONTENT)
+            }
+            assertTrue(client.onShowFileChooser(web, { replies += it?.toList() }, params))
+            return host.nextStartedActivityForResult.intent
+        }
+        val files = android.content.ClipData.newRawUri("images", picked)
+        files.addItem(android.content.ClipData.Item(android.net.Uri.parse("content://example.com/second")))
+        host.receiveResult(choose(), android.app.Activity.RESULT_OK, android.content.Intent().apply { clipData = files })
+        assertEquals(listOf(picked, files.getItemAt(1).uri), replies.single())
+        host.receiveResult(choose(), android.app.Activity.RESULT_CANCELED, null)
+        val stale = choose()
+        web.loadUrl(SECOND_LINK)
+        host.receiveResult(stale, android.app.Activity.RESULT_OK, android.content.Intent().setData(picked))
+        assertEquals(listOf(null, null), replies.drop(1))
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun microphoneRequiresSameOriginAndBothApprovals() {
+        val web: android.webkit.WebView = checkNotNull(openBrowser().articleViewer.lastWebView)
+        val client = org.robolectric.Shadows.shadowOf(web).webChromeClient
+        val host = org.robolectric.Shadows.shadowOf(harness.activity)
+        val mic = android.Manifest.permission.RECORD_AUDIO
+        org.robolectric.Shadows.shadowOf(harness.activity.application).denyPermissions(mic)
+        val answers = mutableListOf<Boolean>()
+        fun ask(origin: String = "https://example.com/") = object : android.webkit.PermissionRequest() {
+            override fun getOrigin() = android.net.Uri.parse(origin)
+            override fun getResources() = arrayOf(RESOURCE_AUDIO_CAPTURE)
+            override fun grant(resources: Array<String>) { answers.add(true) }
+            override fun deny() { answers.add(false) }
+        }.also { client.onPermissionRequest(it) }
+        fun approve() {
+            val dialog = ShadowDialog.getLatestDialog() as org.telegram.ui.ActionBar.AlertDialog
+            assertTrue(dialog.isShowing)
+            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
+            harness.idleClock(400)
+        }
+        fun system(result: Int) {
+            assertEquals(listOf(mic), host.lastRequestedPermission.requestedPermissions.toList())
+            // Dispatch through Activity: a direct callback leaves Android's permission dialog
+            // marked as outstanding and the next request gets an immediate empty result.
+            val data = android.content.Intent()
+                .putExtra("android.content.pm.extra.REQUEST_PERMISSIONS_NAMES", arrayOf(mic))
+                .putExtra("android.content.pm.extra.REQUEST_PERMISSIONS_RESULTS", intArrayOf(result))
+            android.app.Activity::class.java.getDeclaredMethod("dispatchRequestPermissionsResult",
+                Integer.TYPE, android.content.Intent::class.java).apply { isAccessible = true }
+                .invoke(harness.activity, host.lastRequestedPermission.requestCode, data)
+        }
+        ask("https://example.com:444/")
+        assertEquals(listOf(false), answers)
+        ask()
+        approve()
+        assertEquals(1, answers.size)
+        system(android.content.pm.PackageManager.PERMISSION_DENIED)
+        assertEquals(listOf(false, false), answers)
+        ask()
+        approve()
+        system(android.content.pm.PackageManager.PERMISSION_GRANTED)
+        assertEquals(listOf(false, false, true), answers)
+        val cancelled = ask()
+        approve()
+        client.onPermissionRequestCanceled(cancelled)
+        system(android.content.pm.PackageManager.PERMISSION_GRANTED)
+        ask()
+        approve()
+        web.loadUrl(SECOND_LINK)
+        system(android.content.pm.PackageManager.PERMISSION_GRANTED)
+        assertEquals(listOf(false, false, true, false), answers)
+        harness.assertNoTelegramSideEffects()
+    }
+
     // Failure modes: a host overflow waits forever on Telegram or on a missing JS callback;
     // retry/cancel resurrects a dead page or attempts to cancel a nonexistent tgnet request.
     @Test
@@ -618,6 +752,12 @@ internal class PostLinkBrowserTest {
         harness.await("the browser's web page to load its address") {
             (pages[0] as ArticleViewer.PageLayout).webView?.url == LINK
         }
+        harness.layoutApp()
+        harness.drawApp()
+        harness.idleClock(400)
+        val web = checkNotNull(sheet.articleViewer.lastWebView)
+        assertTrue("browser attached=${web.isAttachedToWindow}, size=${web.width}x${web.height}, shown=${sheet.isShown}",
+            web.isAttachedToWindow && sheet.isShown)
         return sheet
     }
 

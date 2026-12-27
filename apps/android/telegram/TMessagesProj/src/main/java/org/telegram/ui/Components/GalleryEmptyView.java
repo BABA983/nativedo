@@ -128,6 +128,7 @@ public class GalleryEmptyView extends LinearLayout {
 
     public void doOnCameraAccess(Runnable listener) {
         cameraAccessButton.setOnClickListener(v -> listener.run());
+        io.github.baba983.nativedo.hooks.NativeDoHooks.configureGalleryCamera(cameraAccessButton); // NativeDo: no capture in the attachment sheet
     }
 
     public void doOnEmojiButton(Utilities.Callback<Long> listener) {

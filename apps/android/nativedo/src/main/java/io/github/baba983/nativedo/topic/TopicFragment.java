@@ -763,12 +763,9 @@ public class TopicFragment extends BaseFragment
     @Override
     public void onActivityResultFragment(int requestCode, int resultCode, android.content.Intent data) {
         if (postCellDelegate.handleSaveResult(requestCode, resultCode, data)) return;
-        if (requestCode != PICK_ATTACHMENT_REQUEST
-                || resultCode != android.app.Activity.RESULT_OK
-                || data == null) {
-            return;
-        }
-        attachMediaUri(data.getData());
+        if (requestCode != PICK_ATTACHMENT_REQUEST || attachSheet == null) return;
+        android.net.Uri uri = attachSheet.takePickerResult(resultCode, data);
+        if (uri != null) attachMediaUri(uri);
     }
 
     /**
@@ -1733,10 +1730,7 @@ public class TopicFragment extends BaseFragment
         if (getParentActivity() == null || uploadingAttachment) {
             return;
         }
-        android.content.Intent intent = new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT);
-        intent.addCategory(android.content.Intent.CATEGORY_OPENABLE);
-        intent.setType(mimeType);
-        startActivityForResult(intent, PICK_ATTACHMENT_REQUEST);
+        attachSheet.openPicker(this, PICK_ATTACHMENT_REQUEST, mimeType);
     }
 
     /**

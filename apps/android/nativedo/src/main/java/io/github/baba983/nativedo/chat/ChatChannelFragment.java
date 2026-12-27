@@ -4,7 +4,6 @@ import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.AnimatorSet;
 import android.animation.ObjectAnimator;
-import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Paint;
@@ -1971,7 +1970,7 @@ public class ChatChannelFragment extends BaseFragment {
                 new DiscourseAttachSheet.Listener() {
                     @Override
                     public void onAttachAction(DiscourseAttachSheet.Action action) {
-                        openAttachmentPicker();
+                        openAttachmentPicker(action == DiscourseAttachSheet.Action.GALLERY ? "image/*" : "*/*");
                     }
 
                     @Override
@@ -2006,20 +2005,17 @@ public class ChatChannelFragment extends BaseFragment {
     }
 
     /**
-     * The files tab's system entry: Android's own content picker.
+     * The gallery and files tabs share Android's own content picker.
      *
      * <p>The picker's grant belongs to this Activity's lifetime, so nothing is kept beyond it:
      * [attachMediaUri] copies the bytes into the app's own cache once, and the copy - never a
      * provider stream that may go away - is what the upload reads.</p>
      */
-    private void openAttachmentPicker() {
+    private void openAttachmentPicker(String mimeType) {
         if (!canPickAttachment()) {
             return;
         }
-        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType("*/*");
-        startActivityForResult(intent, PICK_ATTACHMENT_REQUEST);
+        attachSheet.openPicker(this, PICK_ATTACHMENT_REQUEST, mimeType);
     }
 
     /** The picker's answer. A cancelled pick stages nothing and leaves the draft as it was. */
@@ -2030,10 +2026,9 @@ public class ChatChannelFragment extends BaseFragment {
             super.onActivityResultFragment(requestCode, resultCode, data);
             return;
         }
-        if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
-            return;
-        }
-        attachMediaUri(data.getData(), null);
+        if (attachSheet == null) return;
+        Uri uri = attachSheet.takePickerResult(resultCode, data);
+        if (uri != null) attachMediaUri(uri, null);
     }
 
     /**

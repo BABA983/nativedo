@@ -505,6 +505,42 @@ public final class NativeDoHooks {
         org.telegram.ui.ActionBar.BaseFragment createBrowserSettings();
     }
 
+    /** A web result belongs to one document, not every attached Telegram browser. */
+    public interface WebRequestHost {
+        boolean blockWebPermission(android.webkit.WebView source, android.webkit.PermissionRequest request);
+        void cancelWebPermission(android.webkit.PermissionRequest request);
+        void chooseWebFiles(android.webkit.WebView source, android.webkit.ValueCallback<android.net.Uri[]> result, android.webkit.WebChromeClient.FileChooserParams params);
+        void requestWebPermissions(android.webkit.WebView source, String[] permissions, androidx.core.util.Consumer<Boolean> result);
+        void invalidateWebRequests(android.webkit.WebView source);
+    }
+
+    public static boolean blockWebPermission(android.webkit.WebView source, android.webkit.PermissionRequest request) {
+        android.app.Activity host = org.telegram.messenger.AndroidUtilities.findActivity(source.getContext());
+        return host instanceof WebRequestHost && ((WebRequestHost) host).blockWebPermission(source, request);
+    }
+
+    public static void cancelWebPermission(android.webkit.WebView source, android.webkit.PermissionRequest request) {
+        android.app.Activity host = org.telegram.messenger.AndroidUtilities.findActivity(source.getContext());
+        if (host instanceof WebRequestHost) ((WebRequestHost) host).cancelWebPermission(request);
+    }
+
+    public static boolean chooseWebFiles(android.app.Activity activity, android.webkit.WebView source, android.webkit.ValueCallback<android.net.Uri[]> result, android.webkit.WebChromeClient.FileChooserParams params) {
+        if (!(activity instanceof WebRequestHost)) return false;
+        ((WebRequestHost) activity).chooseWebFiles(source, result, params);
+        return true;
+    }
+
+    public static boolean requestWebPermissions(android.app.Activity activity, android.webkit.WebView source, String[] permissions, androidx.core.util.Consumer<Boolean> result) {
+        if (!(activity instanceof WebRequestHost)) return false;
+        ((WebRequestHost) activity).requestWebPermissions(source, permissions, result);
+        return true;
+    }
+
+    public static void invalidateWebRequests(android.webkit.WebView source) {
+        android.app.Activity host = org.telegram.messenger.AndroidUtilities.findActivity(source.getContext());
+        if (host instanceof WebRequestHost) ((WebRequestHost) host).invalidateWebRequests(source);
+    }
+
     /**
      * The hosts this app has bound, each to the activity that owns it.
      *
@@ -1464,6 +1500,11 @@ public final class NativeDoHooks {
 
     public static boolean attachSheetNeedsStoragePermission(org.telegram.ui.Components.ChatAttachAlert alert) {
         return attachSheetHost(alert) == null;
+    }
+
+    // GalleryEmptyView offers capture even when the sheet was built without a camera.
+    public static void configureGalleryCamera(android.view.View button) {
+        if (nativeDoApp()) button.setVisibility(android.view.View.GONE);
     }
 
     public static boolean attachDocumentPermissionWarning(org.telegram.ui.Components.ChatAttachAlert alert, boolean upstream) {

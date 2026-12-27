@@ -47,8 +47,10 @@ import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 import org.telegram.messenger.ApplicationLoader
 import org.telegram.messenger.AutoDeleteMediaTask
+import org.telegram.ui.ActionBar.ActionBarMenuItem
 import org.telegram.ui.Components.BackupImageView
 import org.telegram.ui.Components.ChatActivityEnterView
+import org.telegram.ui.Components.ChatAttachAlertPhotoLayout
 import org.telegram.ui.PhotoViewer
 
 /**
@@ -312,7 +314,18 @@ internal class ChatAttachmentTest {
         site.serveJson("uploads.json", uploadResponse(5211, "edited.png"))
         val fragment = openChannel()
         harness.await("the messages") { fragment.messageCount() == 3 }
-        fragment.attachMediaUri(contentUri("first.png", imageBytes()), null)
+        val gallery = openSheet(fragment)
+        ReflectionHelpers.getField<android.view.View>(gallery, "headerMoreItem").performClick()
+        harness.idleClock(600)
+        ReflectionHelpers.getField<ActionBarMenuItem>(gallery, "selectedMenuItem")
+            .getSubItem(ChatAttachAlertPhotoLayout.open_in).performClick()
+        val picker = shadowOf(harness.activity).nextStartedActivityForResult ?: error("no gallery picker")
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT, picker.intent.action)
+        assertEquals("image/*", picker.intent.type)
+        shadowOf(harness.activity).receiveResult(
+            picker.intent, Activity.RESULT_OK, Intent().setData(contentUri("first.png", imageBytes())),
+        )
+        harness.idleClock(600)
         harness.await("one file staged") { fragment.stagedAttachmentCountForTest() == 1 }
 
         val sheet = openSheet(fragment)
@@ -327,9 +340,12 @@ internal class ChatAttachmentTest {
         val entry = org.telegram.messenger.MediaController.PhotoEntry(
             0, 7, 0L, java.io.File(harness.context.cacheDir, "missing-original.png").path, 0, false, 0, 0, 0L)
         entry.imagePath = edited.path
-        org.telegram.ui.Components.ChatAttachAlertPhotoLayout.selectedPhotos[7] = entry
-        org.telegram.ui.Components.ChatAttachAlertPhotoLayout.selectedPhotosOrder.add(7)
-        sheet.didPressedButton(7, true, true, 0, 0, 0, false, false, 0)
+        ChatAttachAlertPhotoLayout.selectedPhotos[7] = entry
+        ChatAttachAlertPhotoLayout.selectedPhotosOrder.add(7)
+        sheet.updateCountButton(0)
+        (field("headerMoreItem") as android.view.View).performClick()
+        harness.idleClock(600)
+        (field("selectedMenuItem") as ActionBarMenuItem).getSubItem(ChatAttachAlertPhotoLayout.compress).performClick()
 
         harness.await("the edited photo staged and accepted") {
             fragment.stagedAttachmentCountForTest() == 2 &&

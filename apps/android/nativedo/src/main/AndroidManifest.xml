@@ -22,6 +22,13 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
           xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- Telegram's CustomTabsHelper resolves the browser service before binding on Android 11+. -->
+    <queries>
+        <intent>
+            <action android:name="android.support.customtabs.action.CustomTabsService" />
+        </intent>
+    </queries>
+
     <!--
       Upstream asks for everything a Telegram account can do: contacts, calls, accounts, live
       location, push, purchases, launcher badges. This client does none of it, so the requests are

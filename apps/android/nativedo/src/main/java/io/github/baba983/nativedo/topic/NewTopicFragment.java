@@ -571,10 +571,7 @@ public class NewTopicFragment extends BaseFragment {
         if (getParentActivity() == null || uploadingAttachment) {
             return;
         }
-        android.content.Intent intent = new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT);
-        intent.addCategory(android.content.Intent.CATEGORY_OPENABLE);
-        intent.setType(mimeType);
-        startActivityForResult(intent, PICK_ATTACHMENT_REQUEST);
+        attachSheet.openPicker(this, PICK_ATTACHMENT_REQUEST, mimeType);
     }
 
     /**
@@ -606,12 +603,9 @@ public class NewTopicFragment extends BaseFragment {
     /** The picker's answer: the file is uploaded and the field gets the site's own markdown. */
     @Override
     public void onActivityResultFragment(int requestCode, int resultCode, android.content.Intent data) {
-        if (requestCode != PICK_ATTACHMENT_REQUEST
-                || resultCode != android.app.Activity.RESULT_OK
-                || data == null) {
-            return;
-        }
-        attachMediaUri(data.getData());
+        if (requestCode != PICK_ATTACHMENT_REQUEST || attachSheet == null) return;
+        android.net.Uri uri = attachSheet.takePickerResult(resultCode, data);
+        if (uri != null) attachMediaUri(uri);
     }
 
     /**
