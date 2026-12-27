@@ -4,7 +4,9 @@ import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
 import io.github.baba983.nativedo.harness.awaitNote
+import io.github.baba983.nativedo.harness.clickMenuItem
 import io.github.baba983.nativedo.harness.contentListOf
+import io.github.baba983.nativedo.harness.latestItemOptionsMenu
 import io.github.baba983.nativedo.harness.shadows.ShadowAnimatedFileNative
 import io.github.baba983.nativedo.harness.shadows.ShadowConnectionsManager
 import io.github.baba983.nativedo.harness.shadows.ShadowIntro
@@ -103,6 +105,36 @@ internal class TopicHistoryPagingTest {
         runCatching { harness.idleClock(200) }
         NativeDo.setContainerFactory { context -> site.authenticatedContainer(context) }
         site.stop()
+    }
+
+    @Test
+    fun bookmarkAnswerFollowsThePostWhenHistoryArrivesFirst() {
+        serveResumeSite()
+        val release = CountDownLatch(1)
+        site.serveResponse("bookmarks.json") {
+            release.await(20, TimeUnit.SECONDS)
+            MockResponse().setHeader("Content-Type", "application/json").setBody("""{"success":"OK","id":41}""")
+        }
+        val fragment = openResumeWindow()
+        val cell = laidOutCells().first()
+        val postId = cell.messageObject.messageOwner.id.toLong()
+        try {
+            cell.delegate.didLongPress(cell, 0f, 0f)
+            harness.idle()
+            clickMenuItem(latestItemOptionsMenu(harness.activity), "添加书签")
+            harness.await("bookmark request") { "bookmarks.json" in site.requestPaths }
+            val list = listView()!!
+            scrollToTop(list)
+            list.scrollBy(0, 1)
+            harness.await("older posts above the bookmarked row") { rowCount() > WINDOW_PAGE }
+        } finally {
+            release.countDown()
+        }
+        harness.await("bookmark accepted") { floorsOf(fragment).any { it.isBookmarked } }
+        assertEquals(listOf(postId), floorsOf(fragment).filter { it.isBookmarked }.map { it.id })
+        val ids = floorsOf(fragment).map { it.id }
+        assertEquals("no earlier post was overwritten", ids.sorted().distinct(), ids)
+        harness.assertNoTelegramSideEffects()
     }
 
     /**

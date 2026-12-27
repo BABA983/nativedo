@@ -3906,11 +3906,6 @@ public class TopicFragment extends BaseFragment
         shareUrl(topicUrl());
     }
 
-    /** A floor's 分享: its own address, the canonical `t/<topic>/<floor>` the site routes. */
-    private void sharePost(int floor) {
-        shareUrl(postUrl(floor));
-    }
-
     /**
      * Hands [url] to the system's share sheet. The chooser wraps an {@code ACTION_SEND} of plain
      * text, so the reader picks the app - the same shape upstream uses for a link it shares.
@@ -5995,21 +5990,28 @@ public class TopicFragment extends BaseFragment
         }
         boolean bookmarked = floors.get(floor).isBookmarked();
         final Post reactionPost = floors.get(floor);
+        final long postId = reactionPost.getId();
         java.util.List<DiscourseReactionUi.Action> actions = new java.util.ArrayList<>();
         actions.add(new DiscourseReactionUi.Action(org.telegram.messenger.R.drawable.msg_copy, "复制",
                 () -> copyPost(reactionPost)));
         actions.add(new DiscourseReactionUi.Action(org.telegram.messenger.R.drawable.msg_link, "复制链接",
-                () -> copyLink(postUrl(floor))));
+                () -> {
+                    int current = floorOfPost(postId);
+                    if (current >= 0) copyLink(postUrl(current));
+                }));
         actions.add(new DiscourseReactionUi.Action(org.telegram.messenger.R.drawable.msg_share, "分享",
-                () -> sharePost(floor)));
+                () -> {
+                    int current = floorOfPost(postId);
+                    if (current >= 0) shareUrl(postUrl(current));
+                }));
         actions.add(new DiscourseReactionUi.Action(
                 bookmarked
                         ? org.telegram.messenger.R.drawable.msg_unfave
                         : org.telegram.messenger.R.drawable.msg_fave,
                 bookmarked ? "取消书签" : "添加书签",
-                () -> toggleBookmark(floor)));
+                () -> toggleBookmark(floorOfPost(postId))));
         actions.add(new DiscourseReactionUi.Action(org.telegram.messenger.R.drawable.menu_reply, "回复",
-                () -> replyTo(floor)));
+                () -> replyTo(floorOfPost(postId))));
         // discourse-boosts: the site says whether the reader may add one (one per reader per post),
         // and a boost of their own is the one they may take back.
         io.github.baba983.nativedo.core.model.PostBoost ownBoost =
@@ -6026,7 +6028,7 @@ public class TopicFragment extends BaseFragment
         // the site would refuse.
         if (reactionPost.getCanEdit()) {
             actions.add(new DiscourseReactionUi.Action(org.telegram.messenger.R.drawable.msg_edit, "编辑",
-                    () -> startEdit(floor)));
+                    () -> startEdit(floorOfPost(postId))));
         }
         if (reactionPost.getCanViewHistory() && reactionPost.getEditCount() > 0) {
             actions.add(new DiscourseReactionUi.Action(org.telegram.messenger.R.drawable.msg_recent, "编辑历史",
@@ -6034,7 +6036,7 @@ public class TopicFragment extends BaseFragment
         }
         if (reactionPost.getCanRecover()) {
             actions.add(new DiscourseReactionUi.Action(org.telegram.messenger.R.drawable.chats_undo, "恢复",
-                    () -> recoverFloor(floor)));
+                    () -> recoverFloor(floorOfPost(postId))));
         }
         if (!reactionPost.getReportReasonIds().isEmpty()) {
             actions.add(new DiscourseReactionUi.Action(org.telegram.messenger.R.drawable.msg_report, "举报",
@@ -6042,7 +6044,7 @@ public class TopicFragment extends BaseFragment
         }
         if (reactionPost.getCanDelete()) {
             actions.add(new DiscourseReactionUi.Action(org.telegram.messenger.R.drawable.msg_delete, "删除",
-                    () -> confirmDelete(floor), true));
+                    () -> confirmDelete(floorOfPost(postId)), true));
         }
         boolean selectable = scrim instanceof ChatMessageCell cell && SiteTextSelection.hasText(cell.getMessageObject());
         if (selectable) {
@@ -6113,9 +6115,17 @@ public class TopicFragment extends BaseFragment
         }
         Post post = floors.get(floor);
         boolean bookmarked = !post.isBookmarked();
+        final String account = currentUsername();
+        final int session = sessionGeneration();
+        final int generation = bindGeneration;
         DiscourseLoader.INSTANCE.setBookmark(container, post.getId(), bookmarked, bookmarkId -> {
-            floors.set(floor, post.withBookmark(bookmarked));
-            if (bookmarkId != null && getParentActivity() != null && !isFinished) {
+            if (isFinished || generation != bindGeneration || !writeStillOwned(session, account)) {
+                return kotlin.Unit.INSTANCE;
+            }
+            int current = floorOfPost(post.getId());
+            if (current < 0) return kotlin.Unit.INSTANCE;
+            floors.set(current, floors.get(current).withBookmark(bookmarked));
+            if (bookmarkId != null && getParentActivity() != null) {
                 org.telegram.ui.Components.BulletinFactory.of(this).createSimpleBulletin(
                         org.telegram.messenger.R.raw.contact_check, "已添加书签", "设置提醒",
                         () -> io.github.baba983.nativedo.bookmarks.BookmarkReminders.ask(
@@ -6123,7 +6133,9 @@ public class TopicFragment extends BaseFragment
             }
             return kotlin.Unit.INSTANCE;
         }, error -> {
-            showError("书签失败", error);
+            if (!isFinished && generation == bindGeneration && writeStillOwned(session, account)) {
+                showError("书签失败", error);
+            }
             return kotlin.Unit.INSTANCE;
         });
     }
@@ -7071,7 +7083,8 @@ public class TopicFragment extends BaseFragment
                 new org.telegram.ui.ActionBar.AlertDialog.Builder(getParentActivity());
         builder.setTitle("删除帖子");
         builder.setMessage("删除后其他人将看不到这篇帖子。确定删除吗？");
-        builder.setPositiveButton("删除", (dialog, which) -> deleteFloor(floor));
+        long postId = floors.get(floor).getId();
+        builder.setPositiveButton("删除", (dialog, which) -> deleteFloor(floorOfPost(postId)));
         builder.setNegativeButton("取消", null);
         showDialog(builder.create());
     }
