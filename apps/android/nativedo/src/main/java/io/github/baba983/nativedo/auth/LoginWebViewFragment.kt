@@ -135,13 +135,13 @@ class LoginWebViewFragment @JvmOverloads constructor(
             startClearanceWatch(loginWebView)
         }
         if (!recoveryMode) {
-            fun loginButton(label: String, bottom: Float, neutral: Boolean, action: () -> Unit) {
+            fun loginButton(label: String, bottom: Float, neutral: Boolean, action: (ButtonWithCounterView) -> Unit) {
                 val button = ButtonWithCounterView(context, resourceProvider).setRound().apply {
                     if (neutral) setNeutral()
                     setUseWrapContent(true)
                     setPadding(AndroidUtilities.dp(24f), 0, AndroidUtilities.dp(24f), 0)
                     setText(label, false)
-                    setOnClickListener { action() }
+                    setOnClickListener { action(this) }
                 }
                 root.addView(button, LayoutHelper.createFrame(
                     LayoutHelper.WRAP_CONTENT, 48, android.view.Gravity.BOTTOM or android.view.Gravity.CENTER_HORIZONTAL,
@@ -149,19 +149,15 @@ class LoginWebViewFragment @JvmOverloads constructor(
                     bottomMargin = AndroidUtilities.navigationBarHeight + AndroidUtilities.dp(bottom)
                 })
             }
-            loginButton("浏览器授权登录", 76f, false, ::startBrowserAuthLogin)
+            loginButton("浏览器授权登录", 76f, false) { button ->
+                io.github.baba983.nativedo.auth.device.BrowserAuthLogin.start(this, button)
+            }
             loginButton("使用设备码登录", 16f, true) {
                 presentFragment(io.github.baba983.nativedo.auth.device.DeviceLoginFragment())
             }
         }
         fragmentView = root
         return root
-    }
-
-    /** Opens the classic User API Key authorization page in the reader's own browser. */
-    private fun startBrowserAuthLogin() {
-        val activity = getParentActivity() ?: return
-        appContainer.browserAuthLoginController.startBrowserAuthorization(activity)
     }
 
     @SuppressLint("SetJavaScriptEnabled")

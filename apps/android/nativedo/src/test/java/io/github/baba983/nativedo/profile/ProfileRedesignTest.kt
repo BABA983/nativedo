@@ -257,7 +257,16 @@ internal class ProfileRedesignTest {
     @Test
     fun aFollowWriteRoundTripsAndTheButtonFlips() {
         site.serveJson("u/momo199412.json", otherUserProfileJson(canFollow = true, followed = false, canMute = true))
-        site.serveJson("follow/momo199412.json", "{\"success\":\"OK\"}")
+        val path = "follow/momo199412.json"
+        val release = java.util.concurrent.CountDownLatch(1)
+        site.serveFor(path) { method ->
+            if (method == "PUT") {
+                release.await(15, java.util.concurrent.TimeUnit.SECONDS)
+                okhttp3.mockwebserver.MockResponse().setBody("""{"success":"OK"}""")
+            } else {
+                okhttp3.mockwebserver.MockResponse().setResponseCode(422).setBody("""{"errors":["不能取消关注"]}""")
+            }
+        }
 
         harness.bootApp()
         harness.await("the topic list to load") { listRowCount() == 2 }
@@ -266,8 +275,24 @@ internal class ProfileRedesignTest {
         harness.await("their action row") { actionsReady() }
         val profile = harness.visibleFragment() as ProfileFragment
 
-        profile.onActionClicked(ProfileActionsView.KEY_FOLLOW, 0f, 0f)
-        harness.await("the follow write") { site.recordedRequests.contains("PUT /follow/momo199412.json") }
+        val actions = checkNotNull(findView(profile.fragmentView, ProfileActionsView::class.java))
+        // The permission flags precede the posted row update. Virtual buttons need a drawn hit rect.
+        fun awaitButton(key: Int) = harness.await("the visible profile button $key") {
+            harness.drawApp()
+            actions.accessibilityNodeProvider.createAccessibilityNodeInfo(key) != null
+        }
+        fun enabled(key: Int) = checkNotNull(actions.accessibilityNodeProvider.createAccessibilityNodeInfo(key)).isEnabled
+        awaitButton(ProfileActionsView.KEY_FOLLOW)
+        try {
+            repeat(2) { profile.onActionClicked(ProfileActionsView.KEY_FOLLOW, 0f, 0f) }
+            harness.await("the follow write") { "PUT /$path" in site.recordedRequests }
+            harness.idleClock(800)
+            harness.renderApp("profile-follow-pending")
+            assertFalse(enabled(ProfileActionsView.KEY_FOLLOW))
+            assertTrue(profile.hasAction(ProfileActionsView.KEY_FOLLOW))
+        } finally {
+            release.countDown()
+        }
         assertNotNull(
             "the write carried its CSRF token",
             site.csrfHeaderFor("follow/momo199412.json"),
@@ -275,6 +300,15 @@ internal class ProfileRedesignTest {
         harness.await("the button to flip") {
             profile.hasAction(ProfileActionsView.KEY_UNFOLLOW) && !profile.hasAction(ProfileActionsView.KEY_FOLLOW)
         }
+        awaitButton(ProfileActionsView.KEY_UNFOLLOW)
+        harness.idleClock(400)
+        harness.renderApp("profile-follow-saved")
+        profile.onActionClicked(ProfileActionsView.KEY_FOLLOW, 0f, 0f)
+        repeat(2) { profile.onActionClicked(ProfileActionsView.KEY_UNFOLLOW, 0f, 0f) }
+        assertFalse(enabled(ProfileActionsView.KEY_UNFOLLOW))
+        harness.await("a refused unfollow is retryable") { enabled(ProfileActionsView.KEY_UNFOLLOW) }
+        assertTrue(profile.hasAction(ProfileActionsView.KEY_UNFOLLOW))
+        assertEquals(listOf("PUT /$path", "DELETE /$path"), site.recordedRequests.filter { it.endsWith("/$path") })
         harness.assertNoTelegramSideEffects()
     }
 

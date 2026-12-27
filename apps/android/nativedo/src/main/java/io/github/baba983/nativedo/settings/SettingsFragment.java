@@ -32,7 +32,9 @@ import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.SettingsSearchCell;
+import org.telegram.ui.Components.AlertsCreator;
 import org.telegram.ui.Components.AvatarDrawable;
 import org.telegram.ui.Components.BackupImageView;
 import org.telegram.ui.Components.CubicBezierInterpolator;
@@ -1183,8 +1185,7 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
         } else if (item.id == ROW_DEVICE_LOGIN) {
             presentFragment(new io.github.baba983.nativedo.auth.device.DeviceLoginFragment());
         } else if (item.id == ROW_BROWSER_LOGIN) {
-            NativeDo.container(getContext()).getBrowserAuthLoginController()
-                    .startBrowserAuthorization(getParentActivity());
+            io.github.baba983.nativedo.auth.device.BrowserAuthLogin.start(this, null);
         } else if (item.id == ROW_SIGN_OUT) {
             confirmSignOut();
         } else if (item.id == ROW_LEADERBOARD) {
@@ -1352,17 +1353,16 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
         if (getParentActivity() == null) {
             return;
         }
-        android.widget.EditText input = new android.widget.EditText(getParentActivity());
+        AlertsCreator.ThemedCursorEditText input = new AlertsCreator.ThemedCursorEditText(getParentActivity());
         input.setHint("每行一个 IP 或域名，最多 8 个");
-        input.setSingleLine(false);
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         input.setLines(3);
-        input.setGravity(android.view.Gravity.TOP | android.view.Gravity.LEFT);
-        input.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 16);
-        input.setTextColor(org.telegram.ui.ActionBar.Theme.getColor(
-                org.telegram.ui.ActionBar.Theme.key_dialogTextBlack, getResourceProvider()));
-        input.setHintTextColor(org.telegram.ui.ActionBar.Theme.multAlpha(
-                org.telegram.ui.ActionBar.Theme.getColor(
-                        org.telegram.ui.ActionBar.Theme.key_dialogTextHint, getResourceProvider()), 0.45f));
+        input.setGravity(Gravity.TOP | Gravity.LEFT);
+        input.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
+        ThemeBind.textColor(input, Theme.key_dialogTextBlack, getResourceProvider());
+        ThemeBind.hintTextColor(input, Theme.key_groupcreate_hintText, getResourceProvider());
+        input.setCursorWidth(1.5f);
+        input.setCursorColorKey(Theme.key_windowBackgroundWhiteBlueText4, getResourceProvider());
         input.setBackground(null);
         FrameLayout inputContainer = new FrameLayout(getParentActivity());
         inputContainer.addView(input, LayoutHelper.createFrame(

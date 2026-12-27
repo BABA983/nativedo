@@ -283,6 +283,47 @@ internal class SessionGateTest {
     }
 
     @Test
+    fun browserPreparationIsSingleFlightAndAMissingBrowserAllowsRetry() {
+        val container = containerWithNoSession()
+        harness.bootApp()
+        harness.await("the login gate") { currentFragmentName() == "LoginWebViewFragment" }
+        val login = currentFragment() as LoginWebViewFragment
+        val button = viewsUnder(login.fragmentView).filterIsInstance<org.telegram.ui.Stories.recorder.ButtonWithCounterView>()
+            .single { it.contentDescription == "浏览器授权登录" }
+        val app = org.robolectric.Shadows.shadowOf(org.robolectric.RuntimeEnvironment.getApplication())
+        app.checkActivities(true)
+        try {
+            button.performClick()
+            assertTrue(button.isLoading)
+            harness.awaitNote("无法打开浏览器授权页，请重试")
+            assertTrue(!button.isLoading)
+            assertNull(container.deviceKeyStore.loadPendingBrowserNonce())
+            repeat(12) {
+                harness.drawApp()
+                harness.idleClock(32)
+            }
+            harness.renderApp("login-browser-unavailable")
+        } finally {
+            app.checkActivities(false)
+        }
+        repeat(2) { button.performClick() }
+        assertTrue(button.isLoading)
+        harness.await("browser preparation finishes") { !button.isLoading }
+        val shell = org.robolectric.Shadows.shadowOf(harness.activity)
+        val uri = checkNotNull(shell.nextStartedActivity?.data)
+        assertEquals("/user-api-key/new", uri.path)
+        assertTrue(uri.getQueryParameter("nonce") == checkNotNull(container.deviceKeyStore.loadPendingBrowserNonce()))
+        assertNull(shell.nextStartedActivity)
+
+        button.performClick()
+        assertTrue(button.isLoading)
+        (login.fragmentView.parent as ViewGroup).removeView(login.fragmentView)
+        harness.await("the detached gate releases preparation") { !button.isLoading }
+        assertNull(shell.nextStartedActivity)
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
     fun coldBrowserReturnFinishesBeforeAnonymousStartupCanClearItsPendingAttempt() {
         val container = containerWithNoSession()
         runBlocking { container.browserAuthLoginController.buildAuthorizeUrl() }

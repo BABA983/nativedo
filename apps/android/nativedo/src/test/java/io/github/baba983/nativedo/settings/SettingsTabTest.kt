@@ -476,6 +476,7 @@ internal class SettingsTabTest {
         assertEquals("of the swatch's own colour", 0xFFF5EBD7.toInt(), colour!!.color)
         harness.renderApp("settings-theme")
 
+        clickNamedRow("从相册选择图片")
         val picked = java.io.File(harness.context.cacheDir, "picked.png")
         val source = android.graphics.Bitmap.createBitmap(300, 600, android.graphics.Bitmap.Config.ARGB_8888)
         source.eraseColor(0xFF3366AA.toInt())
@@ -578,6 +579,53 @@ internal class SettingsTabTest {
                 harness.activity,
                 DohSettings.PROVIDERS.first { it.id == "dnspod" },
             )
+        }
+    }
+
+    @Test
+    fun browserAuthorizationFromSettingsOpensTheSystemBrowser() {
+        val shell = harness.bootApp()
+        harness.await("the topic list") { currentFragmentName(shell) == "TopicListFragment" }
+        tapTab(2)
+        harness.await("settings") { currentFragmentName(shell) == "SettingsFragment" }
+        clickNamedRow("浏览器授权登录")
+        val shadow = org.robolectric.Shadows.shadowOf(harness.activity)
+        harness.await("the browser intent") { shadow.peekNextStartedActivity() != null }
+        val uri = checkNotNull(shadow.nextStartedActivity.data)
+        assertEquals("/user-api-key/new", uri.path)
+        assertTrue(uri.getQueryParameter("nonce") == checkNotNull(container.deviceKeyStore.loadPendingBrowserNonce()))
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun customDohNodesUseTheThemedMultilineEditorAndSaveOnlyOnConfirmation() {
+        val shell = harness.bootApp()
+        harness.await("the topic list") { currentFragmentName(shell) == "TopicListFragment" }
+        val original = DohSettings.customNodes(shell)
+        try {
+            DohSettings.setEnabled(shell, true)
+            DohSettings.setEdgeEnabled(shell, true)
+            DohSettings.setCustomNodes(shell, listOf("192.0.2.1", "edge.example"))
+            tapTab(2)
+            harness.await("settings") { currentFragmentName(shell) == "SettingsFragment" }
+            clickNamedRow("自定义节点")
+            val dialog = ShadowDialog.getLatestDialog() as AlertDialog
+            val input = viewsUnder(dialog.window!!.decorView)
+                .filterIsInstance<org.telegram.ui.Components.AlertsCreator.ThemedCursorEditText>().single()
+            assertTrue(input.inputType and android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE != 0)
+            assertEquals("192.0.2.1\nedge.example", input.text.toString())
+            assertEquals(input.length(), input.selectionStart)
+            input.setText("192.0.2.2, edge.example\n192.0.2.3")
+            assertEquals("192.0.2.1", DohSettings.customNodes(shell).first())
+            harness.idleClock(400)
+            harness.renderComposite(".amp/in/artifacts/nativedo/settings-doh-nodes.png")
+            confirmButton(dialog, "保存")
+            assertEquals(listOf("192.0.2.2", "edge.example", "192.0.2.3"), DohSettings.customNodes(shell))
+            harness.assertNoTelegramSideEffects()
+        } finally {
+            DohSettings.setEnabled(shell, false)
+            DohSettings.setEdgeEnabled(shell, false)
+            DohSettings.setCustomNodes(shell, original)
         }
     }
 

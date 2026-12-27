@@ -350,6 +350,14 @@ public class ProfileActionsView extends View {
         }
     }
 
+    void startLoading(int key) {
+        Action action = find(key);
+        if (action != null) {
+            action.isLoading = true;
+            invalidate();
+        }
+    }
+
     public void stopLoading(int key) {
         stopLoading(find(key));
     }
@@ -840,8 +848,6 @@ public class ProfileActionsView extends View {
                 break;
             case KEY_FOLLOW:
                 newAction = new Action(ActionButton.FOLLOW);
-                newAction.supportsLoading = true;
-                newAction.stopDelay = 500;
                 break;
             case KEY_UNFOLLOW:
                 newAction = new Action(ActionButton.UNFOLLOW);
@@ -1317,7 +1323,7 @@ public class ProfileActionsView extends View {
                         info.addAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS);
                         info.setClickable(true);
                         info.setFocusable(true);
-                        info.setEnabled(true);
+                        info.setEnabled(!action.isLoading);
                         info.setVisibleToUser(true);
                         info.setClassName(android.widget.Button.class.getName());
 

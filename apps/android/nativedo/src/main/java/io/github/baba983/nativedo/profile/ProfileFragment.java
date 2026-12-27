@@ -217,6 +217,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
     private UserProfile profile;
     /** The site's own action state, which the buttons flip after a successful write. */
     private boolean isFollowed;
+    private int pendingFollowKey;
     private boolean isMuted;
     private boolean isIgnored;
     private boolean savingLevel;
@@ -974,6 +975,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
 
     private void invalidateProfileActions() {
         loadEpoch++;
+        stopFollowProgress();
         savingLevel = false;
         dismissCurrentDialog();
         if (profileMenu != null) {
@@ -1820,21 +1822,33 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         }
     }
 
+    private void stopFollowProgress() {
+        if (pendingFollowKey != 0 && actionsView != null) {
+            actionsView.stopLoading(pendingFollowKey);
+        }
+        pendingFollowKey = 0;
+    }
+
     private void setFollow(boolean follow) {
-        if (container == null || profile == null) {
+        if (pendingFollowKey != 0 || profile == null || ownProfile || !profile.getCanFollow()
+                || follow == isFollowed || stateUi != null || !(lastSessionState instanceof AppSessionState.Authenticated)
+                || getParentActivity() == null || actionsView == null || isFinished) {
             return;
         }
+        final int epoch = loadEpoch;
+        pendingFollowKey = follow ? ProfileActionsView.KEY_FOLLOW : ProfileActionsView.KEY_UNFOLLOW;
+        actionsView.startLoading(pendingFollowKey);
         ProfileLoader.INSTANCE.setFollow(container, username(), follow, () -> {
+            if (epoch != loadEpoch) return kotlin.Unit.INSTANCE;
+            stopFollowProgress();
             isFollowed = follow;
-            if (actionsView != null && profile != null) {
-                actionsView.set(ProfileActionsView.KEY_FOLLOW, profile.getCanFollow() && !isFollowed);
-                actionsView.set(ProfileActionsView.KEY_UNFOLLOW, profile.getCanFollow() && isFollowed);
-            }
-            showBulletin(follow ? "已关注" : "已取消关注", true);
+            buildActions(profile);
+            if (!isPaused()) showBulletin(follow ? "已关注" : "已取消关注", true);
             return kotlin.Unit.INSTANCE;
         }, error -> {
-            FileLog.e("follow failed", error);
-            showBulletin("操作失败，请重试", false);
+            if (epoch != loadEpoch) return kotlin.Unit.INSTANCE;
+            stopFollowProgress();
+            if (!isPaused()) showBulletin("操作失败，请重试", false);
             return kotlin.Unit.INSTANCE;
         });
     }

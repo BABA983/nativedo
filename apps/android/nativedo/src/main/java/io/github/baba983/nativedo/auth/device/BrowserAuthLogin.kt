@@ -1,13 +1,14 @@
 package io.github.baba983.nativedo.auth.device
 
-import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import io.github.baba983.nativedo.app.NativeDo
 import java.security.PublicKey
 import java.security.SecureRandom
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -16,6 +17,54 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import okio.ByteString.Companion.decodeBase64
 import okio.ByteString.Companion.toByteString
+import org.telegram.ui.ActionBar.BaseFragment
+import org.telegram.ui.Components.BulletinFactory
+import org.telegram.ui.Stories.recorder.ButtonWithCounterView
+
+/** Both entrances share one pending nonce. Guard even the lazy controller's key generation. */
+object BrowserAuthLogin {
+    private val scope = MainScope()
+    private var preparing = false
+
+    @JvmStatic
+    fun start(owner: BaseFragment, button: ButtonWithCounterView?) {
+        val activity = owner.parentActivity ?: return
+        val root = owner.fragmentView ?: return
+        fun current() = !owner.isFinished && !owner.isPaused() && !owner.isRemovingFromStack &&
+            owner.parentActivity === activity && owner.fragmentView === root && root.isAttachedToWindow &&
+            !activity.isFinishing && !activity.isDestroyed
+        if (preparing || !current()) return
+        val container = NativeDo.container(activity)
+        preparing = true
+        button?.setLoading(true)
+        scope.launch {
+            try {
+                val url = withContext(Dispatchers.IO) {
+                    container.browserAuthLoginController.buildAuthorizeUrl()
+                }
+                val uri = Uri.parse(url)
+                if (container.deviceKeyStore.loadPendingBrowserNonce() != uri.getQueryParameter("nonce")) return@launch
+                if (!current()) {
+                    container.deviceKeyStore.clearPendingBrowserNonce()
+                    return@launch
+                }
+                activity.startActivity(Intent(Intent.ACTION_VIEW, uri))
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                container.deviceKeyStore.clearPendingBrowserNonce()
+                if (current()) {
+                    BulletinFactory.of(owner).createSimpleBulletin(
+                        org.telegram.messenger.R.raw.chats_infotip, "无法打开浏览器授权页，请重试", true,
+                    ).show(button != null) // Keep the login screen's bottom device-code action available.
+                }
+            } finally {
+                preparing = false
+                button?.setLoading(false)
+            }
+        }
+    }
+}
 
 /**
  * The classic User API Key authorization login: the reader approves in their own signed-in
@@ -143,20 +192,6 @@ class BrowserAuthLoginController(
         }
     }
 
-    /** Builds the authorization URL and opens it in the reader's own browser. */
-    fun startBrowserAuthorization(context: Context) {
-        scope.launch {
-            val url = runCatching { buildAuthorizeUrl() }.getOrNull() ?: return@launch
-            withContext(Dispatchers.Main) {
-                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                if (context !is android.app.Activity) {
-                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                runCatching { context.startActivity(intent) }
-            }
-        }
-    }
-
     private fun tryDecrypt(base64Payload: String): String? = runCatching {
         val compact = base64Payload.replace(WHITESPACE, "")
         val sealed = compact.decodeBase64()?.toByteArray() ?: return null
@@ -190,4 +225,3 @@ class BrowserAuthLoginController(
         }
     }
 }
-
