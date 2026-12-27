@@ -7,6 +7,7 @@ import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.recyclerview.widget.LinearLayoutManager
 import io.github.baba983.nativedo.app.NativeDo
+import io.github.baba983.nativedo.core.model.Tag
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
 import io.github.baba983.nativedo.harness.awaitNote
@@ -26,6 +27,7 @@ import io.github.baba983.nativedo.harness.shadows.ShadowSQLitePreparedStatement
 import io.github.baba983.nativedo.harness.shadows.ShadowUtilities
 import io.github.baba983.nativedo.topic.SearchPickerSheet
 import io.github.baba983.nativedo.topic.TopicFragment
+import io.github.baba983.nativedo.topic.TopicTagsSheet
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -40,6 +42,7 @@ import org.telegram.messenger.AndroidUtilities
 import org.telegram.messenger.ApplicationLoader
 import org.telegram.ui.ActionBar.AlertDialog
 import org.telegram.ui.Cells.ChatMessageCell
+import org.telegram.ui.Cells.GraySectionCell
 import org.telegram.ui.Components.FlickerLoadingView
 import org.telegram.ui.Components.FragmentSearchField
 import org.telegram.ui.Components.RecyclerListView
@@ -133,22 +136,70 @@ internal class SearchTest {
             list.scrollBy(0, AndroidUtilities.dp(12f))
             harness.layoutApp()
             assertTrue("layout and programmatic scroll keep the IME", keyboard.isSoftInputVisible)
-            val down = android.os.SystemClock.uptimeMillis()
-            fun touch(action: Int, time: Long, y: Float) {
-                val event = android.view.MotionEvent.obtain(down, down + time, action, list.width / 2f, y, 0)
-                list.dispatchTouchEvent(event)
-                event.recycle()
-            }
-            touch(android.view.MotionEvent.ACTION_DOWN, 0, list.height * .7f)
-            assertTrue("touch down alone is not a drag", keyboard.isSoftInputVisible)
-            touch(android.view.MotionEvent.ACTION_MOVE, 32, list.height * .4f)
-            assertEquals(androidx.recyclerview.widget.RecyclerView.SCROLL_STATE_DRAGGING, list.scrollState)
-            assertTrue("page $page hides the keyboard", !keyboard.isSoftInputVisible)
-            touch(android.view.MotionEvent.ACTION_CANCEL, 48, list.height * .4f)
+            dragToHideKeyboard(list, keyboard)
             assertEquals(query, field.text.toString())
             assertEquals(1, chips().size)
         }
         harness.renderApp("search-drag-keeps-filter")
+        harness.assertNoTelegramSideEffects()
+    }
+
+    private fun dragToHideKeyboard(list: RecyclerListView, keyboard: org.robolectric.shadows.ShadowInputMethodManager) {
+        val down = android.os.SystemClock.uptimeMillis()
+        fun touch(action: Int, time: Long, y: Float) {
+            val event = android.view.MotionEvent.obtain(down, down + time, action, list.width / 2f, y, 0)
+            list.dispatchTouchEvent(event)
+            event.recycle()
+        }
+        touch(android.view.MotionEvent.ACTION_DOWN, 0, list.height * .85f)
+        assertTrue("touch down alone is not a drag", keyboard.isSoftInputVisible)
+        // The sheet may consume the first move as nested pre-scroll before the list starts.
+        touch(android.view.MotionEvent.ACTION_MOVE, 16, list.height * .65f)
+        touch(android.view.MotionEvent.ACTION_MOVE, 32, list.height * .4f)
+        assertEquals(androidx.recyclerview.widget.RecyclerView.SCROLL_STATE_DRAGGING, list.scrollState)
+        assertTrue("drag hides the keyboard", !keyboard.isSoftInputVisible)
+        touch(android.view.MotionEvent.ACTION_CANCEL, 48, list.height * .4f)
+    }
+
+    @Test
+    @Config(shadows = [ActiveIme::class])
+    fun localPickerKeepsClearOnNoResultsAndHidesTheKeyboardOnlyOnDrag() {
+        harness.bootApp()
+        harness.await("feed") { rowCount() == 2 }
+        val host = harness.visibleFragment()!!
+        val tags = (1L..36L).map { Tag(it, "tag$it", "tag$it") }
+        var selected: Tag? = tags.first()
+        val sheet = SearchPickerSheet.forTags(host, tags, selected) { selected = it }
+        host.showDialog(sheet)
+        harness.idleClock(500)
+        val root = sheet.window!!.decorView
+        val field = (walk(root) { it is FragmentSearchField } as FragmentSearchField).editText
+        val list = walk(root) { it is RecyclerListView } as RecyclerListView
+        val section = walk(root) { it is GraySectionCell } as GraySectionCell
+        val ime = field.context.getSystemService(android.view.inputmethod.InputMethodManager::class.java)!!
+        val keyboard = org.robolectric.Shadows.shadowOf(ime)
+        assertTrue(field.requestFocus())
+        ime.showSoftInput(field, 0)
+        field.setText("TAG")
+        // The sheet has its own window. Lay it out before deriving touch coordinates from it.
+        harness.renderComposite(".amp/in/artifacts/nativedo/picker-before-drag.png")
+        harness.idleClock(500)
+        assertTrue(list.height > 0 && list.childCount > 0)
+        list.scrollBy(0, list.height / 2)
+        assertTrue(keyboard.isSoftInputVisible)
+        dragToHideKeyboard(list, keyboard)
+        assertEquals("TAG", field.text.toString())
+        field.setText("absent")
+        assertEquals("没有找到结果", section.text.toString())
+        assertEquals(3, list.adapter!!.itemCount)
+        field.setText("tag1")
+        assertEquals("标签", section.text.toString())
+        field.setText("absent")
+        harness.idleClock(500)
+        harness.renderComposite(".amp/in/artifacts/nativedo/picker-empty-clear.png")
+        val clear = walk(section) { it is org.telegram.ui.Components.AnimatedTextView && it.text.toString() == "清除" }!!
+        assertTrue(clear.isShown && clear.performClick())
+        assertEquals(null, selected)
         harness.assertNoTelegramSideEffects()
     }
 
@@ -586,6 +637,120 @@ internal class SearchTest {
     private fun awaitSiteCallbacks(callbacks: List<kotlinx.coroutines.Job>) {
         assertTrue("the pending request was captured", callbacks.isNotEmpty())
         harness.await("site callbacks completed") { callbacks.none { it.isActive } }
+    }
+
+    // Let the old answer reach the main thread without advancing the new query's debounce timer.
+    private fun releaseDuringDebounce(gate: java.util.concurrent.CountDownLatch, pending: List<kotlinx.coroutines.Job>) {
+        assertTrue(pending.isNotEmpty())
+        gate.countDown()
+        harness.frame(2)
+        repeat(5_000) {
+            harness.idle()
+            if (pending.none { it.isActive }) return
+            java.util.concurrent.locks.LockSupport.parkNanos(1_000_000)
+        }
+        throw AssertionError("the old reply was not processed during debounce")
+    }
+
+    @Test
+    fun authorEditsImmediatelyDropOffersRetryAndLateReplies() {
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val route = "u/search/users"
+        site.serveResponseByQuery(route) { path ->
+            if ("term=fail" in path) return@serveResponseByQuery MockResponse().setResponseCode(503)
+            if ("term=slow" in path) gate.await(15, java.util.concurrent.TimeUnit.SECONDS)
+            MockResponse().setHeader("Content-Type", "application/json").setBody(PEOPLE)
+        }
+        harness.bootApp()
+        harness.await("feed") { rowCount() == 2 }
+        openSearch()
+        clickFilter("作者")
+        val sheet = harness.visibleFragment()!!.visibleDialog as SearchPickerSheet
+        val root = sheet.window!!.decorView
+        val field = (walk(root) { it is FragmentSearchField } as FragmentSearchField).editText
+        val list = walk(root) { it is RecyclerListView } as RecyclerListView
+        val section = walk(root) { it is GraySectionCell } as GraySectionCell
+        field.setText("ba")
+        harness.await("one offer") { list.adapter!!.itemCount == 4 }
+        field.setText("fail")
+        assertEquals(3, list.adapter!!.itemCount)
+        list.onItemClickListener!!.onItemClick(list, 2)
+        assertTrue(sheet.isShowing && chips().isEmpty())
+        harness.await("retry offered") { section.text.toString() == "没能查到用户" }
+        val retry = walk(section) { it is org.telegram.ui.Components.AnimatedTextView && it.text.toString() == "重试" }!!
+        val before = siteCallbacks().toSet()
+        try {
+            field.setText("slow")
+            assertTrue(!retry.isShown && !retry.hasOnClickListeners())
+            harness.await("held author reply") { site.queriesFor(route).any { "term=slow" in it } }
+            val pending = siteCallbacks() - before
+            field.setText("")
+            assertEquals("输入用户名查找", section.text.toString())
+            releaseDuringDebounce(gate, pending)
+            assertEquals(3, list.adapter!!.itemCount)
+            assertEquals("输入用户名查找", section.text.toString())
+            harness.renderComposite(".amp/in/artifacts/nativedo/author-cleared.png")
+        } finally { gate.countDown() }
+        field.setText("ba")
+        harness.await("fresh author") { list.adapter!!.itemCount == 4 }
+        pickInSheet(1)
+        harness.await("fresh author selected") { asked().any { "q=@baba&" in it } }
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun topicTagsKeepOnlyCheckedRowsWhileAnOldReplyArrivesDuringDebounce() {
+        val route = "tags/filter/search.json"
+        val gate = java.util.concurrent.CountDownLatch(1)
+        site.serveResponseByQuery(route) { path ->
+            if ("q=fail" in path) return@serveResponseByQuery MockResponse().setResponseCode(503)
+            if ("q=slow" in path) gate.await(15, java.util.concurrent.TimeUnit.SECONDS)
+            val body = if ("q=none" in path) """{"results":[]}""" else harness.fixture("tag-search.json")
+            MockResponse().setHeader("Content-Type", "application/json").setBody(body)
+        }
+        harness.bootApp()
+        harness.await("feed") { rowCount() == 2 }
+        val host = harness.visibleFragment()!!
+        val changes = mutableListOf<List<Tag>>()
+        val sheet = TopicTagsSheet(host, NativeDo.container(harness.activity), 4, emptyList()) { changes.add(it) }
+        host.showDialog(sheet)
+        val root = sheet.window!!.decorView
+        val field = (walk(root) { it is FragmentSearchField } as FragmentSearchField).editText
+        val list = walk(root) { it is RecyclerListView } as RecyclerListView
+        val section = walk(root) { it is GraySectionCell } as GraySectionCell
+        harness.await("two offers") { list.adapter!!.itemCount == 5 }
+        pickInSheet(1)
+        assertEquals(13L, changes.single().single().id)
+        harness.await("offered alongside docker") { list.adapter!!.itemCount == 5 }
+        field.setText("fail")
+        assertEquals(4, list.adapter!!.itemCount)
+        list.onItemClickListener!!.onItemClick(list, 3)
+        assertEquals(1, changes.size)
+        harness.await("retry offered") { section.text.toString() == "标签读取失败" }
+        val action = walk(section) { it is org.telegram.ui.Components.AnimatedTextView } as org.telegram.ui.Components.AnimatedTextView
+        assertEquals("重试", action.text.toString())
+        val before = siteCallbacks().toSet()
+        try {
+            field.setText("slow")
+            assertEquals("完成", action.text.toString())
+            harness.await("held tag reply") { site.queriesFor(route).any { "q=slow" in it } }
+            val pending = siteCallbacks() - before
+            field.setText("none")
+            releaseDuringDebounce(gate, pending)
+            assertTrue(site.queriesFor(route).none { "q=none" in it })
+            assertEquals("正在读取标签…", section.text.toString())
+            assertEquals(4, list.adapter!!.itemCount)
+        } finally { gate.countDown() }
+        harness.await("empty offer with selection") { section.text.toString() == "标签" }
+        harness.idleClock(500)
+        harness.renderComposite(".amp/in/artifacts/nativedo/tag-search-retained.png")
+        val checked = list.findViewHolderForAdapterPosition(2)!!.itemView as org.telegram.ui.Cells.CheckBoxCell
+        assertTrue(checked.isChecked && checked.animatedTextView.text.toString() == "#docker")
+        list.clickItem(checked, 2)
+        assertTrue(changes.last().isEmpty())
+        harness.await("no tags left") { section.text.toString() == "没有可用的标签" }
+        sheet.dismiss()
+        harness.assertNoTelegramSideEffects()
     }
 
     /** The field on the home screen, the way the reader reaches it: a tap. */

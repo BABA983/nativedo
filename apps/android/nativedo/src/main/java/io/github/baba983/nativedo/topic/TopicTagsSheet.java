@@ -42,30 +42,34 @@ public final class TopicTagsSheet extends SearchPickerSheet {
         this.categoryId = categoryId;
         this.chosen = new ArrayList<>(chosen);
         this.onChanged = onChanged;
-        showRows();
-        load();
+        refresh(false);
     }
 
     @Override
     protected void onQuery(String text) {
         search = text;
-        showRows();
+        refresh(true);
+    }
+
+    private void refresh(boolean debounce) {
         AndroidUtilities.cancelRunOnUIThread(load);
-        AndroidUtilities.runOnUIThread(load, SEARCH_DELAY_MS);
+        request++;
+        offered = Collections.emptyList();
+        section().setText("正在读取标签…", "完成", v -> dismiss());
+        showRows();
+        if (debounce) AndroidUtilities.runOnUIThread(load, SEARCH_DELAY_MS);
+        else load();
     }
 
     @Override
     protected void pick(int id) {
         if (!chosen.removeIf(tag -> tag.getId() == id)) {
-            for (Tag tag : rows) {
-                if (tag.getId() == id) {
-                    chosen.add(tag);
-                }
-            }
+            Tag match = offered.stream().filter(tag -> tag.getId() == id).findFirst().orElse(null);
+            if (match == null) return;
+            chosen.add(match);
         }
         onChanged.accept(new ArrayList<>(chosen));
-        showRows();
-        load();
+        refresh(false);
     }
 
     /** A row goes by its tag's id, so it is the same row wherever the next answer puts it. */
@@ -85,13 +89,11 @@ public final class TopicTagsSheet extends SearchPickerSheet {
     }
 
     private void load() {
-        AndroidUtilities.cancelRunOnUIThread(load);
-        final int asked = ++request;
+        final int asked = request;
         List<Long> ids = new ArrayList<>();
         for (Tag tag : chosen) {
             ids.add(tag.getId());
         }
-        section().setText("正在读取标签…", "完成", v -> dismiss());
         DiscourseLoader.INSTANCE.topicTags(container, search, categoryId, ids, choices -> {
             if (asked == request) {
                 offered = choices.getTags();
@@ -101,8 +103,8 @@ public final class TopicTagsSheet extends SearchPickerSheet {
             return kotlin.Unit.INSTANCE;
         }, error -> {
             if (asked == request) {
-                FileLog.e("topic tags failed", error);
-                section().setText("标签读取失败", "重试", v -> load());
+                FileLog.e("topic tags failed: " + error.getClass().getSimpleName());
+                section().setText("标签读取失败", "重试", v -> refresh(false));
             }
             return kotlin.Unit.INSTANCE;
         });

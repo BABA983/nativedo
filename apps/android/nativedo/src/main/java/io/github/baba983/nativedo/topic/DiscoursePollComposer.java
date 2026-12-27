@@ -8,7 +8,9 @@ import android.text.Editable;
 import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
+import android.view.inputmethod.EditorInfo;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -292,6 +294,33 @@ public final class DiscoursePollComposer {
             // option is a Telegram poll feature the site's raw has no field for, so it is skipped.
             PollEditTextCell field = optionField("选项",
                     view -> removeOption((PollEditTextCell) view.getParent()));
+            field.setShowNextButton(true);
+            field.getTextView().setImeOptions(field.getTextView().getImeOptions() | EditorInfo.IME_ACTION_NEXT);
+            field.getTextView().setOnEditorActionListener((view, action, event) -> {
+                if (action != EditorInfo.IME_ACTION_NEXT) return false;
+                int index = optionFields.indexOf(field);
+                if (index < 0 || optionsHost.isReordering()) return true;
+                if (index + 1 < optionFields.size()) {
+                    optionFields.get(index + 1).getTextView().requestFocus();
+                } else if (optionFields.size() < MAX_OPTIONS) {
+                    addOption();
+                    PollEditTextCell added = optionFields.get(index + 1);
+                    added.post(() -> added.getTextView().requestFocus());
+                } else {
+                    AndroidUtilities.hideKeyboard(view);
+                }
+                return true;
+            });
+            field.getTextView().setOnKeyListener((view, key, event) -> {
+                if (key != KeyEvent.KEYCODE_DEL || event.getAction() != KeyEvent.ACTION_DOWN
+                        || !field.getText().isEmpty() || optionFields.size() <= MIN_OPTIONS
+                        || optionsHost.isReordering()) return false;
+                int index = optionFields.indexOf(field);
+                if (index < 0) return false;
+                removeOption(field);
+                optionFields.get(Math.max(0, index - 1)).getTextView().requestFocus();
+                return true;
+            });
             field.moveImageView.setOnClickListener(view -> showMoves(field));
             optionFields.add(field);
             optionsHost.adapter.update(true);

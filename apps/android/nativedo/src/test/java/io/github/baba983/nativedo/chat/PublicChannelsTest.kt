@@ -200,7 +200,10 @@ internal class PublicChannelsTest {
             listOf(2, 0, 5, 0),
             cells.map { unread.getInt(it) },
         )
-        list.clickItem(cells[0], 0)
+        val node = cells[0].createAccessibilityNodeInfo()
+        assertEquals("Carol，https://example.com/release-notes，未读 2", node.contentDescription.toString())
+        assertTrue(node.isClickable && node.isLongClickable)
+        assertTrue(cells[0].performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, null))
         harness.await("the direct message the row names") {
             site.requestPaths.contains("chat/api/channels/302/messages.json")
         }
@@ -235,7 +238,7 @@ internal class PublicChannelsTest {
         fun menu(position: Int): List<org.telegram.ui.ActionBar.ActionBarMenuSubItem> {
             harness.layoutApp()
             val row = list.findViewHolderForAdapterPosition(position)!!.itemView
-            list.longClickItem(row, position)
+            assertTrue(row.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_LONG_CLICK, null))
             harness.idle()
             return io.github.baba983.nativedo.harness.latestItemOptionsMenu(harness.activity)
         }
@@ -268,6 +271,10 @@ internal class PublicChannelsTest {
         assertTrue("and offers the way back", labels(0).contains("取消静音"))
         press("标为已读")
         harness.await("the badge to clear") { rowField("unreadCount") == 0 }
+        val read = list.findViewHolderForAdapterPosition(0)!!.itemView.createAccessibilityNodeInfo()
+        assertEquals("Carol，https://example.com/release-notes", read.contentDescription.toString())
+        assertTrue(read.isLongClickable)
+        harness.renderApp("channels-marked-read")
         assertEquals("message_id=9203", site.requestBodyFor("chat/api/channels/302/read.json"))
         harness.assertNoTelegramSideEffects()
     }
@@ -361,6 +368,11 @@ internal class PublicChannelsTest {
             listOf(1, 1, 0, 5, 0),
             cells.map { unread.getInt(it) },
         )
+        assertEquals(listOf("Dave，你好，我是 Dave，未读 1", "bob，在吗，未读 1", "Carol，https://example.com/release-notes"),
+            cells.take(3).map { it.createAccessibilityNodeInfo().contentDescription.toString() })
+        val event = android.view.accessibility.AccessibilityEvent.obtain()
+        cells[1].onPopulateAccessibilityEvent(event)
+        assertTrue(event.contentDescription.toString().startsWith("bob"))
         harness.renderApp("chat-direct-messages")
         harness.assertNoTelegramSideEffects()
     }

@@ -193,6 +193,21 @@ internal class PreferencesTest {
         harness.await("the site's lists") { harness.layoutApp(); "noisy_user" in rowTexts() }
 
         clickRow("屏蔽用户")
+        typeIntoDialog("  ")
+        val prompt = ShadowDialog.getLatestDialog() as AlertDialog
+        assertTrue(prompt.isShowing)
+        typeIntoDialog("@@")
+        assertTrue(prompt.isShowing)
+        prompt.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick()
+        harness.idleClock(350)
+        assertFalse(prompt.isShowing)
+        clickRow("屏蔽用户")
+        typeIntoDialog("@BaBa")
+        harness.idleClock(350)
+        val invalid = ShadowDialog.getLatestDialog() as AlertDialog
+        assertTrue(invalid.isShowing)
+        assertTrue(viewsUnder(invalid.window!!.decorView).filterIsInstance<android.widget.TextView>().any { it.text.toString().contains("自己") })
+        harness.renderComposite(".amp/in/artifacts/nativedo/preferences-invalid.png")
         typeIntoDialog("@spam_user")
         harness.await("the mute") { site.requestBodiesFor("u/spam_user/notification_level.json").size == 1 }
         clickRow("忽略用户")

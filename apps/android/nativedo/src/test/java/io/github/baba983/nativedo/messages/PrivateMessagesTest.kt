@@ -177,7 +177,15 @@ internal class PrivateMessagesTest {
             "and its line is the site's own excerpt",
             rowLine(first).contains("我把自己的构建脚本发给你看看"),
         )
-        list.clickItem(first, positionOf(first))
+        val node = first.createAccessibilityNodeInfo()
+        assertEquals("关于构建脚本的私信，我把自己的构建脚本发给你看看，未读 2", node.contentDescription.toString())
+        assertTrue(node.isClickable && node.isLongClickable)
+        val event = android.view.accessibility.AccessibilityEvent.obtain()
+        first.onPopulateAccessibilityEvent(event)
+        assertTrue(event.contentDescription.toString().startsWith("关于构建脚本的私信"))
+        harness.renderApp("pm-inbox-unread")
+        val current = list.findViewHolderForAdapterPosition(0)!!.itemView
+        assertTrue(current.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, null))
         harness.await("the topic the message is in") {
             site.requestPaths.contains("t/$INBOX_TOPIC_ID.json")
         }
@@ -771,7 +779,8 @@ internal class PrivateMessagesTest {
         fun hold(row: Int) {
             harness.layoutApp()
             val list = fragment.listView()!!
-            list.longClickItem(list.getChildAt(row), row)
+            val cell = list.findViewHolderForAdapterPosition(row)!!.itemView
+            assertTrue(cell.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_LONG_CLICK, null))
             harness.layoutApp()
         }
         hold(0)

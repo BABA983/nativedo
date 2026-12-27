@@ -34,17 +34,15 @@ final class SearchAuthorSheet extends SearchPickerSheet {
 
     @Override
     protected void onQuery(String text) {
+        request++;
         term = text;
         AndroidUtilities.cancelRunOnUIThread(load);
-        AndroidUtilities.runOnUIThread(load, SEARCH_DELAY_MS);
+        show(Collections.emptyList(), term.isEmpty() ? "输入用户名查找" : "正在查找…");
+        if (!term.isEmpty()) AndroidUtilities.runOnUIThread(load, SEARCH_DELAY_MS);
     }
 
     private void load() {
         final int asked = ++request;
-        if (term.isEmpty()) {
-            show(Collections.emptyList(), "输入用户名查找");
-            return;
-        }
         section().setText("正在查找…");
         DiscourseLoader.INSTANCE.searchPeople(container, term, found -> {
             if (asked == request) {
@@ -53,7 +51,7 @@ final class SearchAuthorSheet extends SearchPickerSheet {
             return kotlin.Unit.INSTANCE;
         }, error -> {
             if (asked == request) {
-                FileLog.e("author search failed", error);
+                FileLog.e("author search failed: " + error.getClass().getSimpleName());
                 section().setText("没能查到用户", "重试", view -> load());
             }
             return kotlin.Unit.INSTANCE;
@@ -74,6 +72,7 @@ final class SearchAuthorSheet extends SearchPickerSheet {
 
     @Override
     protected void pick(int index) {
+        if (index < 0 || index >= people.size()) return;
         onPicked.accept(people.get(index).getUsername());
         dismiss();
     }

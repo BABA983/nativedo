@@ -406,7 +406,7 @@ public class PreferencesFragment extends BaseFragment {
         void apply(String username);
     }
 
-    /** A username, typed the way the site shows it; a leading @ and the reader's own name are refused. */
+    /** Accept a leading @, but keep the prompt open for empty input or the reader's own name. */
     private void askUsername(String title, UsernameEntered onEntered) {
         if (getParentActivity() == null) {
             return;
@@ -439,12 +439,19 @@ public class PreferencesFragment extends BaseFragment {
                 target = target.substring(1).trim();
             }
             if (target.isEmpty() || target.equalsIgnoreCase(username)) {
+                String error = target.isEmpty() ? "请输入用户名" : "不能选择自己";
+                input.setErrorText(error);
+                ((AlertDialog) dialog).setMessage(error);
+                input.requestFocus();
                 return;
             }
+            dialog.dismiss();
             onEntered.apply(target);
         });
-        builder.setNegativeButton("取消", null);
-        showDialog(builder.create());
+        builder.setNegativeButton("取消", (dialog, which) -> dialog.dismiss());
+        AlertDialog prompt = builder.create();
+        prompt.setDismissDialogByButtons(false);
+        showDialog(prompt);
     }
 
     public static void chooseIgnoreDuration(BaseFragment host, String target, java.util.function.Consumer<String> onChosen) {

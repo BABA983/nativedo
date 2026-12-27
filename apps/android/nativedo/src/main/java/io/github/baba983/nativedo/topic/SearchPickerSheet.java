@@ -109,6 +109,8 @@ public class SearchPickerSheet extends BottomSheetWithRecyclerListView {
     private final CharSequence title;
     private final List<Option> options;
     private final GraySectionCell section;
+    private final String sectionTitle;
+    private final boolean clearable;
     private final int selected;
     private final Listener listener;
     private String query = "";
@@ -121,6 +123,8 @@ public class SearchPickerSheet extends BottomSheetWithRecyclerListView {
         super(fragment.getParentActivity(), fragment, true, true, false, false, false,
                 ActionBarType.SLIDING, fragment.getResourceProvider());
         this.title = title;
+        this.sectionTitle = sectionTitle;
+        this.clearable = clearable;
         this.options = new ArrayList<>(options);
         this.selected = selected;
         this.listener = listener;
@@ -131,9 +135,17 @@ public class SearchPickerSheet extends BottomSheetWithRecyclerListView {
         showShadow = false;
 
         AndroidUtilities.enableEdgeToEdge(getWindow());
+        FragmentSearchField searchField = new FragmentSearchField(getContext(), resourcesProvider);
         recyclerListView.setPadding(backgroundPaddingLeft, 0, backgroundPaddingLeft, AndroidUtilities.navigationBarHeight);
         recyclerListView.setClipToPadding(false);
         recyclerListView.addOnScrollListener(new RecyclerView.OnScrollListener() {
+            @Override
+            public void onScrollStateChanged(@NonNull RecyclerView recyclerView, int newState) {
+                if (newState == RecyclerView.SCROLL_STATE_DRAGGING) {
+                    AndroidUtilities.hideKeyboard(searchField.editText);
+                }
+            }
+
             @Override
             public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
                 followList();
@@ -149,7 +161,6 @@ public class SearchPickerSheet extends BottomSheetWithRecyclerListView {
             pick(item.id);
         });
 
-        FragmentSearchField searchField = new FragmentSearchField(getContext(), resourcesProvider);
         searchField.editText.setHint(hint);
         searchField.editText.addTextChangedListener(new TextWatcherImpl() {
             @Override
@@ -159,11 +170,7 @@ public class SearchPickerSheet extends BottomSheetWithRecyclerListView {
         });
         section = new GraySectionCell(getContext(), 18, resourcesProvider);
         section.setTranslationY(dp(48));
-        if (clearable) {
-            section.setText(sectionTitle, "清除", v -> pick(-1));
-        } else {
-            section.setText(sectionTitle);
-        }
+        setHeading(sectionTitle);
 
         searchContainer = new FrameLayout(getContext());
         searchContainer.setPadding(backgroundPaddingLeft, 0, backgroundPaddingLeft, 0);
@@ -190,6 +197,14 @@ public class SearchPickerSheet extends BottomSheetWithRecyclerListView {
     protected void onQuery(String text) {
         query = text.toLowerCase(Locale.ROOT);
         adapter.update(true);
+        // Only local filters use this heading. Remote pickers own their loading and retry actions.
+        boolean empty = !query.isEmpty() && options.stream().noneMatch(option -> option.searchText.contains(query));
+        setHeading(empty ? "没有找到结果" : sectionTitle);
+    }
+
+    private void setHeading(String heading) {
+        if (clearable) section.setText(heading, "清除", v -> pick(-1));
+        else section.setText(heading);
     }
 
     protected UItem createRow(int index, Option option) {

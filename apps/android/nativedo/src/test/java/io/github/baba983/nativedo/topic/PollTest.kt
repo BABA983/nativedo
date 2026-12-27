@@ -218,6 +218,32 @@ internal class PollTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    @Test
+    fun keyboardEditingStaysWithinTheSitesOptionLimits() {
+        openTopic()
+        val composer = under(harness.activity.window.decorView).filterIsInstance<ChatActivityEnterView>().first()
+        composer.getAttachButton().performClick()
+        harness.idleClock(500)
+        val sheet = org.robolectric.shadows.ShadowDialog.getLatestDialog() as DiscourseAttachSheet
+        sheet.selectAction(DiscourseAttachSheet.Action.POLL)
+        harness.idleClock(500)
+        harness.renderComposite(".amp/in/artifacts/nativedo/poll-min.png")
+        val pane = sheetViews().filterIsInstance<DiscoursePollLayout>().single()
+        fun cells() = under(pane).filterIsInstance<PollEditTextCell>()
+        cells().last().textView.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DEL))
+        harness.idleClock(500)
+        assertEquals(3, cells().size)
+        val add = under(pane).first { it.contentDescription == "添加选项" }
+        repeat(18) { add.performClick() }
+        harness.idleClock(500)
+        harness.renderComposite(".amp/in/artifacts/nativedo/poll-max.png")
+        assertEquals(21, cells().size)
+        cells().last().textView.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT)
+        harness.idleClock(500)
+        assertEquals(21, cells().size)
+        assertTrue(composer.fieldText.isNullOrEmpty())
+    }
+
     /** Moving a draft must not swap strings between editors, lose the cursor, or post the draft. */
     @Test
     fun movingPollEditorsKeepsFocusAndCreatesOnlyTheReorderedDraft() {
@@ -248,6 +274,17 @@ internal class PollTest {
         harness.renderComposite(".amp/in/artifacts/nativedo/poll-create-reordered.png")
         assertTrue(editor.isFocused)
         assertEquals(1, editor.selectionStart)
+        cells[2].textView.requestFocus()
+        cells[2].textView.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT)
+        assertTrue(cells[3].textView.isFocused)
+        editor.requestFocus()
+        editor.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT)
+        harness.idleClock(500)
+        val added = under(pane).filterIsInstance<PollEditTextCell>().single { it !in cells }
+        assertTrue(added.textView.isFocused)
+        added.textView.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DEL))
+        harness.idleClock(500)
+        assertEquals(4, under(pane).filterIsInstance<PollEditTextCell>().size)
         assertTrue(composer.fieldText.isNullOrEmpty())
         under(pane).first { it.contentDescription == "创建投票" }.performClick()
         harness.idleClock(500)

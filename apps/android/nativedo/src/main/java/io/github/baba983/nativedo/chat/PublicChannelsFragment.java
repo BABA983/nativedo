@@ -49,6 +49,7 @@ import io.github.baba983.nativedo.sessionui.SessionUi;
 import io.github.baba983.nativedo.sessionui.SessionUiAction;
 import io.github.baba983.nativedo.sessionui.SessionUiState;
 import io.github.baba983.nativedo.topic.DiscourseAvatars;
+import io.github.baba983.nativedo.topic.DiscourseRows;
 
 /**
  * The reader's linux.do chat: their direct messages first, newest first, then the public channels
@@ -195,6 +196,7 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
         listView = new RecyclerListView(context);
         listView.setLayoutManager(new LinearLayoutManager(context));
         listView.setAdapter(new ChannelAdapter());
+        DiscourseRows.enableRowActions(listView, true);
         progressView = new FlickerLoadingView(context);
         progressView.setViewType(FlickerLoadingView.DIALOG_CELL_TYPE);
         progressView.setVisibility(View.GONE);
@@ -860,7 +862,7 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
             if (unread != null) {
                 row.unread_count = unread;
             }
-            cell.setDialog(row);
+            DiscourseRows.bindDialog(cell, row);
             TLRPC.User user = avatars.get(position);
             ImageLocation av = DiscourseAvatars.INSTANCE.imageLocation(user);
             if (av != null) {

@@ -905,6 +905,7 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
         list.setLayoutManager(new LinearLayoutManager(context));
         page.adapter = new MessageAdapter(page);
         list.setAdapter(page.adapter);
+        DiscourseRows.enableRowActions(list, true);
         // The rows are DialogCells, so the chat list's own shimmer is the matching one
         // (DialogsActivity:4059-4064, 4695): it is the list's empty view, and only until the first
         // answer lands.
@@ -1451,7 +1452,7 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
             DialogCell.CustomDialog row = DiscourseRows.topicRow(
                     topic, TopicReadMarks.INSTANCE.isReadInFull(topic.getId()));
             row.message = rowSummary(topic);
-            cell.setDialog(row);
+            DiscourseRows.bindDialog(cell, row);
             // `setDialog` clears the row's avatar receiver, so the author's photo goes in after it.
             // The description above names that same author, so the face and the line agree.
             TLRPC.User user = page.authors.get(position);
