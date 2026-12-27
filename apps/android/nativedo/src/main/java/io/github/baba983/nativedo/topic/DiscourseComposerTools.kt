@@ -138,8 +138,12 @@ class DiscourseComposerTools(
     /** The microphone permission answer; forwarded to this screen's recording host. */
     fun onPermissionResult(requestCode: Int) = voice?.onPermissionResult(requestCode)
 
+    // Telegram owns the live gesture. A finished local take also needs its host until sent or deleted.
+    fun canBeginSlide(): Boolean = composer.swipeToBackEnabled() && voice?.hasTake != true
+
     /** Returns true when this input owns Back; predictive probes never mutate UI. */
     fun onBackPressed(invoked: Boolean): Boolean {
+        if (composer.closeCreationLinkDialog(invoked)) return true
         if (mentions.panel().isShowing) {
             if (invoked) mentions.dismiss()
             return true

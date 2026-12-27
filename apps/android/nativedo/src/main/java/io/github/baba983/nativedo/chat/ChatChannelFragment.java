@@ -172,7 +172,10 @@ public class ChatChannelFragment extends BaseFragment {
     /** The message a swipe asked to answer, or null when the next message is a plain one. */
     private Long replyTargetId;
     /** The reader's own message the composer is revising (ChatActivity's edit mode), or null. */
-    private Long editingMessageId;
+    private ChatMessage editingMessage;
+    /** Only for rebuilding the view. An edit never replaces the channel's saved reply draft. */
+    private CharSequence detachedEdit;
+    private int editStart, editEnd;
     /** The draft the composer held before an edit took the field; restored when the edit ends. */
     private CharSequence draftBeforeEdit;
     private DiscourseReplyPanel replyPanel;
@@ -351,8 +354,7 @@ public class ChatChannelFragment extends BaseFragment {
             @Override
             public void onItemClick(int id) {
                 if (id == -1) {
-                    if (picks.isActive()) picks.clear();
-                    else finishFragment();
+                    if (onBackPressed(true)) finishFragment();
                 } else if (!picks.onItemClick(id) && id == MENU_ITEM_REFRESH) {
                     if (!sending && !joining) loadMessages(null, null, true);
                 }
@@ -405,7 +407,7 @@ public class ChatChannelFragment extends BaseFragment {
         listView = new PostListView(context);
         selection = new SiteTextSelection(this, this::messageLink, null) {
             @Override protected boolean canShowQuote() {
-                if (getSelectedCell() == null || !isComposerShown() || sending || hasVoiceTake() || editingMessageId != null) return false;
+                if (getSelectedCell() == null || !isComposerShown() || sending || hasVoiceTake() || editingMessage != null) return false;
                 MessageObject target = getSelectedCell().getMessageObject();
                 return bubbles.contains(target) && !isPending(target);
             }
@@ -699,7 +701,14 @@ public class ChatChannelFragment extends BaseFragment {
         });
 
         stateUi = null;
-        lastSessionState = container.getSessionCoordinator().getSessionState().getValue();
+        AppSessionState current = container.getSessionCoordinator().getSessionState().getValue();
+        // No session observer runs between clearViews and createView.
+        if (lastSessionState != null && !SessionUi.identity(lastSessionState).equals(SessionUi.identity(current))) {
+            forgetEdit();
+            discardStagedAttachments();
+            resetForReload();
+        }
+        lastSessionState = current;
         setDraftOwner(lastSessionState instanceof AppSessionState.Authenticated ? draftKey() : null);
         observeSession();
         restoreDraft();
@@ -713,6 +722,21 @@ public class ChatChannelFragment extends BaseFragment {
     private View createComposer(SizeNotifierFrameLayout parent) {
         ChatActivityEnterView view = new ChatActivityEnterView(
                 getParentActivity(), parent, null, true, resourceProvider) {
+            @Override
+            public boolean sendMessage() {
+                if (composer != this) return false;
+                if (editingMessage == null || hasVoiceTake()) return super.sendMessage();
+                // As in a topic edit, keep the field until acceptance. The ordinary delayed send
+                // clears it and would turn a cancelled edit into a new message if Back won the race.
+                send(getFieldText());
+                return false;
+            }
+
+            @Override
+            public void openRichEditorWithHtml(CharSequence before, String html, CharSequence after) {
+                io.github.baba983.nativedo.topic.DiscourseRichText.pasteHtml(getEditField(), html);
+            }
+
             @Override
             protected void onChangedIslandTotalHeight(float height) {
                 if (inputViews != null) {
@@ -773,15 +797,22 @@ public class ChatChannelFragment extends BaseFragment {
     @Override
     public void clearViews() {
         saveDraft();
-        if (composerTools != null) {
-            composerTools.onDestroy();
-            composerTools = null;
+        if (editingMessage != null && composer != null) {
+            var field = composer.getEditField();
+            detachedEdit = new android.text.SpannableStringBuilder(field.getText());
+            editStart = field.getSelectionStart();
+            editEnd = field.getSelectionEnd();
         }
         stopSessionObservation();
         closeLiveHolder();
         stopTyping();
-        clearFloatingDate();
+        // The previous view's completions will be ignored. Re-read permissions and the window;
+        // never kick off another write when the new field appears.
         loadEpoch++;
+        loading = loadingOlder = loadingNewer = joining = sending = false;
+        sendingText = null;
+        channel = null;
+        releaseChannelViews();
         super.clearViews();
     }
 
@@ -815,25 +846,30 @@ public class ChatChannelFragment extends BaseFragment {
         super.onPause();
     }
 
+    @Override
+    public boolean canBeginSlide() {
+        return super.canBeginSlide() && (composerTools == null || composerTools.canBeginSlide());
+    }
+
     /**
      * Back means the site's input tools first (an open emoji catalog or @mention panel), the channel
      * second - the same order a topic reply and a new topic keep.
      */
     @Override
     public boolean onBackPressed(boolean invoked) {
-        if (picks.isActive()) {
-            if (invoked) picks.clear();
+        if (composerTools != null && composerTools.onBackPressed(invoked)) {
             return false;
         }
-        if (editingMessageId != null) {
-            if (invoked) endEdit();
+        if (picks.isActive()) {
+            if (invoked) picks.clear();
             return false;
         }
         if (selection != null && selection.isInSelectionMode()) {
             if (invoked) selection.clear();
             return false;
         }
-        if (composerTools != null && composerTools.onBackPressed(invoked)) {
+        if (editingMessage != null) {
+            if (invoked && !sending) endEdit();
             return false;
         }
         return super.onBackPressed(invoked);
@@ -855,11 +891,28 @@ public class ChatChannelFragment extends BaseFragment {
 
     @Override
     public void onFragmentDestroy() {
+        stopTyping();
+        NotificationCenter.getGlobalInstance().removeObserver(themeObserver, NotificationCenter.didSetNewTheme);
+        NotificationCenter.getGlobalInstance().removeObserver(themeObserver, NotificationCenter.needSetDayNightTheme);
+        stopSessionObservation();
+        closeLiveHolder();
+        loadEpoch++;
+        saveDraft();
+        forgetEdit();
+        releaseChannelViews();
+        discardStagedAttachments();
+        super.onFragmentDestroy();
+    }
+
+    private void releaseChannelViews() {
+        if (container != null) setDraftOwner(null);
+        org.telegram.ui.Components.Bulletin.removeDelegate(this);
         closeAttachmentSheet();
         if (messageMenu != null) {
             messageMenu.dismiss();
             messageMenu = null;
         }
+        picks.clear();
         if (selection != null) selection.clear();
         cellDelegate.cancelLoading();
         if (inputInsets != null) {
@@ -868,35 +921,26 @@ public class ChatChannelFragment extends BaseFragment {
                         .unsubscribeFromWindowInsetsAnimation(inputInsets);
             }
             inputInsets.reset();
+            inputInsets = null;
         }
-        stopTyping();
-        NotificationCenter.getGlobalInstance().removeObserver(themeObserver, NotificationCenter.didSetNewTheme);
-        NotificationCenter.getGlobalInstance().removeObserver(themeObserver, NotificationCenter.needSetDayNightTheme);
         // The screen is gone: a block that outlives it must not call back to start a fetch for a row
         // nobody is looking at.
         for (Map.Entry<String, Runnable> entry : photoStarters.entrySet()) {
             DiscourseImageBridge.INSTANCE.clearPhotoStarter(entry.getKey(), entry.getValue());
         }
         photoStarters.clear();
-        stopSessionObservation();
-        closeLiveHolder();
-        loadEpoch++;
-        saveDraft();
-        if (container != null) container.getChatOutbox().listen(outgoingListener, null);
-        // The screen is gone: a live capture, a pending take and any playback go with it, and the
-        // recording host releases only its own delegate binding.
-        cellDelegate.cancelLoading();
-        // The staged copies are this screen's private files; nothing else can send them.
         attachmentStrip = null;
-        discardStagedAttachments();
         if (composerTools != null) {
             composerTools.onDestroy();
             composerTools = null;
         }
         if (composer != null) {
             composer.onDestroy();
+            composer.setDelegate(null);
             composer = null;
         }
+        composerDelegate = null;
+        replyPanel = null;
         // A fade armed by a scroll must not outlive the screen and call back into a dead view.
         clearFloatingDate();
         floatingDateView = null;
@@ -905,7 +949,6 @@ public class ChatChannelFragment extends BaseFragment {
             avatarContainer = null;
         }
         inputViews = null;
-        super.onFragmentDestroy();
     }
 
     private void observeSession() {
@@ -937,6 +980,7 @@ public class ChatChannelFragment extends BaseFragment {
             discardStagedAttachments();
             sending = false;
             setDraftOwner(null);
+            forgetEdit();
             if (composer != null) composer.setFieldText("");
             loadEpoch++;
             closeLiveHolder();
@@ -2200,9 +2244,9 @@ public class ChatChannelFragment extends BaseFragment {
             showError("暂时无法发送", new java.io.IOException("请先发送或取消当前的语音消息"));
             return;
         }
-        if (editingMessageId != null) {
+        if (editingMessage != null) {
             if (message.isEmpty()) return;
-            long id = editingMessageId;
+            long id = editingMessage.getId();
             sending = true;
             updateComposerVisibility();
             writeChange(id, "edit", message, false, () -> {
@@ -2628,7 +2672,7 @@ public class ChatChannelFragment extends BaseFragment {
 
     private void clearReplyTarget() {
         replyTargetId = null;
-        if (editingMessageId != null) {
+        if (editingMessage != null) {
             endEdit();
             return;
         }
@@ -2650,21 +2694,35 @@ public class ChatChannelFragment extends BaseFragment {
         int index = bubbles.indexOf(object);
         if (index < 0 || composer == null || !isComposerShown() || sending) return;
         ChatMessage message = chatMessages.get(index);
-        if (editingMessageId == null) draftBeforeEdit = composer.getFieldText();
+        if (editingMessage == null) {
+            draftBeforeEdit = new android.text.SpannableStringBuilder(composer.getEditField().getText());
+        }
         replyTargetId = null;
-        editingMessageId = message.getId();
+        editingMessage = message;
         composer.setFieldText(message.getMessage());
-        replyPanel.showEdit("编辑消息", excerptOf(message), () -> jumpToMessage(message.getId()));
+        bindEditPanel();
         composer.setFieldFocused();
         AndroidUtilities.showKeyboard(composer.getEditField());
     }
 
-    private void endEdit() {
-        editingMessageId = null;
-        if (replyPanel != null) replyPanel.hide();
-        if (composer != null) composer.setFieldText(draftBeforeEdit == null ? "" : draftBeforeEdit);
+    private void bindEditPanel() {
+        long id = editingMessage.getId();
+        replyPanel.showEdit("编辑消息", excerptOf(editingMessage), () -> jumpToMessage(id));
+    }
+
+    private void forgetEdit() {
+        editingMessage = null;
+        detachedEdit = null;
         draftBeforeEdit = null;
+    }
+
+    private void endEdit() {
+        CharSequence draft = draftBeforeEdit;
+        forgetEdit();
+        if (replyPanel != null) replyPanel.hide();
+        // setFieldText synchronously saves the draft, including the current reply target.
         restoreDraftReplyTarget();
+        if (composer != null) composer.setFieldText(draft == null ? "" : draft);
     }
 
     /** The reply target the saved draft carried, back on the panel after an edit. */
@@ -2873,12 +2931,11 @@ public class ChatChannelFragment extends BaseFragment {
     }
 
     private void saveDraft() {
-        if (editingMessageId != null) return;
+        if (editingMessage != null || composer == null) return;
         if (container == null || channelId <= 0L || draftOwner == null) {
             return;
         }
-        String raw = sendingText != null ? sendingText : composer == null || composer.getFieldText() == null
-                ? "" : DiscourseComposerMarkdown.raw(composer.getFieldText());
+        String raw = sendingText != null ? sendingText : DiscourseComposerMarkdown.raw(composer.getFieldText());
         container.getChatDraftStore().save(draftOwner,
                 new io.github.baba983.nativedo.feature.chat.data.ChatDraft(raw, replyTargetId));
     }
@@ -2894,15 +2951,23 @@ public class ChatChannelFragment extends BaseFragment {
         if (container == null || composer == null || channelId <= 0L || draftOwner == null) {
             return;
         }
+        if (editingMessage != null && detachedEdit != null) {
+            composer.setFieldText(detachedEdit, true, true);
+            detachedEdit = null;
+            var field = composer.getEditField();
+            if (editStart >= 0 && editEnd >= 0) {
+                field.setSelection(Math.min(editStart, field.length()), Math.min(editEnd, field.length()));
+            }
+            bindEditPanel();
+            return;
+        }
         io.github.baba983.nativedo.feature.chat.data.ChatDraft draft =
                 container.getChatDraftStore().load(draftOwner);
+        replyTargetId = draft.getInReplyToId();
         if (!draft.getRaw().isEmpty()) {
-            composer.setFieldText(draft.getRaw());
+            composer.setFieldText(draft.getRaw(), true, true);
         }
-        if (draft.getInReplyToId() != null) {
-            replyTargetId = draft.getInReplyToId();
-            bindReplyTarget();
-        }
+        bindReplyTarget();
         updateComposerActions();
     }
 

@@ -307,6 +307,108 @@ internal class ChatChannelTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    private fun openEditOverDraft(): ChatChannelFragment {
+        serveJoinedChannel()
+        site.serveJson("chat/api/channels/71/messages.json", harness.fixture("chat-messages.json"))
+        val fragment = openChannel(71L, "站点反馈")
+        harness.await("the messages") { fragment.messageCount() == 3 && fragment.isComposerShown() }
+        harness.drawApp()
+        fragment.setComposerTextForTest("原草稿")
+        val own = checkNotNull(cellOf(fragment, 9001L))
+        own.delegate.didLongPress(own, 20f, 20f)
+        clickMenuItem(latestItemOptionsMenu(harness.activity), "编辑")
+        harness.idleClock(400)
+        assertEquals("欢迎来到站点反馈", fragment.composerTextForTest())
+        fragment.setComposerTextForTest("修改中的消息")
+        return fragment
+    }
+
+    @Test
+    fun rebuildingTheChannelKeepsTheEditSeparateFromTheDraftAndDetachesTheOldField() {
+        val fragment = openEditOverDraft()
+        val old = descendants(fragment.fragmentView).filterIsInstance<ChatActivityEnterView>().single()
+        old.editField!!.setSelection(1, 3)
+        val layout = fragment.parentLayout
+        repeat(2) {
+            fragment.clearViews()
+            layout.showLastFragment()
+            harness.await("the recreated field") { fragment.isComposerShown() }
+            harness.layoutApp()
+        }
+        val fresh = descendants(fragment.fragmentView).filterIsInstance<ChatActivityEnterView>().single()
+        assertTrue(fresh !== old)
+        val observers = NotificationCenter.getGlobalInstance().getObservers(NotificationCenter.emojiLoaded)
+        assertFalse("the destroyed composer stopped observing", observers.contains(old))
+        assertTrue("the replacement composer is observing", observers.contains(fresh))
+        assertEquals("修改中的消息", fragment.composerTextForTest())
+        assertEquals(1, fresh.editField!!.selectionStart)
+        assertEquals(3, fresh.editField!!.selectionEnd)
+        assertFalse(fragment.onBackPressed(false))
+        assertEquals("修改中的消息", fragment.composerTextForTest())
+        assertFalse(fragment.onBackPressed(true))
+        assertEquals("原草稿", fragment.composerTextForTest())
+        assertFalse(site.recordedRequests.any { it.startsWith("PUT /chat/api/channels/71/messages/") })
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun theRebuiltEditOnlyWritesItsOriginalMessageOnExplicitSend() {
+        site.serveJson("chat/api/channels/71/messages/9001.json", """{"success":"OK","message_id":9001}""")
+        val fragment = openEditOverDraft()
+        val layout = fragment.parentLayout
+        fragment.clearViews()
+        layout.showLastFragment()
+        harness.await("the channel after rebuilding") { fragment.isComposerShown() }
+        harness.idleClock(400)
+        harness.layoutApp()
+        val composer = descendants(fragment.fragmentView).filterIsInstance<ChatActivityEnterView>().single()
+        assertFalse(site.recordedRequests.any { it.startsWith("PUT /chat/api/channels/71/messages/") })
+        assertTrue(composer.sendButtonInternal.performClick())
+        harness.await("the accepted edit restores the reply draft") { fragment.composerTextForTest() == "原草稿" }
+        assertEquals(1, site.recordedRequests.count { it == "PUT /chat/api/channels/71/messages/9001.json" })
+        assertFalse(site.requestPaths.contains("chat/71.json"))
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun aDifferentReaderCannotInheritAnEditWhileTheChannelHasNoViews() {
+        val fragment = openEditOverDraft()
+        val layout = fragment.parentLayout
+        fragment.clearViews()
+        val container = NativeDo.container(harness.context)
+        kotlinx.coroutines.runBlocking { container.sessionCoordinator.completeLoginFromWebViewStaged("carol", "Carol") }
+        layout.showLastFragment()
+        harness.await("the new reader's channel") { fragment.isComposerShown() }
+        assertEquals("", fragment.composerTextForTest())
+        assertTrue("no old edit to cancel", fragment.onBackPressed(false))
+        assertEquals("原草稿", container.chatDraftStore.load(
+            io.github.baba983.nativedo.feature.chat.data.ChatDraftKey(site.baseUrl, "baba", 71L),
+        ).raw)
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun theHeaderBackClosesThePickerBeforeCancellingAnEdit() {
+        site.serveJson("emojis.json", siteEmojiCatalog())
+        site.serveImage("emoji/site-wave.png", siteEmojiTile())
+        val fragment = openEditOverDraft()
+        val composer = descendants(fragment.fragmentView).filterIsInstance<ChatActivityEnterView>().single()
+        composer.emojiButton.performClick()
+        val picker = descendants(fragment.fragmentView).filterIsInstance<DiscourseEmojiPicker>().single()
+        harness.await("the picker over an edit") { picker.isOpen() }
+        assertFalse(fragment.onBackPressed(false))
+        assertTrue(picker.isOpen())
+        fragment.actionBar.actionBarMenuOnItemClick.onItemClick(-1)
+        harness.idleClock(400)
+        assertFalse(picker.isOpen())
+        assertEquals("修改中的消息", fragment.composerTextForTest())
+        fragment.actionBar.actionBarMenuOnItemClick.onItemClick(-1)
+        assertEquals("原草稿", fragment.composerTextForTest())
+        assertSame(fragment, harness.visibleFragment())
+        assertTrue(fragment.onBackPressed(false))
+        harness.assertNoTelegramSideEffects()
+    }
+
     @Test
     fun losingTheSessionHidesTheComposerWithoutDroppingItsOwnersDraft() {
         serveJoinedChannel()

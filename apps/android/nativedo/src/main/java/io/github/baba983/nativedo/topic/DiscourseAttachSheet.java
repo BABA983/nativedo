@@ -6,6 +6,8 @@ package io.github.baba983.nativedo.topic;
 
 import android.content.Context;
 import android.net.Uri;
+import android.text.SpannableStringBuilder;
+import android.widget.EditText;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -17,7 +19,9 @@ import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.Components.Bulletin;
 import org.telegram.ui.Components.BulletinFactory;
+import org.telegram.ui.Components.ChatActivityEnterView;
 import org.telegram.ui.Components.ChatAttachAlert;
 import org.telegram.ui.Components.ChatAttachAlert.ChatAttachViewDelegate;
 import org.telegram.ui.Components.ChatAttachAlertDocumentLayout;
@@ -29,6 +33,7 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.function.BooleanSupplier;
 
 import io.github.baba983.nativedo.hooks.NativeDoHooks;
 
@@ -52,7 +57,7 @@ import io.github.baba983.nativedo.hooks.NativeDoHooks;
  * reached.</p>
  *
  * <p>The screen owns the field the raw lands in. This sheet reports what the reader chose through
- * {@link Listener} (a picked URI set, the applied markdown) and {@link PollSink} (the site's poll
+ * {@link Listener} (a picked URI set) and {@link PollSink} (the site's poll
  * raw); it never writes a Telegram draft or sends a Telegram message. Leaving the article pane
  * saves supported text back into the host draft; other cancelled panes leave the field alone.</p>
  */
@@ -83,10 +88,6 @@ public class DiscourseAttachSheet extends ChatAttachAlert
          */
         default void onAttachUris(@NonNull List<Uri> uris) {
         }
-
-        /** The markdown the reader built in the article pane. */
-        default void onRichText(@NonNull String raw) {
-        }
     }
 
     /**
@@ -104,6 +105,12 @@ public class DiscourseAttachSheet extends ChatAttachAlert
     /** The site's own poll pane, created once and reused, so its identity is stable. */
     private ChatAttachAlert.AttachAlertLayout pollLayout;
     private List<BlockRow> articleRows;
+    private ChatActivityEnterView composer;
+    private BooleanSupplier ownsDraft;
+    private SpannableStringBuilder original;
+    private int selectionStart, selectionEnd;
+    private Bulletin richUndo;
+    private boolean applied;
     /** The refusal a video the reader edited in the editor gets, while it is up. */
     private AlertDialog editedVideoRefusal;
 
@@ -143,6 +150,40 @@ public class DiscourseAttachSheet extends ChatAttachAlert
 
     public void openArticle() {
         selectAction(Action.RICH_EDITOR);
+    }
+
+    /** Capture the actual field before any article autosave can flatten its spans or move the caret. */
+    void bindRichComposer(ChatActivityEnterView view, BooleanSupplier ownsDraft) {
+        composer = view;
+        this.ownsDraft = ownsDraft;
+        EditText field = view.getEditField();
+        original = new SpannableStringBuilder(field.getText());
+        selectionStart = field.getSelectionStart();
+        selectionEnd = field.getSelectionEnd();
+    }
+
+    void invalidateRichUndo() {
+        Bulletin undo = richUndo;
+        richUndo = null;
+        if (undo != null) undo.hide();
+    }
+
+    private void writeArticle(String raw, boolean explicit) {
+        if (applied || composer == null || !ownsDraft.getAsBoolean()) return;
+        applied = explicit;
+        // setFieldText notifies the host delegate, including its normal draft persistence.
+        composer.setFieldText(raw);
+        if (!explicit || original.equals(new SpannableStringBuilder(raw))) return;
+        richUndo = BulletinFactory.of(getBaseFragment()).createUndoBulletin("已应用富文本", () -> {
+            if (richUndo == null || !ownsDraft.getAsBoolean()) return;
+            richUndo = null;
+            composer.setFieldText(original);
+            if (selectionStart >= 0 && selectionEnd >= 0) {
+                composer.getEditField().setSelection(selectionStart, selectionEnd);
+            }
+        }, () -> richUndo = null);
+        // This action belongs to the composer and must survive the sheet's dismissal.
+        richUndo.hideAfterBottomSheet(false).show();
     }
 
     @Override
@@ -302,7 +343,7 @@ public class DiscourseAttachSheet extends ChatAttachAlert
     @Override
     public boolean onRichAttachApply(List<BlockRow> rows) {
         try {
-            listener.onRichText(DiscourseRichText.INSTANCE.blocksToRaw(rows));
+            writeArticle(DiscourseRichText.INSTANCE.blocksToRaw(rows), true);
             dismiss();
         } catch (DiscourseRichText.UnsupportedContentException unsupported) {
             showUnsupported(unsupported);
@@ -317,7 +358,7 @@ public class DiscourseAttachSheet extends ChatAttachAlert
     @Override
     public boolean onRichAttachPersistDraft(List<BlockRow> rows) {
         try {
-            listener.onRichText(DiscourseRichText.INSTANCE.blocksToRaw(rows));
+            writeArticle(DiscourseRichText.INSTANCE.blocksToRaw(rows), false);
         } catch (DiscourseRichText.UnsupportedContentException ignored) {
             // Nothing can be written for content the site cannot store; the draft is left alone.
         }

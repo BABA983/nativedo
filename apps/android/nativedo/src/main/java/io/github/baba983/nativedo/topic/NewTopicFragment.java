@@ -474,6 +474,11 @@ public class NewTopicFragment extends BaseFragment {
         ChatActivityEnterView view = new ChatActivityEnterView(
                 getParentActivity(), parent, null, true, resourceProvider) {
             @Override
+            public void openRichEditorWithHtml(CharSequence before, String html, CharSequence after) {
+                DiscourseRichText.pasteHtml(getEditField(), html);
+            }
+
+            @Override
             public boolean sendMessage() {
                 return !uploadingAttachment && super.sendMessage();
             }
@@ -522,7 +527,11 @@ public class NewTopicFragment extends BaseFragment {
         if (getParentActivity() == null || uploadingAttachment || container == null) {
             return;
         }
-        CharSequence raw = composer == null ? null : composer.getFieldText();
+        if (composer == null) return;
+        if (attachSheet != null) attachSheet.invalidateRichUndo();
+        ChatActivityEnterView owner = composer;
+        int generation = container.getSessionCoordinator().currentRequestContext().getGeneration();
+        CharSequence raw = composer.getFieldText();
         attachSheet = new DiscourseAttachSheet(getParentActivity(), this, resourceProvider,
                 new DiscourseAttachSheet.Listener() {
                     @Override
@@ -535,12 +544,9 @@ public class NewTopicFragment extends BaseFragment {
                         attachMediaUris(uris, null);
                     }
 
-                    @Override
-                    public void onRichText(String applied) {
-                        if (composer != null) composer.setFieldText(applied);
-                        saveDraft();
-                    }
                 }, this::insertPollRaw, DiscourseComposerMarkdown.raw(raw));
+        attachSheet.bindRichComposer(owner, () -> !isFinished && composer == owner && !sending && !posted
+                && container != null && generation == container.getSessionCoordinator().currentRequestContext().getGeneration());
         attachSheet.init();
         showDialog(attachSheet);
     }
@@ -1015,6 +1021,11 @@ public class NewTopicFragment extends BaseFragment {
         });
     }
 
+    @Override
+    public boolean canBeginSlide() {
+        return super.canBeginSlide() && (composerTools == null || composerTools.canBeginSlide());
+    }
+
     /** A swipe would drop the changes without the question Back asks. */
     @Override
     public boolean isSwipeBackEnabled(android.view.MotionEvent event) {
@@ -1095,6 +1106,7 @@ public class NewTopicFragment extends BaseFragment {
         saveDraft();
         saveSiteDraft(getParentActivity());
         if (attachSheet != null) {
+            attachSheet.invalidateRichUndo();
             attachSheet.dismissInternal();
             attachSheet = null;
         }
@@ -1190,6 +1202,7 @@ public class NewTopicFragment extends BaseFragment {
         if (container == null || sending) {
             return;
         }
+        if (attachSheet != null) attachSheet.invalidateRichUndo();
         String title = titleField == null ? "" : titleField.getText().toString().trim();
         String raw = DiscourseComposerMarkdown.raw(message).trim();
         if (raw.isEmpty()) {
@@ -1424,6 +1437,7 @@ public class NewTopicFragment extends BaseFragment {
 
         @Override
         public void onTextChanged(CharSequence text, boolean bigChange, boolean fromDraft) {
+            if (attachSheet != null) attachSheet.invalidateRichUndo();
             updateComposerActions();
             saveDraft();
         }

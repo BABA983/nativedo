@@ -108,7 +108,9 @@ internal class ChatVoiceTest {
 
         val take = pendingTake()
         val voice = fragment.voiceControllerForTest()
+        assertTrue(fragment.canBeginSlide())
         voice.attachPendingRecordingForTest(take)
+        assertFalse("a swipe would discard the unsent voice message", fragment.canBeginSlide())
         val composer = descendants(fragment.fragmentView).filterIsInstance<org.telegram.ui.Components.ChatActivityEnterView>().single()
         assertTrue("the finished take enters the composer editor", composer.hasAudioToSend())
         harness.idleClock(500)
@@ -119,6 +121,7 @@ internal class ChatVoiceTest {
             voice.pendingForTest() == null &&
                 fragment.chatMessageForTest(0)?.let { it.id == 4711L && it.uploads.singleOrNull()?.extension == "m4a" } == true
         }
+        assertTrue("the accepted take no longer blocks swiping", fragment.canBeginSlide())
 
         val uploadBody = site.requestBodyFor("uploads.json")
         assertNotNull("the clip was uploaded", uploadBody)

@@ -1558,6 +1558,11 @@ public class TopicFragment extends BaseFragment
         ChatActivityEnterView view = new ChatActivityEnterView(
                 getParentActivity(), contentView, null, true, resourceProvider) {
             @Override
+            public void openRichEditorWithHtml(CharSequence before, String html, CharSequence after) {
+                DiscourseRichText.pasteHtml(getEditField(), html);
+            }
+
+            @Override
             public boolean sendMessage() {
                 if (uploadingAttachment) return false;
                 if (editFloor < 0) return super.sendMessage();
@@ -1680,7 +1685,12 @@ public class TopicFragment extends BaseFragment
         if (getParentActivity() == null || uploadingAttachment || container == null) {
             return;
         }
-        CharSequence raw = composer == null ? null : composer.getFieldText();
+        if (composer == null) return;
+        if (attachSheet != null) attachSheet.invalidateRichUndo();
+        ChatActivityEnterView owner = composer;
+        int generation = sessionGeneration();
+        int editing = editGeneration;
+        CharSequence raw = composer.getFieldText();
         attachSheet = new DiscourseAttachSheet(getParentActivity(), this, resourceProvider,
                 new DiscourseAttachSheet.Listener() {
                     @Override
@@ -1693,12 +1703,9 @@ public class TopicFragment extends BaseFragment
                         attachMediaUris(uris, null);
                     }
 
-                    @Override
-                    public void onRichText(String applied) {
-                        if (composer != null) composer.setFieldText(applied);
-                        saveDraft();
-                    }
                 }, this::insertPollRaw, DiscourseComposerMarkdown.raw(raw));
+        attachSheet.bindRichComposer(owner, () -> !isFinished && composer == owner
+                && sameSession(generation) && editing == editGeneration && !sendingEdit);
         attachSheet.init();
         showDialog(attachSheet);
     }
@@ -4099,6 +4106,11 @@ public class TopicFragment extends BaseFragment
         startReplyPresence();
     }
 
+    @Override
+    public boolean canBeginSlide() {
+        return super.canBeginSlide() && (composerTools == null || composerTools.canBeginSlide());
+    }
+
     /**
      * Back means the selection first, the topic second - upstream's chat does the same: a back press
      * while text is selected drops the selection and the topic stays.
@@ -4183,6 +4195,7 @@ public class TopicFragment extends BaseFragment
         }
         // A dialog nobody dismisses outlives the screen that opened it; the sheet goes with this one.
         if (attachSheet != null) {
+            attachSheet.invalidateRichUndo();
             attachSheet.dismissInternal();
             attachSheet = null;
         }
@@ -6653,6 +6666,7 @@ public class TopicFragment extends BaseFragment
         // next reply, or leave, while the site decides.
         final TopicReplyDraft sent = new TopicReplyDraft(raw, this.replyToPostNumber);
         final android.app.Activity host = getParentActivity();
+        if (attachSheet != null) attachSheet.invalidateRichUndo();
         sendingReplies.add(sent);
         this.replyToPostNumber = null;
         saveDraft();
@@ -6937,6 +6951,7 @@ public class TopicFragment extends BaseFragment
         if (container == null || editFloor < 0 || sendingEdit || uploadingAttachment || raw.trim().isEmpty()) {
             return;
         }
+        if (attachSheet != null) attachSheet.invalidateRichUndo();
         if (denyWriteWhileOffline()) {
             // The enter view cleared the field before it handed the text over, so a refused send has
             // to put the edit back: the reader keeps editing the same post, with the same text and
@@ -7562,6 +7577,7 @@ public class TopicFragment extends BaseFragment
 
         @Override
         public void onTextChanged(CharSequence text, boolean bigChange, boolean fromDraft) {
+            if (attachSheet != null) attachSheet.invalidateRichUndo();
             updateComposerActions();
             // Every keystroke is the reader's current draft; the field is the source of truth and
             // the store is written from it (the send path clears it, a failure keeps it).

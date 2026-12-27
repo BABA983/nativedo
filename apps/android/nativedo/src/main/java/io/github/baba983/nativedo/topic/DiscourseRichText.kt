@@ -1,5 +1,7 @@
 package io.github.baba983.nativedo.topic
 
+import android.content.ClipboardManager
+import android.widget.EditText
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
 import org.jsoup.nodes.Node
@@ -39,6 +41,29 @@ object DiscourseRichText {
     fun rawToHtml(raw: String?): String = markdownToHtml(raw.orEmpty())
 
     // ------------------------------------------------------------------ export
+
+    /** Upstream already consumed this paste. Only replace the selected range, not the surrounding spans. */
+    @JvmStatic
+    fun pasteHtml(field: EditText, html: String) {
+        val raw = try {
+            htmlToRaw(html)
+        } catch (_: UnsupportedContentException) {
+            ""
+        }
+        val pasted = raw.ifBlank {
+            val clip = field.context.getSystemService(ClipboardManager::class.java)?.primaryClip
+            val item = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
+            item?.takeIf { it.htmlText == html }?.text?.toString().orEmpty()
+                .ifBlank { Jsoup.parseBodyFragment(html).body().text() }
+        }
+        if (pasted.isEmpty()) return
+        val text = field.text
+        val start = field.selectionStart.takeIf { it >= 0 } ?: text.length
+        val end = field.selectionEnd.takeIf { it >= 0 } ?: start
+        val suffixLength = text.length - maxOf(start, end)
+        text.replace(minOf(start, end), maxOf(start, end), pasted)
+        field.setSelection((field.length() - suffixLength).coerceAtLeast(0))
+    }
 
     /** The editor's rows, as the markdown linux.do stores. */
     @Throws(UnsupportedContentException::class)

@@ -123,7 +123,9 @@ internal class ComposerVoiceHostTest {
             composer(fragment).getSendButton()?.visibility,
         )
         assertNotNull("the new-topic screen bound a voice host", fragment.voiceControllerForTest())
+        assertTrue(fragment.canBeginSlide())
         fragment.voiceControllerForTest()!!.attachPendingRecordingForTest(take())
+        assertFalse("a swipe would lose the new topic's take", fragment.canBeginSlide())
         assertResumeAboveComposerWithIme(fragment, "new-topic-voice-review-ime")
         harness.assertNoTelegramSideEffects()
     }
@@ -139,6 +141,11 @@ internal class ComposerVoiceHostTest {
         )
         assertNotNull("the private-message screen bound a voice host",
             fragment.voiceControllerForTest())
+        val voice = fragment.voiceControllerForTest()!!
+        voice.attachPendingRecordingForTest(take())
+        assertFalse("a swipe would lose the private recording", fragment.canBeginSlide())
+        voice.cancel()
+        assertTrue(fragment.canBeginSlide())
         harness.assertNoTelegramSideEffects()
     }
 
@@ -170,6 +177,7 @@ internal class ComposerVoiceHostTest {
         // captures the bytes - Telegram's `MediaController` is never reached.
         micGesture(composer, MotionEvent.ACTION_DOWN)
         assertTrue("upstream entered its own recording interface", composer.isRecordingAudioVideo())
+        assertFalse("recording owns the swipe", fragment.canBeginSlide())
         assertEquals("this client's recorder started", 1, fake.starts)
         harness.idleClock(800)
         harness.renderApp("forum-voice-recording")
@@ -180,6 +188,7 @@ internal class ComposerVoiceHostTest {
         harness.idleClock(1_000)
         assertFalse("upstream left its recording interface", composer.isRecordingAudioVideo())
         assertTrue("release keeps upstream's voice editor", composer.hasAudioToSend())
+        assertFalse("review still owns the swipe", fragment.canBeginSlide())
         assertEquals(View.VISIBLE, editor(composer).visibility)
         assertFalse("no upload before explicit send", site.requestPaths.contains("uploads.json"))
         harness.renderApp("forum-voice-review")
@@ -283,6 +292,7 @@ internal class ComposerVoiceHostTest {
         assertNull("no take is kept", voice.pendingForTest())
         assertFalse("the private file goes with it", take.file.exists())
         assertFalse("the editor is away", composer.hasAudioToSend())
+        assertTrue("the swipe is available after deletion", fragment.canBeginSlide())
         assertEquals("the field is untouched", "", composer.editField!!.text.toString())
         assertFalse("nothing was uploaded", site.requestPaths.contains("uploads.json"))
         harness.assertNoTelegramSideEffects()

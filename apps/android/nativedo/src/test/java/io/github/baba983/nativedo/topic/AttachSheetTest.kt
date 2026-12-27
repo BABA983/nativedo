@@ -576,6 +576,85 @@ internal class AttachSheetTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    @Test
+    fun complexClipboardReplacesOnlyTheSelection() {
+        openTopic()
+        val view = checkNotNull(composer())
+        val field = checkNotNull(view.editField)
+        val clipboard = harness.context.getSystemService(android.content.ClipboardManager::class.java)
+        fun paste(html: String, plain: String) {
+            view.setFieldText("AoldZ")
+            field.setSelection(1, 4)
+            clipboard.setPrimaryClip(android.content.ClipData.newHtmlText("test", plain, html))
+            assertTrue(field.onTextContextMenuItem(android.R.id.paste))
+            harness.idle()
+        }
+        paste("<h2>Title</h2>", "Title")
+        assertEquals("A## TitleZ", field.text.toString())
+        paste("<table><tr><th>Cell</th></tr><tr><td>Value</td></tr></table>", "Cell Value")
+        assertEquals(1, Regex("Value").findAll(field.text).count())
+        assertTrue(field.text.startsWith("A|") && field.text.endsWith("|Z"))
+        paste("<p><a href='https://example.org/'>Link</a></p>", "Link")
+        assertEquals("ALinkZ", field.text.toString())
+        paste("<h2>Title</h2><img src='123'>", "Title and photo")
+        assertEquals("ATitle and photoZ", field.text.toString())
+        paste("<h2>Title</h2><img src='https://example.org/plot.png' alt='plot'>", "Title and plot")
+        assertEquals("A## Title\n\n![plot](https://example.org/plot.png)Z", field.text.toString())
+        // Upstream falls through to Android's normal paste when the article editor is disabled.
+        val controller = org.telegram.messenger.MessagesController.getInstance(harness.topFragment()!!.currentAccount)
+        val posting = controller.config.richMessagePosting
+        val previous = posting.get()
+        val debug = org.telegram.messenger.BuildVars.DEBUG_VERSION
+        try {
+            org.telegram.messenger.BuildVars.DEBUG_VERSION = false
+            org.robolectric.util.ReflectionHelpers.setField(posting, "value", "disabled")
+            assertFalse(controller.richEditorAvailable())
+            paste("<h2>Title</h2>", "Title")
+            // Android may add a paragraph break after a heading.
+            assertEquals("ATitleZ", field.text.toString().replace("\n", ""))
+        } finally {
+            org.telegram.messenger.BuildVars.DEBUG_VERSION = debug
+            org.robolectric.util.ReflectionHelpers.setField(posting, "value", previous)
+        }
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun explicitApplyCanBeUndoneUntilTheNextKeystroke() {
+        openTopic()
+        val view = checkNotNull(composer())
+        val field = checkNotNull(view.editField)
+        view.setFieldText("original")
+        field.setSelection(1, 5)
+        val sheet = openSheetFromStrip()
+        sheet.selectAction(DiscourseAttachSheet.Action.RICH_EDITOR)
+        harness.idleClock(SETTLE_MS)
+        sheet.onRichAttachPersistDraft(DiscourseRichText.rawToBlocks("autosave"))
+        assertEquals("autosave", field.text.toString())
+        sheet.onRichAttachApply(DiscourseRichText.rawToBlocks("changed"))
+        harness.idleClock(SETTLE_MS)
+        assertEquals("changed", field.text.toString())
+        harness.renderApp("article-apply-undo")
+        val undo = org.telegram.ui.Components.Bulletin.getVisibleBulletin()!!
+        val button = viewsUnder(undo.layout).filterIsInstance<org.telegram.ui.Components.Bulletin.UndoButton>().single()
+        button.performClick()
+        assertEquals("original", field.text.toString())
+        assertEquals(1, field.selectionStart)
+        assertEquals(5, field.selectionEnd)
+        harness.idleClock(SETTLE_MS)
+        val next = openSheetFromStrip()
+        next.selectAction(DiscourseAttachSheet.Action.RICH_EDITOR)
+        harness.idleClock(SETTLE_MS)
+        next.onRichAttachApply(DiscourseRichText.rawToBlocks("second"))
+        harness.idleClock(SETTLE_MS)
+        val stale = org.telegram.ui.Components.Bulletin.getVisibleBulletin()!!
+        val staleButton = viewsUnder(stale.layout).filterIsInstance<org.telegram.ui.Components.Bulletin.UndoButton>().single()
+        field.append("!")
+        staleButton.performClick()
+        assertEquals("second!", field.text.toString())
+        harness.assertNoTelegramSideEffects()
+    }
+
     /**
      * The article tab is seeded from what the composer already holds, and its own Apply writes the
      * site's markdown back into the field - the [DiscourseRichText] bridge, not a Telegram article.
