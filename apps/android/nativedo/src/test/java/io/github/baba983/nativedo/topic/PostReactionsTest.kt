@@ -338,8 +338,11 @@ internal class PostReactionsTest {
             if (view is ViewGroup) for (i in 0 until view.childCount) state(view.getChildAt(i))?.let { return it }
             return null
         }
-        state(dialog.window!!.decorView)!!.performClick()
+        val retry = state(dialog.window!!.decorView)!!
+        retry.tapRetry()
         harness.await("empty state") { texts(dialog.window!!.decorView).contains("暂无回应者") }
+        assertFalse(retry.isClickable)
+        assertFalse(retry.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, null))
         assertEquals(2, site.requestPaths.count { it == path })
         renderDialog(dialog, "reaction-users-empty")
         dialog.dismiss()

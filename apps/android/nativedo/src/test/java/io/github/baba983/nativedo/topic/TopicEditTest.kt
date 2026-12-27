@@ -207,8 +207,11 @@ internal class TopicEditTest {
         harness.idleClock(500)
         harness.renderApp("post-history-failed")
         broken = false
-        screen().filterIsInstance<org.telegram.ui.Components.EmptyTextProgressView>().single().performClick()
+        val retry = screen().filterIsInstance<org.telegram.ui.Components.EmptyTextProgressView>().single()
+        assertTrue(retry.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, null))
+        assertFalse(retry.isClickable)
         harness.await("the version before") { "早先的一行" in shown() }
+        assertEquals(2, site.requestPaths.count { it == "posts/$POST_ID/revisions/2.json" })
         assertTrue(header(), "第 2 版，共 3 版" in header())
         assertFalse("nothing before it", button("上一版").isEnabled)
         assertTrue(button("下一版").isEnabled)

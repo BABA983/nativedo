@@ -97,7 +97,9 @@ public class PostHistoryFragment extends BaseFragment {
         stateView = new EmptyTextProgressView(context, null, resourceProvider);
         // The view consumes touches in its own constructor; the tap that retries has to get through.
         stateView.setOnTouchListener(null);
-        stateView.setOnClickListener(view -> load(wanted));
+        stateView.setOnClickListener(view -> {
+            if (view == stateView && view.isClickable()) load(wanted);
+        });
         frame.addView(stateView, LayoutHelper.createFrame(
                 LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.TOP, 0, 0, 0, 51));
 
@@ -123,12 +125,23 @@ public class PostHistoryFragment extends BaseFragment {
         return button;
     }
 
+    @Override
+    public void onFragmentDestroy() {
+        request++;
+        shown = null;
+        if (stateView != null) stateView.setClickable(false);
+        super.onFragmentDestroy();
+    }
+
     private void load(Integer revision) {
+        if (isFinished) return;
         final int asked = ++request;
         wanted = revision;
         previousButton.setEnabled(false);
         nextButton.setEnabled(false);
         scrollView.setVisibility(View.INVISIBLE);
+        stateView.setClickable(false);
+        stateView.setContentDescription(null);
         stateView.setVisibility(View.VISIBLE);
         stateView.showProgress();
         DiscourseLoader.INSTANCE.postRevision(container, getArguments().getLong(ARG_POST_ID), revision, loaded -> {
@@ -137,9 +150,12 @@ public class PostHistoryFragment extends BaseFragment {
             }
             return kotlin.Unit.INSTANCE;
         }, error -> {
-            if (asked == request) {
+            if (asked == request && !(error instanceof java.util.concurrent.CancellationException)) {
                 FileLog.e("post history failed", error);
-                stateView.setText(SessionUi.text(stateView.getContext(), SessionUi.stateForLoadFailure(error)).toString());
+                String message = SessionUi.text(stateView.getContext(), SessionUi.stateForLoadFailure(error)).toString();
+                stateView.setText(message);
+                stateView.setContentDescription(message);
+                stateView.setClickable(true);
                 stateView.showTextView();
             }
             return kotlin.Unit.INSTANCE;

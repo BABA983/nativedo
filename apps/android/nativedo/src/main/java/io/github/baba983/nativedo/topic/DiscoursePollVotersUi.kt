@@ -124,17 +124,21 @@ private class PollVotersView(
         }
         addView(list, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 180f))
         addView(state, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 180f))
-        state.setOnClickListener { load() }
+        state.setOnTouchListener(null)
+        state.setOnClickListener { if (it.isClickable) load() }
         load()
     }
 
     fun destroy() {
         destroyed = true
+        state.isClickable = false
         scope.cancel()
     }
 
     private fun load() {
         if (destroyed) return
+        state.isClickable = false
+        state.contentDescription = null
         state.visibility = View.VISIBLE
         state.showProgress()
         scope.launch {
@@ -169,8 +173,11 @@ private class PollVotersView(
                     }
                 }
                 .onFailure {
-                    if (!destroyed) {
-                        state.setText("加载失败，点击重试")
+                    if (!destroyed && it !is kotlinx.coroutines.CancellationException) {
+                        val message = "加载失败，点击重试"
+                        state.setText(message)
+                        state.contentDescription = message
+                        state.isClickable = true
                         state.showTextView()
                     }
                 }

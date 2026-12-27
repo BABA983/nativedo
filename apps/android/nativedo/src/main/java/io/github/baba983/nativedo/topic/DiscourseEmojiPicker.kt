@@ -292,12 +292,11 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
         gridHolder.addView(grid, LayoutHelper.createFrameMatchParent())
 
         empty = EmptyTextProgressView(context, null, resourcesProvider)
-        empty.setOnTouchListener { _: View, event: MotionEvent ->
-            if (event.actionMasked == MotionEvent.ACTION_UP && state == State.ERROR) {
-                loadCatalog(force = true)
-            }
-            true
+        empty.setOnTouchListener(null)
+        empty.setOnClickListener {
+            if (isOpen() && state == State.ERROR) loadCatalog(force = true)
         }
+        empty.isClickable = false
         gridHolder.addView(empty, LayoutHelper.createFrameMatchParent())
 
         column.addView(gridHolder, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 0, 1f))
@@ -510,6 +509,7 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
         expandedHeightPx = 0
         updateBottomPadding()
         visibility = GONE
+        empty.isClickable = false
         clearTabs()
         // Drop the search field's focus so the system IME is told to close: a dismiss - back, or a
         // tap outside - is the panel going away, not the keyboard replacing it.
@@ -547,6 +547,7 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
         insetsController?.resetInAppKeyboardHeight(false)
         insertionTarget = null
         visibility = GONE
+        empty.isClickable = false
         clearTabs()
         readyFiles.clear()
         pendingImages.clear()
@@ -575,6 +576,7 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
             result
                 .onSuccess { groups -> if (groups.isEmpty()) showEmptyCatalog() else applyGroups(groups) }
                 .onFailure { error ->
+                    if (error is kotlinx.coroutines.CancellationException) return@launch
                     FileLog.e("emoji picker: catalog failed", error)
                     state = State.ERROR
                     adapter.submit(emptyList())
@@ -833,6 +835,8 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
     }
 
     private fun updateEmptyState() {
+        empty.isClickable = isOpen() && state == State.ERROR
+        empty.contentDescription = if (empty.isClickable) ERROR_TEXT else null
         when {
             state == State.LOADING -> {
                 empty.visibility = VISIBLE

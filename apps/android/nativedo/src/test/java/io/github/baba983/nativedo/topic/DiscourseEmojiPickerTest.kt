@@ -625,6 +625,7 @@ internal class DiscourseEmojiPickerTest {
         // Loading is entered synchronously and is not the loaded grid.
         openPicker(screen)
         assertTrue("the panel reports loading before the answer", visible(empty(screen)))
+        assertFalse(empty(screen)!!.isClickable)
         assertEquals("no tiles while loading", 0, grid(screen)!!.adapter!!.itemCount)
 
         harness.await("the failed read to surface") { visible(empty(screen)) && textOf(empty(screen)!!) == ERROR_TEXT }
@@ -632,6 +633,7 @@ internal class DiscourseEmojiPickerTest {
         retain(harness.renderApp("emoji-picker-error"), "emoji-picker-error.png")
 
         // The retry is the real user path: a tap on the error.
+        assertEquals(ERROR_TEXT, empty(screen)!!.contentDescription)
         serving = good
         tap(empty(screen)!!)
         harness.layoutApp()
@@ -647,6 +649,7 @@ internal class DiscourseEmojiPickerTest {
         harness.layoutApp()
         harness.await("the empty site") { visible(empty(screen)) && textOf(empty(screen)!!) == EMPTY_TEXT }
         assertEquals("an empty site is the empty state", EMPTY_TEXT, textOf(empty(screen)!!))
+        assertFalse(empty(screen)!!.isClickable)
 
         retain(harness.renderApp("emoji-picker-empty"), "emoji-picker-empty.png")
         harness.assertNoTelegramSideEffects()

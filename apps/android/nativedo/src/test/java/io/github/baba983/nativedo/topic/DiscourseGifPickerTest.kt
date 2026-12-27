@@ -485,6 +485,15 @@ internal class DiscourseGifPickerTest {
     @Test
     fun anEmptySearchIsAnEmptyStateAndClearingItRestoresTheCategories() {
         val screen = openScreen()
+        site.serveResponse("gifs/search.json") { MockResponse().setResponseCode(503) }
+        openGifPanel(screen)
+        harness.layoutApp()
+        harness.await("the categories") { gifGrid(screen)?.adapter?.itemCount == 2 }
+
+        val field = gifSearch(screen)!!.searchEditText
+        field.setText("failed")
+        harness.idleClock(700)
+        harness.await("the failed search") { gifEmpty(screen)!!.isClickable }
         site.serveResponse("gifs/search.json") {
             MockResponse()
                 .setResponseCode(200)
@@ -492,19 +501,19 @@ internal class DiscourseGifPickerTest {
                 .setBody("""{"results":[],"next":""}""")
         }
 
-        openGifPanel(screen)
-        harness.layoutApp()
-        harness.await("the categories") { gifGrid(screen)?.adapter?.itemCount == 2 }
-
-        gifSearch(screen)!!.searchEditText.setText("zzz")
+        field.setText("zzz")
+        assertFalse("the old retry disappears before debounce", gifEmpty(screen)!!.isClickable)
         harness.idleClock(700)
         harness.await("the empty search state") {
             visible(gifEmpty(screen)) && textOf(gifEmpty(screen)!!) == NO_RESULTS_TEXT
         }
         assertEquals("an empty search draws no tiles", 0, gifGrid(screen)!!.adapter!!.itemCount)
         assertFalse("an empty search is not an error", textOf(gifEmpty(screen)!!) == ERROR_TEXT)
+        assertFalse(gifEmpty(screen)!!.isClickable)
+        tap(gifEmpty(screen)!!)
+        assertEquals(2, site.queriesFor("gifs/search.json").size)
 
-        gifSearch(screen)!!.searchEditText.setText("")
+        field.setText("")
         harness.idleClock(700)
         harness.await("the categories to return") { gifGrid(screen)!!.adapter!!.itemCount == 2 }
         assertFalse(gifGrid(screen)!!.layoutManager is ExtendedGridLayoutManager)
@@ -647,7 +656,10 @@ internal class DiscourseGifPickerTest {
         )
 
         serving = categoryResponse()
-        tap(gifEmpty(screen)!!)
+        val retry = gifEmpty(screen)!!
+        val click = android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK
+        assertTrue(retry.performAccessibilityAction(click, null))
+        assertFalse(retry.performAccessibilityAction(click, null))
         harness.await("the retry to load categories") { gifGrid(screen)!!.adapter!!.itemCount == 2 }
 
         // A 200 whose body cannot be decoded is also transient, not "disabled".

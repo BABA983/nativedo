@@ -182,7 +182,10 @@ class TopicSearch(
         results.addView(list, LayoutHelper.createFrameMatchParent())
         state.setText("输入关键词，搜索当前话题")
         state.showTextView()
-        state.setOnClickListener { if (failed && !loading) request(requestedPage) }
+        state.setOnTouchListener(null)
+        val retry = View.OnClickListener { if (it.isClickable && failed && !loading) request(requestedPage) }
+        state.setOnClickListener(retry)
+        count.setOnClickListener(retry)
         results.addView(state, LayoutHelper.createFrameMatchParent())
         // The bar floats over the results the way ChatActivity's own bar floats over its search
         // container, so the container is inserted directly under the bar this screen already added.
@@ -331,7 +334,9 @@ class TopicSearch(
         val text = countText()
         count.setText(text, true)
         count.contentDescription = text
-        count.setOnClickListener { if (failed && !loading) request(requestedPage) }
+        count.isClickable = failed && !loading
+        state.isClickable = listMode && hits.isEmpty() && count.isClickable
+        state.contentDescription = if (state.isClickable) text else null
         val modeText = if (listMode) "显示为消息" else "显示为列表"
         toggle.setText(modeText, true); toggle.contentDescription = modeText
         controls.setButtonEnabled(ChatActivitySideControlsButtonsLayout.BUTTON_SEARCH_UP, !loading && selected > 0, true)
@@ -413,6 +418,8 @@ class TopicSearch(
 
     fun destroy() {
         revision++; scope.cancel()
+        state.isClickable = false
+        count.isClickable = false
         originals.forEach { (block, path) -> block.markPath = path }
         originals.clear(); highlighted.clear(); plainHighlights.clear()
         posts.setSearchHighlighter(null)

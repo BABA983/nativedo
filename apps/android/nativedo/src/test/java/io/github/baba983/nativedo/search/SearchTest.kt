@@ -28,6 +28,7 @@ import io.github.baba983.nativedo.harness.shadows.ShadowUtilities
 import io.github.baba983.nativedo.topic.SearchPickerSheet
 import io.github.baba983.nativedo.topic.TopicFragment
 import io.github.baba983.nativedo.topic.TopicTagsSheet
+import io.github.baba983.nativedo.topic.tapRetry
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -820,8 +821,12 @@ internal class SearchTest {
         site.serveResponse("search.json") { MockResponse().setHeader("Content-Type", "application/json")
             .setBody(moreHits()) }
         val state = firstView(android.R.id.content) { it is org.telegram.ui.Components.EmptyTextProgressView && it.isShown }!!
-        state.performClick()
+        state.tapRetry(cancel = true)
+        harness.idle()
+        assertTrue(state.isClickable)
+        state.tapRetry()
         harness.await("retry hits") { rowCount() == 2 }
+        assertTrue(!state.isClickable)
         // One post plus the production load-more row. Its next page repeats the first hit.
         val list = firstView(android.R.id.content) { it is RecyclerListView && it.isShown } as RecyclerListView
         harness.layoutApp()

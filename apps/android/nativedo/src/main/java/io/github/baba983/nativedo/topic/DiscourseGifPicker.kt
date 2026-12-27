@@ -13,7 +13,6 @@ import android.os.Build
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
-import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -38,7 +37,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.telegram.messenger.AndroidUtilities
@@ -238,12 +239,9 @@ class DiscourseGifPicker @JvmOverloads constructor(
         gridHolder.addView(grid, LayoutHelper.createFrameMatchParent())
 
         empty = EmptyTextProgressView(context, null, resourcesProvider)
-        empty.setOnTouchListener { _: View, event: MotionEvent ->
-            if (event.actionMasked == MotionEvent.ACTION_UP) {
-                retry()
-            }
-            true
-        }
+        empty.setOnTouchListener(null)
+        empty.setOnClickListener { retry() }
+        empty.isClickable = false
         gridHolder.addView(empty, LayoutHelper.createFrameMatchParent())
         column.addView(gridHolder, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 0, 1f))
 
@@ -393,6 +391,7 @@ class DiscourseGifPicker @JvmOverloads constructor(
         expandedHeightPx = 0
         updateBottomPadding()
         visibility = GONE
+        empty.isClickable = false
         search.getSearchEditText()?.clearFocus()
         insetsController?.resetInAppKeyboardHeight(false)
         adapter.items.clear()
@@ -425,6 +424,7 @@ class DiscourseGifPicker @JvmOverloads constructor(
         insetsController?.resetInAppKeyboardHeight(false)
         composerField = null
         visibility = GONE
+        empty.isClickable = false
         readyFiles.clear()
         pendingImages.clear()
     }
@@ -458,7 +458,7 @@ class DiscourseGifPicker @JvmOverloads constructor(
         catalogJob?.cancel()
         catalogJob = scope.launch {
             val result = runCatching { gifClient.fetchCategories() }
-            if (!isLive(generationAtStart)) {
+            if (!isActive || !isLive(generationAtStart)) {
                 return@launch
             }
             result
@@ -520,6 +520,7 @@ class DiscourseGifPicker @JvmOverloads constructor(
     private fun applyQuery(text: String) {
         val trimmed = text.trim()
         // Invalidate even a visible retry before the new query's debounce starts.
+        catalogJob?.cancel()
         resetPaging()
         query = trimmed
         if (trimmed.length < MIN_QUERY_LENGTH) {
@@ -529,6 +530,10 @@ class DiscourseGifPicker @JvmOverloads constructor(
                 showHint()
             }
             return
+        }
+        if (empty.isClickable) {
+            state = State.LOADING
+            updateEmptyState()
         }
         val generationAtStart = generation
         searchJob = scope.launch {
@@ -591,7 +596,7 @@ class DiscourseGifPicker @JvmOverloads constructor(
         val position = if (reset) "0" else nextPosition ?: return
         try {
             val page = gifClient.search(text, position)
-            if (!isLive(generationAtStart)) {
+            if (!currentCoroutineContext().isActive || !isLive(generationAtStart)) {
                 return
             }
             val resolved = page.gifs.map { gif ->
@@ -609,7 +614,7 @@ class DiscourseGifPicker @JvmOverloads constructor(
         } catch (error: kotlinx.coroutines.CancellationException) {
             throw error
         } catch (error: Throwable) {
-            if (!isLive(generationAtStart)) {
+            if (!currentCoroutineContext().isActive || !isLive(generationAtStart)) {
                 return
             }
             if (reset) {
@@ -644,10 +649,8 @@ class DiscourseGifPicker @JvmOverloads constructor(
     }
 
     private fun retry() {
-        if (state == State.CONTENT || state == State.LOADING) {
-            return
-        }
-        if (mode == Mode.SEARCH && query.length >= MIN_QUERY_LENGTH) {
+        if (!isOpen() || !empty.isClickable) return
+        if (mode == Mode.SEARCH) {
             searchJob?.cancel()
             val generationAtStart = generation
             searchJob = scope.launch {
@@ -661,39 +664,25 @@ class DiscourseGifPicker @JvmOverloads constructor(
     }
 
     private fun updateEmptyState() {
-        when (state) {
-            State.LOADING -> {
-                empty.visibility = VISIBLE
-                empty.setText("")
-                empty.showProgress()
-            }
-            State.CONTENT -> {
-                empty.visibility = if (adapter.items.isEmpty()) VISIBLE else GONE
-                if (adapter.items.isEmpty()) {
-                    empty.showTextView()
-                    empty.setText(HINT_TEXT)
-                }
-            }
-            State.EMPTY -> {
-                empty.visibility = VISIBLE
-                empty.showTextView()
-                empty.setText(if (mode == Mode.SEARCH) NO_RESULTS_TEXT else HINT_TEXT)
-            }
-            State.UNAVAILABLE -> {
-                empty.visibility = VISIBLE
-                empty.showTextView()
-                empty.setText(UNAVAILABLE_TEXT)
-            }
-            State.SESSION -> {
-                empty.visibility = VISIBLE
-                empty.showTextView()
-                empty.setText(sessionMessage ?: SESSION_TEXT)
-            }
-            State.ERROR -> {
-                empty.visibility = VISIBLE
-                empty.showTextView()
-                empty.setText(ERROR_TEXT)
-            }
+        val failure = when (state) {
+            State.UNAVAILABLE -> UNAVAILABLE_TEXT
+            State.SESSION -> sessionMessage ?: SESSION_TEXT
+            State.ERROR -> ERROR_TEXT
+            else -> null
+        }
+        empty.isClickable = isOpen() && failure != null
+        empty.contentDescription = failure
+        if (state == State.CONTENT && adapter.items.isNotEmpty()) {
+            empty.visibility = GONE
+            return
+        }
+        empty.visibility = VISIBLE
+        if (state == State.LOADING) {
+            empty.setText("")
+            empty.showProgress()
+        } else {
+            empty.setText(failure ?: if (state == State.EMPTY && mode == Mode.SEARCH) NO_RESULTS_TEXT else HINT_TEXT)
+            empty.showTextView()
         }
     }
 

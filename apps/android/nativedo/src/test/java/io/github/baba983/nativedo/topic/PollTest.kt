@@ -90,6 +90,26 @@ internal class PollTest {
     }
 
     @Test
+    fun onlyAFailedVotersReadCanRetryAndItNeverCastsAVote() {
+        val path = "polls/voters.json"
+        site.serveResponse(path) { okhttp3.mockwebserver.MockResponse().setResponseCode(503) }
+        openTopic()
+        val cell = laidOutCells().single { it.messageObject.type == MessageObject.TYPE_POLL }
+        cell.delegate.didPressInstantButton(cell, ChatMessageCell.INSTANT_BUTTON_TYPE_VIEW_VOTES_PUBLIC_LIST)
+        harness.await("voters failure") { "加载失败，点击重试" in sheetText() }
+        val retry = sheetViews().filterIsInstance<org.telegram.ui.Components.EmptyTextProgressView>().single()
+        site.serveResponse(path) { okhttp3.mockwebserver.MockResponse()
+            .setHeader("Content-Type", "application/json").setBody("""{"voters":{}}""") }
+        retry.tapRetry()
+        harness.await("no voters") { "还没有人投票" in sheetText() }
+        assertFalse(retry.isClickable)
+        assertEquals(2, site.queriesFor(path).size)
+        assertEquals(1, site.queriesFor(path).distinct().size)
+        assertFalse("polls/vote" in site.requestPaths)
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
     fun theTextAroundThePollIsItsOwnBubblesAndThePollIsUpstreamsPollCell() {
         openTopic()
 
