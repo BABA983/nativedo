@@ -110,6 +110,46 @@ internal class PollTest {
     }
 
     @Test
+    fun publicVotersPageByOptionAndKeepTheirRowsAfterARefusal() {
+        val path = "polls/voters.json"
+        val detail = org.json.JSONObject(harness.fixture("topic-detail.json"))
+        val post = org.json.JSONObject(harness.fixture("post-polls.json"))
+        val poll = post.getJSONArray("polls").getJSONObject(0).put("voters", 57)
+        poll.getJSONArray("options").getJSONObject(0).put("votes", 52)
+        detail.getJSONObject("post_stream").put("posts", org.json.JSONArray().put(post))
+            .put("stream", org.json.JSONArray().put(2001))
+        site.serveJson("t/$TOPIC_ID.json", detail.toString())
+        fun page(ids: IntRange) = ids.joinToString(prefix = """{"voters":{"$OPTION_A":[""", postfix = "]}}") {
+            """{"id":$it,"username":"voter$it"}"""
+        }
+        site.serveJson(path, page(1..50))
+        openTopic()
+        val cell = laidOutCells().single { it.messageObject!!.type == MessageObject.TYPE_POLL }
+        cell.delegate.didPressInstantButton(cell, ChatMessageCell.INSTANT_BUTTON_TYPE_VIEW_VOTES_PUBLIC_LIST)
+        harness.await("first fifty voters and a continuation") {
+            sheetViews().filterIsInstance<RecyclerListView>().any { it.adapter?.itemCount == 52 }
+        }
+        val list = sheetViews().filterIsInstance<RecyclerListView>().single { it.adapter?.itemCount == 52 }
+        list.scrollToPosition(51)
+        fun more() = list.findViewHolderForAdapterPosition(51)?.itemView as? org.telegram.ui.Cells.TextCell
+        harness.await("more voters") { more()?.textView?.text?.toString() == "查看更多投票人" }
+        harness.idleClock(500)
+        harness.renderComposite(".amp/in/artifacts/nativedo/poll-more.png")
+        site.serveResponse(path) { okhttp3.mockwebserver.MockResponse().setResponseCode(503) }
+        list.onItemClickListener.onItemClick(more()!!, 51)
+        harness.await("retry on the same row") { more()?.textView?.text?.toString() == "加载失败，点击重试" }
+        site.serveResponse(path) { okhttp3.mockwebserver.MockResponse()
+            .setHeader("Content-Type", "application/json").setBody(page(50..52)) }
+        list.onItemClickListener.onItemClick(more()!!, 51)
+        harness.await("one heading, 52 unique voters and no continuation") {
+            list.adapter?.itemCount == 53 && list.findViewHolderForAdapterPosition(51)?.itemView is org.telegram.ui.Cells.UserCell
+        }
+        assertEquals(3, site.queriesFor(path).size)
+        assertTrue(site.queriesFor(path).drop(1).all { "option_id=$OPTION_A" in it && "page=2" in it })
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
     fun theTextAroundThePollIsItsOwnBubblesAndThePollIsUpstreamsPollCell() {
         openTopic()
 
@@ -204,10 +244,9 @@ internal class PollTest {
         reached.exceptionOrNull()?.let { throw it }
 
         val body = site.requestBodyFor("polls/vote").orEmpty()
-        println("poll: vote body = $body csrf=${site.csrfHeaderFor("polls/vote")}")
-        assertTrue("the vote names the post: $body", body.contains("post_id=2001"))
-        assertTrue("and the poll: $body", body.contains("poll_name=frontend"))
-        assertTrue("and the option's digest, not its label: $body", body.contains("options%5B%5D=$OPTION_A"))
+        assertTrue("the vote names the post", body.contains("post_id=2001"))
+        assertTrue("and the poll", body.contains("poll_name=frontend"))
+        assertTrue("and the option's digest, not its label", body.contains("options%5B%5D=$OPTION_A"))
         assertEquals("the write carries the session's CSRF token", "csrf-token-demo", site.csrfHeaderFor("polls/vote"))
 
         // The site's answer is the poll's new state, and the floor is rebuilt from it: a new row
@@ -235,6 +274,62 @@ internal class PollTest {
 
         harness.drawApp()
         harness.renderApp("poll-after-vote")
+        assertFalse("a complete vote needs no readback", "posts/2001.json" in site.requestPaths)
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /** A missing poll must not leave the cell spinning, guess the selection or replay the write. */
+    @Test
+    fun anEmptyVoteReadsThePostOnceAndBlocksAnotherVoteUntilItReturns() {
+        val response = org.json.JSONObject(harness.fixture("poll-vote-response.json"))
+        val post = org.json.JSONObject(harness.fixture("post-polls.json"))
+            .put("polls", org.json.JSONArray().put(response.getJSONObject("poll")))
+            .put("polls_votes", org.json.JSONObject().put("frontend", response.getJSONArray("vote")))
+        val release = java.util.concurrent.CountDownLatch(1)
+        site.serveJson("polls/vote", "{}")
+        site.serveJsonFor("posts/2001.json") {
+            release.await(10, java.util.concurrent.TimeUnit.SECONDS)
+            post.toString()
+        }
+        openTopic()
+        harness.drawApp()
+        val cell = laidOutCells().single { it.messageObject!!.type == MessageObject.TYPE_POLL }
+        val poll = MessageObject.getMedia(cell.messageObject!!.messageOwner) as TLRPC.TL_messageMediaPoll
+        try {
+            tapFirstAnswer(cell)
+            harness.await("the missing poll to trigger a post read") { "posts/2001.json" in site.requestPaths }
+            assertFalse(cell.messageObject!!.isVoted())
+            cell.delegate.didPressVoteButtons(cell, arrayListOf(poll.poll.answers.first()), 0, 0, 0)
+        } finally {
+            release.countDown()
+        }
+        harness.await("the readback to show the site's selection") { laidOutCells().any { it.messageObject!!.isVoted() } }
+        val voted = laidOutCells().single { it.messageObject!!.isVoted() }
+        val updated = MessageObject.getMedia(voted.messageObject!!.messageOwner) as TLRPC.TL_messageMediaPoll
+        assertEquals("1. Frontend work", updated.poll.question.text)
+        harness.renderApp("poll-vote-readback")
+        assertEquals(1, site.requestPaths.count { it == "posts/2001.json" })
+        assertEquals(1, site.requestPaths.count { it == "polls/vote" })
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun failedVoteReadbackOffersOnlyAReloadAndKeepsTheLastKnownPoll() {
+        site.serveJson("polls/vote", "{}")
+        site.serveResponse("posts/2001.json") { okhttp3.mockwebserver.MockResponse().setResponseCode(503) }
+        openTopic()
+        harness.drawApp()
+        val cell = laidOutCells().single { it.messageObject!!.type == MessageObject.TYPE_POLL }
+        val before = cell.messageObject
+        tapFirstAnswer(cell)
+        harness.await("a reload and a rebound poll rather than a write retry") {
+            "重新加载" in sheetText() && laidOutCells().any {
+                it.messageObject !== before && it.messageObject!!.type == MessageObject.TYPE_POLL && !it.messageObject!!.isVoted()
+            }
+        }
+        assertTrue("未能刷新投票" in sheetText())
+        assertEquals(1, site.requestPaths.count { it == "polls/vote" })
+        harness.renderComposite(".amp/in/artifacts/nativedo/poll-vote-readback-failed.png")
         harness.assertNoTelegramSideEffects()
     }
 
@@ -306,7 +401,7 @@ internal class PollTest {
         harness.idleClock(500)
         assertEquals(4, under(pane).filterIsInstance<PollEditTextCell>().size)
         assertTrue(composer.fieldText.isNullOrEmpty())
-        under(pane).first { it.contentDescription == "创建投票" }.performClick()
+        sheet.simpleActionBar.doneButton.performClick()
         harness.idleClock(500)
         assertEquals("[poll type=regular results=always chartType=bar]\n# 去哪儿？\n* 北京\n* 苏州\n* 上海\n[/poll]\n",
             composer.fieldText.toString())
@@ -398,8 +493,11 @@ internal class PollTest {
         press("撤回投票")
         harness.await("the vote to be taken back") {
             site.recordedRequests.any { it.startsWith("DELETE /polls/vote") } &&
-                laidOutCells().none { it.messageObject!!.isVoted() }
+                laidOutCells().any { it.messageObject!!.type == MessageObject.TYPE_POLL && !it.messageObject!!.isVoted() }
         }
+        assertEquals(1, site.recordedRequests.count { it.startsWith("PUT /polls/vote") })
+        assertEquals(1, site.recordedRequests.count { it.startsWith("DELETE /polls/vote") })
+        harness.renderApp("poll-ranked-retracted")
         harness.assertNoTelegramSideEffects()
     }
 

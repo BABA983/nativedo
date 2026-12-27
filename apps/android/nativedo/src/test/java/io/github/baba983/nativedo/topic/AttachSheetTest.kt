@@ -938,7 +938,10 @@ internal class AttachSheetTest {
         fields[0].setText("周末怎么过")
         fields[1].setText("宅家")
         fields[2].setText("出门")
-        createButton(pane).performClick()
+        val create = sheet.simpleActionBar.doneButton
+        assertTrue(create.isActive)
+        create.performClick()
+        create.performClick()
         harness.idle()
 
         assertEquals(
@@ -962,7 +965,7 @@ internal class AttachSheetTest {
         val multiple = viewsUnder(pane).filterIsInstance<org.telegram.ui.Cells.TextCheckCell>().firstOrNull()
             ?: throw AssertionError("the poll form has no multiple-answers row")
         multiple.performClick()
-        createButton(pane).performClick()
+        sheet.simpleActionBar.doneButton.performClick()
         harness.idle()
 
         assertEquals(
@@ -984,7 +987,9 @@ internal class AttachSheetTest {
         // A question but only one option: the option rule fails and nothing is written.
         fields[0].setText("只有标题")
         fields[1].setText("唯一选项")
-        createButton(pane).performClick()
+        val create = sheet.simpleActionBar.doneButton
+        assertFalse(create.isActive)
+        create.performClick()
         harness.idle()
         assertTrue(
             "the reader is told a poll needs two options",
@@ -996,7 +1001,8 @@ internal class AttachSheetTest {
         // Two options but no question: the question rule fails, separately.
         fields[0].setText("")
         fields[2].setText("第二个")
-        createButton(pane).performClick()
+        assertFalse(create.isActive)
+        create.performClick()
         harness.idle()
         assertTrue(
             "the reader is told a poll needs a question",
@@ -1075,24 +1081,19 @@ internal class AttachSheetTest {
         harness.assertNoTelegramSideEffects()
     }
 
-    /**
-     * The pane opens at half height with its top bar out of the way and its bottom tab capsule
-     * showing, and scrolling the pane's own list up brings the bar in while the capsule gives way to
-     * it - the half-height/full-height transition the reader saw. A capsule left overlapping the
-     * pane's form, or a bar that never arrives, is the defect this pins.
-     */
+    /** The same native Create button belongs to the half-height band and the pinned bar. */
     @Test
-    fun thePollPaneKeepsItsTopBarHiddenUntilTheReaderScrollsItUp() {
+    fun thePollPaneKeepsCreateInTheHeaderAsTheReaderScrollsItUp() {
         openTopicWithComposer()
         val sheet = openPollPane()
         layoutSheet(sheet)
 
-        assertEquals(
-            "the top bar stays out of the way while the pane sits at half height",
-            0f,
-            maxOf(sheet.actionBar.alpha, sheet.simpleActionBar.alpha),
-            0.01f,
-        )
+        val create = sheet.simpleActionBar.doneButton
+        assertEquals("创建", create.contentDescription)
+        assertFalse(create.isActive)
+        assertEquals("投票", pollPane(sheet).headerSpec.halfTitle)
+        assertEquals(1f, sheet.simpleActionBar.alpha, 0.01f)
+        assertFalse("no inline imitation", "创建" in texts(pollPane(sheet)))
         assertEquals(
             "the bottom tab capsule shows while the poll pane sits at half height",
             View.VISIBLE,
@@ -1107,12 +1108,8 @@ internal class AttachSheetTest {
         harness.idle()
         settleSheet(sheet)
 
-        assertEquals(
-            "scrolling the pane's own list up brings the top bar and its back action",
-            1f,
-            maxOf(sheet.actionBar.alpha, sheet.simpleActionBar.alpha),
-            0.01f,
-        )
+        assertTrue(sheet.simpleActionBar.doneButton === create)
+        assertEquals(1f, sheet.simpleActionBar.alpha, 0.01f)
         assertEquals(
             "the bottom tab capsule gives way to the poll pane's top bar",
             View.INVISIBLE,
@@ -1213,6 +1210,7 @@ internal class AttachSheetTest {
         harness.idle()
         harness.idleClock(SETTLE_MS)
         assertTrue("leaving the poll tab does not close the sheet", sheet.isShowing)
+        assertNull(sheet.simpleActionBar.doneButton)
         sheet.selectAction(DiscourseAttachSheet.Action.POLL)
         harness.idle()
         harness.idleClock(SETTLE_MS)
@@ -1486,11 +1484,6 @@ internal class AttachSheetTest {
             .apply { isAccessible = true }
         return field.get(pane) as RecyclerListView
     }
-
-    /** The poll form's own Create action, by the label it draws. */
-    private fun createButton(pane: View): View =
-        viewsUnder(pane).filterIsInstance<TextView>().firstOrNull { it.text?.toString() == "创建" }
-            ?: throw AssertionError("the poll form has no Create action")
 
     /** The sheet's own action (done/send) button - the gallery pane's Done. */
     private fun sheetWriteButton(sheet: DiscourseAttachSheet): View =

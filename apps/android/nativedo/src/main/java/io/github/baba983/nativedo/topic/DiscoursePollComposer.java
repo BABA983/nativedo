@@ -7,7 +7,6 @@ import android.graphics.drawable.Drawable;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.util.TypedValue;
-import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
@@ -26,7 +25,6 @@ import org.telegram.ui.Cells.TextCell;
 import org.telegram.ui.Cells.TextCheckCell;
 import org.telegram.ui.Components.CombinedDrawable;
 import org.telegram.ui.Components.LayoutHelper;
-import org.telegram.ui.Components.ScaleStateListAnimator;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalRecyclerView;
 
@@ -52,8 +50,7 @@ import java.util.List;
  * and a failure keeps what was typed.</p>
  *
  * <p>The form is grouped the way the attachment sheet's own panes are: a rounded card per section
- * on the sheet's grey background, each with its inline section title, the create action at the top
- * right of the first card, and the section's rows grouped inside the card. The rows are the
+ * on the sheet's grey background, with Create in the sheet's own header. The rows are the
  * upstream cells the real poll pane draws with - {@link HeaderCell} for a section title,
  * {@link PollEditTextCell} for the question and every option, {@link TextCheckCell} for the
  * setting, and {@code TextCell} for the "add an option" row - so the pane reads as the sheet's own
@@ -122,18 +119,17 @@ public final class DiscoursePollComposer {
     /**
      * The poll form as a view, for a host that wants it in place (the attachment sheet) rather than
      * in its own dialog. The view owns the question field, the option fields, the multiple-answers
-     * switch and the Create action; a successful Create hands the site's raw to [sink] and nothing
+     * switch; a successful Create hands the site's raw to [sink] and nothing
      * else. The host decides what to do with the sheet afterwards.
      */
     public static Form inline(@NonNull Context context, Theme.ResourcesProvider resourcesProvider,
-            @NonNull Sink sink) {
-        return new Form(context, resourcesProvider, sink);
+            @NonNull Sink sink, @NonNull Runnable updateDone) {
+        return new Form(context, resourcesProvider, sink, updateDone);
     }
 
     /**
      * The inline poll form. It is a self-contained view: the caller only adds {@link #getView()} to
-     * its own hierarchy. {@link #submit()} is what the form's own Create button calls, and it is
-     * public so a host can drive the same validation from its own affordance.
+     * its own hierarchy and calls {@link #submit()} from the sheet's Create button.
      */
     public static final class Form {
 
@@ -148,7 +144,8 @@ public final class DiscoursePollComposer {
         private final TextCell addOptionRow;
         private final TextView helper;
         private final TextCheckCell multipleCell;
-        private final TextView createButton;
+        private final Runnable updateDone;
+        private boolean submitted;
         private final TextView error;
 
         /** Marks the create action as ready the moment the question and its two options are filled. */
@@ -167,10 +164,11 @@ public final class DiscoursePollComposer {
             }
         };
 
-        Form(Context context, Theme.ResourcesProvider resourcesProvider, Sink sink) {
+        Form(Context context, Theme.ResourcesProvider resourcesProvider, Sink sink, Runnable updateDone) {
             this.context = context;
             this.resourcesProvider = resourcesProvider;
             this.sink = sink;
+            this.updateDone = updateDone;
 
             root = new LinearLayout(context);
             root.setOrientation(LinearLayout.VERTICAL);
@@ -178,17 +176,9 @@ public final class DiscoursePollComposer {
             root.setClipToPadding(false);
             root.setPadding(0, AndroidUtilities.dp(6), 0, AndroidUtilities.dp(12));
 
-            // --- Question: its own rounded card, with the section title and Create on one row.
+            // --- Question
             LinearLayout questionCard = card();
-            createButton = createAction();
-            LinearLayout questionHeader = new LinearLayout(context);
-            questionHeader.setOrientation(LinearLayout.HORIZONTAL);
-            questionHeader.setGravity(Gravity.CENTER_VERTICAL);
-            questionHeader.addView(sectionTitle("问题"),
-                    LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f));
-            questionHeader.addView(createButton, LayoutHelper.createLinear(
-                    LayoutHelper.WRAP_CONTENT, 28, Gravity.CENTER_VERTICAL, 0, 0, 16, 0));
-            questionCard.addView(questionHeader, LayoutHelper.createLinear(
+            questionCard.addView(sectionTitle("问题"), LayoutHelper.createLinear(
                     LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
             question = optionField("问一个问题", null);
@@ -345,7 +335,7 @@ public final class DiscoursePollComposer {
          * is named in place and nothing is emitted, so the reader keeps what they typed.
          */
         public void submit() {
-            if (optionsHost.isReordering()) return;
+            if (submitted || optionsHost.isReordering() || !isComplete()) return;
             String title = question.getText().trim();
             List<String> parsed = new ArrayList<>();
             for (PollEditTextCell field : optionFields) {
@@ -354,15 +344,7 @@ public final class DiscoursePollComposer {
                     parsed.add(option);
                 }
             }
-            if (title.isEmpty()) {
-                showError("投票需要一个标题");
-                return;
-            }
-            if (parsed.size() < MIN_OPTIONS) {
-                showError("投票至少需要两个选项");
-                return;
-            }
-            error.setVisibility(View.GONE);
+            submitted = true;
             sink.onPoll(raw(title, parsed, multipleCell.isChecked()));
         }
 
@@ -396,16 +378,17 @@ public final class DiscoursePollComposer {
             refreshCreateAction();
         }
 
-        /**
-         * The create action keeps the sheet's own look at either weight: exactly like the alert's
-         * done item, it is full strength once the poll is complete and half strength until then,
-         * and it stays pressable either way so an incomplete form names what is missing.
-         */
+        // Inactive accent buttons shake without dispatching a click. Explain why while editing.
         private void refreshCreateAction() {
-            createButton.setAlpha(isComplete() ? 1.0f : 0.5f);
+            if (isComplete() || !hasContent()) {
+                error.setVisibility(View.GONE);
+            } else {
+                showError(question.getText().trim().isEmpty() ? "投票需要一个标题" : "投票至少需要两个选项");
+            }
+            updateDone.run();
         }
 
-        private boolean isComplete() {
+        boolean isComplete() {
             if (question.getText().trim().isEmpty()) {
                 return false;
             }
@@ -429,25 +412,6 @@ public final class DiscoursePollComposer {
                     21, 0, false, resourcesProvider);
             header.setText(text);
             return header;
-        }
-
-        /** The alert's done item, inlined: a blue pill with its label, at the card's top right. */
-        private TextView createAction() {
-            TextView create = new TextView(context);
-            create.setText("创建");
-            create.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
-            create.setTypeface(AndroidUtilities.bold());
-            create.setGravity(Gravity.CENTER);
-            create.setTextColor(Theme.getColor(Theme.key_featuredStickers_buttonText, resourcesProvider));
-            create.setPadding(AndroidUtilities.dp(12), 0, AndroidUtilities.dp(12), 0);
-            create.setBackground(Theme.createRoundRectDrawable(AndroidUtilities.dp(14),
-                    Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider)));
-            create.setContentDescription("创建投票");
-            create.setFocusable(true);
-            create.setClickable(true);
-            ScaleStateListAnimator.apply(create);
-            create.setOnClickListener(view -> submit());
-            return create;
         }
 
         /** The "add an option" row: the poll pane's own circle-plus icon and blue label. */

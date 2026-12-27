@@ -514,14 +514,11 @@ internal class NewTopicTest {
         fields[0].setText("新帖投票")
         fields[1].setText("甲")
         fields[2].setText("乙")
-        viewsUnder(pane)
-            .filterIsInstance<android.widget.TextView>()
-            .first { it.text?.toString() == "创建" }
-            .performClick()
+        sheet.simpleActionBar.doneButton.performClick()
         harness.idle()
 
         val body = composer.fieldText.toString()
-        println("new topic: body after poll = $body")
+        assertTrue(site.recordedRequests.none { it.startsWith("POST /posts") || "/polls/vote" in it })
         assertEquals(
             "the poll raw lands in the body field, the site's own syntax",
             "[poll type=regular results=always chartType=bar]\n# 新帖投票\n* 甲\n* 乙\n[/poll]\n",

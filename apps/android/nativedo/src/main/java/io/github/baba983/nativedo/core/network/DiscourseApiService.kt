@@ -2081,7 +2081,8 @@ internal fun PollVotersResponseDto.toModel(): List<PostReactionUsersGroup> =
             .distinctBy { user -> user.username }
         PostReactionUsersGroup(
             id = optionId,
-            count = users.size,
+            // Pagination uses the number of slots consumed before filtering or deduplication.
+            count = voters.size,
             users = users,
         )
     }.filter { group -> group.id.isNotBlank() }

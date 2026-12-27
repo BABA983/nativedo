@@ -613,6 +613,8 @@ public class TopicFragment extends BaseFragment
             new java.util.IdentityHashMap<>();
     /** Posts with a checklist write out: one box at a time per post, so the flipped box is never ambiguous. */
     private final HashSet<Long> togglingChecklists = new HashSet<>();
+    /** A vote and its optional readback are one operation, independent of other polls on the floor. */
+    private final Set<String> pendingVotes = new HashSet<>();
     /** Floor numbers whose reply target is being read from the site, so each is asked for once. */
     private final java.util.HashSet<Integer> replyRequestsInFlight = new java.util.HashSet<>();
     private List<Long> streamPostIds = new ArrayList<>();
@@ -5836,35 +5838,57 @@ public class TopicFragment extends BaseFragment
         return DiscoursePolls.pollOf(floors.get(floor), MessageObject.getMedia(message.messageOwner));
     }
 
-    /**
-     * Sends one vote (or its retraction) and puts the site's answer back into the floor. The answer
-     * is the only place the new counts and the reader's own selection are known - the payload the
-     * screen loaded is already stale by then - so the floor's bubbles are built again from it and
-     * only that floor's rows are rebound; the rest of the topic is not re-read.
-     */
+    /** A successful write without a poll needs one read, never a second write. */
     private void vote(long postId, PostPoll poll, PollVoteSelection selection) {
-        if (floorOfPost(postId) < 0 || container == null || poll == null || selection == null) {
+        int index = floorOfPost(postId);
+        if (index < 0 || container == null || isFinished || poll == null || poll.isClosed() || selection == null
+                || pollNamed(floors.get(index), poll.getName()) != poll) {
             return;
         }
+        String key = postId + ":" + poll.getName();
+        if (pendingVotes.contains(key)) return;
         if (denyWriteWhileOffline()) {
+            rebuildFloor(index);
             return;
         }
+        pendingVotes.add(key);
+        int generation = bindGeneration;
+        int session = sessionGeneration();
+        String account = currentUsername();
+        class VoteResult {
+            int currentFloor() {
+                if (isFinished || generation != bindGeneration || !writeStillOwned(session, account)) return -1;
+                int floor = floorOfPost(postId);
+                return floor >= 0 && pollNamed(floors.get(floor), poll.getName()) == poll ? floor : -1;
+            }
+
+            kotlin.Unit finish(PostPoll updated, Throwable failure) {
+                pendingVotes.remove(key);
+                int floor = currentFloor();
+                if (floor < 0) return kotlin.Unit.INSTANCE;
+                if (failure != null) {
+                    showError("投票失败", failure);
+                } else if (updated != null && poll.getName().equals(updated.getName()) && poll.getId() == updated.getId()) {
+                    floors.set(floor, floors.get(floor).withUpdatedPoll(updated));
+                } else if (getParentActivity() != null) {
+                    showDialog(new org.telegram.ui.ActionBar.AlertDialog.Builder(getParentActivity())
+                            .setTitle("未能刷新投票")
+                            .setMessage("投票请求已提交，但没能读到最新状态。请重新加载后再操作。")
+                            .setPositiveButton("重新加载", (dialog, which) -> loadTopic(topicId))
+                            .setNegativeButton("取消", null).create());
+                }
+                rebuildFloor(floor); // also ends the cell's animation on refusal or failed readback
+                return kotlin.Unit.INSTANCE;
+            }
+        }
+        VoteResult result = new VoteResult();
         DiscourseLoader.INSTANCE.votePoll(container, postId, poll.getName(), selection, updated -> {
-            int floor = floorOfPost(postId); // earlier floors may have arrived meanwhile
-            if (updated != null && floor >= 0) {
-                floors.set(floor, floors.get(floor).withUpdatedPoll(updated));
-                rebuildFloor(floor);
-            }
+            if (updated != null || result.currentFloor() < 0) return result.finish(updated, null);
+            DiscourseLoader.INSTANCE.fetchPost(container, postId,
+                    post -> result.finish(post.getId() == postId ? pollNamed(post, poll.getName()) : null, null),
+                    error -> result.finish(null, null));
             return kotlin.Unit.INSTANCE;
-        }, error -> {
-            showError("投票失败", error);
-            // Upstream's vote animation has already started; binding the row again is what ends it.
-            int floor = floorOfPost(postId);
-            if (floor >= 0) {
-                rebuildFloor(floor);
-            }
-            return kotlin.Unit.INSTANCE;
-        });
+        }, error -> result.finish(null, error));
     }
 
     /**
@@ -8136,7 +8160,9 @@ public class TopicFragment extends BaseFragment
             MessageObject message = cell.getMessageObject();
             PostPoll poll = pollOf(message);
             int floor = floorOf(message);
-            if (poll == null || floor < 0) {
+            if (poll == null || floor < 0 || !poll.isPublic() || "number".equals(poll.getType())
+                    || (!poll.isClosed() && ("on_close".equals(poll.getResults())
+                    || ("on_vote".equals(poll.getResults()) && poll.getVotes().isEmpty())))) {
                 return;
             }
             showDialog(DiscoursePollVotersUi.voters(TopicFragment.this, container,
@@ -8164,6 +8190,7 @@ public class TopicFragment extends BaseFragment
                 return;
             }
             long postId = floors.get(floorOf(message)).getId();
+            if (pendingVotes.contains(postId + ":" + poll.getName())) return;
             if (poll.isRanked()) {
                 RankedPollUi.ask(TopicFragment.this, poll, selection -> vote(postId, poll, selection));
                 rebuildFloor(floorOf(message)); // ends the vote animation the tap has started
@@ -8194,6 +8221,7 @@ public class TopicFragment extends BaseFragment
                 return false;
             }
             long postId = floors.get(floorOf(message)).getId();
+            if (pendingVotes.contains(postId + ":" + poll.getName())) return true;
             if (poll.isRanked() && !poll.isClosed()) {
                 RankedPollUi.ask(TopicFragment.this, poll, selection -> vote(postId, poll, selection));
                 return true;

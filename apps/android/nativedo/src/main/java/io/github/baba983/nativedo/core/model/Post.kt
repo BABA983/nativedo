@@ -91,10 +91,10 @@ data class Post(
      * poll's new state and nothing else of the post, so the screen keeps the post it already drew.
      */
     fun withUpdatedPoll(updated: PostPoll): Post {
-        if (polls.none { poll -> poll.name == updated.name }) {
-            return this
-        }
-        return copy(polls = polls.map { poll -> if (poll.name == updated.name) updated else poll })
+        val previous = polls.find { it.name == updated.name && it.id == updated.id } ?: return this
+        // The vote response can omit the question that still heads this post's cooked poll.
+        val result = updated.copy(title = updated.title.ifBlank { previous.title })
+        return copy(polls = polls.map { if (it === previous) result else it })
     }
 
     /**

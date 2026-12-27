@@ -144,7 +144,7 @@ public class DiscoursePollLayout extends ChatAttachAlert.AttachAlertLayout {
             setDefaultFocusHighlightEnabled(false);
         }
 
-        form = DiscoursePollComposer.inline(context, resourcesProvider, sink::onPoll);
+        form = DiscoursePollComposer.inline(context, resourcesProvider, sink::onPoll, alert::updateDoneItemEnabled);
 
         listView = new RecyclerListView(context, resourcesProvider);
         listView.setClipToPadding(false);
@@ -193,9 +193,7 @@ public class DiscoursePollLayout extends ChatAttachAlert.AttachAlertLayout {
 
     @Override
     public void onShow(ChatAttachAlert.AttachAlertLayout previousLayout) {
-        if (parentAlert != null && parentAlert.actionBar != null) {
-            parentAlert.actionBar.setTitle("投票");
-        }
+        setHeaderTitle("投票");
         parentAlert.updateDoneItemEnabled();
         // Open at half height: the padding row is the first item, so this puts it at the top and
         // leaves the form below it.
@@ -218,9 +216,16 @@ public class DiscoursePollLayout extends ChatAttachAlert.AttachAlertLayout {
         }
     }
 
-    /** The pane's own Create action, so a host can drive the same validation from elsewhere. */
-    public void submit() {
-        form.submit();
+    @Override
+    public void onHideShowProgress(float progress) {
+        parentAlert.updateDoneItemEnabled();
+    }
+
+    @Override
+    public void onMenuItemClick(int id) {
+        if (id == 40) { // ChatAttachAlert.HEADER_DONE, as in ChatAttachAlertPollLayout
+            form.submit();
+        }
     }
 
     /** Gives the question field focus, so opening the pane raises the keyboard onto it. */
@@ -228,10 +233,7 @@ public class DiscoursePollLayout extends ChatAttachAlert.AttachAlertLayout {
         form.focusQuestion();
     }
 
-    /**
-     * The site's poll raw is written by the form's own Create, so the pane contributes no Telegram
-     * selection and no Telegram done item; its Create lives inside the form.
-     */
+    /** Create inserts Markdown, not a Telegram attachment selection. */
     @Override
     public int getSelectedItemsCount() {
         return 0;
@@ -239,7 +241,21 @@ public class DiscoursePollLayout extends ChatAttachAlert.AttachAlertLayout {
 
     @Override
     public boolean hasDoneItem() {
-        return false;
+        return true;
+    }
+
+    @Override
+    public boolean isDoneItemEnabled() {
+        return form != null && form.isComplete();
+    }
+
+    @NonNull
+    @Override
+    public ChatAttachAlert.HeaderSpec getHeaderSpec() {
+        ChatAttachAlert.HeaderSpec spec = super.getHeaderSpec();
+        spec.halfTitle = spec.title;
+        spec.doneText = "创建";
+        return spec;
     }
 
     /** The pane rides the alert's top bar, the way upstream's poll pane and the files pane do. */
