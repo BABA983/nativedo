@@ -25,6 +25,7 @@ import io.github.baba983.nativedo.core.model.Post
 import io.github.baba983.nativedo.core.model.TopicDetail
 import io.github.baba983.nativedo.hooks.NativeDoHooks
 import org.jsoup.Jsoup
+import org.jsoup.nodes.Element
 import org.jsoup.nodes.TextNode
 import org.jsoup.safety.Cleaner
 import org.jsoup.safety.Safelist
@@ -108,17 +109,63 @@ class ArticleReader private constructor(
             }
             if (draftPreview) doc.select("a").unwrap()
             for (image in doc.select("img")) image.replaceWith(TextNode(image.attr("alt").ifBlank { "［图片］" }))
+            // Only the display flags travel to the cell-less reader, never checklist write metadata.
+            for (item in doc.select("li[data-checkbox]")) {
+                item.attr("data-checkbox", "1")
+                if (item.hasAttr("data-checked")) item.attr("data-checked", "1")
+            }
+            doc.select("li[data-checked]:not([data-checkbox])").removeAttr("data-checked")
+            for (cell in doc.select("th, td")) {
+                // Convert only whole alignment declarations; the cleaner still rejects style itself.
+                for (declaration in cell.attr("style").split(';')) {
+                    val value = declaration.substringAfter(':', "").trim().lowercase()
+                    when (declaration.substringBefore(':').trim().lowercase()) {
+                        "text-align" -> if (value in listOf("left", "center", "right")) cell.attr("align", value)
+                        "vertical-align" -> if (value in listOf("top", "middle", "bottom")) cell.attr("valign", value)
+                    }
+                }
+                if (cell.attr("align").lowercase() !in listOf("left", "center", "right")) cell.removeAttr("align")
+                if (cell.attr("valign").lowercase() !in listOf("top", "middle", "bottom")) cell.removeAttr("valign")
+            }
             val allowed = Safelist.none().addTags(
                 "p", "br", "b", "strong", "em", "i", "u", "s", "del", "strike", "code", "pre", "hr",
                 "ul", "ol", "li", "blockquote", "h1", "h2", "h3", "h4", "h5", "h6", "sub", "sup",
                 "table", "thead", "tbody", "th", "tr", "td", "details", "summary", "cite", "a", "div",
             ).addAttributes("a", "href").addProtocols("a", "href", "https", "http")
                 .addAttributes("blockquote", "class").addAttributes("pre", "language")
+                .addAttributes("li", "data-checkbox", "data-checked")
+                .addAttributes("td", "colspan", "rowspan", "align", "valign")
+                .addAttributes("th", "colspan", "rowspan", "align", "valign")
             val clean = Cleaner(allowed).clean(doc)
             clean.outputSettings().prettyPrint(false)
+            for (table in clean.select("table")) boundTable(table)
             clean.select("details").attr("open", "")
             val body = PreparedPostBody(clean.body().html(), emptyList(), emptyList())
             return DiscourseRows.postMessage(post, topicId, hashMapOf(), body, base)
+        }
+
+        // RichTableBlock takes the first row as its grid width. TableLayout rejects later rows
+        // wider than that and either axis over 1024, even when each individual span is small.
+        private fun boundTable(table: Element) {
+            val rows = table.select("tr").filter { it.closest("table") === table }
+            var width = 0
+            for ((index, row) in rows.withIndex()) {
+                val cells = row.children().filter { it.normalName() == "td" || it.normalName() == "th" }
+                var columns = 0
+                for (cell in cells) {
+                    val across = cell.attr("colspan").trim().toIntOrNull()?.takeIf { it in 2..32 }
+                    val down = cell.attr("rowspan").trim().toIntOrNull()?.takeIf { it in 2..minOf(32, rows.size - index) }
+                    if (across == null) cell.removeAttr("colspan") else cell.attr("colspan", across.toString())
+                    if (down == null) cell.removeAttr("rowspan") else cell.attr("rowspan", down.toString())
+                    columns += across ?: 1
+                }
+                if (index == 0) width = columns.coerceAtLeast(1)
+                if (columns > width) cells.forEach { it.removeAttr("colspan") }
+                if (rows.size > 1024 || width > 1024 || cells.size > width) {
+                    table.replaceWith(Element("p").text(table.text()))
+                    return
+                }
+            }
         }
     }
 
@@ -542,6 +589,9 @@ class ArticleReader private constructor(
                 if (text.isBlank()) continue
                 val node = View(context)
                 node.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+                if (block.isAccessibilityElementCheckbox(0)) {
+                    ViewCompat.setStateDescription(node, if (block.isAccessibilityElementChecked(0)) "已勾选" else "未勾选")
+                }
                 node.contentDescription = listOfNotNull(block.accessibilityListMarker, block.accessibilityLabel, text).joinToString(" ")
                 if (block is RichMessageLayout.RichPreformattedBlock) {
                     ViewCompat.addAccessibilityAction(node, "复制代码") { _, _ -> copyCode(block.plain); true }

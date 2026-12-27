@@ -116,6 +116,56 @@ internal class PostLinkBrowserTest {
         runCatching { BrowserHistory.clearHistory() }
     }
 
+    // A one-off external launch must not turn into an exception, a custom tab, or a way
+    // to forward a site route, intent URI or credentials to another app.
+    @Test
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun postMenuOpensOnlyExternalWebLinksOnce() {
+        harness.bootApp()
+        harness.await("feed") { rowCount() == 2 }
+        harness.present(TopicFragment.forTopic(TOPIC_ID, "Link"))
+        harness.await("topic") { rowCount() == 1 }
+        harness.layoutApp()
+        val cell = laidOutCells().first()
+        val once = "在外部浏览器打开一次"
+        fun menu(url: String): List<org.telegram.ui.ActionBar.ActionBarMenuSubItem> {
+            cell.delegate.didPressUrl(cell, URLSpan(url), true)
+            harness.idleClock(500)
+            return latestItemOptionsMenu(harness.activity)
+        }
+        val activity = org.robolectric.Shadows.shadowOf(harness.activity)
+        val exceptions = LinkOpenSettings.exceptions(harness.activity).toSet()
+        for (target in listOf(LINK, "http://example.org/guide?q=1#part")) {
+            val rows = menu(target)
+            assertEquals(listOf("打开链接", once, "分享链接", "复制链接"), menuItemLabels(rows))
+            if (target == LINK) harness.renderComposite(".amp/in/artifacts/nativedo/post-link-external-once.png")
+            clickMenuItem(rows, once)
+            harness.idleClock(500)
+            val intent = activity.nextStartedActivity
+            assertEquals(android.content.Intent.ACTION_VIEW, intent.action)
+            assertEquals(target, intent.dataString)
+            assertFalse(intent.hasExtra(org.telegram.messenger.support.customtabs.CustomTabsIntent.EXTRA_SESSION))
+            assertNull(activity.nextStartedActivity)
+        }
+        assertTrue(LinkOpenSettings.isInApp(harness.activity))
+        assertEquals(exceptions, LinkOpenSettings.exceptions(harness.activity))
+        for (target in listOf(site.url("t/123"), site.url("about"), "/t/123", "nativedo://topic/123",
+            "intent://example.org", "javascript:void(0)", "https://user@example.org", "https:/example.org")) {
+            val rows = menu(target)
+            assertEquals(listOf("打开链接", "分享链接", "复制链接"), menuItemLabels(rows))
+            clickMenuItem(rows, "复制链接")
+            harness.idleClock(500)
+        }
+        assertNull(activity.nextStartedActivity)
+        strictActivityResolution()
+        cell.delegate.didPressUrl(cell, URLSpan(LINK), false)
+        harness.idleClock(300)
+        relaxActivityResolution()
+        val layout = NativeDoHooks.getSafeLastFragment()?.parentLayout as? ActionBarLayout
+        assertTrue(layout?.getSheetFragment(false)?.getLastSheet() is ArticleViewer.Sheet)
+        harness.assertNoTelegramSideEffects()
+    }
+
     @Test
     fun aPostLinkOpensInTheHostsInAppBrowserWithoutWakingTgnet() {
         harness.bootApp()

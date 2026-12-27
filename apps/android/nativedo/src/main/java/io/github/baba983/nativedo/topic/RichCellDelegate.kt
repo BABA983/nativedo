@@ -21,13 +21,17 @@ import androidx.media3.common.Player
 import androidx.media3.ui.DefaultTimeBar
 import androidx.media3.ui.PlayerControlView
 import androidx.media3.ui.R as MediaR
+import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.R as AppR
 import java.io.File
 import java.io.IOException
+import java.net.URI
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.telegram.messenger.AndroidUtilities
 import org.telegram.messenger.MessageObject
 import org.telegram.messenger.R
 import org.telegram.messenger.Utilities
+import org.telegram.messenger.browser.Browser
 import org.telegram.tgnet.TLRPC
 import org.telegram.tgnet.tl.TL_iv
 import org.telegram.ui.ActionBar.ActionBarMenuItem
@@ -329,8 +333,19 @@ abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCe
             return openLink(target)
         }
         cell.resetPressedLink(-1)
+        val site = NativeDo.container(cell.context).baseUrl.toHttpUrlOrNull()
+        val link = target.toHttpUrlOrNull()
+        // Require a literal web authority too: HttpUrl alone repairs missing slashes and backslashes.
+        val external = site != null && link != null && site.host.trimEnd('.') != link.host.trimEnd('.') &&
+            runCatching { URI(target).let { it.host != null && it.rawUserInfo == null } }.getOrDefault(false)
         ItemOptions.makeOptions(owner, cell)
             .add(R.drawable.msg_openin, "打开链接") { openLink(target) }
+            .addIf(external, R.drawable.msg_openin, "在外部浏览器打开一次") {
+                val activity = owner.parentActivity ?: return@addIf
+                if (!owner.isFinished && !Browser.openInExternalBrowser(activity, target, false)) {
+                    notice("无法打开外部浏览器")
+                }
+            }
             .add(R.drawable.msg_share, "分享链接") {
                 val share = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, target)
                 owner.parentActivity?.startActivity(Intent.createChooser(share, "分享链接"))

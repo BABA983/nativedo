@@ -133,6 +133,67 @@ internal class ArticleReaderHostTest {
             part.y + (part.layout.getLineTop(line) + part.layout.getLineBottom(line)) / 2f)
     }
 
+    // Losing li attributes turns completed work back into ordinary bullets. Restoring the
+    // marker must not also restore the post's toggle or disclose a concealed item.
+    @Test fun readerChecklistKeepsReadOnlyStatesAndHidesSpoilers() {
+        openReader(topic("<ul><li><span class='chcklst-box checked'></span>Published</li>" +
+            "<li><span class='chcklst-box'></span>Review <span class='spoiler'>privateTask</span></li>" +
+            "<li><span class='chcklst-box permanent'></span>Archived</li></ul>" +
+            "<p>${"Notes from the release. ".repeat(30)}</p>"))
+        val boxes = layout().blocks.filter { it.isAccessibilityElementCheckbox(0) }
+        assertEquals(listOf(true, false, true), boxes.map { it.isAccessibilityElementChecked(0) })
+        assertTrue(boxes.none { it.isAccessibilityElementClickable(0) })
+        assertFalse("privateTask" in layout().joinedText)
+        assertTrue(views().none { it.contentDescription?.contains("privateTask") == true })
+        val states = views().mapNotNull { androidx.core.view.ViewCompat.getStateDescription(it)?.toString() }
+        assertTrue("已勾选" in states && "未勾选" in states)
+        harness.renderApp("reader-checklist")
+        val box = boxes[1]
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            touch(action, box.padding.left - dp(16f).toFloat(), box.currY + box.currH / 2f)
+        }
+        harness.idleClock(400)
+        assertFalse(box.isAccessibilityElementChecked(0))
+        assertTrue(site.requestPaths.none { it.contains("checklist/toggle") })
+        harness.assertNoTelegramSideEffects()
+    }
+
+    // A lost colspan narrows the first row below the grid width. Only alignment, never
+    // arbitrary style or event text, should survive the reader's clean and reflow.
+    @Test fun readerTableKeepsBoundedSpansAndAlignmentAcrossReflow() {
+        openReader(topic("<table><thead><tr><th colspan='2' align='center'>Release</th></tr></thead>" +
+            "<tbody><tr><td rowspan='2' valign='middle'>Linux</td>" +
+            "<td style='color:red; text-align: right; background:url(privateCss)' onclick='privateEvent()'>42</td></tr>" +
+            "<tr><td style='text-align:center'><span hidden>privateCell</span>Stable</td></tr></tbody></table>" +
+            "<table><tr><td colspan='33' rowspan='33' align='rightish'>Plain</td></tr></table>" +
+            "<p>${"Release notes and more information. ".repeat(20)}</p>"))
+        fun checkTables() {
+            val tables = layout().blocks.filterIsInstance<RichMessageLayout.RichTableBlock>()
+            assertEquals(2, tables.size)
+            val rows = tables.first().pageBlock.rows
+            assertEquals(2, rows[0].cells.single().colspan)
+            assertTrue(rows[0].cells.single().align_center)
+            assertEquals(2, rows[1].cells[0].rowspan)
+            assertTrue(rows[1].cells[0].valign_middle)
+            assertTrue(rows[1].cells[1].align_right)
+            assertTrue(rows[2].cells.single().align_center)
+            val plain = tables.last().pageBlock.rows.single().cells.single()
+            assertEquals(0, plain.colspan)
+            assertEquals(0, plain.rowspan)
+            assertFalse(plain.align_right)
+            assertFalse("private" in layout().joinedText)
+            assertTrue(views().none { it.contentDescription?.contains("private") == true })
+        }
+        checkTables()
+        harness.renderApp("reader-table")
+        val before = layout()
+        tap("放大字号")
+        assertNotSame(before, layout())
+        checkTables()
+        harness.renderApp("reader-table-reflow")
+        harness.assertNoTelegramSideEffects()
+    }
+
     @Test fun localFindTracksTheRenderedLineAcrossReflowAndBackRestoresReading() {
         val filler = "More lines for the reader. ".repeat(65)
         val owner = topic("<p>Needle first</p><p>$filler</p><h2>Resume here</h2>" +
