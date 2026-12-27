@@ -18,6 +18,8 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.ImageLocation;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.ui.ActionBar.ActionBar;
+import org.telegram.ui.ActionBar.ActionBarMenu;
 import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.ActionBarMenuSubItem;
 import org.telegram.ui.ActionBar.BaseFragment;
@@ -30,12 +32,14 @@ import org.telegram.ui.Components.FeedRefreshLayout;
 import org.telegram.ui.Components.FlickerLoadingView;
 import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.LayoutHelper;
+import org.telegram.ui.Components.NumberTextView;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.DialogsActivity;
 
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -70,7 +74,7 @@ import io.github.baba983.nativedo.topic.TopicFragment;
  * in there and a tap opens the topic at the floor the notification is about.</p>
  *
  * <p>When the message center hosts this page it passes {@code messageCenter=true}: the center owns
- * the single title bar, so this page draws no bar of its own and keeps it out of the host - its
+ * the single title bar. This page shows its action mode at the bottom only during selection. Its
  * mark-all-read action is reached through {@link #showMessageCenterOptions(View)} from the center's
  * menu instead. The center's capsule strip is drawn over the page, so the page also takes the
  * strip's height as its list's top padding ({@link #setMessageCenterTopInset(int)}): the first row
@@ -174,6 +178,11 @@ public class NotificationsFragment extends BaseFragment
      * row's write still goes.
      */
     private final Set<Long> readsInFlight = new HashSet<>();
+    private final Set<Long> selected = new LinkedHashSet<>();
+    private WriteGuard selectionGuard;
+    private WriteGuard batch;
+    private NumberTextView selectedCount;
+    private ActionBarMenuItem readSelected;
     /** The inbox write outlives a change of filter, but never belongs to a different account. */
     private WriteGuard allReadInFlight;
     private ActionBarMenuItem markAllReadItem;
@@ -185,7 +194,7 @@ public class NotificationsFragment extends BaseFragment
 
     /** Whether the screen is a page of the tab host, which adds the strip's height to the insets. */
     private boolean hasMainTabs;
-    /** Whether the message center hosts this page: it owns the bar, this page draws none. */
+    /** Whether the message center hosts this page and owns the title bar. */
     private boolean messageCenter;
     /**
      * The center's strip height in pixels: the room this page keeps above its first row, so the
@@ -211,6 +220,7 @@ public class NotificationsFragment extends BaseFragment
                 if (actionBar != null) {
                     actionBar.updateColors();
                     if (allReadProgress != null) allReadProgress.setColor(getThemedColor(Theme.key_actionBarDefaultIcon));
+                    if (selectedCount != null) selectedCount.setTextColor(getThemedColor(Theme.key_actionBarActionModeDefaultIcon));
                     actionBar.invalidate();
                 }
                 if (fragmentView != null) {
@@ -252,9 +262,10 @@ public class NotificationsFragment extends BaseFragment
             kindItem.setContentDescription("更多");
             kindItem.setOnClickListener(v -> showMessageCenterOptions(kindItem));
         } else {
-            // The message center's bar is the page's bar: keeping this one out of the host stops it
-            // sitting as an empty band above the list. Mark-all-read moves to the center's menu.
+            // The center owns the header. The page's bar only appears for selection, above the tabs.
             actionBar.setAddToContainer(false);
+            actionBar.setOccupyStatusBar(false);
+            actionBar.setVisibility(View.GONE);
         }
 
         listView = new RecyclerListView(context) {
@@ -302,7 +313,10 @@ public class NotificationsFragment extends BaseFragment
             } else if (stateUi != null) {
                 onStateAction();
             } else if (view instanceof DialogCell && position >= rowsAbove() && position - rowsAbove() < items.size()) {
-                open(items.get(position - rowsAbove()));
+                NotificationItem item = items.get(position - rowsAbove());
+                if (!Long.valueOf(item.getId()).equals(view.getTag()) || batch != null) return;
+                if (selectionGuard != null) toggleSelection(item, selectionGuard);
+                else open(item);
             }
         });
         listView.setOnItemLongClickListener((view, position) -> {
@@ -311,8 +325,14 @@ public class NotificationsFragment extends BaseFragment
                 return false;
             }
             NotificationItem item = items.get(position - rowsAbove());
+            if (!Long.valueOf(item.getId()).equals(view.getTag()) || batch != null) return false;
+            if (selectionGuard != null) {
+                toggleSelection(item, selectionGuard);
+                return true;
+            }
+            WriteGuard guard = writeGuard();
             boolean opens = DiscourseNotifications.INSTANCE.hasDestination(item);
-            boolean canRead = !item.isRead() && item.getId() > 0;
+            boolean canRead = selectable(item);
             if (!canRead && !opens) {
                 return false;
             }
@@ -320,6 +340,8 @@ public class NotificationsFragment extends BaseFragment
                     .setScrimViewBackground(listView.getClipBackground(view))
                     .addIf(canRead, org.telegram.messenger.R.drawable.msg_markread, "标为已读",
                             () -> markRead(item, () -> showMarkReadFailure(item.getId())))
+                    .addIf(canRead, org.telegram.messenger.R.drawable.msg_select, "多选",
+                            () -> toggleSelection(item, guard))
                     .addIf(opens, org.telegram.messenger.R.drawable.msg_openin, "打开", () -> open(item))
                     .setMinWidth(190)
                     .show();
@@ -343,17 +365,14 @@ public class NotificationsFragment extends BaseFragment
                 LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER));
         frame.addView(emptyView, LayoutHelper.createFrame(
                 LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.TOP));
-        // The page's own action bar sits above the content; checkUi_contentTop() moves the content
-        // below it once it has been measured. An embedded page has no bar of its own to sit under.
-        if (!messageCenter) {
-            frame.addView(actionBar, LayoutHelper.createFrame(
-                    LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP));
-        }
+        frame.addView(actionBar, LayoutHelper.createFrame(
+                LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, messageCenter ? Gravity.BOTTOM : Gravity.TOP));
         fragmentView = frame;
         org.telegram.ui.Components.Bulletin.addDelegate(this, new org.telegram.ui.Components.Bulletin.Delegate() {
             @Override
             public int getBottomOffset(int tag) {
-                return navigationBarHeight + additionNavigationBarHeight;
+                return navigationBarHeight + additionNavigationBarHeight
+                        + (messageCenter && selectionGuard != null ? ActionBar.getCurrentActionBarHeight() : 0);
             }
         });
         ViewCompat.setOnApplyWindowInsetsListener(fragmentView, this::onInsetsInternal);
@@ -386,14 +405,10 @@ public class NotificationsFragment extends BaseFragment
      */
     @Override
     public void clearViews() {
-        if (adapter != null) adapter.stopAnimations();
         stopSessionObservation();
         loadEpoch++;
-        // The answers still out belong to the old views and are dropped, so nothing is waiting.
-        loading = false;
-        tail = PageTail.NONE;
-        refreshAgain = false;
-        readsInFlight.clear();
+        // An account change while the observer is detached must not leave selectable old rows.
+        resetForReload();
         releaseAllReadViews();
         super.clearViews();
     }
@@ -407,6 +422,7 @@ public class NotificationsFragment extends BaseFragment
     @Override
     public void onFragmentDestroy() {
         if (adapter != null) adapter.stopAnimations();
+        resetSelection();
         org.telegram.messenger.NotificationCenter.getGlobalInstance().removeObserver(
                 themeObserver, org.telegram.messenger.NotificationCenter.needSetDayNightTheme);
         org.telegram.messenger.NotificationCenter.getGlobalInstance().removeObserver(
@@ -462,6 +478,7 @@ public class NotificationsFragment extends BaseFragment
     /** Drops every row and restarts the paging bookkeeping, so nothing of the old account stays. */
     private void resetForReload() {
         if (adapter != null) adapter.stopAnimations();
+        resetSelection();
         entered = false;
         items.clear();
         actors.clear();
@@ -547,8 +564,14 @@ public class NotificationsFragment extends BaseFragment
         if (listView != null) {
             // The center's strip is drawn over the page, so the list keeps its height above the
             // first row: the rows begin below the capsule and the rest scroll behind it.
-            listView.setPadding(0, AndroidUtilities.dp(4) + messageCenterTopInset, 0,
-                    AndroidUtilities.dp(4) + navigationBarHeight + additionNavigationBarHeight);
+            int bottom = navigationBarHeight + additionNavigationBarHeight;
+            if (messageCenter && selectionGuard != null) {
+                FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) actionBar.getLayoutParams();
+                params.bottomMargin = bottom;
+                actionBar.setLayoutParams(params);
+                bottom += ActionBar.getCurrentActionBarHeight();
+            }
+            listView.setPadding(0, AndroidUtilities.dp(4) + messageCenterTopInset, 0, AndroidUtilities.dp(4) + bottom);
             refreshLayout.setIndicatorTop(listView.getPaddingTop());
         }
         updateProgressTop();
@@ -663,7 +686,7 @@ public class NotificationsFragment extends BaseFragment
 
     /** Narrows the list to one kind, or back to all: another list, read from its start. */
     private void showKind(int next) {
-        if (kind == next) {
+        if (kind == next || batch != null) {
             return;
         }
         kind = next;
@@ -703,6 +726,7 @@ public class NotificationsFragment extends BaseFragment
                 row = null;
                 startX = event.getX();
                 if (startX < list.getWidth() - AndroidUtilities.dp(72) || stateUi != null
+                        || selectionGuard != null || batch != null
                         || allReadInFlight != null || !(lastSessionState instanceof AppSessionState.Authenticated)) return;
                 View child = list.findChildViewUnder(startX, event.getY());
                 if (!(child instanceof DialogCell) || child.getTranslationX() != 0) return;
@@ -745,6 +769,120 @@ public class NotificationsFragment extends BaseFragment
         @Override public void onSwiped(RecyclerView.ViewHolder holder, int direction) { }
     }
 
+    private boolean selectable(NotificationItem item) {
+        return item != null && item.getId() > 0 && !item.isRead() && !readsInFlight.contains(item.getId())
+                && allReadInFlight == null && lastSessionState instanceof AppSessionState.Authenticated;
+    }
+
+    private void toggleSelection(NotificationItem item, WriteGuard guard) {
+        if (guard.isStale() || batch != null || !selectable(item) || itemById(item.getId()) != item) return;
+        if (selectionGuard == null) {
+            selectionGuard = guard;
+            if (selectedCount == null) {
+                // DialogsActivity.createActionMode: close, the animated count and the selected action.
+                ActionBarMenu mode = actionBar.createActionMode(false, null);
+                mode.addItemWithWidth(3, org.telegram.messenger.R.drawable.ic_ab_close, AndroidUtilities.dp(54), "取消多选")
+                        .setOnClickListener(v -> clearSelection());
+                selectedCount = new NumberTextView(mode.getContext());
+                selectedCount.setTextSize(18);
+                selectedCount.setTypeface(AndroidUtilities.bold());
+                selectedCount.setTextColor(getThemedColor(Theme.key_actionBarActionModeDefaultIcon));
+                mode.addView(selectedCount, LayoutHelper.createLinear(0, LayoutHelper.MATCH_PARENT, 1f, 18, 0, 0, 0));
+                readSelected = mode.addItemWithWidth(4, org.telegram.messenger.R.drawable.msg_markread,
+                        AndroidUtilities.dp(54), "选中项标为已读");
+                readSelected.setOnClickListener(v -> {
+                    if (v != readSelected || batch != null || selectionGuard == null || selected.isEmpty()) return;
+                    batch = selectionGuard;
+                    updateSelection();
+                    writeNextSelected(batch, false);
+                });
+            }
+            if (messageCenter) actionBar.setVisibility(View.VISIBLE);
+            actionBar.showActionMode();
+            checkUi_listPadding();
+        }
+        if (!selected.remove(item.getId())) selected.add(item.getId());
+        updateSelection();
+    }
+
+    private void updateSelection() {
+        if (selected.isEmpty()) {
+            selectionGuard = null;
+            actionBar.hideActionMode();
+            if (messageCenter) actionBar.setVisibility(View.GONE);
+            checkUi_listPadding();
+        } else {
+            selectedCount.setNumber(selected.size(), true);
+            readSelected.setEnabled(batch == null);
+            readSelected.setAlpha(batch == null ? 1f : .5f);
+        }
+        updateAllReadAction();
+        for (int i = 0; i < listView.getChildCount(); i++) {
+            View row = listView.getChildAt(i);
+            if (row instanceof DialogCell) ((DialogCell) row).setChecked(selected.contains(row.getTag()), true);
+        }
+    }
+
+    private void clearSelection() {
+        if (selectionGuard == null) return;
+        selected.clear();
+        updateSelection();
+    }
+
+    private void resetSelection() {
+        batch = null;
+        clearSelection();
+    }
+
+    @Override
+    public boolean onBackPressed(boolean invoked) {
+        if (selectionGuard == null) return super.onBackPressed(invoked);
+        if (invoked) clearSelection();
+        return false;
+    }
+
+    private boolean currentBatch(WriteGuard guard) {
+        if (batch != guard) return false;
+        if (!guard.isStale()) return true;
+        resetSelection();
+        return false;
+    }
+
+    // The selection is frozen while writing, except for cancellation or rows a refresh retired.
+    // Never use a nullable id here: omitting it clears even notifications outside the current list.
+    private void writeNextSelected(WriteGuard guard, boolean changed) {
+        if (!currentBatch(guard)) return;
+        if (selected.isEmpty()) {
+            batch = null;
+            updateSelection();
+            if (changed) refreshBadge();
+            return;
+        }
+        final long id = selected.iterator().next();
+        if (id <= 0 || !selectable(itemById(id))) {
+            resetSelection();
+            if (changed) refreshBadge();
+            return;
+        }
+        NotificationsLoader.INSTANCE.markRead(container, id, () -> {
+            if (!currentBatch(guard)) return kotlin.Unit.INSTANCE;
+            selected.remove(id);
+            markItemRead(id);
+            if (!selected.isEmpty()) updateSelection();
+            writeNextSelected(guard, true);
+            return kotlin.Unit.INSTANCE;
+        }, error -> {
+            if (!currentBatch(guard)) return kotlin.Unit.INSTANCE;
+            // Stop at the first refusal. Only another explicit tap may submit the remaining ids.
+            batch = null;
+            updateSelection();
+            if (changed) refreshBadge();
+            if (getParentActivity() != null) org.telegram.ui.Components.BulletinFactory.of(this)
+                    .createErrorBulletin("标记已读失败，已停止").show();
+            return kotlin.Unit.INSTANCE;
+        });
+    }
+
     /**
      * Marks one notification read on the site, and moves the row only when the site took the write.
      * The callbacks carry the account and view generation the write started under; a late answer for
@@ -755,7 +893,7 @@ public class NotificationsFragment extends BaseFragment
         final long id = item.getId();
         if (id <= 0 || item.isRead() || itemById(id) != item || container == null
                 || !(lastSessionState instanceof AppSessionState.Authenticated)
-                || allReadInFlight != null || !readsInFlight.add(id)) {
+                || selectionGuard != null || batch != null || allReadInFlight != null || !readsInFlight.add(id)) {
             return;
         }
         final WriteGuard guard = writeGuard();
@@ -781,6 +919,8 @@ public class NotificationsFragment extends BaseFragment
     }
 
     private void releaseAllReadViews() {
+        selectedCount = null;
+        readSelected = null;
         markAllReadItem = null;
         allReadIcon = null;
         allReadProgress = null;
@@ -790,7 +930,8 @@ public class NotificationsFragment extends BaseFragment
     private void updateAllReadAction() {
         if (allReadInFlight != null && allReadInFlight.sessionChanged()) allReadInFlight = null;
         boolean busy = allReadInFlight != null;
-        boolean enabled = !busy && lastSessionState instanceof AppSessionState.Authenticated;
+        boolean enabled = !busy && selectionGuard == null && batch == null
+                && lastSessionState instanceof AppSessionState.Authenticated;
         String label = busy ? "正在标为全部已读" : "全部已读";
         if (markAllReadItem != null) {
             markAllReadItem.setEnabled(enabled);
@@ -813,7 +954,7 @@ public class NotificationsFragment extends BaseFragment
 
     /** The action bar's all-read item: the same write with no id, so the whole inbox goes read. */
     private void markAllRead() {
-        if (container == null || allReadInFlight != null
+        if (container == null || allReadInFlight != null || selectionGuard != null || batch != null
                 || !(lastSessionState instanceof AppSessionState.Authenticated)) {
             return;
         }
@@ -913,6 +1054,7 @@ public class NotificationsFragment extends BaseFragment
                 return true;
             }
             return container == null
+                    || !SessionUi.identity(container.getSessionCoordinator().getSessionState().getValue()).equals(identity)
                     || container.getSessionCoordinator().currentRequestContext().getGeneration() != sessionGeneration;
         }
     }
@@ -1063,6 +1205,10 @@ public class NotificationsFragment extends BaseFragment
                 actors.add(actor(item));
             }
             empty = items.isEmpty();
+            if (selectionGuard != null) {
+                selected.removeIf(id -> !selectable(itemById(id)));
+                updateSelection();
+            }
             adapter.rowsChanged(true);
             updateStateView();
         });
@@ -1301,6 +1447,8 @@ public class NotificationsFragment extends BaseFragment
             NotificationItem item = items.get(position);
             DialogCell cell = (DialogCell) holder.itemView;
             DiscourseRows.bindDialog(cell, DiscourseNotifications.INSTANCE.row(item));
+            cell.setTag(item.getId());
+            cell.setChecked(selected.contains(item.getId()), false);
             cell.setEnabled(!item.isRead() || DiscourseNotifications.INSTANCE.hasDestination(item));
             // `setDialog` clears the row's avatar receiver, so the actor's picture goes in after it.
             TLRPC.User actor = actors.get(position);

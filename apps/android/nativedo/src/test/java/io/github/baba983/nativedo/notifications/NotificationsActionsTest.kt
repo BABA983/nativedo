@@ -24,6 +24,7 @@ import io.github.baba983.nativedo.harness.shadows.ShadowSQLiteCursor
 import io.github.baba983.nativedo.harness.shadows.ShadowSQLiteDatabase
 import io.github.baba983.nativedo.harness.shadows.ShadowSQLitePreparedStatement
 import io.github.baba983.nativedo.harness.shadows.ShadowUtilities
+import io.github.baba983.nativedo.messagecenter.MessageCenterFragment
 import okhttp3.mockwebserver.MockResponse
 import org.json.JSONArray
 import org.json.JSONObject
@@ -711,6 +712,130 @@ internal class NotificationsActionsTest {
         } finally {
             release.countDown()
         }
+    }
+
+    @Test
+    fun centerSelectionWritesOnlyCheckedIdsOnceInPickOrder() {
+        val release = CountDownLatch(1)
+        site.serveResponse("notifications/mark-read.json") {
+            release.await(30, TimeUnit.SECONDS)
+            okResponse()
+        }
+        try {
+            val action = startCenterSelection()
+            tapRow(2)
+            tapRow(0)
+            tapRow(2)
+            harness.idleClock(400)
+            assertEquals(listOf(true, true, false), checkedRows())
+            assertEquals(0, markReadRequests())
+            harness.renderApp("notifications-center-selected")
+            action.performClick()
+            action.performClick()
+            tapRow(2)
+            harness.await("only the first checked id is out") { markReadRequests() == 1 }
+            assertTrue(!action.isEnabled && notificationCells().all { it.getHasUnread() })
+            assertEquals(listOf("id=$BADGE_ID"), site.requestBodiesFor("notifications/mark-read.json"))
+            release.countDown()
+            harness.await("the two acknowledged rows only") {
+                notificationCells().map { it.getHasUnread() } == listOf(false, false, true) && !action.isShown
+            }
+            action.performClick()
+            harness.idleClock(500)
+            assertEquals(listOf("id=$BADGE_ID", "id=$NOTIFICATION_ID"), site.requestBodiesFor("notifications/mark-read.json"))
+            assertTrue(site.requestPaths.none { it.startsWith("t/") })
+            harness.assertNoTelegramSideEffects()
+        } finally {
+            release.countDown()
+        }
+    }
+
+    @Test
+    fun refusedSelectionStopsBeforeTheNextRowAndDoesNotReplay() {
+        site.serveResponse("notifications/mark-read.json") {
+            if (markReadRequests() == 1) okResponse()
+            else MockResponse().setResponseCode(422).setBody("""{"errors":["拒绝"]}""")
+        }
+        val action = startCenterSelection()
+        tapRow(0)
+        tapRow(2)
+        action.performClick()
+        val note = harness.awaitNote("标记已读失败，已停止")
+        assertTrue("重试" !in textsOf(note.layout))
+        harness.layoutApp()
+        harness.idleClock(400)
+        harness.renderAppFrame("notifications-center-selection-refused", 0)
+        assertEquals(listOf(true, false, true), notificationCells().map { it.getHasUnread() })
+        assertEquals(listOf(true, false, true), checkedRows())
+        assertTrue(action.isEnabled)
+        harness.idleClock(3000)
+        assertEquals(listOf("id=$BADGE_ID", "id=$NOTIFICATION_ID"), site.requestBodiesFor("notifications/mark-read.json"))
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun switchingReadersDropsTheSelectionAndStopsAfterTheOutstandingId() {
+        val release = CountDownLatch(1)
+        site.serveResponse("notifications/mark-read.json") {
+            release.await(30, TimeUnit.SECONDS)
+            okResponse()
+        }
+        try {
+            val action = startCenterSelection()
+            tapRow(0)
+            action.performClick()
+            harness.await("first id on the old account") { markReadRequests() == 1 }
+            switchAccount("carol")
+            harness.await("new account with the same ids and no selection") {
+                site.queriesFor("notifications.json").any { "username=carol" in it } &&
+                    !action.isShown && checkedRows() == listOf(false, false, false)
+            }
+            release.countDown()
+            harness.idleClock(600)
+            assertTrue(notificationCells().all { it.getHasUnread() })
+            assertEquals(listOf("id=$BADGE_ID"), site.requestBodiesFor("notifications/mark-read.json"))
+            harness.assertNoTelegramSideEffects()
+        } finally {
+            release.countDown()
+        }
+    }
+
+    @Test
+    fun readAndInvalidRowsCannotJoinASelectionAndClearingTheLastCheckNeverWrites() {
+        val action = startCenterSelection(readFirst = true, thirdId = 0L)
+        tapRow(0)
+        tapRow(2)
+        assertEquals(listOf(false, true, false), checkedRows())
+        tapRow(1)
+        assertTrue(!action.isShown)
+        action.performClick()
+        harness.idleClock(500)
+        assertEquals(0, markReadRequests())
+        assertTrue(site.requestPaths.none { it.startsWith("t/") })
+        harness.assertNoTelegramSideEffects()
+    }
+
+    private fun checkedRows() = notificationCells().map { it.createAccessibilityNodeInfo().isChecked }
+
+    private fun startCenterSelection(readFirst: Boolean = false, thirdId: Long = NEWEST_ID): View {
+        val page = JSONObject(notificationsJson(readFirst))
+        page.getJSONArray("notifications").put(JSONObject(topicRow(5).replace("ID", thirdId.toString())))
+        site.serveJson("notifications.json", page.toString())
+        harness.bootApp()
+        harness.await("the home list") { rowCount() == 2 }
+        val center = MessageCenterFragment.create(MessageCenterFragment.PAGE_NOTIFICATIONS)
+        harness.present(center)
+        harness.await("three center notifications") { notificationCells().size == 3 }
+        harness.layoutApp()
+        assertTrue(listView()!!.longClickItem(notificationCells()[1], 1))
+        harness.idle()
+        io.github.baba983.nativedo.harness.clickMenuItem(
+            io.github.baba983.nativedo.harness.latestItemOptionsMenu(harness.activity), "多选",
+        )
+        harness.idleClock(500)
+        harness.layoutApp()
+        assertEquals(listOf(false, true, false), checkedRows())
+        return views(center.fragmentView).single { it.isShown && it.contentDescription == "选中项标为已读" }
     }
 
     // ------------------------------------------------------------------ helpers
