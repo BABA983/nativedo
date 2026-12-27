@@ -6,6 +6,7 @@ import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.app.NativeDoMainTabsActivity
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
+import io.github.baba983.nativedo.harness.checkTopicMute
 import io.github.baba983.nativedo.harness.shadows.ShadowAnimatedFileNative
 import io.github.baba983.nativedo.harness.shadows.ShadowConnectionsManager
 import io.github.baba983.nativedo.harness.shadows.ShadowIntro
@@ -79,6 +80,13 @@ internal class HomeFeedTest {
     fun tearDown() {
         NativeDo.setContainerFactory { context -> site.authenticatedContainer(context) }
         site.stop()
+    }
+
+    @Test
+    fun muteFollowsTheTopicThroughRefreshOnlyAfterSuccess() {
+        harness.bootApp()
+        harness.await("the home rows") { rowCount() == 2 }
+        harness.checkTopicMute(site, shownList()!!, "latest.json", "latest-topics.json", "静音话题", "home-muted-menu", ::refresh)
     }
 
     /**

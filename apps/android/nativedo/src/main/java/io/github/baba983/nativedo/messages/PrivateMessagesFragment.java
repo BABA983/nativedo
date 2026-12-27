@@ -163,9 +163,16 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
     private AppContainer container;
 
     /** A conversation's mute is the topic level 0 on the site; lifting it goes back to regular. */
-    private void setMuted(TopicSummary topic, boolean mute) {
-        io.github.baba983.nativedo.topic.DiscourseLoader.INSTANCE.setTopicNotificationLevel(
-                container, topic.getId(), mute ? 0 : 1, () -> {
+    private void setMuted(long topicId, boolean mute, int epoch) {
+        if (!ownsMailbox(epoch)) return;
+        DiscourseLoader.INSTANCE.setTopicNotificationLevel(
+                container, topicId, mute ? 0 : 1, () -> {
+                    if (!ownsMailbox(epoch)) return kotlin.Unit.INSTANCE;
+                    for (BoxPage page : pages) {
+                        if (DiscourseLoader.INSTANCE.applyTopicMute(page.items, topicId, mute) && page.adapter != null) {
+                            page.adapter.rowsChanged(false);
+                        }
+                    }
                     if (getParentActivity() != null) {
                         org.telegram.ui.Components.BulletinFactory.of(this).createSimpleBulletin(
                                 mute ? org.telegram.messenger.R.raw.ic_mute : org.telegram.messenger.R.raw.ic_unmute,
@@ -173,6 +180,7 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
                     }
                     return kotlin.Unit.INSTANCE;
                 }, error -> {
+                    if (!ownsMailbox(epoch)) return kotlin.Unit.INSTANCE;
                     org.telegram.messenger.FileLog.e("private message mute failed", error);
                     if (getParentActivity() != null) {
                         org.telegram.ui.Components.BulletinFactory.of(this).createErrorBulletin("设置失败，请重试").show();
@@ -971,7 +979,7 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
             org.telegram.ui.Components.ItemOptions.makeOptions(this, view)
                     .setScrimViewBackground(list.getClipBackground(view))
                     .add(mute ? org.telegram.messenger.R.drawable.msg_mute : org.telegram.messenger.R.drawable.msg_unmute,
-                            mute ? "静音私信" : "取消静音", () -> setMuted(topic, mute))
+                            mute ? "静音私信" : "取消静音", () -> setMuted(topic.getId(), mute, epoch))
                     .add(page.box == PrivateMessageBox.Archive ? org.telegram.messenger.R.drawable.msg_unarchive
                                     : org.telegram.messenger.R.drawable.msg_archive,
                             page.box == PrivateMessageBox.Archive ? "移回收件箱" : "归档",

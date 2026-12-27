@@ -12,6 +12,7 @@ import io.github.baba983.nativedo.core.model.SiteDraft
 import io.github.baba983.nativedo.core.model.Tag
 import io.github.baba983.nativedo.core.model.TopicDetail
 import io.github.baba983.nativedo.core.model.TopicPostsPage
+import io.github.baba983.nativedo.core.model.TopicSummary
 import io.github.baba983.nativedo.feature.topic.data.TopicReadPositionKey
 import io.github.baba983.nativedo.feature.topic.data.TopicReadReporter
 import io.github.baba983.nativedo.feature.topic.data.TopicRepository
@@ -162,6 +163,14 @@ object DiscourseLoader {
                 .onSuccess { onDone() }
                 .onFailure(onFailed)
         }
+    }
+
+    /** A refresh can move or replace a row during the write. Keep the current row's other fields. */
+    fun applyTopicMute(rows: MutableList<TopicSummary>, topicId: Long, muted: Boolean): Boolean {
+        val index = rows.indexOfFirst { it.id == topicId }
+        if (index < 0 || rows[index].isMuted == muted) return false
+        rows[index] = rows[index].copy(isMuted = muted)
+        return true
     }
 
     fun setCategoryNotificationLevel(

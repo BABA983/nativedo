@@ -1,5 +1,6 @@
 package io.github.baba983.nativedo.profile
 
+import android.content.Intent
 import android.graphics.BitmapFactory
 import android.view.MotionEvent
 import android.view.View
@@ -13,7 +14,10 @@ import com.google.zxing.qrcode.detector.Detector
 import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
+import io.github.baba983.nativedo.harness.clickMenuItem
 import io.github.baba983.nativedo.harness.contentListOf
+import io.github.baba983.nativedo.harness.latestItemOptionsMenu
+import io.github.baba983.nativedo.harness.menuItemLabels
 import io.github.baba983.nativedo.harness.shadows.ShadowAnimatedFileNative
 import io.github.baba983.nativedo.harness.shadows.ShadowConnectionsManager
 import io.github.baba983.nativedo.harness.shadows.ShadowIntro
@@ -96,6 +100,74 @@ internal class ProfileTabsTest {
     fun tearDown() {
         NativeDo.setContainerFactory { context -> site.authenticatedContainer(context) }
         site.stop()
+    }
+
+    @Test
+    fun activityMenusCopyAndShareThePressedFloorAndATapStillOpensIt() {
+        site.serveFixture("u/baba.json", "user-profile.json")
+        site.serveJsonFor("user_actions.json") { path ->
+            val filter = path.substringAfter("filter=").substringBefore('&')
+            val rows = JSONObject(actionsPage(filter, 0)).getJSONArray("user_actions")
+            // Two actions on the same topic. Neither the topic id nor post_id identifies the floor.
+            val second = rows.getJSONObject(1).put("topic_id", 3000).put("title", "社区使用指南")
+            if (filter == "4") second.remove("post_number") else second.put("post_number", if (filter == "5") 17 else 36)
+            JSONObject().put("user_actions", org.json.JSONArray().put(rows.getJSONObject(0)).put(second)).toString()
+        }
+        harness.bootApp()
+        harness.await("the home rows") { listRowCount() == 2 }
+        val profile = ProfileFragment.forUser("baba", "Baba")
+        harness.present(profile)
+        val media = awaitMedia(profile)
+        val outer = listView()!!
+        (outer.layoutManager as androidx.recyclerview.widget.LinearLayoutManager)
+            .scrollToPositionWithOffset(field<Int>(profile, "mediaRow"), -outer.paddingTop)
+        harness.layoutApp()
+        val clipboard = harness.activity.getSystemService(android.content.ClipboardManager::class.java)!!
+        fun secondRow(): View? {
+            val page = media.pager.viewPages[0] as? ViewGroup ?: return null
+            val inner = page.getChildAt(0) as RecyclerListView
+            return inner.findViewHolderForAdapterPosition(1)?.itemView
+        }
+        listOf("t/3000", "t/3000/17", "t/3000/36").forEachIndexed { tab, path ->
+            if (tab > 0) media.tabStrip.tabsContainer.getChildAt(tab).performClick()
+            harness.idleClock(500)
+            harness.await("the selected activity page $tab") {
+                val page = media.pager.viewPages[0] as? ViewGroup
+                media.currentTab == tab && (page?.getChildAt(0) as? RecyclerListView)?.adapter?.itemCount == 2
+            }
+            outer.requestLayout()
+            harness.layoutApp()
+            harness.await("the activity rows for tab $tab") { secondRow() != null }
+            for (label in listOf("复制链接", "分享")) {
+                val row = secondRow()!!
+                assertTrue(row.createAccessibilityNodeInfo().isLongClickable)
+                assertTrue(row.performAccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK, null))
+                harness.idleClock(500)
+                val menu = latestItemOptionsMenu(harness.activity)
+                assertEquals(listOf("复制链接", "分享"), menuItemLabels(menu))
+                if (tab == 1 && label == "复制链接") {
+                    harness.renderComposite(".amp/in/artifacts/nativedo/profile-reply-menu.png")
+                }
+                clickMenuItem(menu, label)
+                harness.idleClock(500)
+                assertSame(profile, harness.visibleFragment())
+                if (label == "复制链接") {
+                    assertEquals(site.url(path), clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+                } else {
+                    val chooser = org.robolectric.Shadows.shadowOf(harness.activity).nextStartedActivity
+                    assertEquals(Intent.ACTION_CHOOSER, chooser.action)
+                    val send = chooser.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!
+                    assertEquals(Intent.ACTION_SEND, send.action)
+                    assertEquals(site.url(path), send.getStringExtra(Intent.EXTRA_TEXT))
+                }
+            }
+        }
+        assertTrue(secondRow()!!.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null))
+        harness.await("the liked post to open") { harness.visibleFragment() is io.github.baba983.nativedo.topic.TopicFragment }
+        val args = harness.visibleFragment()!!.arguments!!
+        assertEquals(3000L, args.getLong("topic_id"))
+        assertEquals(36, args.getInt("floor"))
+        harness.assertNoTelegramSideEffects()
     }
 
     @Test

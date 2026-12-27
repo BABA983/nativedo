@@ -10,6 +10,7 @@ import io.github.baba983.nativedo.feature.messages.data.PrivateMessageBox
 import io.github.baba983.nativedo.harness.awaitNote
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
+import io.github.baba983.nativedo.harness.checkTopicMute
 import io.github.baba983.nativedo.harness.clickMenuItem
 import io.github.baba983.nativedo.harness.contentListOf
 import io.github.baba983.nativedo.harness.latestItemOptionsMenu
@@ -102,6 +103,21 @@ internal class PrivateMessagesTest {
     fun tearDown() {
         NativeDo.setContainerFactory { context -> site.authenticatedContainer(context) }
         site.stop()
+    }
+
+    @Test
+    fun muteFollowsTheMessageThroughRefreshOnlyAfterSuccess() {
+        val path = "topics/private-messages/baba.json"
+        val json = org.json.JSONObject(harness.fixture("private-messages.json"))
+        json.getJSONObject("topic_list").put("more_topics_url", org.json.JSONObject.NULL)
+        site.serveJson(path, json.toString())
+        harness.bootApp()
+        harness.await("the home rows") { listRowCount() == 2 }
+        harness.present(PrivateMessagesFragment.create())
+        harness.await("the inbox rows") { fragment().listView()?.adapter?.itemCount == 2 }
+        val inbox = fragment()
+        harness.checkTopicMute(site, inbox.listView()!!, path, "private-messages.json", "静音私信", "pm-muted-menu",
+            inbox::refreshMessageCenterPage)
     }
 
     @Test

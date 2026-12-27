@@ -1936,10 +1936,13 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
 
     /** 分享 hands the profile's site URL to the system share sheet, the clipboard as fallback. */
     private void shareProfile() {
+        shareLink(profileUrl());
+    }
+
+    private void shareLink(String url) {
         if (getParentActivity() == null) {
             return;
         }
-        String url = profileUrl();
         android.content.Intent intent = new android.content.Intent(android.content.Intent.ACTION_SEND);
         intent.setType("text/plain");
         intent.putExtra(android.content.Intent.EXTRA_TEXT, url);
@@ -1948,7 +1951,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
                     android.content.Intent.createChooser(intent, null));
         } catch (Exception e) {
             FileLog.e(e);
-            copyProfileLink();
+            copyLink(url);
         }
     }
 
@@ -2304,7 +2307,8 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
             listView.setLayoutManager(new LinearLayoutManager(context));
             adapter = new MediaRowsAdapter(this);
             listView.setAdapter(adapter);
-            DiscourseRows.enableRowActions(listView, false);
+            boolean activityTab = tab == TAB_TOPICS || tab == TAB_REPLIES || tab == TAB_LIKES;
+            DiscourseRows.enableRowActions(listView, activityTab);
             listView.setVerticalScrollBarEnabled(false);
             listView.setClipToPadding(false);
             // The same page surface the info list carries: the pager area's own rows scroll over
@@ -2323,6 +2327,27 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
                     openBookmark((io.github.baba983.nativedo.core.model.Bookmark) item);
                 }
             });
+            if (activityTab) {
+                // SharedMediaLayout stops the page and anchors ItemOptions to the pressed cell.
+                listView.setOnItemLongClickListener((view, position) -> {
+                    if (!(view instanceof DialogCell) || position < 0 || position >= items.size()
+                            || listView.getChildAdapterPosition(view) != position || container == null
+                            || getParentActivity() == null || !(items.get(position) instanceof TopicSummary action)) {
+                        return false;
+                    }
+                    listView.stopScroll();
+                    Integer number = action.getTargetPostNumber();
+                    String url = container.getBaseUrl() + "t/" + action.getId()
+                            + (number != null && number > 0 ? "/" + number : "");
+                    ItemOptions.makeOptions(ProfileFragment.this, view)
+                            .setScrimViewBackground(listView.getClipBackground(view))
+                            .add(R.drawable.msg_link, "复制链接", () -> copyLink(url))
+                            .add(R.drawable.msg_share, "分享", () -> shareLink(url))
+                            .setMinWidth(190)
+                            .show();
+                    return true;
+                });
+            }
             listView.addOnScrollListener(new RecyclerView.OnScrollListener() {
                 @Override
                 public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {

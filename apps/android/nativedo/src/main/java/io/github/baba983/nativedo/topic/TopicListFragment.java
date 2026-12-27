@@ -3523,9 +3523,10 @@ public class TopicListFragment extends BaseFragment
                 .setScrimViewBackground(cell.getParent() instanceof RecyclerListView
                         ? ((RecyclerListView) cell.getParent()).getClipBackground(cell) : null);
         if (!fromSearch) {
+            String identity = SessionUi.identity(lastSessionState);
             options.add(org.telegram.messenger.R.drawable.msg_fave, "收藏话题", () -> bookmarkTopic(topic))
                     .add(topic.isMuted() ? org.telegram.messenger.R.drawable.msg_unmute : org.telegram.messenger.R.drawable.msg_mute,
-                            topic.isMuted() ? "取消静音" : "静音话题", () -> muteTopic(topic, !topic.isMuted()));
+                            topic.isMuted() ? "取消静音" : "静音话题", () -> muteTopic(topic.getId(), !topic.isMuted(), identity));
         }
         options.add(org.telegram.messenger.R.drawable.msg_link, "复制链接", () -> {
                     if (AndroidUtilities.addToClipboard(url)) {
@@ -3559,11 +3560,20 @@ public class TopicListFragment extends BaseFragment
     }
 
     /** Mute is the site's level 0; lifting it goes back to regular (1), the web client's default. */
-    private void muteTopic(TopicSummary topic, boolean mute) {
-        if (denyWriteWhileOffline()) {
+    private void muteTopic(long topicId, boolean mute, String identity) {
+        if (!identity.equals(SessionUi.identity(lastSessionState)) || denyWriteWhileOffline()) {
             return;
         }
-        DiscourseLoader.INSTANCE.setTopicNotificationLevel(container, topic.getId(), mute ? 0 : 1, () -> {
+        DiscourseLoader.INSTANCE.setTopicNotificationLevel(container, topicId, mute ? 0 : 1, () -> {
+            if (!identity.equals(SessionUi.identity(lastSessionState))) return kotlin.Unit.INSTANCE;
+            for (int i = 0; i < feedCache.size(); i++) {
+                CategoryFeed feed = feedCache.valueAt(i);
+                if (DiscourseLoader.INSTANCE.applyTopicMute(feed.topics, topicId, mute) && viewPages != null) {
+                    for (ViewPage page : viewPages) {
+                        if (page.feed == feed && page.adapter != null) page.adapter.rowsChanged(false);
+                    }
+                }
+            }
             if (getParentActivity() != null) {
                 org.telegram.ui.Components.BulletinFactory.of(this).createSimpleBulletin(
                         mute ? org.telegram.messenger.R.raw.ic_mute : org.telegram.messenger.R.raw.ic_unmute,
@@ -3571,6 +3581,7 @@ public class TopicListFragment extends BaseFragment
             }
             return kotlin.Unit.INSTANCE;
         }, error -> {
+            if (!identity.equals(SessionUi.identity(lastSessionState))) return kotlin.Unit.INSTANCE;
             showRowWriteFailure("设置失败，请重试", error);
             return kotlin.Unit.INSTANCE;
         });
