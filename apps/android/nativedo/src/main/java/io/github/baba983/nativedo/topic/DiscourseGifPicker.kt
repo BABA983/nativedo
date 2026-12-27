@@ -5,6 +5,11 @@
 package io.github.baba983.nativedo.topic
 
 import android.content.Context
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
+import android.graphics.drawable.Animatable
+import android.graphics.drawable.BitmapDrawable
+import android.os.Build
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
@@ -39,6 +44,7 @@ import kotlinx.coroutines.withContext
 import org.telegram.messenger.AndroidUtilities
 import org.telegram.messenger.R
 import org.telegram.messenger.ImageLocation
+import org.telegram.ui.ActionBar.AlertDialog
 import org.telegram.ui.ActionBar.Theme
 import org.telegram.ui.Components.BackupImageView
 import org.telegram.ui.Components.Bulletin
@@ -135,6 +141,8 @@ class DiscourseGifPicker @JvmOverloads constructor(
     private var nextPosition: String? = null
     private val loadedPositions = HashSet<String>()
     private var pageRetry: Bulletin? = null
+    private var preview: AlertDialog? = null
+    private var previewJob: Job? = null
     private var query = ""
     private var suppressQueryChange = false
     private var boundSessionGeneration = -1
@@ -221,6 +229,11 @@ class DiscourseGifPicker @JvmOverloads constructor(
             override fun onItemClick(view: View, position: Int) {
                 choose(adapter.items.getOrNull(position) ?: return)
             }
+        })
+        grid.setOnItemLongClickListener(RecyclerListView.OnItemLongClickListener { _, position ->
+            val entry = adapter.items.getOrNull(position) as? Entry.Media ?: return@OnItemLongClickListener false
+            preview(entry.gif)
+            true
         })
         gridHolder.addView(grid, LayoutHelper.createFrameMatchParent())
 
@@ -495,6 +508,8 @@ class DiscourseGifPicker @JvmOverloads constructor(
     }
 
     private fun resetPaging() {
+        previewJob?.cancel()
+        preview?.dismiss()
         searchJob?.cancel()
         nextPosition = null
         loadedPositions.clear()
@@ -683,6 +698,44 @@ class DiscourseGifPicker @JvmOverloads constructor(
     }
 
     // ------------------------------------------------------------------ selection
+
+    private fun preview(gif: DiscourseGif) {
+        if (!isOpen() || preview != null || previewJob?.isActive == true) return
+        val file = readyFileFor(gif.url)
+        previewJob = scope.launch {
+            // Emoji cache names end in .png even for animated WebP/GIF. Decode by content,
+            // without handing the provider URL to a second image client.
+            val drawable = withContext(Dispatchers.IO) {
+                if (file == null) return@withContext null
+                if (Build.VERSION.SDK_INT >= 28) {
+                    try {
+                        return@withContext ImageDecoder.decodeDrawable(ImageDecoder.createSource(file)) { decoder, info, _ ->
+                            val size = maxOf(info.size.width, info.size.height)
+                            if (size > 1024) decoder.setTargetSampleSize((size + 1023) / 1024)
+                        }
+                    } catch (_: java.io.IOException) {
+                        // Some providers return a still thumbnail. Fall back to the tile decoder.
+                    }
+                }
+                BitmapFactory.decodeFile(file.absolutePath)?.let { BitmapDrawable(resources, it) }
+            }
+            if (!isShown || boundSessionGeneration != container.sessionCoordinator.currentRequestContext().generation) return@launch
+            if (drawable == null) {
+                BulletinFactory.of(gridHolder, resourcesProvider).createSimpleBulletin(R.raw.error, "暂时无法预览 GIF").show()
+                return@launch
+            }
+            val image = ImageView(context).apply { setImageDrawable(drawable) }
+            preview = AlertDialog.Builder(context, resourcesProvider)
+                .setTitle(gif.title.ifBlank { "GIF" })
+                .setView(image, 240)
+                .setNegativeButton("关闭", null)
+                .setOnDismissListener {
+                    (drawable as? Animatable)?.stop()
+                    preview = null
+                }.show()
+            (drawable as? Animatable)?.start()
+        }
+    }
 
     private fun choose(entry: Entry) {
         when (entry) {

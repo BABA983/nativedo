@@ -237,6 +237,22 @@ internal class DiscourseGifPickerTest {
         harness.renderApp("composer-gif-results")
         screen.field.setText("before  after")
         screen.field.setSelection(7, 13)
+        val grid = requireNotNull(gifGrid(screen))
+        val tile = requireNotNull(gifCellFor(screen, "Dancing Cat"))
+        val top = tile.top
+        assertTrue("GIF results visible", tile.isShown)
+        assertTrue(grid.longClickItem(tile, grid.getChildAdapterPosition(tile)))
+        harness.await("read-only GIF preview") {
+            org.robolectric.shadows.ShadowDialog.getLatestDialog()?.isShowing == true
+        }
+        val preview = org.robolectric.shadows.ShadowDialog.getLatestDialog()
+        harness.idleClock(400)
+        harness.renderComposite(".amp/in/artifacts/nativedo/composer-gif-preview.png")
+        preview.dismiss()
+        harness.idleClock(400)
+        assertTrue(screen.gif.isOpen())
+        assertEquals("before  after", screen.field.text.toString())
+        assertEquals(top, gifCellFor(screen, "Dancing Cat")?.top)
         clickGifCell(screen, "Dancing Cat")
         assertEquals(
             "the selected GIF is image Markdown with its provider dimensions at the caret",
