@@ -112,6 +112,7 @@ internal class ChatVoiceTest {
         assertTrue(fragment.canBeginSlide())
         voice.attachPendingRecordingForTest(take)
         assertFalse("a swipe would discard the unsent voice message", fragment.canBeginSlide())
+        assertFalse("Back must not silently discard it either", fragment.onBackPressed(false))
         val composer = descendants(fragment.fragmentView).filterIsInstance<org.telegram.ui.Components.ChatActivityEnterView>().single()
         assertTrue("the finished take enters the composer editor", composer.hasAudioToSend())
         harness.idleClock(500)

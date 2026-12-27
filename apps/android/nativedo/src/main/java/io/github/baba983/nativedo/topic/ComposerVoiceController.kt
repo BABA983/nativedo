@@ -46,6 +46,7 @@ class ComposerVoiceController internal constructor(
     private val chat = delegate as? Chat
     private var uploadedId: Long? = null
     val hasTake: Boolean get() = pending != null || input.isRecording
+    val canDiscard: Boolean get() = hasTake && !uploading
 
     private val bulletins = BulletinFactory.of(inputViews, provider)
     private val files = VoiceRecordingEditor()
@@ -57,6 +58,8 @@ class ComposerVoiceController internal constructor(
     private var editing = false
     private var operation = 0
     private var disposed = false
+    private var foreground = true
+    private var pauseGeneration = 0
     private var takeGeneration = sessionGeneration()
     private var takeAccount = sessionUsername()
 
@@ -65,7 +68,7 @@ class ComposerVoiceController internal constructor(
     private val input = ComposerVoiceInput(
         activity, composer, delegate, this,
         { recorderFactoryForTest?.invoke(it) ?: AndroidVoiceRecorder(it) },
-        { onRecorded(it) }, { !uploading && !editing && !disposed && sessionUsername().isNotEmpty() && chat?.canSendVoice() != false },
+        { onRecorded(it) }, { foreground && !uploading && !editing && !disposed && sessionUsername().isNotEmpty() && chat?.canSendVoice() != false },
         onCaptureOpened = {
             takeGeneration = sessionGeneration()
             takeAccount = sessionUsername()
@@ -102,7 +105,11 @@ class ComposerVoiceController internal constructor(
         if (requestCode == ComposerVoiceInput.RECORD_PERMISSION_REQUEST_CODE) input.onPermissionResult()
     }
 
+    fun onResume() { foreground = true }
+
     fun onPause() {
+        foreground = false
+        pauseGeneration++
         input.onPause()
         pausePlayback()
     }
@@ -162,12 +169,13 @@ class ComposerVoiceController internal constructor(
     }
 
     private fun resume() {
-        if (uploading || editing || disposed) return
+        if (!foreground || uploading || editing || disposed) return
         if (!stillOwned()) { cancel(); return }
+        val requestedAt = pauseGeneration
         mergeSegments {
             trimSelection {
                 editor?.setPlaying(false)
-                input.resumeCapture()
+                if (requestedAt == pauseGeneration) input.resumeCapture()
             }
         }
     }

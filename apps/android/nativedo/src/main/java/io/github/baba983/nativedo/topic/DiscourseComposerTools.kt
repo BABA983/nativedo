@@ -13,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import org.telegram.messenger.AndroidUtilities
+import org.telegram.ui.ActionBar.AlertDialog
 import org.telegram.ui.ActionBar.BaseFragment
 import org.telegram.ui.Components.ChatActivityEnterView
 import org.telegram.ui.Components.ChatActivityEnterViewAnimatedIconView
@@ -26,7 +27,7 @@ import org.telegram.ui.Components.inset.WindowInsetsStateHolder
  * Their owner forwards lifecycle and insets.
  */
 class DiscourseComposerTools(
-    fragment: BaseFragment,
+    private val fragment: BaseFragment,
     container: AppContainer,
     private val composer: ChatActivityEnterView,
     private val inputViews: ChatInputViewsContainer,
@@ -156,10 +157,26 @@ class DiscourseComposerTools(
             if (invoked) picker.dismiss()
             return true
         }
+        if (voice?.canDiscard == true) {
+            if (invoked) {
+                val confirmation = AlertDialog.Builder(composer.context, fragment.resourceProvider)
+                    .setTitle("放弃录音？")
+                    .setMessage("放弃后将删除这段未发送的录音。")
+                    .setPositiveButton("放弃") { _, _ -> if (voice.canDiscard) voice.cancel() }
+                    .setNegativeButton("继续", null)
+                    .create()
+                fragment.showDialog(confirmation)
+                confirmation.makeRed(AlertDialog.BUTTON_POSITIVE)
+            }
+            return true
+        }
         return false
     }
 
-    fun onResume() = mentions.onResume()
+    fun onResume() {
+        voice?.onResume()
+        mentions.onResume()
+    }
 
     fun onPause() {
         voice?.onPause()

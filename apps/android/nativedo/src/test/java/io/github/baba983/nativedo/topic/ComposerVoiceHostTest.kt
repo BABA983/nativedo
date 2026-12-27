@@ -126,6 +126,7 @@ internal class ComposerVoiceHostTest {
         assertTrue(fragment.canBeginSlide())
         fragment.voiceControllerForTest()!!.attachPendingRecordingForTest(take())
         assertFalse("a swipe would lose the new topic's take", fragment.canBeginSlide())
+        assertFalse("Back must also protect the take", fragment.onBackPressed(false))
         assertResumeAboveComposerWithIme(fragment, "new-topic-voice-review-ime")
         harness.assertNoTelegramSideEffects()
     }
@@ -347,6 +348,92 @@ internal class ComposerVoiceHostTest {
         assertFalse("the capture never reaches uploads", site.requestPaths.contains("uploads.json"))
         assertEquals("the new account's field stays empty", "", composer(fragment).editField!!.text.toString())
         harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun backProtectsAnUnsentTakeUntilDiscardIsConfirmed() {
+        val fragment = openReply()
+        val voice = fragment.voiceControllerForTest()!!
+        val take = take()
+        voice.attachPendingRecordingForTest(take)
+        harness.idleClock(650)
+        assertFalse(fragment.onBackPressed(false))
+        assertNull(fragment.visibleDialog)
+        assertFalse(fragment.onBackPressed(true))
+        harness.idleClock(350)
+        val dialog = fragment.visibleDialog as org.telegram.ui.ActionBar.AlertDialog
+        dialog.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick()
+        harness.idleClock(350)
+        assertTrue(take.file.exists() && voice.hasTake)
+        assertFalse(fragment.onBackPressed(true))
+        harness.idleClock(350)
+        (fragment.visibleDialog as org.telegram.ui.ActionBar.AlertDialog)
+            .getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
+        harness.idleClock(350)
+        assertFalse(take.file.exists() || voice.hasTake)
+        assertFalse(site.requestPaths.contains("uploads.json"))
+    }
+
+    @Test
+    fun backgroundDuringContinuationKeepsTheCompletedAudioForReview() {
+        grantRecordPermission(true)
+        val fragment = openReply()
+        val composer = composer(fragment)
+        val voice = fragment.voiceControllerForTest()!!
+        val queue = java.util.ArrayDeque(listOf(realTake("voice-alpha.m4a", 1523), realTake("voice-beta.m4a", 1023)))
+        voice.recorderFactoryForTest = { FakeRecorder(queue.removeFirst()) }
+        val host = voice.boundRecordHostForTest()
+        val audio = SiteAudio.get()
+        val player = io.github.baba983.nativedo.chat.ClockPlayer()
+        audio.playerForTest = { player }
+        try {
+            audio.play("https://linux.do/clip.m4a", null, AudioSource("alice", "Clip") {})
+            assertTrue(player.playWhenReady)
+            micGesture(composer, MotionEvent.ACTION_DOWN)
+            harness.idleClock(800)
+            assertFalse(player.playWhenReady)
+            host.onComposerRecordTogglePause()
+            harness.idleClock(650)
+            player.play()
+            host.onComposerRecordTogglePause()
+            assertFalse(player.playWhenReady)
+        } finally {
+            audio.stop()
+            audio.playerForTest = null
+        }
+        assertTrue(queue.isEmpty())
+        fragment.onPause()
+        fragment.onResume()
+        harness.await("a backgrounded continuation is kept for review") {
+            voice.pendingForTest()?.durationMillis?.let { it > 2400 } == true && composer.hasAudioToSend()
+        }
+        assertTrue(voice.pendingForTest()!!.file.exists())
+        assertFalse(site.requestPaths.contains("uploads.json"))
+    }
+
+    @Test
+    fun aTrimmedResumeDoesNotOpenTheMicAfterLeavingAndReturning() {
+        grantRecordPermission(true)
+        val fragment = openReply()
+        val composer = composer(fragment)
+        val voice = fragment.voiceControllerForTest()!!
+        val first = realTake("voice-alpha.m4a", 1523)
+        val next = FakeRecorder(realTake("voice-beta.m4a", 1023))
+        voice.recorderFactoryForTest = { FakeRecorder(first) }
+        micGesture(composer, MotionEvent.ACTION_DOWN)
+        harness.idleClock(800)
+        val host = voice.boundRecordHostForTest()
+        host.onComposerRecordTogglePause()
+        harness.idleClock(650)
+        editor(composer).left = 0.25f
+        voice.recorderFactoryForTest = { next }
+        host.onComposerRecordTogglePause()
+        fragment.onPause()
+        fragment.onResume()
+        harness.await("trim finished") { voice.pendingForTest()?.durationMillis?.let { it < 1400 } == true }
+        assertEquals(0, next.starts)
+        host.onComposerRecordTogglePause()
+        assertEquals(1, next.starts)
     }
 
     /** Failure: resume replaces the first segment, or upload ignores the edited waveform region. */

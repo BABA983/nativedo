@@ -62,6 +62,7 @@ class ComposerVoiceInput internal constructor(
             return false
         }
         recorder = target
+        feedback.onRecordingStarted()
         recordedFor = composerRef.get()
         paused = false
         amplitudes.clear()
@@ -151,7 +152,9 @@ class ComposerVoiceInput internal constructor(
         exitComposerRecording()
     }
 
-    fun onPause() { if (recorder != null) cancelCapture() }
+    fun onPause() {
+        if (recorder != null) onComposerRecordTogglePause()
+    }
 
     fun onDestroy() {
         disposed = true
