@@ -468,9 +468,8 @@ internal class SettingsTabTest {
 
         // Chat background: a colour, then the reader's own photo, then the theme's default again,
         // each stored on the device only (the closing side-effect check covers all three).
-        val swatches = viewsUnder(harness.activity.findViewById(android.R.id.content))
-            .filter { it.contentDescription == "纯色背景" }
-        swatches[1].performClick()
+        viewsUnder(harness.activity.findViewById(android.R.id.content))
+            .single { it.contentDescription == "纯色背景：米黄" }.performClick()
         harness.layoutApp()
         val colour = org.telegram.ui.ActionBar.Theme.getActiveTheme().overrideWallpaper
         assertTrue("a swatch stores a solid background", colour != null && colour.isColor)

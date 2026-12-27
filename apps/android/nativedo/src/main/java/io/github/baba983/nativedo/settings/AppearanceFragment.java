@@ -4,11 +4,8 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
-import android.graphics.Canvas;
-import android.graphics.Paint;
-import android.graphics.RectF;
+import android.graphics.Color;
 import android.net.Uri;
-import android.text.TextPaint;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
@@ -26,12 +23,17 @@ import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.utils.wallpaper.WallpaperFiles;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.Cells.ChatMessageCell;
+import org.telegram.ui.Cells.RadioColorCell;
+import org.telegram.ui.Cells.ThemePreviewMessagesCell;
 import org.telegram.ui.Cells.ThemesHorizontalListCell;
+import org.telegram.ui.Cells.WallpaperCell;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalRecyclerView;
 import org.telegram.ui.ThemeActivity;
+import org.telegram.ui.WallpapersListActivity.ColorWallpaper;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -68,6 +70,7 @@ public class AppearanceFragment extends BaseFragment {
 
     private UniversalRecyclerView listView;
     private ThemesHorizontalListCell themesCell;
+    private ThemePreviewMessagesCell preview;
     private LinearLayout accentsRow;
     private LinearLayout backgroundsRow;
     private final ArrayList<Theme.ThemeInfo> defaultThemes = new ArrayList<>();
@@ -112,6 +115,21 @@ public class AppearanceFragment extends BaseFragment {
                 defaultThemes, customThemes);
         themesCell.setDrawDivider(false);
         themesCell.setFocusable(false);
+        preview = new ThemePreviewMessagesCell(context, parentLayout, 0);
+        // Type 0 normally resolves the reply author from a Telegram account. This sample
+        // has no account, so give the preview local text and an explicit sender instead.
+        for (ChatMessageCell cell : preview.getCells()) {
+            org.telegram.messenger.MessageObject sample = cell.getMessageObject();
+            if (sample.replyMessageObject != null) {
+                sample.customReplyName = "小林";
+                sample.replyMessageObject.applyNewText("早上好！");
+                sample.applyNewText("今天有值得一读的话题吗？");
+            } else {
+                sample.applyNewText("有，我刚收藏了一篇。");
+            }
+            sample.resetLayout();
+        }
+        preview.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
 
         HorizontalScrollView accentsScroll = new HorizontalScrollView(context);
         accentsScroll.setHorizontalScrollBarEnabled(false);
@@ -138,6 +156,7 @@ public class AppearanceFragment extends BaseFragment {
                     items.add(UItem.asHeader("文字大小"));
                     items.add(UItem.asIntSlideView(0, MIN_FONT_SIZE, SharedConfig.fontSize, MAX_FONT_SIZE,
                             size -> String.valueOf(size), this::setFontSize));
+                    items.add(UItem.asCustom(preview, LayoutHelper.WRAP_CONTENT));
                     items.add(UItem.asShadow("帖子与聊天消息的正文大小，重新打开帖子后生效。"));
                     items.add(UItem.asHeader("聊天背景"));
                     items.add(UItem.asCustom(backgroundsScroll, 88));
@@ -190,6 +209,10 @@ public class AppearanceFragment extends BaseFragment {
         ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", Activity.MODE_PRIVATE)
                 .edit().putInt("fons_size", size).apply();
         Theme.createCommonMessageResources();
+        for (ChatMessageCell cell : preview.getCells()) {
+            cell.getMessageObject().resetLayout();
+            cell.requestLayout();
+        }
     }
 
     @Override
@@ -240,15 +263,29 @@ public class AppearanceFragment extends BaseFragment {
             return;
         }
         for (Theme.ThemeAccent accent : theme.themeAccents) {
-            AccentView view = new AccentView(context, accent.accentColor, accent.id == theme.currentAccentId);
+            RadioColorCell view = new RadioColorCell(context);
+            boolean selected = accent.id == theme.currentAccentId;
+            String name = colorName(accent.accentColor) + " " + (accentsRow.getChildCount() + 1);
+            view.setTextAndValue(name, selected);
+            view.setContentDescription("强调色：" + name);
+            view.setSelected(selected);
+            view.setCheckColor(accent.accentColor, accent.accentColor);
             view.setOnClickListener(v -> {
                 if (accent.id != Theme.getCurrentTheme().currentAccentId) {
                     Theme.switchThemeWithReveal(theme, false, accent.id, v);
                     Theme.turnOffAutoNight(this);
                 }
             });
-            accentsRow.addView(view, LayoutHelper.createLinear(52, 52, Gravity.CENTER_VERTICAL, 2, 6, 2, 6));
+            accentsRow.addView(view, LayoutHelper.createLinear(128, 50, Gravity.CENTER_VERTICAL));
         }
+    }
+
+    private static String colorName(int color) {
+        float[] hsv = new float[3];
+        Color.colorToHSV(color, hsv);
+        if (hsv[1] < 0.1f) return "灰色";
+        String[] names = {"红色", "橙色", "黄色", "黄绿", "绿色", "青绿", "青色", "天蓝", "蓝色", "紫色", "紫红", "玫红"};
+        return names[Math.round(hsv[0] / 30) % names.length];
     }
 
     /**
@@ -260,19 +297,34 @@ public class AppearanceFragment extends BaseFragment {
         backgroundsRow.removeAllViews();
         Theme.OverrideWallpaperInfo current = Theme.getActiveTheme().overrideWallpaper;
         boolean isDefault = current == null || current.isDefault();
-        SwatchView reset = new SwatchView(context, 0, isDefault, "默认");
-        reset.setOnClickListener(v -> setBackground(null));
-        backgroundsRow.addView(reset, LayoutHelper.createLinear(48, 72, Gravity.CENTER_VERTICAL, 4, 8, 4, 8));
-        for (int color : BACKGROUND_COLORS) {
+        RadioColorCell reset = new RadioColorCell(context);
+        reset.setTextAndValue("默认", isDefault);
+        reset.setContentDescription("默认背景");
+        reset.setSelected(isDefault);
+        reset.setOnClickListener(v -> applyLocalWallpaper(null));
+        backgroundsRow.addView(reset, LayoutHelper.createLinear(108, 50, Gravity.CENTER_VERTICAL));
+        String[] names = {"浅灰", "米黄", "浅蓝", "浅绿", "淡紫", "炭灰", "深棕", "深蓝", "深绿"};
+        for (int i = 0; i < BACKGROUND_COLORS.length; i++) {
+            int color = BACKGROUND_COLORS[i];
             boolean selected = current != null && current.isColor() && current.color == color;
-            SwatchView view = new SwatchView(context, color, selected, null);
-            view.setOnClickListener(v -> {
-                Theme.OverrideWallpaperInfo info = new Theme.OverrideWallpaperInfo();
-                info.slug = Theme.COLOR_BACKGROUND_SLUG;
-                info.color = color;
-                setBackground(info);
-            });
-            backgroundsRow.addView(view, LayoutHelper.createLinear(48, 72, Gravity.CENTER_VERTICAL, 4, 8, 4, 8));
+            // The two-argument constructor generates a gradient, not a solid wallpaper.
+            ColorWallpaper wallpaper = new ColorWallpaper(Theme.COLOR_BACKGROUND_SLUG, color, 0, 0);
+            WallpaperCell view = new WallpaperCell(context, 1) {
+                @Override
+                protected void onWallpaperClick(Object choice, int index) {
+                    Theme.OverrideWallpaperInfo info = new Theme.OverrideWallpaperInfo();
+                    info.slug = wallpaper.slug;
+                    info.color = wallpaper.color;
+                    applyLocalWallpaper(info);
+                }
+            };
+            view.setParams(1, true, true);
+            view.setSize(AndroidUtilities.dp(64));
+            view.setWallpaper(0, 0, wallpaper, selected ? wallpaper : null, null, false);
+            View choice = view.getChildAt(0);
+            choice.setContentDescription("纯色背景：" + names[i]);
+            choice.setSelected(selected);
+            backgroundsRow.addView(view, LayoutHelper.createLinear(64, 67, Gravity.CENTER_VERTICAL, 4, 0, 4, 0));
         }
     }
 
@@ -281,7 +333,7 @@ public class AppearanceFragment extends BaseFragment {
         return current != null && !current.isDefault() && !current.isColor() && !TextUtils.isEmpty(current.fileName);
     }
 
-    private static void setBackground(Theme.OverrideWallpaperInfo info) {
+    private static void applyLocalWallpaper(Theme.OverrideWallpaperInfo info) {
         Theme.getActiveTheme().setOverrideWallpaper(info);
         Theme.reloadWallpaper(true);
     }
@@ -311,7 +363,8 @@ public class AppearanceFragment extends BaseFragment {
                 info.slug = "";
                 info.fileName = name;
                 info.originalFileName = name;
-                setBackground(info);
+                theme.setOverrideWallpaper(info);
+                if (theme == Theme.getActiveTheme()) Theme.reloadWallpaper(true);
             });
         });
     }
@@ -335,83 +388,5 @@ public class AppearanceFragment extends BaseFragment {
         NotificationCenter.getGlobalInstance().removeObserver(themeObserver, NotificationCenter.didSetNewTheme);
         NotificationCenter.getGlobalInstance().removeObserver(themeObserver, NotificationCenter.didSetNewWallpapper);
         super.onFragmentDestroy();
-    }
-
-    /**
-     * One background: a rounded card of its colour, ringed in the accent when it is the current one.
-     * The theme-default card has no fill of its own and carries a label instead.
-     */
-    private static final class SwatchView extends View {
-        private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint border = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final TextPaint label = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF rect = new RectF();
-        private final boolean selected;
-        private final String text;
-
-        SwatchView(Context context, int color, boolean selected, String text) {
-            super(context);
-            this.selected = selected;
-            this.text = text;
-            fill.setColor(text != null ? Theme.getColor(Theme.key_windowBackgroundGray) : color);
-            border.setStyle(Paint.Style.STROKE);
-            border.setStrokeWidth(AndroidUtilities.dp(1));
-            border.setColor(Theme.getColor(Theme.key_divider));
-            ring.setStyle(Paint.Style.STROKE);
-            ring.setStrokeWidth(AndroidUtilities.dp(2));
-            ring.setColor(Theme.getColor(Theme.key_featuredStickers_addButton));
-            label.setTextSize(AndroidUtilities.dp(12));
-            label.setTextAlign(Paint.Align.CENTER);
-            label.setColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
-            setContentDescription(text != null ? "默认背景" : "纯色背景");
-            setSelected(selected);
-        }
-
-        @Override
-        protected void onDraw(Canvas canvas) {
-            float inset = AndroidUtilities.dp(selected ? 4 : 1);
-            rect.set(inset, inset, getWidth() - inset, getHeight() - inset);
-            float radius = AndroidUtilities.dp(8);
-            canvas.drawRoundRect(rect, radius, radius, fill);
-            canvas.drawRoundRect(rect, radius, radius, border);
-            if (text != null) {
-                canvas.drawText(text, getWidth() / 2f, getHeight() / 2f - (label.descent() + label.ascent()) / 2f, label);
-            }
-            if (selected) {
-                rect.set(AndroidUtilities.dp(1), AndroidUtilities.dp(1),
-                        getWidth() - AndroidUtilities.dp(1), getHeight() - AndroidUtilities.dp(1));
-                canvas.drawRoundRect(rect, AndroidUtilities.dp(10), AndroidUtilities.dp(10), ring);
-            }
-        }
-    }
-
-    /** One accent: a filled circle, ringed when it is the current one, as upstream's accent list draws it. */
-    private static final class AccentView extends View {
-        private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final boolean selected;
-
-        AccentView(Context context, int color, boolean selected) {
-            super(context);
-            this.selected = selected;
-            fill.setColor(color);
-            ring.setColor(color);
-            ring.setStyle(Paint.Style.STROKE);
-            ring.setStrokeWidth(AndroidUtilities.dp(2));
-            setContentDescription("强调色");
-        }
-
-        @Override
-        protected void onDraw(Canvas canvas) {
-            float cx = getWidth() / 2f;
-            float cy = getHeight() / 2f;
-            if (selected) {
-                canvas.drawCircle(cx, cy, AndroidUtilities.dp(20), ring);
-                canvas.drawCircle(cx, cy, AndroidUtilities.dp(14), fill);
-            } else {
-                canvas.drawCircle(cx, cy, AndroidUtilities.dp(18), fill);
-            }
-        }
     }
 }
