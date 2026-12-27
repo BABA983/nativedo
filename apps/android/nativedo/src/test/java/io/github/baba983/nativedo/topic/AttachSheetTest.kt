@@ -162,6 +162,22 @@ internal class AttachSheetTest {
     }
 
     @Test
+    fun returningToTheOpenAttachmentGalleryRechecksMissedMediaChanges() {
+        openTopicWithComposer()
+        val sheet = openSheetFromPaperclip()
+        sheet.photoLayout.loadGalleryPhotos()
+        val store = checkNotNull(org.telegram.utils.gallery.GalleryStore.peek())
+        harness.await("the initial gallery scan") { !store.isLoading }
+        val instrumentation = android.app.Instrumentation()
+        instrumentation.callActivityOnPause(harness.activity)
+        instrumentation.callActivityOnResume(harness.activity)
+        assertTrue("resume must request another scan without reopening the picker", store.isLoading)
+        harness.await("the resumed gallery scan") { !store.isLoading }
+        assertTrue(sheet.isShowing)
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
     fun galleryOpenInUsesTheOwnersImagePickerAndConsumesCancellation() {
         site.serveJson("uploads.json", harness.fixture("upload-response.json"))
         val composer = openTopicWithComposer()

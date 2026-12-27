@@ -34,6 +34,7 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.AnimationNotificationsLocker;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.FileLog;
+import org.telegram.messenger.MediaController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.ui.ActionBar.ActionBarLayout;
@@ -51,6 +52,7 @@ import org.telegram.ui.ContentPreviewViewer;
 import org.telegram.ui.DialogsActivity;
 import org.telegram.ui.PhotoViewer;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -62,6 +64,7 @@ import io.github.baba983.nativedo.core.session.AppSessionState;
 import io.github.baba983.nativedo.core.session.SessionExpiredReason;
 import io.github.baba983.nativedo.hooks.NativeDoHooks;
 import io.github.baba983.nativedo.sessionui.SessionUi;
+import io.github.baba983.nativedo.settings.LinkOpenSettings;
 
 /**
  * NativeDo's shell: it hosts upstream's {@link DrawerLayoutContainer} and {@link ActionBarLayout},
@@ -84,7 +87,8 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
     private Consumer<Boolean> webGrant;
     private java.lang.ref.WeakReference<PermissionRequest> webPrompt = new java.lang.ref.WeakReference<>(null);
     private java.lang.ref.WeakReference<WebView> promptPage = new java.lang.ref.WeakReference<>(null);
-    private static java.lang.ref.WeakReference<NativeDoActivity> tabsOwner = new java.lang.ref.WeakReference<>(null);
+    private static final ArrayList<WeakReference<NativeDoActivity>> startedShells = new ArrayList<>();
+    private static WeakReference<NativeDoActivity> tabsOwner = new WeakReference<>(null);
 
     private ActionBarLayout actionBarLayout;
     /** The per-activity sheet stack LaunchActivity normally owns. */
@@ -1119,6 +1123,8 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
         NotificationCenter.getGlobalInstance()
                 .postNotificationName(NotificationCenter.startAllHeavyOperations, 4096);
         ApplicationLoader.mainInterfacePaused = false;
+        // LaunchActivity:7260. Recheck missed MediaStore updates without creating a gallery.
+        MediaController.checkGallery();
         if (Theme.selectedAutoNightType == Theme.AUTO_NIGHT_TYPE_SYSTEM
                 || Theme.selectedAutoNightType == Theme.AUTO_NIGHT_TYPE_SCHEDULED) {
             Theme.checkAutoNightThemeConditions();
@@ -1133,7 +1139,7 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
         }
         // LaunchActivity:7016-7018. An open PhotoViewer is told the app is in front again: its
         // video seeks back to where it was and its paint view, if any, resumes.
-        if (PhotoViewer.hasInstance() && PhotoViewer.getInstance().isVisible()) {
+        if (ownsPhotoViewer() && PhotoViewer.getInstance().isVisible()) {
             PhotoViewer.getInstance().onResume();
         }
         // At most once a day, a release newer than this build is offered over the screen in front.
@@ -1163,7 +1169,7 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
         }
         // LaunchActivity:6764-6766. A PhotoViewer left open as the app leaves the front closes a
         // live gesture and drops its looping; without this it keeps playing behind the next app.
-        if (PhotoViewer.hasInstance() && PhotoViewer.getInstance().isVisible()) {
+        if (ownsPhotoViewer() && PhotoViewer.getInstance().isVisible()) {
             PhotoViewer.getInstance().onPause();
         }
     }
@@ -1202,6 +1208,23 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
         }
     }
 
+    private boolean ownsPhotoViewer() {
+        return PhotoViewer.hasInstance() && PhotoViewer.getInstance().getParentActivity() == this;
+    }
+
+    // Browser has one process-wide connection. Prefer the last started window, falling back
+    // to the previous one if it is still visible. Never bind twice while a connection is pending.
+    private static void syncCustomTabs() {
+        startedShells.removeIf(ref -> ref.get() == null);
+        NativeDoActivity next = !startedShells.isEmpty() && NativeDoHooks.useCustomTabs(false)
+                ? startedShells.get(startedShells.size() - 1).get() : null;
+        NativeDoActivity previous = tabsOwner.get();
+        if (previous == next) return;
+        if (previous != null) Browser.unbindCustomTabsService(previous);
+        tabsOwner = new WeakReference<>(next);
+        if (next != null) Browser.bindCustomTabsService(next);
+    }
+
     /**
      * The message bus belongs to the app, not to a screen: the host is the one place that knows
      * whether the app is in front, so it is the one that tells the session. The session itself
@@ -1210,10 +1233,9 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
     @Override
     protected void onStart() {
         super.onStart();
-        if (NativeDoHooks.useCustomTabs(false)) {
-            Browser.bindCustomTabsService(this);
-            tabsOwner = new java.lang.ref.WeakReference<>(this);
-        }
+        startedShells.add(new WeakReference<>(this));
+        LinkOpenSettings.INSTANCE.setModeChanged(NativeDoActivity::syncCustomTabs);
+        syncCustomTabs();
         NativeDo.container(this).getMessageBusSession().onForeground();
         io.github.baba983.nativedo.notifications.SystemNotifications.onForeground();
         NativeDo.container(this).getBrowserClearanceRefresher().onForeground();
@@ -1269,11 +1291,10 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
     @Override
     protected void onStop() {
         super.onStop();
-        if (tabsOwner.get() == this) {
-            Browser.unbindCustomTabsService(this);
-            tabsOwner.clear();
-        }
-        if (PhotoViewer.hasInstance() && PhotoViewer.getInstance().getParentActivity() == this) {
+        startedShells.removeIf(ref -> ref.get() == this);
+        syncCustomTabs();
+        if (startedShells.isEmpty()) LinkOpenSettings.INSTANCE.setModeChanged(null);
+        if (ownsPhotoViewer()) {
             PhotoViewer.getInstance().onStop();
         }
         NativeDo.container(this).getMessageBusSession().onBackground();
@@ -1774,7 +1795,7 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
             if (invoked) ContentPreviewViewer.getInstance().closeWithMenu();
             return false;
         }
-        if (PhotoViewer.hasInstance() && PhotoViewer.getInstance().isVisible()) {
+        if (ownsPhotoViewer() && PhotoViewer.getInstance().isVisible()) {
             if (invoked) PhotoViewer.getInstance().closePhoto(true, false);
             return false;
         }

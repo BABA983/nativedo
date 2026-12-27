@@ -416,6 +416,34 @@ internal class TopicImageTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    @Test
+    fun onlyTheWindowShowingThePhotoConsumesBack() {
+        val owner = harness.bootApp()
+        harness.await("home") { rowCount() == 2 }
+        harness.present(TopicFragment.forTopic(TOPIC_ID, "Image post"))
+        harness.await("the image post") { rowCount() == 1 && laidOutCells().isNotEmpty() }
+        assertTrue(openTheFirstImage())
+        harness.idleClock(400)
+        val viewer = PhotoViewer.getInstance()
+        assertSame(owner, viewer.parentActivity)
+        val other = org.robolectric.Robolectric.buildActivity(owner.javaClass).create().start().resume()
+        try {
+            assertTrue("the other page can start predictive back", other.get().onBackPressed(false))
+            assertTrue("the other page handles its own back", other.get().onBackPressed(true))
+        } finally {
+            other.pause().stop().destroy()
+        }
+        harness.idleClock(400)
+        assertTrue("the photo stayed open", viewer.isVisible)
+        assertFalse(owner.onBackPressed(false))
+        assertTrue(viewer.isVisible)
+        assertFalse(owner.onBackPressed(true))
+        harness.idleClock(400)
+        assertFalse(viewer.isVisible)
+        assertTrue(harness.visibleFragment() is TopicFragment)
+        harness.assertNoTelegramSideEffects()
+    }
+
     /** Missing source geometry fades from nowhere; a retained row index closes onto a recycled cell. */
     @Test
     fun openingAndClosingUseTheVisibleRichMediaSourceAndOffscreenClosingFallsBack() {

@@ -30,14 +30,18 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.telegram.messenger.ApplicationLoader
 import org.telegram.messenger.SharedConfig
+import org.telegram.messenger.Utilities
 import org.telegram.ui.ActionBar.Theme
 import org.telegram.ui.Cells.RadioColorCell
 import org.telegram.ui.Cells.SlideIntChooseView
 import org.telegram.ui.Cells.ThemePreviewMessagesCell
+import org.telegram.ui.Cells.ThemesHorizontalListCell
 import org.telegram.ui.Cells.WallpaperCell
 import org.telegram.ui.Components.UniversalAdapter
 import org.telegram.ui.MainTabsLayout
+import org.telegram.utils.wallpaper.WallpaperFiles
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
 import java.util.zip.ZipInputStream
 
@@ -173,6 +177,84 @@ internal class AppearanceDiagnosticsTest {
         harness.renderApp("appearance-local-colors")
         views(list).single { it.contentDescription == "默认背景" }.performClick()
         assertNull(Theme.getActiveTheme().overrideWallpaper)
+        harness.assertNoTelegramSideEffects()
+    }
+
+    // A late decode must neither replace the last choice nor leave a private JPEG behind.
+    @Test
+    fun newerWallpaperChoicesAndThemeChangesDiscardPendingPhotosEvenWhenTheLastPickFails() {
+        click("主题")
+        harness.await("appearance") { harness.visibleFragment() is AppearanceFragment }
+        val page = harness.visibleFragment() as AppearanceFragment
+        val theme = Theme.getActiveTheme()
+        val originalAccent = theme.getAccent(false)
+        val source = File(harness.context.cacheDir, "background.png")
+        val bitmap = android.graphics.Bitmap.createBitmap(160, 320, android.graphics.Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(0xFF94B6D4.toInt())
+        source.outputStream().use { assertTrue(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)) }
+        fun result(file: File = source) = Intent().setData(Uri.fromFile(file))
+        fun pick(file: File = source) {
+            click("从相册选择图片")
+            page.onActivityResultFragment(0x4e44, Activity.RESULT_OK, result(file))
+        }
+        fun pictures() = WallpaperFiles.getPicturesDirectory().list().orEmpty().toSet()
+        val baseline = pictures()
+        fun drained() {
+            var done = false
+            Utilities.globalQueue.postRunnable {
+                org.telegram.messenger.AndroidUtilities.runOnUIThread { done = true }
+            }
+            harness.await("all photo results and stale-file cleanup") { done && pictures() == baseline }
+        }
+        click("从相册选择图片")
+        val activity = shadowOf(harness.activity)
+        val picker = activity.nextStartedActivityForResult.intent
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT, picker.action)
+        activity.receiveResult(picker, Activity.RESULT_OK, result())
+        harness.await("first photo applied") { !theme.overrideWallpaper?.fileName.isNullOrEmpty() }
+        val first = theme.overrideWallpaper
+        val stored = WallpaperFiles.userPicture(first.fileName)
+        assertTrue(stored.isFile)
+        pick()
+        pick(File(source.parentFile, "missing.png"))
+        harness.awaitNote("无法读取这张图片")
+        harness.await("failed replacement retains only original photo") { pictures() == baseline + stored.name }
+        assertSame(first, theme.overrideWallpaper)
+        harness.renderApp("appearance-photo-failed-replacement")
+
+        pick()
+        views(list).single { it.contentDescription == "默认背景" }.performClick()
+        drained()
+        assertNull(theme.overrideWallpaper)
+        pick()
+        views(list).single { it.contentDescription == "纯色背景：米黄" }.performClick()
+        drained()
+        assertEquals(0xFFF5EBD7.toInt(), theme.overrideWallpaper.color)
+        views(list).single { it.contentDescription == "默认背景" }.performClick()
+        harness.idle()
+        pick()
+        list.scrollToPosition(0)
+        harness.layoutApp()
+        val themes = views(list).filterIsInstance<ThemesHorizontalListCell>().single()
+        val other = Theme.getTheme(if (theme.key == "Day") "Night" else "Day")
+        val prior = other.overrideWallpaper
+        themes.selectTheme(other, themes.getChildAt(1))
+        drained()
+        assertSame(other, Theme.getActiveTheme())
+        assertSame(prior, other.overrideWallpaper)
+        assertNull(theme.overrideWallpaper)
+        themes.selectTheme(theme, themes.getChildAt(0))
+        harness.await("original theme") { Theme.getActiveTheme() === theme }
+        pick()
+        list.scrollToPosition(0)
+        harness.layoutApp()
+        val accent = views(list).filterIsInstance<RadioColorCell>()
+            .first { !it.isChecked && it.contentDescription.toString().startsWith("强调色：") }
+        accent.performClick()
+        drained()
+        assertFalse(theme.getAccent(false) === originalAccent)
+        assertNull(theme.overrideWallpaper)
+        assertNull(originalAccent.overrideWallpaper)
         harness.assertNoTelegramSideEffects()
     }
 

@@ -126,6 +126,8 @@ internal class PostLinkBrowserTest {
     fun tearDown() {
         // Browser transitions hold NotificationCenter.doOnIdle, including the next test's load.
         harness.idleClock(600)
+        // A still-started shell would count as a second visible window in the next test.
+        runCatching { harness.activity }.getOrNull()?.let { android.app.Instrumentation().callActivityOnStop(it) }
         site.stop()
         // Upstream's browser history is process-wide; a page this test visited must not put the
         // History row in front of the next one. clearHistory is safe when nothing was loaded.
@@ -453,17 +455,34 @@ internal class PostLinkBrowserTest {
         fun bindings() = app.boundServiceConnections.filterIsInstance<org.telegram.messenger.support.customtabs.CustomTabsServiceConnection>()
         val instrumentation = android.app.Instrumentation()
         try {
+            harness.await("feed") { rowCount() == 2 }
+            val settings = BrowserSettingsFragment()
+            harness.present(settings)
+            assertTrue(bindings().isEmpty())
+            tapSetting(settings, "自定义标签页")
+            val pending = bindings().single()
+            LinkOpenSettings.setMode(first, LinkOpenSettings.Mode.CUSTOM_TAB)
+            assertSame(pending, bindings().single())
+            tapSetting(settings, "外部浏览器")
             assertTrue(bindings().isEmpty())
             instrumentation.callActivityOnStop(first)
             LinkOpenSettings.setMode(first, LinkOpenSettings.Mode.CUSTOM_TAB)
+            assertTrue(bindings().isEmpty())
             instrumentation.callActivityOnStart(first)
             val original = bindings().single()
             val second = org.robolectric.Robolectric.buildActivity(first.javaClass).create().start()
             try {
                 val replacement = bindings().single()
                 assertTrue(replacement !== original)
+                instrumentation.callActivityOnStop(second.get())
+                assertTrue("the first window is still visible", bindings().single() !== replacement)
+                instrumentation.callActivityOnStart(second.get())
+                LinkOpenSettings.setMode(first, LinkOpenSettings.Mode.IN_APP)
+                assertTrue(bindings().isEmpty())
+                LinkOpenSettings.setMode(first, LinkOpenSettings.Mode.CUSTOM_TAB)
+                val current = bindings().single()
                 instrumentation.callActivityOnStop(first)
-                assertSame(replacement, bindings().single())
+                assertSame(current, bindings().single())
             } finally {
                 second.stop().destroy()
             }
@@ -584,6 +603,57 @@ internal class PostLinkBrowserTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    private fun tapSetting(settings: BrowserSettingsFragment, label: String) {
+        val list = settings.listView
+        val adapter = list.adapter as org.telegram.ui.Components.UniversalAdapter
+        val position = (0 until adapter.itemCount).first { adapter.getItem(it).text?.toString() == label }
+        list.scrollToPosition(position)
+        harness.layoutApp()
+        list.clickItem(checkNotNull(list.layoutManager!!.findViewByPosition(position)), position)
+        harness.idleClock(400)
+    }
+
+    // The delayed writer must not restore a visit after clear. Force a disk read both before
+    // and after clearing so an empty in-memory list or a broken writer cannot pass this test.
+    @Test
+    fun delayedHistorySaveDoesNotRestoreClearedVisitsOnReload() {
+        harness.bootApp()
+        harness.await("feed") { rowCount() == 2 }
+        val settings = BrowserSettingsFragment()
+        harness.present(settings)
+        harness.await("initial history load") { BrowserHistory.historyLoaded }
+        fun reloadAfterSave(): List<String> {
+            harness.idleClock(1_100)
+            val drained = java.util.concurrent.atomic.AtomicBoolean()
+            org.telegram.messenger.Utilities.globalQueue.postRunnable { drained.set(true) }
+            harness.await("history writer drained") { drained.get() }
+            BrowserHistory.historyLoaded = false
+            BrowserHistory.preloadHistory()
+            harness.await("history read from disk") { BrowserHistory.historyLoaded }
+            return BrowserHistory.getHistory().map { it.url }
+        }
+        BrowserHistory.pushHistory(historyEntry(LINK))
+        assertEquals(listOf(LINK), reloadAfterSave())
+        tapSetting(settings, "清除浏览历史")
+        // Hold a serialized snapshot on the same queue as BrowserHistory's writer.
+        val file = BrowserHistory.getHistoryFile()
+        val serialized = file.readBytes()
+        val write = java.util.concurrent.CountDownLatch(1)
+        org.telegram.messenger.Utilities.globalQueue.postRunnable {
+            if (write.await(10, java.util.concurrent.TimeUnit.SECONDS)) file.writeBytes(serialized)
+        }
+        try {
+            (ShadowDialog.getLatestDialog() as org.telegram.ui.ActionBar.AlertDialog)
+                .getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
+        } finally {
+            write.countDown()
+        }
+        assertTrue(BrowserHistory.getHistory().isEmpty())
+        assertTrue(reloadAfterSave().isEmpty())
+        BrowserHistory.pushHistory(historyEntry(SECOND_LINK))
+        assertEquals(listOf(SECOND_LINK), reloadAfterSave())
+    }
+
     // Failure modes: the external choice still launches a custom tab, an exception matches a
     // lookalike host, history keeps recording after opt-out, or cache cleanup signs the reader out.
     @Test
@@ -593,14 +663,7 @@ internal class PostLinkBrowserTest {
         val settings = BrowserSettingsFragment()
         harness.present(settings)
         val list = settings.listView
-        fun tap(label: String) {
-            val adapter = list.adapter as org.telegram.ui.Components.UniversalAdapter
-            val position = (0 until adapter.itemCount).first { adapter.getItem(it).text?.toString() == label }
-            list.scrollToPosition(position)
-            harness.layoutApp()
-            list.clickItem(checkNotNull(list.layoutManager!!.findViewByPosition(position)), position)
-            harness.idleClock(400)
-        }
+        fun tap(label: String) = tapSetting(settings, label)
         fun confirm() {
             (ShadowDialog.getLatestDialog() as org.telegram.ui.ActionBar.AlertDialog)
                 .getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()

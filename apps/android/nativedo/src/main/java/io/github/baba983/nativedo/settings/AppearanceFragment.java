@@ -76,10 +76,19 @@ public class AppearanceFragment extends BaseFragment {
     private final ArrayList<Theme.ThemeInfo> defaultThemes = new ArrayList<>();
     private final ArrayList<Theme.ThemeInfo> customThemes = new ArrayList<>();
 
+    // Even resetting an already-default background supersedes a photo still being decoded.
+    private int wallpaperChoice;
+    private int pickerChoice;
+    private Theme.ThemeInfo pickerTheme;
+    private int pickerAccent;
+
     private final NotificationCenter.NotificationCenterDelegate themeObserver = (id, account, args) -> {
         if (id != NotificationCenter.needSetDayNightTheme && id != NotificationCenter.didSetNewTheme
                 && id != NotificationCenter.didSetNewWallpapper) {
             return;
+        }
+        if (id != NotificationCenter.didSetNewWallpapper) {
+            wallpaperChoice++;
         }
         // The shell applies the switch on the same notification; refresh after it has.
         AndroidUtilities.runOnUIThread(this::refresh);
@@ -177,7 +186,15 @@ public class AppearanceFragment extends BaseFragment {
                         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                         intent.addCategory(Intent.CATEGORY_OPENABLE);
                         intent.setType("image/*");
-                        startActivityForResult(intent, PICK_WALLPAPER);
+                        pickerChoice = ++wallpaperChoice;
+                        pickerTheme = Theme.getActiveTheme();
+                        pickerAccent = pickerTheme.currentAccentId;
+                        try {
+                            startActivityForResult(intent, PICK_WALLPAPER);
+                        } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
+                            pickerTheme = null;
+                            BulletinFactory.of(this).createErrorBulletin("无法打开图片选择器").show();
+                        }
                     }
                 },
                 (item, view, position, x, y) -> false);
@@ -333,7 +350,8 @@ public class AppearanceFragment extends BaseFragment {
         return current != null && !current.isDefault() && !current.isColor() && !TextUtils.isEmpty(current.fileName);
     }
 
-    private static void applyLocalWallpaper(Theme.OverrideWallpaperInfo info) {
+    private void applyLocalWallpaper(Theme.OverrideWallpaperInfo info) {
+        wallpaperChoice++;
         Theme.getActiveTheme().setOverrideWallpaper(info);
         Theme.reloadWallpaper(true);
     }
@@ -341,18 +359,31 @@ public class AppearanceFragment extends BaseFragment {
     /** The picked photo, scaled to the screen with its EXIF rotation applied, becomes the background. */
     @Override
     public void onActivityResultFragment(int requestCode, int resultCode, Intent data) {
-        if (requestCode != PICK_WALLPAPER || resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
+        if (requestCode != PICK_WALLPAPER) return;
+        Theme.ThemeInfo theme = pickerTheme;
+        pickerTheme = null;
+        if (isFinished || finishing || theme == null || pickerChoice != wallpaperChoice
+                || theme != Theme.getActiveTheme() || pickerAccent != theme.currentAccentId
+                || resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
             return;
         }
+        int choice = pickerChoice;
         Uri uri = data.getData();
-        Theme.ThemeInfo theme = Theme.getActiveTheme();
+        int accent = pickerAccent;
+        Theme.OverrideWallpaperInfo previous = theme.overrideWallpaper;
         String name = theme.generateWallpaperName(null, false);
         Utilities.globalQueue.postRunnable(() -> {
             float side = Math.max(AndroidUtilities.displaySize.x, AndroidUtilities.displaySize.y);
             Bitmap bitmap = ImageLoader.loadBitmap(null, uri, side, side, true);
+            java.io.File picture = WallpaperFiles.userPicture(name);
             boolean saved = bitmap != null
-                    && WallpaperFiles.saveBitmap(bitmap, Bitmap.CompressFormat.JPEG, 87, WallpaperFiles.userPicture(name));
+                    && WallpaperFiles.saveBitmap(bitmap, Bitmap.CompressFormat.JPEG, 87, picture);
             AndroidUtilities.runOnUIThread(() -> {
+                if (choice != wallpaperChoice || isFinished || finishing || theme != Theme.getActiveTheme()
+                        || accent != theme.currentAccentId || previous != theme.overrideWallpaper) {
+                    if (saved) Utilities.globalQueue.postRunnable(picture::delete);
+                    return;
+                }
                 if (!saved) {
                     if (getParentActivity() != null) {
                         BulletinFactory.of(this).createErrorBulletin("无法读取这张图片").show();
@@ -364,7 +395,7 @@ public class AppearanceFragment extends BaseFragment {
                 info.fileName = name;
                 info.originalFileName = name;
                 theme.setOverrideWallpaper(info);
-                if (theme == Theme.getActiveTheme()) Theme.reloadWallpaper(true);
+                Theme.reloadWallpaper(true);
             });
         });
     }
@@ -384,6 +415,7 @@ public class AppearanceFragment extends BaseFragment {
 
     @Override
     public void onFragmentDestroy() {
+        wallpaperChoice++;
         NotificationCenter.getGlobalInstance().removeObserver(themeObserver, NotificationCenter.needSetDayNightTheme);
         NotificationCenter.getGlobalInstance().removeObserver(themeObserver, NotificationCenter.didSetNewTheme);
         NotificationCenter.getGlobalInstance().removeObserver(themeObserver, NotificationCenter.didSetNewWallpapper);

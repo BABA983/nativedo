@@ -191,6 +191,9 @@ public class BrowserSettingsFragment extends UniversalFragment {
 
     private void clearHistory() {
         BrowserHistory.clearHistory();
+        // A writer may already have serialized the old list. Delete again behind it,
+        // before the next visit can schedule a save on the same queue.
+        Utilities.globalQueue.postRunnable(() -> BrowserHistory.getHistoryFile().delete());
         refresh();
     }
 
