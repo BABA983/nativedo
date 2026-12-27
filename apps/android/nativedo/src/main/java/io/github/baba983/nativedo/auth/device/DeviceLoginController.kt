@@ -66,6 +66,8 @@ class DeviceLoginController(
 
         data object Expired : State
 
+        data object Revoked : State
+
         data class Failed(val reason: String) : State
     }
 
@@ -76,6 +78,7 @@ class DeviceLoginController(
     val hasStoredKey: StateFlow<Boolean> = _hasStoredKey.asStateFlow()
 
     private var loginJob: Job? = null
+    private var revoking = false
 
     fun startLogin(scopes: List<String> = DEFAULT_LOGIN_SCOPES) {
         if (loginJob?.isActive == true) return
@@ -162,17 +165,18 @@ class DeviceLoginController(
      * Revokes the stored key on the server (`POST /user-api-key/revoke` with the key header) and
      * clears it locally on success. A failure leaves it in place so the operation can be retried.
      */
-    fun revokeStoredKey() {
-        val stored = keyStore.load() ?: return
+    fun revokeStoredKey(stored: DeviceKeyStore.StoredKey, onResult: (Boolean) -> Unit) {
+        if (revoking) return
+        if (keyStore.load() != stored) {
+            onResult(false)
+            return
+        }
+        revoking = true
         scope.launch {
-            try {
+            val success = try {
                 val status = api.revoke(stored.key)
                 DeviceLoginDiagnostics.record("key_revoke", "status" to status)
-                if (status in 200..299) {
-                    keyStore.clear()
-                    _hasStoredKey.value = false
-                    DeviceLoginDiagnostics.record("key_cleared")
-                }
+                status in 200..299
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
@@ -180,7 +184,17 @@ class DeviceLoginController(
                     "key_revoke_failed",
                     "kind" to error.javaClass.simpleName,
                 )
+                false
+            } finally {
+                revoking = false
             }
+            // A pending grant can replace the key while the revoke request is in flight.
+            if (success && keyStore.clearIfCurrent(stored)) {
+                _hasStoredKey.value = false
+                if (_state.value is State.Authorized) _state.value = State.Revoked
+                DeviceLoginDiagnostics.record("key_cleared")
+            }
+            onResult(success)
         }
     }
 
@@ -299,6 +313,11 @@ class DeviceLoginController(
             "username" to probe?.username,
             "error_type" to probe?.errorType,
         )
+        // A revoke can also finish between storing the grant and receiving its identity.
+        if (!saved || keyStore.load()?.key != payload.key) {
+            _state.value = State.Failed("设备密钥不可用，请重新申请授权码。")
+            return
+        }
         _state.value = State.Authorized(
             username = probe?.username,
             scopes = scopesParam.split(","),

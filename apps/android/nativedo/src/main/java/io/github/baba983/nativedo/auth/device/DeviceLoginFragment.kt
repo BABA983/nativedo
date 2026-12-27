@@ -28,6 +28,7 @@ import kotlinx.coroutines.launch
 import org.telegram.messenger.AndroidUtilities
 import org.telegram.messenger.browser.Browser
 import org.telegram.ui.ActionBar.ActionBar
+import org.telegram.ui.ActionBar.AlertDialog
 import org.telegram.ui.ActionBar.BaseFragment
 import org.telegram.ui.ActionBar.Theme
 import org.telegram.ui.Cells.TextInfoPrivacyCell
@@ -136,7 +137,7 @@ class DeviceLoginFragment(private val now: () -> Long = System::currentTimeMilli
             matchWidth(),
         )
 
-        revokeButton = action("撤销本机保存的设备密钥", false) { controller.revokeStoredKey() }
+        revokeButton = action("撤销本机保存的设备密钥", false, ::confirmRevoke)
 
         fragmentView = root
 
@@ -150,6 +151,35 @@ class DeviceLoginFragment(private val now: () -> Long = System::currentTimeMilli
         }
         controller.startLogin()
         return root
+    }
+
+    private fun confirmRevoke() {
+        if (revokeButton.isLoading || visibleDialog?.isShowing == true) return
+        val stored = container.deviceKeyStore.load() ?: return
+        val confirmation = AlertDialog.Builder(context, resourceProvider)
+            .setTitle("撤销设备密钥？")
+            .setMessage("撤销后，本机将无法再使用这把密钥登录。要再次使用设备码登录，需要重新授权。")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("撤销") { dialog, _ ->
+                if (dialog !== visibleDialog || revokeButton.isLoading) return@setPositiveButton
+                setRevoking(true)
+                controller.revokeStoredKey(stored) { success ->
+                    setRevoking(false)
+                    val factory = BulletinFactory.of(this)
+                    if (success) factory.createSimpleBulletin(org.telegram.messenger.R.raw.contact_check, "设备密钥已撤销").show()
+                    else factory.createErrorBulletin("撤销失败，请重试").show()
+                }
+            }
+            .create()
+        showDialog(confirmation)
+        confirmation.makeRed(android.content.DialogInterface.BUTTON_POSITIVE)
+    }
+
+    private fun setRevoking(busy: Boolean) {
+        revokeButton.setLoading(busy)
+        revokeButton.isEnabled = !busy
+        enterButton.isEnabled = !busy
+        retryButton.isEnabled = !busy
     }
 
     private fun render(newState: DeviceLoginController.State) {
@@ -195,6 +225,10 @@ class DeviceLoginFragment(private val now: () -> Long = System::currentTimeMilli
                 statusView.text = "授权码已过期。"
                 retryButton.visibility = View.VISIBLE
             }
+            DeviceLoginController.State.Revoked -> {
+                statusView.text = "设备密钥已撤销。"
+                retryButton.visibility = View.VISIBLE
+            }
             is DeviceLoginController.State.Failed -> {
                 statusView.text = newState.reason
                 retryButton.visibility = View.VISIBLE
@@ -207,6 +241,7 @@ class DeviceLoginFragment(private val now: () -> Long = System::currentTimeMilli
      * the coordinator adopts the probed identity the same way a WebView login completes.
      */
     private fun enterAppWithStoredKey() {
+        if (revokeButton.isLoading || !controller.hasStoredKey.value) return
         val authorized = state as? DeviceLoginController.State.Authorized ?: return
         val username = authorized.username ?: return
         container.deviceKeyStore.setKeyModeEnabled(true)
@@ -295,11 +330,6 @@ class DeviceLoginFragment(private val now: () -> Long = System::currentTimeMilli
         LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
 
     private fun dp(value: Int): Int = AndroidUtilities.dp(value.toFloat())
-
-    override fun onBackPressed(invoked: Boolean): Boolean {
-        controller.cancel()
-        return true
-    }
 
     override fun onResume() {
         super.onResume()

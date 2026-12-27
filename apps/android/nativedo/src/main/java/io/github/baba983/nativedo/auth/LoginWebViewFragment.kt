@@ -97,7 +97,7 @@ class LoginWebViewFragment @JvmOverloads constructor(
             .contentDescription = "网络设置"
         actionBar.setActionBarMenuOnItemClick(object : ActionBar.ActionBarMenuOnItemClick() {
             override fun onItemClick(id: Int) {
-                if (id == -1 && onBackPressed(false)) {
+                if (id == -1 && onBackPressed(true)) {
                     finishFragment()
                 } else if (id == NETWORK_ITEM) {
                     retryOnReturn = failedUrl != null
@@ -584,6 +584,7 @@ class LoginWebViewFragment @JvmOverloads constructor(
             return true
         }
         if (recoveryMode) {
+            if (!invoked) return true
             hasFinished = true
             restoreJob?.cancel()
             restoreJob = null
@@ -599,11 +600,11 @@ class LoginWebViewFragment @JvmOverloads constructor(
         ) {
             LoginWebBackAction.CONSUME_RESTORE -> false
             LoginWebBackAction.GO_WEB_HISTORY -> {
-                view.goBack()
+                if (invoked) view.goBack()
                 false
             }
             LoginWebBackAction.COMPLETE_SESSION -> {
-                startLoginCompletion(webView = view, currentUrl = view.url.orEmpty())
+                if (invoked) startLoginCompletion(webView = view, currentUrl = view.url.orEmpty())
                 false
             }
             LoginWebBackAction.POP_FRAGMENT -> true

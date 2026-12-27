@@ -299,7 +299,7 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
                 if (hasMainTabs && !username.isEmpty()) {
                     presentFragment(ProfileQrFragment.forProfile(
                             username, displayName, avatarTemplate, profileUrl()));
-                } else if (!hasMainTabs) {
+                } else if (!hasMainTabs && onBackPressed(true)) {
                     finishFragment();
                 }
             }
@@ -1004,11 +1004,24 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
         if (items.size() == start) items.add(UItem.asShadow("未找到相关设置"));
     }
 
-    private void selectResult(SearchResult result) {
-        if (!viewsAlive || searchField == null) return;
+    @Override
+    public boolean onBackPressed(boolean invoked) {
+        if (viewsAlive && searchField != null && searchField.editText.length() > 0) {
+            if (invoked) clearSearch();
+            return false;
+        }
+        return super.onBackPressed(invoked);
+    }
+
+    private void clearSearch() {
         AndroidUtilities.hideKeyboard(searchField.editText);
         searchField.editText.clearFocus();
         searchField.editText.setText("");
+    }
+
+    private void selectResult(SearchResult result) {
+        if (!viewsAlive || searchField == null) return;
+        clearSearch();
         int position = listView.findPositionByItemId(result.guid);
         if (position < 0) return;
         UItem row = listView.adapter.getItem(position);

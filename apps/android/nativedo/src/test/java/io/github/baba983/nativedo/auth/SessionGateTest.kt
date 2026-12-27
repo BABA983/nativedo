@@ -208,6 +208,7 @@ internal class SessionGateTest {
         val text = viewsUnder(fragment.fragmentView).filterIsInstance<android.widget.TextView>().joinToString { it.text }
         assertTrue("ABCD-EFGH" in text && "系统浏览器" in text && "站内浏览器" !in text)
         harness.renderApp("device-login-waiting")
+        assertTrue(fragment.onBackPressed(false))
         actions().getValue(open).performClick()
         assertEquals(url, org.robolectric.Shadows.shadowOf(harness.activity).nextStartedActivity?.dataString)
         harness.idleClock(5100)
@@ -229,6 +230,55 @@ internal class SessionGateTest {
         assertEquals(setOf(retry, "使用此登录进入应用", "撤销本机保存的设备密钥"), actions().keys)
         assertTrue(!container.deviceKeyStore.isKeyModeEnabled())
         harness.renderApp("device-login-authorized")
+
+        val path = "user-api-key/revoke"
+        val revoke = actions().getValue("撤销本机保存的设备密钥")
+        val enter = actions().getValue("使用此登录进入应用")
+        fun prompt(): org.telegram.ui.ActionBar.AlertDialog {
+            revoke.performClick()
+            harness.idleClock(350)
+            return fragment.visibleDialog as org.telegram.ui.ActionBar.AlertDialog
+        }
+        val dialog = prompt()
+        harness.renderComposite(".amp/in/artifacts/nativedo/device-login-revoke-confirm.png")
+        dialog.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick()
+        harness.idleClock(350)
+        assertTrue(site.queriesFor(path).isEmpty() && container.deviceKeyStore.hasKey())
+
+        val release = java.util.concurrent.CountDownLatch(1)
+        site.serveResponse(path) {
+            release.await(15, java.util.concurrent.TimeUnit.SECONDS)
+            MockResponse().setResponseCode(403)
+        }
+        try {
+            val confirm = prompt().getButton(android.content.DialogInterface.BUTTON_POSITIVE)
+            confirm.performClick()
+            confirm.performClick()
+            revoke.performClick()
+            enter.performClick()
+            harness.await("one confirmed revoke") { site.queriesFor(path).size == 1 }
+            assertTrue(revoke.isLoading && !revoke.isEnabled && !enter.isEnabled)
+            assertTrue(!container.deviceKeyStore.isKeyModeEnabled())
+            harness.idleClock(350)
+            harness.renderApp("device-login-revoking")
+        } finally {
+            release.countDown()
+        }
+        harness.awaitNote("撤销失败")
+        assertTrue(container.deviceKeyStore.hasKey() && enter.isEnabled && revoke.isEnabled && !revoke.isLoading)
+        assertEquals(1, site.queriesFor(path).size)
+        harness.idleClock(350)
+        harness.renderApp("device-login-revoke-failed")
+
+        site.serveResponse(path) { MockResponse().setResponseCode(204) }
+        prompt().getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
+        harness.awaitNote("设备密钥已撤销")
+        harness.await("only reauthorization remains") { actions().keys == setOf(retry) }
+        assertEquals(2, site.queriesFor(path).size)
+        enter.performClick()
+        assertTrue(!container.deviceKeyStore.hasKey() && !container.deviceKeyStore.isKeyModeEnabled())
+        harness.idleClock(350)
+        harness.renderApp("device-login-revoked")
         harness.assertNoTelegramSideEffects()
     }
 
@@ -287,6 +337,31 @@ internal class SessionGateTest {
 
         // The store is the source of truth for the API client, so it must have kept them too.
         assertTrue("the shared jar kept the session", container.cookieJar.hasAuthenticatedCookies())
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun probingLoginBackNeitherRewindsHistoryNorStartsSessionCompletion() {
+        containerWithNoSession()
+        harness.bootApp()
+        harness.await("login") { currentFragmentName() == "LoginWebViewFragment" }
+        harness.idleClock(600)
+        val fragment = currentFragment() as LoginWebViewFragment
+        val web = loginWebView()
+        val shadow = org.robolectric.Shadows.shadowOf(web)
+        shadow.setCanGoBack(true)
+        assertTrue(!fragment.onBackPressed(false))
+        assertEquals(0, shadow.goBackInvocations)
+        fragment.actionBar.backButton.performClick()
+        assertEquals(1, shadow.goBackInvocations)
+        web.loadUrl(baseUrl)
+        android.webkit.CookieManager.getInstance().setCookie(baseUrl, "_t=new-login; Path=/")
+        assertTrue(!fragment.onBackPressed(false))
+        harness.idleClock(350)
+        assertNull(shadow.lastEvaluatedJavascriptCallback)
+        fragment.actionBar.backButton.performClick()
+        harness.await("only a committed Back asks for identity") { shadow.lastEvaluatedJavascriptCallback != null }
+        assertEquals(1, shadow.goBackInvocations)
         harness.assertNoTelegramSideEffects()
     }
 
@@ -483,6 +558,8 @@ internal class SessionGateTest {
         harness.idleClock(600)
         harness.layoutApp()
         harness.renderApp("login-network-settings")
+        assertTrue(harness.topFragment()!!.onBackPressed(false))
+        assertTrue(harness.topFragment()!!.onBackPressed(true))
         val shown = viewsUnder(contentListOf(harness.activity)!!)
             .filterIsInstance<android.widget.TextView>().map { it.text.toString() }
         assertTrue("the network rows: $shown", shown.any { "DoH 解析" in it })

@@ -60,6 +60,7 @@ class DeviceKeyStore(
         prefs?.edit()?.putBoolean(KEY_MODE, enabled)?.apply()
     }
 
+    @Synchronized
     fun save(
         key: String,
         clientId: String,
@@ -98,6 +99,14 @@ class DeviceKeyStore(
 
     fun hasKey(): Boolean = load()?.key?.isNotBlank() == true
 
+    @Synchronized
+    fun clearIfCurrent(expected: StoredKey): Boolean {
+        if (load() != expected) return false
+        clear()
+        return true
+    }
+
+    @Synchronized
     fun clear() {
         inMemory = null
         inMemoryKeyMode = false

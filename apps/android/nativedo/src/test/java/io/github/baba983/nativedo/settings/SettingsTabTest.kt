@@ -627,6 +627,24 @@ internal class SettingsTabTest {
         val web = verificationWebView()
         shell.present(io.github.baba983.nativedo.settings.SettingsFragment())
         harness.await("settings above verification") { currentFragmentName(shell) == "SettingsFragment" }
+        harness.idleClock(600)
+        harness.layoutApp()
+        val settings = currentFragment(shell) as SettingsFragment
+        val editor = viewsUnder(settings.fragmentView).filterIsInstance<FragmentSearchField>().single().editText
+        editor.requestFocus()
+        editor.setText("doh")
+        harness.layoutApp()
+        harness.idleClock(400)
+        assertFalse(settings.onBackPressed(false))
+        assertEquals("doh", editor.text.toString())
+        assertTrue(editor.isFocused)
+        harness.renderApp("settings-standalone-search-preview")
+        back()
+        assertSame(settings, currentFragment(shell))
+        assertTrue(editor.text.isNullOrEmpty())
+        assertFalse(editor.isFocused)
+        assertTrue(settings.onBackPressed(false))
+        harness.renderApp("settings-standalone-search-cleared")
         back()
         harness.await("return to verification") { currentFragment(shell) === fragment }
         harness.layoutApp()
@@ -717,6 +735,7 @@ internal class SettingsTabTest {
         android.webkit.CookieManager.getInstance().setCookie(site.baseUrl, "cf_clearance=renewed-clearance; Path=/")
         completeVerification(shell)
         val shadow = org.robolectric.Shadows.shadowOf(web)
+        assertTrue((currentFragment(shell) as org.telegram.ui.ActionBar.BaseFragment).onBackPressed(false))
         shadow.lastEvaluatedJavascriptCallback!!.onReceiveValue(
             org.json.JSONObject.quote("""{"username":"baba","name":"Baba"}"""))
         harness.await("explicit completion back to settings") { currentFragmentName(shell) == "SettingsFragment" }

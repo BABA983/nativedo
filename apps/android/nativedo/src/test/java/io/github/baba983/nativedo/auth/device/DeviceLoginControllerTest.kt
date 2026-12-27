@@ -30,6 +30,8 @@ class DeviceLoginControllerTest {
         var createRejectionsRemaining = 0
         var createFailure: Throwable? = null
         val probeUsernames = mutableListOf<String?>()
+        var revokeCalls = 0
+        val revokeResponse = kotlinx.coroutines.CompletableDeferred<Int>()
 
         override suspend fun create(request: DeviceCreateRequest): DeviceCreateResponse {
             assertEquals("nativedo-test", request.clientId)
@@ -66,7 +68,10 @@ class DeviceLoginControllerTest {
             )
         }
 
-        override suspend fun revoke(key: String): Int = 200
+        override suspend fun revoke(key: String): Int {
+            revokeCalls++
+            return revokeResponse.await()
+        }
 
         override suspend fun fetchCsrfToken(): String? = "csrf-token"
 
@@ -120,6 +125,36 @@ class DeviceLoginControllerTest {
         )
         assertFalse(store.hasKey())
         assertTrue(api.probeUsernames.isEmpty())
+    }
+
+    @Test
+    fun `a delayed revoke cannot remove a replacement grant or its entry action`() = runTest {
+        val keyPair = newKeyPair()
+        val store = DeviceKeyStore()
+        store.save("old", "nativedo-test", emptyList(), null, 0)
+        val old = checkNotNull(store.load())
+        val api = FakeApi()
+        val controller = DeviceLoginController(
+            api, store, DeviceLoginKeys.softwareForTest(keyPair), "nativedo-test",
+            now = { testScheduler.currentTime }, scope = backgroundScope,
+        )
+        controller.startLogin()
+        runCurrent()
+        controller.revokeStoredKey(old) { assertTrue(it) }
+        controller.revokeStoredKey(old) { error("duplicate revoke") }
+        runCurrent()
+        assertEquals(1, api.revokeCalls)
+        api.pollOutcome = DevicePollOutcome.Authorized(sealedPayload(keyPair, checkNotNull(api.lastCreateNonce)))
+        advanceTimeBy(5_000)
+        runCurrent()
+        store.setKeyModeEnabled(true)
+        api.revokeResponse.complete(200)
+        runCurrent()
+        assertTrue(store.load()?.key == "PAYLOAD-KEY" && store.isKeyModeEnabled())
+        assertTrue(controller.hasStoredKey.value && controller.state.value is DeviceLoginController.State.Authorized)
+        controller.revokeStoredKey(old) { assertFalse(it) }
+        runCurrent()
+        assertEquals(1, api.revokeCalls)
     }
 
     @Test
