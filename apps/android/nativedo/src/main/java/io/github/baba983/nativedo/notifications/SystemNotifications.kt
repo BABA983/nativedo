@@ -67,8 +67,11 @@ object SystemNotifications {
 
     /** Whether something would be shown: the reader's choice here and the system's permission. */
     @JvmStatic
-    fun isOn(context: Context): Boolean = preferences(context).getBoolean(KEY_ENABLED, true) &&
-        NotificationManagerCompat.from(context).areNotificationsEnabled()
+    fun isOn(context: Context): Boolean {
+        val manager = NotificationManagerCompat.from(context)
+        return preferences(context).getBoolean(KEY_ENABLED, true) && manager.areNotificationsEnabled() &&
+            manager.getNotificationChannelCompat(CHANNEL)?.importance != NotificationManagerCompat.IMPORTANCE_NONE
+    }
 
     /** The settings switch. Turning it on asks for the permission, or opens the system's page for it. */
     @JvmStatic
@@ -77,6 +80,14 @@ object SystemNotifications {
         preferences(activity).edit().putBoolean(KEY_ENABLED, on).apply()
         if (!on) {
             clear(activity)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            NotificationManagerCompat.from(activity).areNotificationsEnabled() && !isOn(activity)
+        ) {
+            activity.startActivity(
+                Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName)
+                    .putExtra(Settings.EXTRA_CHANNEL_ID, CHANNEL),
+            )
         } else if (!isOn(activity) && !request(activity)) {
             activity.startActivity(
                 Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
@@ -158,8 +169,6 @@ object SystemNotifications {
         val page = NativeDo.container(context).discourseApiClient.peekNotifications(username)
         // The reader may have come back, signed out or changed while the answer was on its way.
         if (inFront || reader(context) != username || !isOn(context)) return
-        val manager = NotificationManagerCompat.from(context)
-        page.items.filter { it.isRead }.forEach { manager.cancel(TAG, shadeId(it)) }
         val known = preferences(context).getLong(KEY_KNOWN + username, -1)
         val leftAt = preferences(context).getLong(KEY_LEFT_AT, 0)
         val news = page.items.filter { item ->
@@ -168,7 +177,7 @@ object SystemNotifications {
                 if (known >= 0) item.id > known else createdAt(item) >= leftAt
         }
         know(context, username, page)
-        if (news.isNotEmpty()) show(context, news)
+        show(context, news, page.items.filter { it.isRead }.map(::shadeId))
     }
 
     private fun reader(context: Context): String? {
@@ -199,8 +208,21 @@ object SystemNotifications {
     }
 
     @Suppress("MissingPermission") // [isOn] was just asked, and a refused post is a no-op.
-    private fun show(context: Context, news: List<NotificationItem>) {
+    private fun show(context: Context, news: List<NotificationItem>, read: List<Int>) {
         val manager = NotificationManagerCompat.from(context)
+        // The page may omit older items, and a swipe only changes the system's copy.
+        val active = manager.activeNotifications.filter { it.tag == TAG }
+        val summary = active.firstOrNull { it.id == SUMMARY_ID }?.notification
+        val children = active.mapTo(mutableSetOf()) { it.id }
+        children.remove(SUMMARY_ID)
+        read.forEach { if (children.remove(it)) manager.cancel(TAG, it) }
+        news.mapTo(children, ::shadeId)
+        if (children.isEmpty()) {
+            if (summary != null) manager.cancel(TAG, SUMMARY_ID)
+            return
+        }
+        val title = "${children.size} 条新通知"
+        if (news.isEmpty() && summary?.extras?.getCharSequence(Notification.EXTRA_TITLE) == title) return
         manager.createNotificationChannel(
             NotificationChannelCompat.Builder(CHANNEL, NotificationManagerCompat.IMPORTANCE_DEFAULT)
                 .setName("回复与提及")
@@ -210,7 +232,7 @@ object SystemNotifications {
         manager.notify(
             TAG, SUMMARY_ID,
             builder(context)
-                .setContentTitle("${news.size} 条新通知")
+                .setContentTitle(title)
                 .setGroupSummary(true)
                 .setContentIntent(open(context, null))
                 .build(),

@@ -125,6 +125,7 @@ internal class SystemNotificationsTest {
         manager.cancel(TAG, 501)
         check()
         assertEquals("a swiped one stays away", listOf("话题 503"), shown())
+        assertEquals("1 条新通知", summary())
 
         controllerOf(shell).restart().resume().newIntent(shadowOf(mention.contentIntent).savedIntent)
         harness.await("the topic") { harness.visibleFragmentName() == "TopicFragment" }
@@ -133,6 +134,48 @@ internal class SystemNotificationsTest {
         assertEquals("on the floor that mentions the reader", 2, arguments.getInt("floor"))
         harness.assertNoTelegramSideEffects()
     }
+
+    @Test
+    fun summaryCountsSurvivingChildrenAcrossPages() {
+        val shell = boot()
+        controllerOf(shell).pause().stop()
+        val soon = System.currentTimeMillis() + 60_000
+        serve(item(802, MENTION, at = soon), item(801, REPLY, at = soon))
+        check()
+        assertEquals("2 条新通知", summary())
+        serve(item(803, REPLY))
+        check()
+        assertEquals("3 条新通知", summary())
+        serve(item(801, REPLY, read = true), item(802, MENTION, read = true))
+        check()
+        assertEquals(listOf("话题 803"), shown())
+        assertEquals("1 条新通知", summary())
+        serve(item(803, REPLY, read = true))
+        check()
+        assertTrue(manager.activeNotifications.isEmpty())
+    }
+
+    @Test
+    fun blockedReplyChannelStopsChecksAndOpensItsOwnSettings() {
+        val shell = boot()
+        assertTrue(SystemNotifications.isOn(shell))
+        val channel = "nativedo.replies"
+        manager.createNotificationChannel(android.app.NotificationChannel(channel, "回复与提及", NotificationManager.IMPORTANCE_NONE))
+        assertTrue(!SystemNotifications.isOn(shell))
+        SystemNotifications.toggle(shell)
+        val settings = shadowOf(shell).nextStartedActivity
+        assertEquals(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS, settings.action)
+        assertEquals(channel, settings.getStringExtra(android.provider.Settings.EXTRA_CHANNEL_ID))
+        controllerOf(shell).pause().stop()
+        val reads = site.requestPaths.count { it == "notifications.json" }
+        check()
+        assertNull(job())
+        assertEquals(reads, site.requestPaths.count { it == "notifications.json" })
+        manager.getNotificationChannel(channel).importance = NotificationManager.IMPORTANCE_DEFAULT
+        assertTrue(SystemNotifications.isOn(shell))
+    }
+
+    private fun summary() = titleOf(manager.activeNotifications.single { it.tag == TAG && it.id == 0 }.notification)
 
     @Test
     fun whatWasThereBeforeTheReaderLeftIsNotNews() {
