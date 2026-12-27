@@ -250,6 +250,17 @@ internal class PostMenuTest {
         )
         assertEquals("over the bubble the menu was opened on", cell, selection.getSelectedCell())
 
+        val list = listView()!!
+        val top = list.paddingTop
+        val bottom = list.paddingBottom
+        list.setPadding(list.paddingLeft, top + 18, list.paddingRight, bottom + 42)
+        assertEquals(top + 18, selection.parentTopPadding)
+        assertEquals(bottom + 42, selection.parentBottomPadding)
+        list.setPadding(list.paddingLeft, top, list.paddingRight, bottom)
+        assertEquals(top, selection.parentTopPadding)
+        assertEquals(bottom, selection.parentBottomPadding)
+        harness.renderApp("topic-selection-insets")
+
         val overlay = findOverlay(harness.activity.findViewById(android.R.id.content))
         assertTrue("the overlay is where the fragment draws", overlay != null)
         val away = android.view.MotionEvent.obtain(0, 0, android.view.MotionEvent.ACTION_DOWN, 4f, 4f, 0)

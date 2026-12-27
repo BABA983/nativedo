@@ -2,6 +2,7 @@ package io.github.baba983.nativedo.topic
 
 import android.content.Context
 import android.view.Gravity
+import android.view.MotionEvent
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -52,12 +53,32 @@ internal class PlaybackControls(context: Context) : LinearLayout(context), Playe
     private var loader: FfmpegAudioWaveformLoader? = null
     private var wave: SeekBarWaveform? = null
     private val seek = object : SeekBarView(context) {
+        override fun isDragging() = wave?.isDragging == true || super.isDragging()
+
+        override fun onInterceptTouchEvent(ev: MotionEvent): Boolean =
+            if (wave == null || super.isDragging()) super.onInterceptTouchEvent(ev) else false
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            val bars = wave ?: return super.onTouchEvent(event)
+            if (super.isDragging()) return super.onTouchEvent(event)
+            if (!isEnabled || width <= dp(24f)) return false
+            val action = event.actionMasked
+            val x = (event.x - dp(12f)).coerceIn(0f, (width - dp(24f)).toFloat())
+            bars.setSize(width - dp(24f), height)
+            if (action == MotionEvent.ACTION_DOWN) bars.setProgress(progress)
+            if (!bars.onTouch(action, x, event.y)) return bars.isDragging
+            if (bars.isDragging && bars.isStartDraging) setProgress(bars.progress)
+            if (action == MotionEvent.ACTION_UP && !bars.isStartDraging) togglePlayback()
+            update()
+            return true
+        }
+
         override fun onDraw(canvas: android.graphics.Canvas) {
             val bars = wave ?: return super.onDraw(canvas)
             canvas.save()
             canvas.translate(dp(12f).toFloat(), 0f)
             bars.setSize((width - dp(24f)).coerceAtLeast(0), height)
-            bars.setProgress(progress)
+            if (!bars.isDragging) bars.setProgress(progress)
             bars.draw(canvas, this)
             canvas.restore()
         }
@@ -74,6 +95,7 @@ internal class PlaybackControls(context: Context) : LinearLayout(context), Playe
         }
     var player: Player? = null
         set(value) {
+            if (field !== value) wave?.onTouch(MotionEvent.ACTION_CANCEL, 0f, 0f)
             field?.removeListener(this)
             field = value
             value?.addListener(this)
@@ -92,7 +114,7 @@ internal class PlaybackControls(context: Context) : LinearLayout(context), Playe
             val peak = samples.max().toInt()
             if (peak <= 0) return@FfmpegAudioWaveformLoader
             // SeekBarWaveform reads five bits per bar, high part first across byte boundaries.
-            val bytes = ByteArray(count * 5 / 8)
+            val bytes = ByteArray((count * 5 + 7) / 8)
             for (i in 0 until count) {
                 val value = samples[i] * 31 / peak
                 val index = i * 5 / 8
@@ -101,12 +123,18 @@ internal class PlaybackControls(context: Context) : LinearLayout(context), Playe
                 bytes[index] = (bytes[index].toInt() or ((value shr spill) shl offset)).toByte()
                 if (spill > 0) bytes[index + 1] = (value and ((1 shl spill) - 1)).toByte()
             }
-            wave = SeekBarWaveform(context).apply {
+            val bars = wave ?: SeekBarWaveform(context).apply {
                 setParentView(seek)
-                setDelegate { }
+                setDelegate { fraction ->
+                    val current = player
+                    if (isStartDraging && current != null && current.duration > 0) {
+                        current.seekTo((fraction * current.duration).toLong())
+                    }
+                }
                 setColors(Theme.multAlpha(accent, .3f), accent, accent)
-                setWaveform(bytes)
             }
+            bars.setWaveform(bytes)
+            wave = bars
             seek.invalidate()
         }
     }

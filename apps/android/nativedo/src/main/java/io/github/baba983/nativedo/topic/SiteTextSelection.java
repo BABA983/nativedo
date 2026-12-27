@@ -36,6 +36,14 @@ public class SiteTextSelection extends TextSelectionHelper.ChatListTextSelection
         this.searchTopic = searchTopic;
     }
 
+    @Override public int getParentTopPadding() {
+        return parentView == null ? 0 : parentView.getPaddingTop();
+    }
+
+    @Override public int getParentBottomPadding() {
+        return parentView == null ? 0 : parentView.getPaddingBottom();
+    }
+
     public static boolean hasText(MessageObject message) {
         return message != null && message.richLayout != null && !message.richLayout.textBlocks.isEmpty()
                 && !message.richLayout.joinedText.toString().trim().isEmpty();

@@ -537,6 +537,16 @@ internal class ChatMediaTest {
         val helper = cell.delegate.textSelectionHelper
         helper.isRich = true
         helper.select(cell, 7, 15)
+        val list = fragment.listViewForTest()
+        val top = list.paddingTop
+        val bottom = list.paddingBottom
+        list.setPadding(list.paddingLeft, top + 12, list.paddingRight, bottom + 30)
+        assertEquals(top + 12, helper.parentTopPadding)
+        assertEquals(bottom + 30, helper.parentBottomPadding)
+        list.setPadding(list.paddingLeft, top, list.paddingRight, bottom)
+        assertEquals(top, helper.parentTopPadding)
+        assertEquals(bottom, helper.parentBottomPadding)
+        harness.renderApp("chat-selection-insets")
         val callback = org.telegram.ui.Cells.TextSelectionHelper::class.java.getDeclaredMethod("createActionCallback")
             .apply { isAccessible = true }.invoke(helper) as android.view.ActionMode.Callback
         val menu = android.widget.PopupMenu(harness.activity, cell).menu

@@ -12,8 +12,8 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.PopupMenu
-import android.widget.ScrollView
 import android.widget.TextView
+import androidx.core.widget.NestedScrollView
 import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.harness.*
 import io.github.baba983.nativedo.harness.shadows.*
@@ -98,7 +98,7 @@ internal class ArticleReaderHostTest {
         assertTrue(harness.visibleFragment() is ArticleReader)
     }
 
-    private fun page() = views().filterIsInstance<ScrollView>().single { it.isShown }
+    private fun page() = views().filterIsInstance<NestedScrollView>().single { it.isShown }
 
     private fun layout() = ReflectionHelpers.getField<RichMessageLayout>(page().getChildAt(0), "rich")
 
@@ -273,9 +273,68 @@ internal class ArticleReaderHostTest {
         item.performClick()
         assertFalse(selection.isInSelectionMode)
         assertTrue(field.text.isEmpty())
-        reader.actionBar.closeSearchField()
+        assertFalse(reader.onBackPressed(false))
+        assertTrue(field.isShown)
+        assertFalse(selection.isInSelectionMode)
+        assertFalse(reader.onBackPressed(true))
         assertTrue(selection.isInSelectionMode)
         assertEquals(selected, selection.selectedTextPublic.toString())
+        assertFalse(reader.onBackPressed(false))
+        assertEquals(selected, selection.selectedTextPublic.toString())
+        assertFalse(reader.onBackPressed(true))
+        assertFalse(selection.isInSelectionMode)
+        assertTrue(reader.onBackPressed(false))
+        assertSame(reader, harness.visibleFragment())
+        harness.renderApp("reader-back-selection-cleared")
+        harness.assertNoTelegramSideEffects()
+    }
+
+    // A stationary finger must advance the range, not just scroll the page or snap to
+    // the last line of a paragraph taller than the screen. Reversing must scroll back.
+    @Test fun zoomedLongPressFollowsBothViewportEdgesAndStopsOnRelease() {
+        openReader(topic("<p>Alpha ${"Words on another line. ".repeat(240)} Omega</p>"))
+        tap("放大字号")
+        val viewport = page()
+        val helper = selection()
+        fun edge(action: Int, y: Float) {
+            val now = SystemClock.uptimeMillis()
+            val event = MotionEvent.obtain(now, now, action, viewport.width / 2f, y, 0)
+            assertTrue(viewport.dispatchTouchEvent(event))
+            event.recycle()
+        }
+        touchText(MotionEvent.ACTION_DOWN, "Alpha", 2)
+        harness.idleClock(ViewConfiguration.getLongPressTimeout().toLong() + 100)
+        assertTrue(helper.isInSelectionMode)
+        edge(MotionEvent.ACTION_MOVE, viewport.height - 2f)
+        val first = helper.selectedTextPublic.length
+        harness.idleClock(500)
+        val down = viewport.scrollY
+        assertTrue(down > 0)
+        val extended = helper.selectedTextPublic.toString()
+        assertTrue(extended.length > first && "Alpha" in extended && "Omega" !in extended)
+        harness.renderApp("reader-zoomed-drag-down")
+        edge(MotionEvent.ACTION_MOVE, 2f)
+        harness.idleClock(160)
+        assertTrue(viewport.scrollY < down)
+        assertTrue(helper.selectedTextPublic.length < extended.length)
+        edge(MotionEvent.ACTION_UP, 2f)
+        val stopped = viewport.scrollY
+        harness.idleClock(400)
+        assertEquals(stopped, viewport.scrollY)
+        assertTrue(helper.isInSelectionMode)
+        harness.renderApp("reader-zoomed-drag-released")
+
+        assertFalse(harness.topFragment()!!.onBackPressed(true))
+        viewport.scrollTo(0, 0)
+        touchText(MotionEvent.ACTION_DOWN, "Alpha", 2)
+        harness.idleClock(ViewConfiguration.getLongPressTimeout().toLong() + 100)
+        edge(MotionEvent.ACTION_MOVE, viewport.height - 2f)
+        harness.idleClock(120)
+        assertTrue(viewport.scrollY > 0)
+        edge(MotionEvent.ACTION_CANCEL, viewport.height - 2f)
+        val cancelled = viewport.scrollY
+        harness.idleClock(400)
+        assertEquals(cancelled, viewport.scrollY)
         harness.assertNoTelegramSideEffects()
     }
 
@@ -464,6 +523,16 @@ internal class ArticleReaderHostTest {
         openReader(owner)
         tap("目录")
         harness.renderApp("reader-contents")
+        val reader = harness.topFragment() as ArticleReader
+        assertFalse(reader.onBackPressed(false))
+        assertTrue(views().any { it.isShown && it.contentDescription == "回到开头" })
+        assertFalse(reader.onBackPressed(true))
+        harness.layoutApp()
+        assertSame(reader, harness.visibleFragment())
+        assertEquals(0, page().scrollY)
+        assertTrue(reader.onBackPressed(false))
+        harness.renderApp("reader-back-from-contents")
+        tap("目录")
         tap("Section 5")
         assertTrue(page().scrollY > page().height)
         val height = page().getChildAt(0).height

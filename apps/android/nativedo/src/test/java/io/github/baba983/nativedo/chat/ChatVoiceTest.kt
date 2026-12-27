@@ -63,6 +63,7 @@ import org.telegram.ui.Components.RadialProgress2
         ShadowConnectionsManager::class,
         ShadowNativeByteBuffer::class,
         ShadowUtilities::class,
+        ShadowWaveform::class,
         ShadowMediaController::class,
         ShadowIntro::class,
         ShadowMrzRecognizer::class,
@@ -343,6 +344,34 @@ internal class ChatVoiceTest {
         touch(android.view.MotionEvent.ACTION_UP, .7f)
         harness.idle()
         assertTrue(player.currentPosition in 2_160_000L..3_060_000L)
+        // Feed an incomplete group of eight samples through the real chunk callback. A tap
+        // must not seek, and a cancelled drag must not commit the preview.
+        row.waveform(java.io.File(harness.activity.cacheDir, "voice.ogg"))
+        val loader = row.javaClass.getDeclaredField("loader").apply { isAccessible = true }.get(row)
+        @Suppress("UNCHECKED_CAST")
+        val chunk = loader.javaClass.getDeclaredField("onChunkReceived").apply { isAccessible = true }
+            .get(loader) as org.telegram.messenger.Utilities.Callback2<ShortArray, Int>
+        chunk.run(ShortArray(39) { (it + 1).toShort() }, 39)
+        harness.renderApp("audio-waveform-loaded")
+        val before = player.currentPosition
+        touch(android.view.MotionEvent.ACTION_DOWN, .8f)
+        assertTrue("the waveform captures the press before the drag threshold", seek.isDragging)
+        touch(android.view.MotionEvent.ACTION_MOVE, .6f)
+        touch(android.view.MotionEvent.ACTION_MOVE, .35f)
+        touch(android.view.MotionEvent.ACTION_CANCEL, .35f)
+        assertEquals(before, player.currentPosition)
+        touch(android.view.MotionEvent.ACTION_DOWN, .8f)
+        touch(android.view.MotionEvent.ACTION_MOVE, .6f)
+        touch(android.view.MotionEvent.ACTION_MOVE, .35f)
+        assertEquals(before, player.currentPosition)
+        touch(android.view.MotionEvent.ACTION_UP, .35f)
+        assertTrue(player.currentPosition < before - 1_000_000L)
+        val after = player.currentPosition
+        assertFalse(player.playWhenReady)
+        touch(android.view.MotionEvent.ACTION_DOWN, .9f)
+        touch(android.view.MotionEvent.ACTION_UP, .9f)
+        assertTrue("tap should resume at $after, now ${player.currentPosition}", player.playWhenReady)
+        assertEquals(after, player.currentPosition)
         harness.assertNoTelegramSideEffects()
     }
 
@@ -517,6 +546,12 @@ internal class ChatVoiceTest {
     }
 }
 
+
+@org.robolectric.annotation.Implements(org.telegram.ui.Stories.recorder.FfmpegAudioWaveformLoader::class, isInAndroidSdk = false)
+internal class ShadowWaveform {
+    @org.robolectric.annotation.Implementation
+    fun init(path: String, count: Int) = Unit
+}
 
 /** A long track (the harness's clock leaps while it idles) whose position follows the clock while it plays. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Canvas
 import android.os.Bundle
+import android.os.SystemClock
 import android.text.Spannable
 import android.text.SpannableStringBuilder
 import android.text.TextPaint
@@ -19,6 +20,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.view.ViewCompat
+import androidx.core.widget.NestedScrollView
 import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.app.SiteLinks
 import io.github.baba983.nativedo.core.model.Post
@@ -169,7 +171,8 @@ class ArticleReader private constructor(
         }
     }
 
-    private lateinit var scroll: ScrollView
+    private lateinit var scroll: NestedScrollView
+    private lateinit var contents: ScrollView
     private lateinit var article: PageView
     private lateinit var prefs: android.content.SharedPreferences
     private var size = 18
@@ -196,7 +199,23 @@ class ArticleReader private constructor(
         val tools = LinearLayout(context)
         root.addView(tools, -1, dp(48f))
         article = PageView(context)
-        scroll = object : ScrollView(context) {
+        scroll = object : NestedScrollView(context) {
+            override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+                article.selection.trackPointer(event)
+                return super.dispatchTouchEvent(event)
+            }
+
+            override fun setScrollY(value: Int) {
+                val previous = scrollY
+                super.setScrollY(value)
+                article.selection.afterScrollStep(scrollY != previous)
+            }
+
+            override fun onScrollChanged(x: Int, y: Int, oldX: Int, oldY: Int) {
+                super.onScrollChanged(x, y, oldX, oldY)
+                if (y != oldY) article.selection.parentScrolled()
+            }
+
             override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
                 super.onLayout(changed, l, t, r, b)
                 if (beforeFind != null && (changed || pending != null)) find?.reflow()
@@ -204,14 +223,11 @@ class ArticleReader private constructor(
                 pending = null
             }
         }
+        article.selection.setScrollingParent(scroll)
         scroll.addView(article, -1, -2)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        val contents = ScrollView(context).apply { visibility = View.GONE }
+        contents = ScrollView(context).apply { visibility = View.GONE }
         root.addView(contents, LinearLayout.LayoutParams(-1, 0, 1f))
-        fun closeContents() {
-            contents.visibility = View.GONE
-            scroll.visibility = View.VISIBLE
-        }
         tools.button("目录") {
             if (contents.visibility == View.VISIBLE) return@button closeContents()
             article.selection.clear(true)
@@ -309,9 +325,18 @@ class ArticleReader private constructor(
         return root
     }
 
+    private fun closeContents() {
+        contents.visibility = View.GONE
+        scroll.visibility = View.VISIBLE
+    }
+
     override fun onBackPressed(invoked: Boolean): Boolean {
-        if (beforeFind == null) return super.onBackPressed(invoked)
-        if (invoked) actionBar.closeSearchField()
+        when {
+            beforeFind != null -> if (invoked) actionBar.closeSearchField()
+            ::contents.isInitialized && contents.visibility == View.VISIBLE -> if (invoked) closeContents()
+            ::article.isInitialized && article.selection.isInSelectionMode -> if (invoked) article.selection.clear(true)
+            else -> return super.onBackPressed(invoked)
+        }
         return false
     }
 
@@ -461,6 +486,80 @@ class ArticleReader private constructor(
         private val handles = selection.getOverlayView(context)
 
         inner class ReaderSelection : TextSelectionHelper.ArticleTextSelectionHelper(), NativeDoHooks.SelectionActions {
+            private val edge = dp(36f)
+            private var pointerX = 0f
+            private var pointerY = 0f
+            private var targetY = 0
+            private val continueDrag = Runnable { sendDrag(MotionEvent.ACTION_MOVE) }
+            private var settling = false
+            private val settled = Runnable {
+                settling = false
+                stopScrolling()
+            }
+
+            // The overlay lives in the scaled page, not in the scroll view's viewport.
+            private fun logicalY(y: Float) = (scroll.scrollY + y - margin) / scale
+            override fun getParentTopPadding() = logicalY(edge.toFloat()).roundToInt()
+            override fun getParentBottomPadding() = layer.height - logicalY((scroll.height - edge).toFloat()).roundToInt()
+
+            override fun selectLayout(x: Int, y: Int): Boolean {
+                val top = logicalY(0f).roundToInt().coerceAtLeast(1)
+                val bottom = logicalY(scroll.height.toFloat()).roundToInt().coerceAtMost(body.height - 1)
+                targetY = y.coerceIn(top, maxOf(top, bottom))
+                return super.selectLayout(x, targetY)
+            }
+
+            // During edge scroll Telegram replaces y with the full parent height or zero.
+            // Keep the actual handle line within the block chosen by selectLayout instead.
+            override fun getCharOffsetFromCord(x: Int, y: Int, offsetX: Int, offsetY: Int,
+                view: TextSelectionHelper.ArticleSelectableView, maybe: Boolean): Int =
+                super.getCharOffsetFromCord(x, if (maybe) y else targetY, offsetX, offsetY, view, maybe)
+
+            fun trackPointer(event: MotionEvent) {
+                removeCallbacks(continueDrag)
+                pointerX = event.x
+                pointerY = event.y
+            }
+
+            private fun sendDrag(action: Int) {
+                if (!movingHandle) return
+                val now = SystemClock.uptimeMillis()
+                val event = MotionEvent.obtain(now, now, action, (pointerX - margin) / scale, logicalY(pointerY), 0)
+                handles.onTouchEvent(event)
+                event.recycle()
+            }
+
+            fun afterScrollStep(moved: Boolean) {
+                if (!movingHandle) return
+                // Upstream reposts immediately, even at a boundary. Re-hit the stationary
+                // finger without requesting another step until the next display frame.
+                parentNestedScrollView = null
+                try {
+                    sendDrag(MotionEvent.ACTION_MOVE)
+                } finally {
+                    setScrollingParent(scroll)
+                }
+                if (moved) postOnAnimation(continueDrag)
+            }
+
+            fun parentScrolled() {
+                if (!isInSelectionMode) return
+                onParentScrolled()
+                settling = true
+                removeCallbacks(settled)
+                postDelayed(settled, 100)
+            }
+
+            override fun clear(instant: Boolean) {
+                removeCallbacks(continueDrag)
+                sendDrag(MotionEvent.ACTION_CANCEL)
+                if (settling) {
+                    removeCallbacks(settled)
+                    settled.run()
+                }
+                super.clear(instant)
+            }
+
             override fun addActions(menu: Menu) {
                 if (positionKey == null) return
                 menu.add(0, FIND, 6, "在文章中查找")
