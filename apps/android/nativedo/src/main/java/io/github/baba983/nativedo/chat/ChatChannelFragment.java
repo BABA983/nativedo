@@ -3647,9 +3647,15 @@ public class ChatChannelFragment extends BaseFragment {
         @Override protected void beforePlayback() { if (voice() != null) voice().pausePlayback(); }
 
         @Override protected void resolveAudio(String url,
-                kotlin.jvm.functions.Function1<? super java.io.File, kotlin.Unit> ready,
+                kotlin.jvm.functions.Function1<? super CachedAudio, kotlin.Unit> ready,
                 kotlin.jvm.functions.Function1<? super Throwable, kotlin.Unit> failed) {
             ChatLoader.INSTANCE.receivedAudio(container, url, ready, failed);
+        }
+
+        @Override protected String audioUploadName(MessageObject message, String url) {
+            int index = bubbles.indexOf(message);
+            if (index < 0 || isPending(message)) return null;
+            return ChatVoiceAudio.uploadName(chatMessages.get(index), container.getBaseUrl(), url);
         }
 
         @Override

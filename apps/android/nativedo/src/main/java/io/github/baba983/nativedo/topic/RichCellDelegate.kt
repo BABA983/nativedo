@@ -49,13 +49,20 @@ import org.telegram.utils.code.highlight.CodeHighlighting
 
 /** One delegate per screen: the document picker can outlive the row that opened it. */
 abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCell.ChatMessageCellDelegate {
-    private var pendingSave: File? = null
+    class CachedAudio(val file: File, private val size: Long, val mime: String?, val authorized: () -> Boolean) {
+        fun available() = authorized() && file.isFile && file.length() == size
+    }
+
+    private class PendingSave(val file: File, val audio: CachedAudio?)
+    private var pendingSave: PendingSave? = null
+    private val cachedAudio = mutableMapOf<String, CachedAudio>()
     private var audioDialog: AlertDialog? = null
     private var loadingRow: PlaybackControls? = null
     private var request = 0L
 
     protected open fun beforePlayback() {}
-    protected open fun resolveAudio(url: String, ready: (File?) -> Unit, failed: (Throwable) -> Unit) = ready(null)
+    protected open fun resolveAudio(url: String, ready: (CachedAudio?) -> Unit, failed: (Throwable) -> Unit) = ready(null)
+    protected open fun audioUploadName(message: MessageObject, url: String): String? = null
 
     /** Names [message]'s audio in the player strip and says where a tap on the strip goes. */
     protected abstract fun audioSource(message: MessageObject): AudioSource
@@ -153,8 +160,35 @@ abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCe
 
     @JvmName("audioControls")
     internal fun audioControlsFor(cell: ChatMessageCell, url: String) = PlaybackControls(cell.context).apply row@{
+        val message = cell.messageObject
+        val name = audioUploadName(message, url)
+        // StreamAudio deliberately has no Telegram document. Use the rich document menu on
+        // the site's playback row, never RichAudioBlock's account-backed download path.
+        val options = if (name == null) null else ImageButton(context).also { button ->
+            button.setImageResource(R.drawable.msg_actions)
+            button.setColorFilter(Theme.getColor(Theme.key_chat_inAudioDurationText))
+            button.background = Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector))
+            button.contentDescription = "音频选项"
+            button.visibility = android.view.View.GONE
+            button.setOnClickListener {
+                val clip = cachedAudio[url] ?: return@setOnClickListener
+                val mime = clip.mime ?: return@setOnClickListener
+                if (!clip.available() || owner.isFinished || cell.messageObject !== message) return@setOnClickListener
+                val bounds = RectF(left.toFloat(), top.toFloat(), right.toFloat(), bottom.toFloat())
+                saveOptions(cell, bounds) {
+                    if (audioUploadName(message, url) == name) beginSave(clip.file, mime, name, clip)
+                }
+            }
+            addView(button, AndroidUtilities.dp(40f), AndroidUtilities.dp(44f))
+        }
+        fun showOptions(clip: CachedAudio?) {
+            options?.visibility = if (clip?.mime != null && clip.available()) android.view.View.VISIBLE else android.view.View.GONE
+        }
         shown = { visible ->
-            if (visible) SiteAudio.get().show(this, url) else {
+            if (visible) {
+                showOptions(cachedAudio[url])
+                SiteAudio.get().show(this, url)
+            } else {
                 SiteAudio.get().hide(this)
                 if (loadingRow === this) cancelLoading()
             }
@@ -166,19 +200,25 @@ abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCe
             beforePlayback()
             loadingRow = this
             val token = request
-            val message = cell.messageObject
             loading = true
-            resolveAudio(url, { file ->
+            fun ready(clip: CachedAudio?) {
                 if (token == request && cell.messageObject === message && !owner.isPaused && !owner.isFinished) {
                     cancelLoading()
-                    SiteAudio.get().play(url, file, audioSource(message))
+                    if (clip != null) {
+                        if (!clip.available()) return
+                        cachedAudio[url] = clip
+                        showOptions(clip)
+                    }
+                    SiteAudio.get().play(url, clip?.file, audioSource(message))
                 }
-            }, {
+            }
+            val cached = cachedAudio[url]
+            if (cached != null && cached.available()) ready(cached) else resolveAudio(url, ::ready) {
                 if (token == request) {
                     cancelLoading()
                     notice("音频下载失败，请重试")
                 }
-            })
+            }
         }
     }
 
@@ -358,23 +398,31 @@ abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCe
     override fun canSaveRichDocument(cell: ChatMessageCell) = !owner.isFinished
 
     override fun didPressRichDocumentOptions(cell: ChatMessageCell, document: TLRPC.Document, blockBounds: RectF) {
+        saveOptions(cell, blockBounds) { saveDocument(document) }
+    }
+
+    private fun saveOptions(cell: ChatMessageCell, blockBounds: RectF, save: Runnable) {
         cell.setScrimBlockBounds(blockBounds)
         ItemOptions.makeOptions(owner, cell)
-            .add(R.drawable.msg_download, "另存为…") { saveDocument(document) }.setOnDismiss {
+            .add(R.drawable.msg_download, "另存为…", save).setOnDismiss {
                 if (cell.scrimBlockBounds === blockBounds) cell.setScrimBlockBounds(null)
             }.show()
     }
 
     fun saveDocument(document: TLRPC.Document) {
         val source = document.localPath?.let(::File) ?: return
-        if (!source.isFile || source.length() == 0L) {
+        beginSave(source, document.mime_type ?: "application/octet-stream", source.name.substringAfter('_'), null)
+    }
+
+    private fun beginSave(source: File, mime: String, name: String, audio: CachedAudio?) {
+        if (owner.isFinished || pendingSave != null) return
+        if (!source.isFile || source.length() == 0L || audio?.available() == false) {
             notice("附件尚未下载完成")
             return
         }
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-            .setType(document.mime_type ?: "application/octet-stream")
-            .putExtra(Intent.EXTRA_TITLE, source.name.substringAfter('_'))
-        pendingSave = source
+            .setType(mime).putExtra(Intent.EXTRA_TITLE, name)
+        pendingSave = PendingSave(source, audio)
         try {
             owner.startActivityForResult(intent, SAVE_ATTACHMENT)
         } catch (_: ActivityNotFoundException) {
@@ -385,16 +433,28 @@ abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCe
 
     fun handleSaveResult(request: Int, result: Int, data: Intent?): Boolean {
         if (request != SAVE_ATTACHMENT) return false
-        val source = pendingSave ?: return true
+        val save = pendingSave ?: return true
         pendingSave = null
         val uri = data?.data ?: return true
-        if (result != Activity.RESULT_OK || uri.scheme != "content") return true
+        if (result != Activity.RESULT_OK || uri.scheme != "content" || owner.isFinished || save.audio?.available() == false) return true
         val resolver = owner.parentActivity?.contentResolver ?: return true
         Utilities.globalQueue.postRunnable {
             val message = try {
-                source.inputStream().use { input ->
+                save.file.inputStream().use { input ->
+                    if (save.audio?.available() == false) return@postRunnable
                     val output = resolver.openOutputStream(uri) ?: throw IOException()
-                    output.use { input.copyTo(it) }
+                    output.use {
+                        val audio = save.audio
+                        if (audio == null) input.copyTo(it) else {
+                            val buffer = ByteArray(64 * 1024)
+                            while (true) {
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                if (!audio.authorized()) return@postRunnable
+                                it.write(buffer, 0, count)
+                            }
+                        }
+                    }
                 }
                 "附件已保存"
             } catch (_: IOException) {

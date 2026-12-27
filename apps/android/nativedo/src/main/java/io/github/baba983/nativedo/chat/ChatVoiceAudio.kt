@@ -7,6 +7,16 @@ import org.jsoup.Jsoup
 
 object ChatVoiceAudio {
     @JvmStatic
+    fun uploadName(message: ChatMessage, baseUrl: String, url: String): String? {
+        val site = baseUrl.toHttpUrl()
+        val upload = message.uploads.firstOrNull {
+            it.id > 0 && it.url.isNotBlank() && site.resolve(it.url)?.toString() == url
+        } ?: return null
+        val name = upload.filename.substringAfterLast('/').substringAfterLast('\\')
+        return name.takeIf { isAudioUpload(null, it) && it.none(Char::isISOControl) }
+    }
+
+    @JvmStatic
     fun withUploads(html: String?, message: ChatMessage, baseUrl: String): String {
         if (message.uploads.isEmpty()) return html.orEmpty()
         val site = baseUrl.toHttpUrl()

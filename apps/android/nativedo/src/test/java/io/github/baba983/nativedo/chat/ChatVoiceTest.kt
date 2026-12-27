@@ -1,10 +1,16 @@
 package io.github.baba983.nativedo.chat
 
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
 import android.view.View
 import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.core.media.VoiceRecording
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
+import io.github.baba983.nativedo.harness.awaitNote
+import io.github.baba983.nativedo.harness.clickMenuItem
+import io.github.baba983.nativedo.harness.latestItemOptionsMenu
 import io.github.baba983.nativedo.harness.shadows.ShadowAnimatedFileNative
 import io.github.baba983.nativedo.harness.shadows.ShadowConnectionsManager
 import io.github.baba983.nativedo.harness.shadows.ShadowIntro
@@ -16,6 +22,7 @@ import io.github.baba983.nativedo.harness.shadows.ShadowSQLiteCursor
 import io.github.baba983.nativedo.harness.shadows.ShadowSQLiteDatabase
 import io.github.baba983.nativedo.harness.shadows.ShadowSQLitePreparedStatement
 import io.github.baba983.nativedo.harness.shadows.ShadowUtilities
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.URLDecoder
 import okhttp3.mockwebserver.MockResponse
@@ -29,6 +36,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.telegram.messenger.ApplicationLoader
 import org.telegram.ui.Components.MediaActionDrawable
@@ -308,8 +316,92 @@ internal class ChatVoiceTest {
         }
         harness.idleClock(500)
         assertNull(row.player)
+        assertFalse(rowButton(fragment, "音频选项").isShown)
         assertNull(strip())
         harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun onlyTheCompletedClipCanBeSavedAndCancellingThePickerWritesNothing() {
+        val fragment = playReceivedClip()
+        val activity = shadowOf(harness.activity)
+        val cancelled = Uri.parse("content://documents/cancelled.m4a")
+        val discarded = ByteArrayOutputStream()
+        shadowOf(harness.context.contentResolver).registerOutputStream(cancelled, discarded)
+        activity.receiveResult(audioPicker(fragment), Activity.RESULT_CANCELED, Intent().setData(cancelled))
+        harness.idleClock(400)
+        val destination = Uri.parse("content://documents/voice.m4a")
+        val saved = ByteArrayOutputStream()
+        shadowOf(harness.context.contentResolver).registerOutputStream(destination, saved)
+        activity.receiveResult(audioPicker(fragment), Activity.RESULT_OK, Intent().setData(destination))
+        harness.awaitNote("附件已保存")
+        assertEquals(0, discarded.size())
+        org.junit.Assert.assertArrayEquals(ByteArray(2048) { 0x22 }, saved.toByteArray())
+        assertEquals(1, site.requestPaths.count { it.endsWith("/voice-1.m4a") })
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun expiryWhileChoosingADestinationCannotExportAudio() = rejectedAudioSave {
+        NativeDo.container(harness.context).sessionCoordinator.markExpired(
+            io.github.baba983.nativedo.core.session.SessionExpiredReason.CookieMissing,
+        )
+    }
+
+    @Test
+    fun switchingReaderWhileChoosingADestinationCannotExportAudio() = rejectedAudioSave {
+        NativeDo.container(harness.context).sessionCoordinator.completeLoginFromWebViewStaged("carol", "Carol")
+    }
+
+    @Test
+    fun aTruncatedCacheFileIsNotExported() = rejectedAudioSave {
+        val cache = org.telegram.messenger.FileLoader.getDirectory(org.telegram.messenger.FileLoader.MEDIA_DIR_CACHE)
+        val clips = File(cache, "chat-audio").listFiles().orEmpty().filter { it.name.endsWith("-voice-1.m4a") }
+        assertTrue(clips.isNotEmpty())
+        clips.forEach { it.writeBytes(byteArrayOf(1)) }
+    }
+
+    private fun rejectedAudioSave(invalidate: suspend () -> Unit) {
+        val picker = audioPicker(playReceivedClip())
+        val destination = Uri.parse("content://documents/rejected.m4a")
+        val output = ByteArrayOutputStream()
+        shadowOf(harness.context.contentResolver).registerOutputStream(destination, output)
+        kotlinx.coroutines.runBlocking { invalidate() }
+        shadowOf(harness.activity).receiveResult(picker, Activity.RESULT_OK, Intent().setData(destination))
+        val drained = java.util.concurrent.atomic.AtomicBoolean()
+        org.telegram.messenger.Utilities.globalQueue.postRunnable { drained.set(true) }
+        harness.await("the save queue to drain") { drained.get() }
+        assertEquals(0, output.size())
+        harness.assertNoTelegramSideEffects()
+    }
+
+    private fun playReceivedClip(): ChatChannelFragment {
+        serveJoinedChannel()
+        servePlayableClip()
+        site.serveJson("chat/api/channels/71/messages.json", harness.fixture("chat-messages-audio.json"))
+        val fragment = openChannel()
+        harness.await("the audio message") { fragment.messageCount() == 1 }
+        harness.layoutApp()
+        harness.drawApp()
+        assertFalse(rowButton(fragment, "音频选项").isShown)
+        rowButton(fragment, "播放").performClick()
+        harness.await("the downloaded clip") { descendants(fragment.fragmentView).any { it.contentDescription == "音频选项" && it.isShown } }
+        harness.layoutApp()
+        harness.idleClock(500)
+        return fragment
+    }
+
+    private fun audioPicker(fragment: ChatChannelFragment): Intent {
+        rowButton(fragment, "音频选项").performClick()
+        harness.idleClock(300)
+        clickMenuItem(latestItemOptionsMenu(harness.activity), "另存为…")
+        val activity = shadowOf(harness.activity)
+        harness.await("the audio document picker") { activity.peekNextStartedActivityForResult() != null }
+        val picker = activity.nextStartedActivityForResult.intent
+        assertEquals(Intent.ACTION_CREATE_DOCUMENT, picker.action)
+        assertEquals("audio/mp4", picker.type)
+        assertEquals("voice-1.m4a", picker.getStringExtra(Intent.EXTRA_TITLE))
+        return picker
     }
 
     @Test

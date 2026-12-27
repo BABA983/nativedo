@@ -11,11 +11,12 @@ import io.github.baba983.nativedo.core.model.ChatMembership
 import io.github.baba983.nativedo.core.model.ChatMessagePage
 import io.github.baba983.nativedo.core.model.ChatMyChannels
 import io.github.baba983.nativedo.core.model.UploadedFile
+import io.github.baba983.nativedo.core.session.SessionRequestAuth
 import io.github.baba983.nativedo.feature.chat.data.ChatDraftKey
 import io.github.baba983.nativedo.feature.chat.data.ChatOutgoing
+import io.github.baba983.nativedo.topic.RichCellDelegate.CachedAudio
 import java.io.File
 import java.io.IOException
-import java.security.MessageDigest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -304,49 +305,47 @@ object ChatLoader {
     fun receivedAudio(
         container: AppContainer,
         url: String,
-        onReady: (File) -> Unit,
+        onReady: (CachedAudio) -> Unit,
         onFailed: (Throwable) -> Unit,
     ) {
+        val session = container.sessionCoordinator.currentRequestContext()
+        val reader = container.sessionStore.snapshot()?.username
+        fun authorized() = session.auth == SessionRequestAuth.Authenticated && reader != null &&
+            session == container.sessionCoordinator.currentRequestContext() && container.sessionStore.snapshot()?.username == reader
         scope.launch {
-            runCatching { downloadReceivedAudio(container, url) }
+            runCatching {
+                check(authorized())
+                downloadReceivedAudio(container, url, ::authorized).also { check(authorized()) }
+            }
                 .onSuccess(onReady)
                 .onFailure(onFailed)
         }
     }
 
-    private suspend fun downloadReceivedAudio(container: AppContainer, url: String): File =
+    private suspend fun downloadReceivedAudio(container: AppContainer, url: String, authorized: () -> Boolean): CachedAudio =
         withContext(Dispatchers.IO) {
             val directory = File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE), AUDIO_DIR)
             directory.mkdirs()
-            val target = File(directory, audioFileName(url))
-            if (target.exists() && target.length() > 0L) {
-                return@withContext target
-            }
             container.imageOkHttpClient.newCall(Request.Builder().url(url).build()).execute().use { response ->
-                check(response.isSuccessful) { "GET $url answered ${response.code}" }
-                val body = response.body ?: error("GET $url answered no body")
+                check(response.code == 200 && response.header("Content-Range") == null && authorized())
+                val body = checkNotNull(response.body)
+                val mime = body.contentType()
+                check(mime == null || mime.type == "audio" || mime.toString() == "application/octet-stream")
+                // Never adopt a URL-only cache hit from another reader or replace an open picker's file.
                 val partial = File.createTempFile("voice", ".part", directory)
-                partial.outputStream().use { output -> body.byteStream().use { input -> input.copyTo(output) } }
-                if (partial.length() <= 0L) {
+                try {
+                    val size = partial.outputStream().use { output -> body.byteStream().use { it.copyTo(output) } }
+                    check(size > 0 && (body.contentLength() < 0 || size == body.contentLength()) && authorized())
+                    val name = url.substringBefore('?').substringAfterLast('/').replace(Regex("[^\\p{L}\\p{N}._-]"), "_").take(64)
+                    val target = File(directory, "${partial.nameWithoutExtension}-$name")
+                    check(partial.renameTo(target))
+                    val type = if (mime?.type == "audio" && size == body.contentLength()) "audio/${mime.subtype}" else null
+                    CachedAudio(target, size, type, authorized)
+                } finally {
                     partial.delete()
-                    error("GET $url answered an empty body")
-                }
-                if (!partial.renameTo(target)) {
-                    partial.delete()
-                    error("cannot move ${target.name} into place")
                 }
             }
-            target
         }
-
-    /** A stable cache name for a received upload: its own file name, disambiguated by its URL. */
-    private fun audioFileName(url: String): String {
-        val path = url.substringBefore('?').substringAfterLast('/')
-        val name = path.replace(Regex("[^\\p{L}\\p{N}._-]"), "_").take(64).ifBlank { "audio" }
-        val digest = MessageDigest.getInstance("MD5").digest(url.toByteArray())
-        val suffix = digest.take(4).joinToString("") { "%02x".format(it) }
-        return "$suffix-$name"
-    }
 
     /** Mutes or unmutes one channel for the reader. */
     fun mute(
