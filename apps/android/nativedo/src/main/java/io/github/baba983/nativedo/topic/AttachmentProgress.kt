@@ -36,8 +36,15 @@ internal class AttachmentProgress(context: Context, private val block: RichMessa
         setOnClickListener { document.attachment.toggleDownload(context) }
     }
 
+    // Let View handle scroll interception, ACTION_CANCEL and keyboard activation alike.
+    override fun setPressed(pressed: Boolean) {
+        super.setPressed(pressed)
+        ring.setPressed(pressed, false)
+    }
+
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        ring.onAttachedToWindow()
         observer = MainScope().launch {
             document.attachment.progress.collect { fraction ->
                 val size = if (fraction == 1f) DiscourseImageBridge.attachmentFile(document.attachment).length()
@@ -53,6 +60,7 @@ internal class AttachmentProgress(context: Context, private val block: RichMessa
                     }
                 }
                 if (fraction == 1f) {
+                    isPressed = false
                     isClickable = false
                     visibility = GONE
                 } else {
@@ -72,6 +80,9 @@ internal class AttachmentProgress(context: Context, private val block: RichMessa
 
     override fun onDetachedFromWindow() {
         observer?.cancel()
+        observer = null
+        isPressed = false
+        ring.onDetachedFromWindow()
         super.onDetachedFromWindow()
     }
 

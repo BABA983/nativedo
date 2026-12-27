@@ -1,6 +1,7 @@
 package io.github.baba983.nativedo.chat
 
 import android.content.Context
+import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
 import android.view.Gravity
@@ -13,7 +14,9 @@ import io.github.baba983.nativedo.feature.chat.data.ChatAttachmentState
 import io.github.baba983.nativedo.feature.chat.data.StagedChatAttachment
 import org.telegram.messenger.AndroidUtilities
 import org.telegram.messenger.MediaController
+import org.telegram.messenger.MessageObject
 import org.telegram.messenger.R
+import org.telegram.tgnet.TLRPC
 import org.telegram.ui.ActionBar.Theme
 import org.telegram.ui.Components.BackupImageView
 import org.telegram.ui.Components.RadialProgressView
@@ -25,7 +28,7 @@ import org.telegram.ui.PhotoViewer
  *
  * <p>It is a preview: picking is the attachment sheet's job ([ChatChannelFragment] opens it). A chip
  * carries the file's own thumbnail or document mark, the name the picker reported, and its upload
- * state; images open read-only. Nothing is sent from this band - the composer's
+ * state; images and videos open read-only. Nothing is sent from this band - the composer's
  * own Send button is the one write.</p>
  */
 class ComposerAttachmentStrip(
@@ -42,7 +45,7 @@ class ComposerAttachmentStrip(
     }
     private val chips = LinkedHashMap<Long, Chip>()
     private var staged = emptyList<StagedChatAttachment>()
-    private var previewing = emptyList<StagedChatAttachment>()
+    private var preview: Preview? = null
 
     init {
         isHorizontalScrollBarEnabled = false
@@ -58,13 +61,13 @@ class ComposerAttachmentStrip(
      */
     fun bind(items: List<StagedChatAttachment>) {
         staged = items
-        if (previewing.any { it !in items }) PhotoViewer.getInstance().closePhoto(false, false)
         val live = items.map { it.id }.toSet()
         for (id in chips.keys.toList()) {
             if (id !in live) {
                 row.removeView(chips.remove(id))
             }
         }
+        preview?.let { if (it.media.any { item -> item.id !in live }) it.close() }
         items.forEachIndexed { index, item ->
             val chip = chips[item.id] ?: Chip(item).also { created ->
                 val at = index.coerceAtMost(row.childCount)
@@ -81,32 +84,80 @@ class ComposerAttachmentStrip(
         visibility = if (items.isEmpty()) GONE else VISIBLE
     }
 
-    private fun previewImage(item: StagedChatAttachment) {
-        if (!isShown) return
+    private fun previewMedia(id: Long, video: Boolean) {
+        if (!isShown || preview != null) return
         val activity = AndroidUtilities.findActivity(context) ?: return
-        // Copies can finish out of order. Resolve the tap in the live pick order, not chip creation order.
-        val images = staged.filter {
-            it.mimeType?.startsWith("image/") == true && it.file.isFile && it.file.canRead() && it.sizeBytes > 0
+        // NO_SELECT starts local video on open, not on page changes. Open a clip on its own.
+        val media = staged.filter {
+            val matches = if (video) it.id == id else it.mimeType?.startsWith("image/") == true
+            matches && it.file.isFile && it.file.canRead() && it.file.length() > 0
         }
-        val index = images.indexOf(item)
+        val index = media.indexOfFirst { it.id == id }
         if (index < 0 || activity.isFinishing || activity.isDestroyed) return
         val viewer = PhotoViewer.getInstance()
         if (viewer.isVisibleOrAnimating()) return
-        val entries = images.map {
-            MediaController.PhotoEntry(1, it.id.toInt(), 1L, it.file.absolutePath, 0, false, 0, 0, it.sizeBytes)
+        val entries = media.map {
+            // PhotoViewer requests an unfiltered vthumb for video. Zero selects ImageLoader's
+            // local frame decoder; a staged id here would read an unrelated MediaStore row.
+            MediaController.PhotoEntry(1, if (video) 0 else it.id.toInt(), 1L, it.file.absolutePath, 0, video, 0, 0, it.sizeBytes)
         }
         viewer.setParentActivity(activity, provider)
-        val titles = object : PhotoViewer.EmptyPhotoViewerProvider() {
-            override fun getTitleFor(index: Int) = images[index].name
-            override fun onClose() { previewing = emptyList() }
+        val source = Preview(viewer, media)
+        if (viewer.openPhotoForSelect(entries, index, PhotoViewer.SELECT_TYPE_NO_SELECT, false, source, null)) {
+            preview = source
         }
-        if (viewer.openPhotoForSelect(entries, index, PhotoViewer.SELECT_TYPE_NO_SELECT, false, titles, null)) {
-            previewing = images
+    }
+
+    private inner class Preview(val viewer: PhotoViewer, val media: List<StagedChatAttachment>) :
+        PhotoViewer.EmptyPhotoViewerProvider() {
+        private var opened = false
+        private var closing = false
+
+        override fun getTitleFor(index: Int) = media[index].name
+
+        override fun getPlaceForPhoto(messageObject: MessageObject?, fileLocation: TLRPC.FileLocation?,
+            index: Int, needPreview: Boolean, closing: Boolean): PhotoViewer.PlaceProviderObject? {
+            // Earlier picks can finish copying while the viewer is open. Its indices belong to
+            // the opening snapshot, not to the current row or even the current media list.
+            val id = media.getOrNull(index)?.id ?: return null
+            val image = chips[id]?.thumbnail ?: return null
+            val receiver = image.imageReceiver
+            if (!image.isAttachedToWindow || !image.isShown || !image.getGlobalVisibleRect(Rect()) ||
+                receiver.drawRegion.isEmpty) return null
+            val bitmap = receiver.bitmapSafe ?: return null
+            val coords = IntArray(2)
+            image.getLocationInWindow(coords)
+            return PhotoViewer.PlaceProviderObject().apply {
+                viewX = coords[0]
+                viewY = coords[1]
+                parentView = this@ComposerAttachmentStrip
+                imageReceiver = receiver
+                thumb = bitmap
+                radius = receiver.getRoundRadius(true)
+            }
+        }
+
+        fun close() {
+            if (closing) return
+            closing = true
+            if (opened) viewer.closePhoto(false, false)
+        }
+
+        override fun onOpen() {
+            opened = true
+            // closePhoto ignores requests during the opening transition.
+            if (closing) viewer.closePhoto(false, false)
+        }
+
+        override fun onClose() {
+            // A scrolled-out source no longer supplies a closing place for Telegram to restore.
+            for (item in media) chips[item.id]?.thumbnail?.imageReceiver?.setVisible(true, true)
+            preview = null
         }
     }
 
     override fun onDetachedFromWindow() {
-        if (previewing.isNotEmpty()) PhotoViewer.getInstance().closePhoto(false, false)
+        preview?.close()
         super.onDetachedFromWindow()
     }
 
@@ -119,7 +170,7 @@ class ComposerAttachmentStrip(
 
     private inner class Chip(private val item: StagedChatAttachment) : LinearLayout(context) {
 
-        private val thumbnail = BackupImageView(context)
+        val thumbnail = BackupImageView(context)
         private val progress = RadialProgressView(context, provider).apply {
             setNoProgress(false)
             setSize(AndroidUtilities.dp(34f))
@@ -171,11 +222,14 @@ class ComposerAttachmentStrip(
             }
             addView(remove, LayoutParams(AndroidUtilities.dp(32f), AndroidUtilities.dp(32f)))
 
-            if (item.mimeType?.startsWith("image/") == true) {
-                thumbnail.setImage(item.file.absolutePath, "40_40", placeholder)
-                thumbnail.contentDescription = "预览图片 ${item.name}"
+            val video = item.mimeType?.startsWith("video/") == true
+            if (video || item.mimeType?.startsWith("image/") == true) {
+                // SharedDocumentCell's local-video path. A size filter triggers a MediaStore bounds query.
+                if (video) thumbnail.setImage("vthumb://0:${item.file.absolutePath}", null, placeholder)
+                else thumbnail.setImage(item.file.absolutePath, "40_40", placeholder)
+                thumbnail.contentDescription = if (video) "预览视频 ${item.name}" else "预览图片 ${item.name}"
                 thumbnail.isFocusable = true
-                thumbnail.setOnClickListener { previewImage(item) }
+                thumbnail.setOnClickListener { previewMedia(item.id, video) }
             } else {
                 thumbnail.setImageDrawable(placeholder)
             }

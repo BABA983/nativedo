@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
+import android.view.ViewGroup
 import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.core.media.PickedMediaResolver
 import io.github.baba983.nativedo.core.session.SessionExpiredReason
@@ -37,6 +38,8 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -653,9 +656,9 @@ internal class ChatAttachmentTest {
         val fragment = openChannel()
         harness.await("the messages") { fragment.messageCount() == 3 }
         fragment.setComposerTextForTest("还没发送")
-        val names = listOf("removed.png", "note.txt", "first.png", "last.png")
+        val names = listOf("removed.png", "document-long-file-name.txt", "first-long-file-name.png", "last.png")
         names.forEachIndexed { i, name ->
-            fragment.attachMediaUri(contentUri(name, if (name == "note.txt") byteArrayOf(1) else imageBytes()), null)
+            fragment.attachMediaUri(contentUri(name, if (name.endsWith(".txt")) byteArrayOf(1) else imageBytes()), null)
             harness.await("accepted $name") { fragment.stagedAttachmentStateForTest(i) == ChatAttachmentState.Uploaded }
         }
         awaitPhoto(fragment)
@@ -667,16 +670,36 @@ internal class ChatAttachmentTest {
         removed.performClick()
         assertFalse(viewer.isVisibleOrAnimating())
         val copy = fragment.stagedAttachmentFileForTest(2)
+        harness.await("the last chip is drawn in the scrolled strip") {
+            strip.scrollTo(strip.getChildAt(0).width, 0)
+            harness.drawApp()
+            last.imageReceiver.bitmap != null && !last.imageReceiver.drawRegion.isEmpty
+        }
+        val coords = IntArray(2).also { last.getLocationInWindow(it) }
         assertTrue(last.performClick())
         harness.idleClock(600)
+        // PhotoViewer enables isShowingImage only when its separate window draws the backdrop.
+        harness.renderComposite(".amp/in/artifacts/nativedo/chat-attachment-preview.png")
         harness.await("the selected local image in Telegram's viewer") {
             PhotoViewer.isShowingImage(copy.absolutePath) && viewer.centerImage.bitmap != null
         }
         assertEquals(1, viewer.currentIndex)
         assertEquals(PhotoViewer.SELECT_TYPE_NO_SELECT, ReflectionHelpers.getField<Int>(viewer, "sendPhotoType"))
-        harness.renderComposite(".amp/in/artifacts/nativedo/chat-attachment-preview.png")
-        viewer.closePhoto(false, false)
+        val place = ReflectionHelpers.getField<PhotoViewer.PlaceProviderObject>(viewer, "currentPlaceObject")
+        assertSame(last.imageReceiver, place.imageReceiver)
+        assertSame(strip, place.parentView)
+        assertEquals(coords[0], place.viewX)
+        assertEquals(coords[1], place.viewY)
+        assertNotNull(place.thumb)
+        val source = ReflectionHelpers.getField<PhotoViewer.PhotoViewerProvider>(viewer, "placeProvider")
+        assertNull(source.getPlaceForPhoto(null, null, -1, true, true))
+        assertNull(source.getPlaceForPhoto(null, null, 2, true, true))
+        strip.scrollTo(0, 0)
+        assertNull("a scrolled-out thumbnail must not be the closing target",
+            source.getPlaceForPhoto(null, null, 1, true, true))
+        viewer.closePhoto(true, false)
         harness.idleClock(500)
+        assertTrue(last.imageReceiver.visible)
         assertEquals(names.drop(1), (0..2).map { fragment.stagedAttachmentNameForTest(it) })
         assertTrue((0..2).all { fragment.stagedAttachmentStateForTest(it) == ChatAttachmentState.Uploaded })
         assertTrue(copy.isFile)
@@ -685,6 +708,47 @@ internal class ChatAttachmentTest {
         assertFalse("a missing copy must not open its neighbour", viewer.isVisibleOrAnimating())
         assertEquals("还没发送", fragment.composerTextForTest())
         assertEquals(4, site.requestPaths.count { it == "uploads.json" })
+        assertFalse(site.requestPaths.contains("chat/71.json"))
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun stagedVideoUsesOnlyTheLocalCopyAndReleasesOnRemovalAndDetach() {
+        serveJoinedChannel()
+        site.serveJson("chat/api/channels/71/messages.json", harness.fixture("chat-messages.json"))
+        site.serveJson("uploads.json", uploadResponse(5212, "clip.mp4"))
+        val fragment = openChannel()
+        harness.await("the messages") { fragment.messageCount() == 3 }
+        val strip = fragment.attachmentStripForTest()
+        val viewer = PhotoViewer.getInstance()
+        for (name in listOf("clip.mp4", "second.mp4")) {
+            fragment.attachMediaUri(contentUri(name, ByteArray(2048) { 7 }), null)
+            harness.await("accepted $name") { fragment.stagedAttachmentStateForTest(0) == ChatAttachmentState.Uploaded }
+            harness.drawApp()
+            val copy = fragment.stagedAttachmentFileForTest(0)
+            val chip = descendants(strip).filterIsInstance<BackupImageView>().single()
+            val localThumb = "vthumb://0:${copy.absolutePath}"
+            assertEquals(localThumb, chip.imageReceiver.imageLocation.path)
+            assertNull("a size filter queries MediaStore even for id zero", chip.imageReceiver.imageFilter)
+            assertTrue(chip.performClick())
+            if (name == "clip.mp4") {
+                harness.idleClock(600)
+                assertEquals(PhotoViewer.SELECT_TYPE_NO_SELECT, ReflectionHelpers.getField<Int>(viewer, "sendPhotoType"))
+                assertEquals(Uri.fromFile(copy), ReflectionHelpers.getField<Uri>(viewer, "currentPlayingVideoFile"))
+                assertEquals(localThumb, viewer.centerImage.imageLocation.path)
+                assertNull(viewer.centerImage.imageFilter)
+                assertTrue(descendants(strip).single { it.contentDescription == "移除附件 $name" }.performClick())
+                assertFalse(copy.exists())
+            } else {
+                // A close during opening is ignored by PhotoViewer until its onOpen callback.
+                assertTrue(viewer.isVisibleOrAnimating())
+                (strip.parent as ViewGroup).removeView(strip)
+            }
+            harness.idleClock(1000)
+            assertFalse(viewer.isVisible)
+            assertNull(viewer.videoPlayer)
+        }
+        assertEquals(2, site.requestPaths.count { it == "uploads.json" })
         assertFalse(site.requestPaths.contains("chat/71.json"))
         harness.assertNoTelegramSideEffects()
     }

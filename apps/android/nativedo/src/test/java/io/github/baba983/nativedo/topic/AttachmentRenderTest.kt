@@ -26,6 +26,7 @@ import io.github.baba983.nativedo.harness.shadows.ShadowSQLitePreparedStatement
 import io.github.baba983.nativedo.harness.shadows.ShadowUtilities
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -33,10 +34,12 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 import org.telegram.messenger.AndroidUtilities
 import org.telegram.messenger.ApplicationLoader
 import org.telegram.messenger.FileLoader
 import org.telegram.ui.Cells.ChatMessageCell
+import org.telegram.ui.Components.RadialProgress2
 import org.telegram.ui.Components.RecyclerListView
 
 /**
@@ -166,7 +169,22 @@ internal class AttachmentRenderTest {
         assertEquals("nothing was fetched before the tap", null, site.cookieHeaderFor(ATTACHMENT_PATH))
         assertEquals("the size the site wrote is shown first", 12_595L,
             laidOutCells().first().messageObject!!.messageOwner.rich_message!!.documents[0].size)
-        describedView(laidOutCells().first(), "点按下载")!!.performClick()
+        val button = describedView(laidOutCells().first(), "点按下载") as AttachmentProgress
+        val ring = ReflectionHelpers.getField<RadialProgress2>(button, "ring")
+        assertTrue(ring.overlayImageView.isAttachedToWindow)
+        val down = SystemClock.uptimeMillis()
+        fun touch(action: Int) {
+            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, 10f, 10f, 0)
+            assertTrue(button.dispatchTouchEvent(event))
+            event.recycle()
+        }
+        touch(MotionEvent.ACTION_DOWN)
+        harness.idleClock(150) // A scrolling parent delays pressed feedback until the tap timeout.
+        assertTrue(ReflectionHelpers.getField<Boolean>(ring, "isPressed"))
+        touch(MotionEvent.ACTION_CANCEL)
+        assertFalse(ReflectionHelpers.getField<Boolean>(ring, "isPressed"))
+        assertEquals("a cancelled gesture must not fetch", null, site.cookieHeaderFor(ATTACHMENT_PATH))
+        button.performClick()
         harness.await("the attachment to be fetched") { site.cookieHeaderFor(ATTACHMENT_PATH) != null }
 
         var opened = false
@@ -175,6 +193,7 @@ internal class AttachmentRenderTest {
             opened
         }
         harness.renderApp("post-attachment")
+        assertFalse("the published document no longer owns the overlay", ring.overlayImageView.isAttachedToWindow)
 
         val cell = laidOutCells().firstOrNull() ?: throw AssertionError("the topic drew no cell")
         val richMessage = cell.messageObject!!.messageOwner.rich_message!!
