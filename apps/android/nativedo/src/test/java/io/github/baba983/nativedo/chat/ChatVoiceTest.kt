@@ -3,8 +3,11 @@ package io.github.baba983.nativedo.chat
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import android.view.MotionEvent
 import android.view.View
+import androidx.recyclerview.widget.RecyclerView
 import io.github.baba983.nativedo.app.NativeDo
+import io.github.baba983.nativedo.core.media.VoiceRecorder
 import io.github.baba983.nativedo.core.media.VoiceRecording
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
@@ -99,6 +102,93 @@ internal class ChatVoiceTest {
         io.github.baba983.nativedo.topic.SiteAudio.get().playerForTest = null
         NativeDo.setContainerFactory { context -> site.authenticatedContainer(context) }
         site.stop()
+    }
+
+    @Test
+    fun lockedRecordingProtectsTheConversationButNotPauseOrReview() {
+        shadowOf(org.robolectric.RuntimeEnvironment.getApplication()).grantPermissions(android.Manifest.permission.RECORD_AUDIO)
+        serveJoinedChannel()
+        site.serveJson("chat/api/channels/71/messages.json", harness.fixture("chat-messages.json"))
+        val fragment = openChannel()
+        harness.await("the messages") { fragment.messageCount() == 3 }
+        harness.idleClock(600)
+        harness.layoutApp()
+        val root = fragment.fragmentView
+        val composer = descendants(root).filterIsInstance<org.telegram.ui.Components.ChatActivityEnterView>().single()
+        val voice = fragment.voiceControllerForTest()
+        val take = pendingTake()
+        voice.recorderFactoryForTest = {
+            object : VoiceRecorder {
+                override var isRecording = false
+                override fun start(): Boolean { isRecording = true; return true }
+                override fun stop(): VoiceRecording { isRecording = false; return take }
+                override fun abort() { isRecording = false; take.file.delete() }
+                override fun release() = Unit
+            }
+        }
+        fun touch(target: View, action: Int, x: Float, y: Float) {
+            val now = android.os.SystemClock.uptimeMillis()
+            val event = MotionEvent.obtain(now, now, action, x, y, 0)
+            try { target.dispatchTouchEvent(event) } finally { event.recycle() }
+        }
+        fun tap(x: Float, y: Float) {
+            touch(root, MotionEvent.ACTION_DOWN, x, y)
+            touch(root, MotionEvent.ACTION_UP, x, y)
+            harness.idleClock(350)
+        }
+        fun tapPauseOrResume() {
+            val controls = composer.controlsView
+            val bounds = android.graphics.Rect()
+            controls.accessibilityNodeProvider.createAccessibilityNodeInfo(2)!!.getBoundsInParent(bounds)
+            assertFalse(bounds.isEmpty)
+            val origin = IntArray(2).also(root::getLocationInWindow)
+            val location = IntArray(2).also(controls::getLocationInWindow)
+            tap(location[0] - origin[0] + bounds.exactCenterX(), location[1] - origin[1] + bounds.exactCenterY())
+        }
+        val mic = composer.audioVideoButtonContainer
+        touch(mic, MotionEvent.ACTION_DOWN, mic.width / 2f, mic.height / 2f)
+        harness.idleClock(800)
+        touch(mic, MotionEvent.ACTION_MOVE, mic.width / 2f, mic.height / 2f)
+        val up = mic.height / 2f - org.telegram.messenger.AndroidUtilities.dp(80f)
+        touch(mic, MotionEvent.ACTION_MOVE, mic.width / 2f, up)
+        touch(mic, MotionEvent.ACTION_UP, mic.width / 2f, up)
+        harness.idleClock(800)
+        assertTrue(composer.isRecordLocked)
+        var touchedList = false
+        fragment.listViewForTest().addOnItemTouchListener(object : RecyclerView.SimpleOnItemTouchListener() {
+            override fun onInterceptTouchEvent(rv: RecyclerView, event: MotionEvent): Boolean {
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) touchedList = true
+                return false
+            }
+        })
+        tap(root.width / 2f, root.height / 2f)
+        assertFalse("the locked gesture cannot reach messages", touchedList)
+        val prompt = fragment.visibleDialog as org.telegram.ui.ActionBar.AlertDialog
+        harness.idleClock(350)
+        harness.renderComposite(".amp/in/artifacts/nativedo/chat-voice-guard.png")
+        prompt.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick()
+        harness.idleClock(350)
+        assertTrue(composer.isRecordLocked && voice.hasTake)
+
+        tapPauseOrResume()
+        harness.idleClock(650)
+        assertTrue(composer.hasAudioToSend() && !composer.isRecordLocked)
+        harness.renderApp("chat-voice-paused")
+        tap(root.width / 2f, root.height / 2f)
+        assertTrue("review gives the conversation back its touches", touchedList)
+        assertNull(fragment.visibleDialog)
+        tapPauseOrResume()
+        harness.idleClock(650)
+        assertTrue(composer.isRecordLocked)
+        tap(root.width / 2f, root.height / 2f)
+        (fragment.visibleDialog as org.telegram.ui.ActionBar.AlertDialog)
+            .getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
+        harness.idleClock(800)
+        assertFalse(voice.hasTake || take.file.exists() || composer.isRecordLocked)
+        assertTrue(fragment.canBeginSlide())
+        assertFalse(site.requestPaths.contains("uploads.json"))
+        assertFalse(site.requestPaths.contains("chat/71.json"))
+        harness.assertNoTelegramSideEffects()
     }
 
     @Test

@@ -620,7 +620,16 @@ internal class ChatMediaTest {
         cell.delegate.didLongPress(cell, 20f, 20f)
         clickMenuItem(latestItemOptionsMenu(harness.activity), "选择文本")
         harness.await("selection") { cell.delegate.textSelectionHelper.isInSelectionMode }
-        fragment.onBackPressed(true)
+        val down = android.view.MotionEvent.obtain(0, 0, android.view.MotionEvent.ACTION_DOWN, 1f, 100f, 0)
+        try {
+            assertFalse(fragment.canBeginSlide())
+            assertFalse(fragment.isSwipeBackEnabled(down))
+            assertFalse(fragment.onBackPressed(true))
+            assertTrue(fragment.canBeginSlide())
+            assertTrue(fragment.isSwipeBackEnabled(down))
+        } finally {
+            down.recycle()
+        }
         assertFalse(cell.delegate.textSelectionHelper.isInSelectionMode)
         cell.delegate.didLongPress(cell, 20f, 20f)
         clickMenuItem(latestItemOptionsMenu(harness.activity), "回复")

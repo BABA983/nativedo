@@ -157,6 +157,10 @@ class DiscourseComposerTools(
             if (invoked) picker.dismiss()
             return true
         }
+        return confirmVoiceDiscard(invoked)
+    }
+
+    fun confirmVoiceDiscard(invoked: Boolean): Boolean {
         if (voice?.canDiscard == true) {
             if (invoked) {
                 val confirmation = AlertDialog.Builder(composer.context, fragment.resourceProvider)

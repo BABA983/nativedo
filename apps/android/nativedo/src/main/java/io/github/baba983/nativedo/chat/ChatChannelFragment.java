@@ -606,9 +606,30 @@ public class ChatChannelFragment extends BaseFragment {
                         .bottomPanelChatActivity(resourceProvider);
         inputViews.setInputIslandBubbleDrawable(glassHost.createPanel(inputViews, inputProvider));
         inputViews.setUnderKeyboardBackgroundDrawable(glassHost.createPanel(inputViews, inputProvider));
+        pendingButtons = new org.telegram.ui.Components.chat.layouts.ChatActivitySideControlsButtonsLayout(
+                context, resourceProvider, inputProvider, glassHost.getFactory());
+        pendingButtons.setClipChildren(false);
+        pendingButtons.setOnClickListener((id, view) -> onPendingTap());
+        contentView.addView(pendingButtons, LayoutHelper.createFrame(
+                57, 300, Gravity.RIGHT | Gravity.BOTTOM));
+
+        // ChatActivity:2397,7940. Keep the guard below the editor, RecordCircle and pause controls.
+        // Local pause/resume can bypass needStartRecordAudio, so query the live lock on each down.
+        View recordGuard = new View(context);
+        recordGuard.setVisibility(View.GONE);
+        recordGuard.setOnTouchListener((view, event) -> {
+            if (event.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) {
+                if (composer == null || !composer.isRecordLocked() || composerTools == null) return false;
+                composerTools.confirmVoiceDiscard(true);
+            }
+            view.getParent().requestDisallowInterceptTouchEvent(true);
+            return true;
+        });
+        contentView.addView(recordGuard, LayoutHelper.createFrame(
+                LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
         contentView.addView(inputViews, LayoutHelper.createFrame(
                 LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
-        inputViews.getInputIslandBubbleContainer().addView(createComposer(contentView),
+        inputViews.getInputIslandBubbleContainer().addView(createComposer(contentView, recordGuard),
                 LayoutHelper.createFrame(
                         LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT,
                         Gravity.LEFT | Gravity.BOTTOM, 7, 0, 7, 0));
@@ -631,12 +652,6 @@ public class ChatChannelFragment extends BaseFragment {
         refreshAttachments();
         io.github.baba983.nativedo.topic.ComposerPreview.install(this, composer, inputViews, attachmentStrip, () -> null);
 
-        pendingButtons = new org.telegram.ui.Components.chat.layouts.ChatActivitySideControlsButtonsLayout(
-                context, resourceProvider, inputProvider, glassHost.getFactory());
-        pendingButtons.setClipChildren(false);
-        pendingButtons.setOnClickListener((id, view) -> onPendingTap());
-        contentView.addView(pendingButtons, LayoutHelper.createFrame(
-                57, 300, Gravity.RIGHT | Gravity.BOTTOM));
         // The composer is offered only once the channel says the reader may write; it is hidden
         // until then rather than showing a field whose send the site would refuse.
         inputViews.setVisibility(View.GONE);
@@ -718,9 +733,14 @@ public class ChatChannelFragment extends BaseFragment {
         return fragmentView;
     }
 
-    private View createComposer(SizeNotifierFrameLayout parent) {
+    private View createComposer(SizeNotifierFrameLayout parent, View recordGuard) {
         ChatActivityEnterView view = new ChatActivityEnterView(
                 getParentActivity(), parent, null, true, resourceProvider) {
+            @Override
+            protected void isRecordingStateChanged() {
+                recordGuard.setVisibility(isRecordingAudioVideo() ? View.VISIBLE : View.GONE);
+            }
+
             @Override
             public boolean sendMessage() {
                 if (composer != this) return false;
@@ -824,6 +844,10 @@ public class ChatChannelFragment extends BaseFragment {
         loading = loadingOlder = loadingNewer = joining = sending = false;
         sendingText = null;
         channel = null;
+        if (attachSheet != null) {
+            attachSheet.dismissForHostRecreation();
+            attachSheet = null;
+        }
         releaseChannelViews();
         super.clearViews();
     }
@@ -860,7 +884,13 @@ public class ChatChannelFragment extends BaseFragment {
 
     @Override
     public boolean canBeginSlide() {
-        return super.canBeginSlide() && (composerTools == null || composerTools.canBeginSlide());
+        return super.canBeginSlide() && (selection == null || !selection.isInSelectionMode())
+                && (composerTools == null || composerTools.canBeginSlide());
+    }
+
+    @Override
+    public boolean isSwipeBackEnabled(android.view.MotionEvent event) {
+        return super.isSwipeBackEnabled(event) && (selection == null || !selection.isInSelectionMode());
     }
 
     /**

@@ -390,6 +390,36 @@ internal class ChatAttachmentTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    @Test
+    fun rebuildingTheChannelClosesTheGalleryAndItsDiscardPrompt() {
+        serveJoinedChannel()
+        site.serveJson("chat/api/channels/71/messages.json", harness.fixture("chat-messages.json"))
+        val fragment = openChannel()
+        harness.await("the messages") { fragment.messageCount() == 3 }
+        val layout = fragment.parentLayout
+        val sheet = openSheet(fragment)
+        ChatAttachAlertPhotoLayout.selectedPhotos[7] = org.telegram.messenger.MediaController.PhotoEntry(
+            0, 7, 0L, java.io.File(harness.context.cacheDir, "unsubmitted.png").path, 0, false, 0, 0, 0L)
+        ChatAttachAlertPhotoLayout.selectedPhotosOrder.add(7)
+        sheet.updateCountButton(0)
+        sheet.dismiss()
+        harness.idleClock(350)
+        val prompt = org.robolectric.shadows.ShadowDialog.getLatestDialog() as org.telegram.ui.ActionBar.AlertDialog
+        assertTrue(prompt.isShowing && sheet.isShowing)
+
+        fragment.clearViews()
+        assertFalse("the gallery must not wait for host idle", sheet.isShowing)
+        assertTrue("the old window must not keep its prompt", prompt.isDismissed)
+        layout.showLastFragment()
+        harness.await("the rebuilt channel") { fragment.isComposerShown() }
+        harness.idleClock(500)
+        assertFalse(prompt.isShowing)
+        assertEquals(0, fragment.stagedAttachmentCountForTest())
+        assertFalse(site.requestPaths.contains("uploads.json"))
+        assertFalse(site.requestPaths.contains("chat/71.json"))
+        harness.assertNoTelegramSideEffects()
+    }
+
     private fun openSheet(fragment: ChatChannelFragment): io.github.baba983.nativedo.topic.DiscourseAttachSheet {
         composer(fragment).getAttachButton().performClick()
         harness.idleClock(600)
