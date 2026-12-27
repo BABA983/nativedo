@@ -40,6 +40,7 @@ public final class DiscourseReplyPanel {
     private final ImageView close;
     private Runnable jumpAction;
     private Runnable cancelAction;
+    private Boolean showingEdit;
 
     public DiscourseReplyPanel(ChatActivityEnterView composer, Theme.ResourcesProvider resourcesProvider,
             Runnable cancelAction) {
@@ -96,6 +97,10 @@ public final class DiscourseReplyPanel {
     }
 
     private void show(CharSequence name, CharSequence text, Runnable onJump, boolean editing) {
+        if (showingEdit != null && showingEdit != editing) {
+            reply.switchLayouts();
+        }
+        showingEdit = editing;
         jumpAction = onJump;
         close.setContentDescription(editing ? CANCEL_EDIT : CANCEL_REPLY);
         reply.setClickable(onJump != null);
@@ -108,13 +113,18 @@ public final class DiscourseReplyPanel {
 
     /** Puts the strip away without telling the screen; the caller owns the reply target's store. */
     public void hide() {
+        showingEdit = null;
         jumpAction = null;
         composer.hideTopView(true);
     }
 
+    public void setCancelEnabled(boolean enabled) {
+        close.setEnabled(enabled);
+    }
+
     /** The close button was pressed: the screen forgets the target and the strip goes away. */
     private void cancel() {
-        jumpAction = null;
+        if (!close.isEnabled()) return;
         Runnable action = cancelAction;
         if (action != null) {
             action.run();

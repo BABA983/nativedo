@@ -41,6 +41,7 @@ import org.telegram.ui.ActionBar.Theme
 import org.telegram.ui.Cells.ChatActionCell
 import org.telegram.ui.Components.ChatActivityEnterView
 import org.telegram.ui.Components.ChatAvatarContainer
+import org.telegram.ui.Components.ChatReplyContainer
 import org.telegram.ui.Components.TypingDotsDrawable
 import io.github.baba983.nativedo.topic.DiscourseEmojiPicker
 import io.github.baba983.nativedo.topic.DiscourseMentionsPanel
@@ -307,20 +308,104 @@ internal class ChatChannelTest {
         harness.assertNoTelegramSideEffects()
     }
 
-    private fun openEditOverDraft(): ChatChannelFragment {
+    private fun openDraft(): ChatChannelFragment {
         serveJoinedChannel()
         site.serveJson("chat/api/channels/71/messages.json", harness.fixture("chat-messages.json"))
         val fragment = openChannel(71L, "站点反馈")
         harness.await("the messages") { fragment.messageCount() == 3 && fragment.isComposerShown() }
         harness.drawApp()
         fragment.setComposerTextForTest("原草稿")
-        val own = checkNotNull(cellOf(fragment, 9001L))
-        own.delegate.didLongPress(own, 20f, 20f)
-        clickMenuItem(latestItemOptionsMenu(harness.activity), "编辑")
+        return fragment
+    }
+
+    private fun messageAction(fragment: ChatChannelFragment, id: Long, label: String) {
+        val cell = checkNotNull(cellOf(fragment, id))
+        cell.delegate.didLongPress(cell, 20f, 20f)
+        clickMenuItem(latestItemOptionsMenu(harness.activity), label)
         harness.idleClock(400)
+        harness.drawApp()
+    }
+
+    private fun openEditOverDraft(): ChatChannelFragment {
+        val fragment = openDraft()
+        messageAction(fragment, 9001L, "编辑")
         assertEquals("欢迎来到站点反馈", fragment.composerTextForTest())
         fragment.setComposerTextForTest("修改中的消息")
         return fragment
+    }
+
+    private fun editDone(composer: ChatActivityEnterView) = descendants(composer.textFieldContainer)
+        .filterIsInstance<ChatActivityEnterView.SendButton>()
+        .single { it.isShown && it.isOpen && it.contentDescription == "提交修改" }
+
+    @Test
+    fun onlyChangingBetweenReplyAndEditSwapsTheVisibleLayout() {
+        val fragment = openDraft()
+        val panel = descendants(fragment.fragmentView).filterIsInstance<ChatReplyContainer>().single()
+        val reply = panel.current()
+        messageAction(fragment, 9001L, "回复")
+        assertSame(reply, panel.current())
+        messageAction(fragment, 9002L, "回复")
+        assertSame(reply, panel.current())
+        assertEquals("回复 alice", reply.name.text.toString())
+        messageAction(fragment, 9001L, "编辑")
+        val edit = panel.current()
+        assertTrue(edit !== reply && edit.isShown)
+        assertEquals("编辑消息", edit.name.text.toString())
+        messageAction(fragment, 9003L, "编辑")
+        assertSame(edit, panel.current())
+        assertEquals("好的，我看看", fragment.composerTextForTest())
+        descendants(fragment.fragmentView).single { it.contentDescription == "取消编辑" }.performClick()
+        harness.idleClock(400)
+        assertSame(reply, panel.current())
+        assertTrue(reply.isShown)
+        assertEquals("回复 alice", reply.name.text.toString())
+        assertEquals("原草稿", fragment.composerTextForTest())
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun pendingEditStaysVisibleAndLockedAndRefusalKeepsTheEdit() {
+        val path = "chat/api/channels/71/messages/9001.json"
+        val release = java.util.concurrent.CountDownLatch(1)
+        site.serveResponse(path) {
+            release.await(10, java.util.concurrent.TimeUnit.SECONDS)
+            MockResponse().setResponseCode(422).setBody("""{"errors":["refused"]}""")
+        }
+        val fragment = openEditOverDraft()
+        val composer = descendants(fragment.fragmentView).filterIsInstance<ChatActivityEnterView>().single()
+        val close = descendants(fragment.fragmentView).single { it.contentDescription == "取消编辑" }
+        val done = editDone(composer)
+        composer.setFieldText("   ")
+        assertFalse(done.isEnabled)
+        composer.setFieldText("修改中的消息")
+        assertTrue(done.isEnabled)
+        try {
+            done.performClick()
+            harness.await("the pending edit") { "PUT /$path" in site.recordedRequests }
+            done.performClick()
+            composer.sendMessage()
+            close.performClick()
+            assertFalse(fragment.onBackPressed(true))
+            harness.drawApp()
+            harness.idleClock(400)
+            harness.renderApp("chat-edit-submitting")
+            assertFalse(composer.sendButtonContainer.isShown)
+            assertTrue(done.isShown && done.width > 0 && !done.isEnabled)
+            assertEquals("正在提交修改", done.contentDescription)
+            assertTrue(close.isShown && !close.isEnabled)
+            assertFalse(composer.editField!!.isEnabled || composer.emojiButton.isEnabled || composer.attachButton.isEnabled)
+            assertEquals("修改中的消息", fragment.composerTextForTest())
+        } finally {
+            release.countDown()
+        }
+        harness.await("the refused edit to be editable again") { done.isEnabled }
+        assertSame(done, editDone(composer))
+        assertTrue(close.isEnabled && composer.editField!!.isEnabled && composer.emojiButton.isEnabled && composer.attachButton.isEnabled)
+        assertEquals("修改中的消息", fragment.composerTextForTest())
+        assertEquals(1, site.recordedRequests.count { it == "PUT /$path" })
+        assertFalse(site.requestPaths.contains("chat/71.json"))
+        harness.assertNoTelegramSideEffects()
     }
 
     @Test
@@ -363,8 +448,11 @@ internal class ChatChannelTest {
         harness.layoutApp()
         val composer = descendants(fragment.fragmentView).filterIsInstance<ChatActivityEnterView>().single()
         assertFalse(site.recordedRequests.any { it.startsWith("PUT /chat/api/channels/71/messages/") })
-        assertTrue(composer.sendButtonInternal.performClick())
+        val done = editDone(composer)
+        assertTrue(done.performClick())
         harness.await("the accepted edit restores the reply draft") { fragment.composerTextForTest() == "原草稿" }
+        assertFalse(done.isShown)
+        assertTrue(composer.sendButtonContainer.isShown && composer.editField!!.isEnabled)
         assertEquals(1, site.recordedRequests.count { it == "PUT /chat/api/channels/71/messages/9001.json" })
         assertFalse(site.requestPaths.contains("chat/71.json"))
         harness.assertNoTelegramSideEffects()

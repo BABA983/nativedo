@@ -172,6 +172,7 @@ public class ChatChannelFragment extends BaseFragment {
     private Long replyTargetId;
     /** The reader's own message the composer is revising (ChatActivity's edit mode), or null. */
     private ChatMessage editingMessage;
+    private ChatActivityEnterView.SendButton editDone;
     /** Only for rebuilding the view. An edit never replaces the channel's saved reply draft. */
     private CharSequence detachedEdit;
     private int editStart, editEnd;
@@ -755,6 +756,19 @@ public class ChatChannelFragment extends BaseFragment {
         view.setAllowStickersAndGifs(false, false, false);
         composerDelegate = new SendDelegate();
         view.setDelegate(composerDelegate);
+        // ChatActivityEnterView.createDoneButton's slot, without a Telegram message to edit.
+        editDone = new ChatActivityEnterView.SendButton(view.getContext(),
+                org.telegram.messenger.R.drawable.input_done, resourceProvider, true) {
+            @Override public boolean isOpen() { return true; }
+            @Override public boolean isInactive() { return !isEnabled(); }
+        };
+        editDone.setVisibility(View.GONE);
+        editDone.setContentDescription("提交修改");
+        editDone.setOnClickListener(v -> {
+            if (editingMessage != null && v.isEnabled()) view.sendMessage();
+        });
+        int side = ChatActivityEnterView.DEFAULT_HEIGHT;
+        view.textFieldContainer.addView(editDone, LayoutHelper.createFrame(side, side, Gravity.BOTTOM | Gravity.RIGHT));
         view.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
             updateComposerActions();
             if (inputViews != null) {
@@ -939,6 +953,7 @@ public class ChatChannelFragment extends BaseFragment {
             composer = null;
         }
         composerDelegate = null;
+        editDone = null;
         replyPanel = null;
         // A fade armed by a scroll must not outlive the screen and call back into a dead view.
         clearFloatingDate();
@@ -977,6 +992,7 @@ public class ChatChannelFragment extends BaseFragment {
             if (voice() != null) voice().cancel();
             closeAttachmentSheet();
             discardStagedAttachments();
+            if (sending && editingMessage != null) setSendingEdit(false);
             sending = false;
             setDraftOwner(null);
             forgetEdit();
@@ -1007,6 +1023,7 @@ public class ChatChannelFragment extends BaseFragment {
     private void resetForReload() {
         if (selection != null) selection.clear();
         channel = null;
+        if (sending && editingMessage != null) setSendingEdit(false);
         sending = false;
         sendingText = null;
         chatMessages.clear();
@@ -2245,8 +2262,7 @@ public class ChatChannelFragment extends BaseFragment {
         if (editingMessage != null) {
             if (message.isEmpty()) return;
             long id = editingMessage.getId();
-            sending = true;
-            updateComposerVisibility();
+            setSendingEdit(true);
             writeChange(id, "edit", message, false, () -> {
                 endEdit();
                 loadMessages(id, null, true, true);
@@ -2577,7 +2593,7 @@ public class ChatChannelFragment extends BaseFragment {
 
     private void updateComposerVisibility() {
         boolean canPost = lastSessionState instanceof AppSessionState.Authenticated
-                && channel != null && channel.getCanPost() && !sending;
+                && channel != null && channel.getCanPost() && (!sending || editingMessage != null);
         if (inputViews != null) {
             inputViews.setVisibility(canPost ? View.VISIBLE : View.GONE);
         }
@@ -2588,6 +2604,11 @@ public class ChatChannelFragment extends BaseFragment {
         if (composer == null) {
             return;
         }
+        boolean editing = editingMessage != null;
+        composer.sendButtonContainer.setVisibility(editing ? View.GONE : View.VISIBLE);
+        editDone.setVisibility(editing ? View.VISIBLE : View.GONE);
+        editDone.setEnabled(editing && !sending && composer.hasText()
+                && !composer.getFieldText().toString().trim().isEmpty());
         // Permission hides the whole input host in updateComposerVisibility. Do not hide the
         // upstream mic/send child while the channel is loading: checkSendButton relies on its
         // previous visibility to transition between the two controls once the channel arrives.
@@ -2604,7 +2625,8 @@ public class ChatChannelFragment extends BaseFragment {
 
     private void replyTo(MessageObject object) {
         int index = bubbles.indexOf(object);
-        if (index < 0 || isPending(object) || !isComposerShown() || sending || selection.isInSelectionMode()) return;
+        if (index < 0 || isPending(object) || !isComposerShown() || sending || editingMessage != null
+                || selection.isInSelectionMode()) return;
         replyTargetId = chatMessages.get(index).getId();
         bindReplyTarget();
         saveDraft();
@@ -2706,6 +2728,20 @@ public class ChatChannelFragment extends BaseFragment {
     private void bindEditPanel() {
         long id = editingMessage.getId();
         replyPanel.showEdit("编辑消息", excerptOf(editingMessage), () -> jumpToMessage(id));
+        updateComposerActions();
+    }
+
+    private void setSendingEdit(boolean pending) {
+        sending = pending;
+        // An already open picker can still insert into a disabled field.
+        if (pending && composerTools != null) composerTools.onBackPressed(true);
+        editDone.setContentDescription(pending ? "正在提交修改" : "提交修改");
+        editDone.setLoading(pending, ChatActivityEnterView.SendButton.INFINITE_LOADING);
+        composer.getEditField().setEnabled(!pending);
+        composer.getEmojiButton().setEnabled(!pending);
+        composer.getAttachButton().setEnabled(!pending);
+        replyPanel.setCancelEnabled(!pending);
+        updateComposerActions();
     }
 
     private void forgetEdit() {
@@ -2717,10 +2753,11 @@ public class ChatChannelFragment extends BaseFragment {
     private void endEdit() {
         CharSequence draft = draftBeforeEdit;
         forgetEdit();
-        if (replyPanel != null) replyPanel.hide();
         // setFieldText synchronously saves the draft, including the current reply target.
         restoreDraftReplyTarget();
+        if (replyTargetId == null && replyPanel != null) replyPanel.hide();
         if (composer != null) composer.setFieldText(draft == null ? "" : draft);
+        updateComposerActions();
     }
 
     /** The reply target the saved draft carried, back on the panel after an edit. */
@@ -2753,15 +2790,13 @@ public class ChatChannelFragment extends BaseFragment {
                     }
                 }
             }
-            sending = false;
-            updateComposerVisibility();
+            if (kind.equals("edit")) setSendingEdit(false);
             if (done != null) done.run();
             else loadMessages(id, null, true, false);
             return kotlin.Unit.INSTANCE;
         }, error -> {
             if (epoch != loadEpoch || isFinished) return kotlin.Unit.INSTANCE;
-            sending = false;
-            updateComposerVisibility();
+            if (kind.equals("edit")) setSendingEdit(false);
             showError(kind.equals("react") ? "回应失败" : kind.equals("edit") ? "编辑失败" : "删除失败", error);
             return kotlin.Unit.INSTANCE;
         });
@@ -3679,7 +3714,7 @@ public class ChatChannelFragment extends BaseFragment {
             if (showFailedMenu(cell, x, y)) return;
             if (isFinished || !bubbles.contains(object) || isPending(object) || selection.isInSelectionMode()) return;
             java.util.List<io.github.baba983.nativedo.topic.DiscourseReactionUi.Action> actions = new ArrayList<>();
-            if (isComposerShown() && !sending) {
+            if (isComposerShown() && !sending && editingMessage == null) {
                 actions.add(action(org.telegram.messenger.R.drawable.menu_reply, "回复", () -> replyTo(object)));
             }
             boolean selectable = SiteTextSelection.hasText(object);
@@ -3893,7 +3928,7 @@ public class ChatChannelFragment extends BaseFragment {
 
         @Override
         public boolean canSendVoice() {
-            return !sending && !joining && stagedAttachments.isEmpty() && channel != null
+            return editingMessage == null && !sending && !joining && stagedAttachments.isEmpty() && channel != null
                     && channel.getCanPost() && lastSessionState instanceof AppSessionState.Authenticated;
         }
 

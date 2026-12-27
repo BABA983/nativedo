@@ -6924,16 +6924,11 @@ public class TopicFragment extends BaseFragment
         editFloor = -1;
         editPostId = -1;
         editPostNumber = null;
-        if (replyPanel != null) {
-            replyPanel.hide();
-        }
         TopicReplyDraft backup = editReplyBackup;
         editReplyBackup = null;
         setFieldTextSilently(backup == null ? "" : backup.getRaw());
         replyToPostNumber = backup == null ? null : backup.getReplyToPostNumber();
-        if (replyToPostNumber != null) {
-            applyReplyTarget();
-        }
+        fallbackFieldPanel();
         updateComposerActions();
         saveDraft();
     }
