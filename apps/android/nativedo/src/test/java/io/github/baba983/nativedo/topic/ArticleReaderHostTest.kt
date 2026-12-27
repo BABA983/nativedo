@@ -29,9 +29,12 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.util.ReflectionHelpers
 import org.telegram.messenger.AndroidUtilities.dp
 import org.telegram.messenger.ApplicationLoader
+import org.telegram.messenger.LocaleController
+import org.telegram.messenger.R
 import org.telegram.messenger.RichMessageLayout
 import org.telegram.ui.ActionBar.ActionBarMenuItem
 import org.telegram.ui.ActionBar.BaseFragment
+import org.telegram.ui.ActionBar.BottomSheet
 import org.telegram.ui.Cells.ChatMessageCell
 import org.telegram.ui.Cells.TextSelectionHelper
 import org.telegram.ui.Components.AnimatedTextView
@@ -132,6 +135,57 @@ internal class ArticleReaderHostTest {
         val line = part.layout.getLineForOffset(at)
         touch(action, part.x + part.layout.getPrimaryHorizontal(at),
             part.y + (part.layout.getLineTop(line) + part.layout.getLineBottom(line)) / 2f)
+    }
+
+    @Test fun readerLocalizesDatesAndKeepsOnlySafeCodeLanguagesAfterCleaning() {
+        openReader(topic("<p><span class='discourse-local-date' data-date='2030-03-04' data-format='YYYY/MM/DD'>fallback</span></p>" +
+            "<pre lang='kotlin'><code class='lang-java'>val x = 1\n  next()</code></pre>" +
+            "<pre lng='python'>print(2)</pre><pre language='c++' lang='java'>int x;</pre>" +
+            "<pre lang='bad hint'>literal</pre><pre><code class='lang-auto'>plain</code></pre>" +
+            "<p>${"Additional text for reading. ".repeat(25)}</p>"))
+        fun checkPage() {
+            assertTrue("2030/03/04" in layout().joinedText)
+            assertFalse("fallback" in layout().joinedText)
+            val blocks = layout().blocks.filterIsInstance<RichMessageLayout.RichPreformattedBlock>()
+            assertEquals(listOf("kotlin", "python", "c++", "", ""), blocks.map { it.language.orEmpty() })
+            assertEquals("val x = 1\n  next()", blocks.first().plain.toString())
+        }
+        checkPage()
+        tap("放大字号")
+        checkPage()
+    }
+
+    @Test fun readerLinkHoldOffersCopyAndNativeOpenWithoutSelectingOrTappingOnRelease() {
+        val target = site.url("t/778899?test=a+b%20c")
+        val owner = topic("<p><a href='/t/111111'>Other</a> and <a href='$target'>Related</a></p>" +
+            "<p>${"Additional text for reading. ".repeat(25)}</p>")
+        openReader(owner)
+        tap("放大字号")
+        val reader = harness.topFragment() as ArticleReader
+        val delay = ViewConfiguration.getLongPressTimeout().toLong() + 500
+        touchText(MotionEvent.ACTION_DOWN, "Related", 3)
+        touchText(MotionEvent.ACTION_CANCEL, "Related", 3)
+        harness.idleClock(delay)
+        assertNull(reader.visibleDialog)
+        fun hold(): BottomSheet {
+            touchText(MotionEvent.ACTION_DOWN, "Related", 3)
+            harness.idleClock(delay)
+            touchText(MotionEvent.ACTION_UP, "Related", 3)
+            assertSame(reader, harness.topFragment())
+            assertFalse(selection().isInSelectionMode)
+            val sheet = reader.visibleDialog as BottomSheet
+            assertEquals(listOf(R.string.Open, R.string.Copy).map { LocaleController.getString(it) },
+                sheet.itemViews.map { it.textView.text.toString() })
+            return sheet
+        }
+        hold().dismissWithButtonClick(1)
+        harness.idleClock(600)
+        val clipboard = harness.activity.getSystemService(ClipboardManager::class.java)
+        assertEquals(target, clipboard.primaryClip!!.getItemAt(0).text.toString())
+        assertSame(reader, harness.topFragment())
+        site.serveSinglePost(778899L) { it.put("cooked", "<p>Destination</p>") }
+        hold().dismissWithButtonClick(0)
+        harness.await("native linked topic") { harness.visibleFragment() is TopicFragment && harness.visibleFragment() !== owner }
     }
 
     // Stripping class/start flattens TeX and restarts a continued list. Restoring all
@@ -696,6 +750,11 @@ internal class ArticleReaderHostTest {
         touchText(MotionEvent.ACTION_DOWN, "Unsent", 2)
         touchText(MotionEvent.ACTION_UP, "Unsent", 2)
         assertTrue(harness.visibleFragment() is ArticleReader)
+        touchText(MotionEvent.ACTION_DOWN, "Unsent", 2)
+        harness.idleClock(ViewConfiguration.getLongPressTimeout().toLong() + 100)
+        touchText(MotionEvent.ACTION_UP, "Unsent", 2)
+        assertNull(harness.topFragment()!!.visibleDialog)
+        selection().clear(true)
         harness.renderApp("$name-markdown-preview")
         val body = views().filterIsInstance<TextSelectionHelper.ArticleSelectableView>().single()
         assertTrue(selection().selectChildRange(body, 0, 0, 0, 3))

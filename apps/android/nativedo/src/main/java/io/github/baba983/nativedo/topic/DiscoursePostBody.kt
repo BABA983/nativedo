@@ -278,7 +278,8 @@ object DiscoursePostBody {
     }
 
     /** Discourse writes a fenced block's language as a `lang-*` / `language-*` class. */
-    private val LANGUAGE_CLASS = Regex("(?:^|\\s)(?:lang|language)-([A-Za-z0-9#+._-]+)(?=\\s|$)")
+    private val LANGUAGE = Regex("[A-Za-z0-9#+._-]+")
+    private val LANGUAGE_CLASS = Regex("(?:^|\\s)(?:lang|language)-($LANGUAGE)(?=\\s|$)")
 
     /**
      * Moves a fenced block's language from the `lang-*` class Discourse writes onto the `language`
@@ -287,11 +288,13 @@ object DiscoursePostBody {
      */
     private fun normalizeCodeLanguage(body: Element) {
         for (pre in body.select("pre")) {
-            // `RichHtml` reads any of these; don't override a language the cook already carries.
-            if (listOf("language", "lang", "lng").any { !pre.attr(it).isBlank() }) continue
-            val language = codeLanguageOf(pre.attr("class"))
+            // Keep RichHtml's precedence, but only the canonical attribute survives reader cleaning.
+            val language = listOf("language", "lang", "lng").firstNotNullOfOrNull { name ->
+                pre.attr(name).trim().takeIf { LANGUAGE.matches(it) && !it.equals("auto", ignoreCase = true) }
+            } ?: codeLanguageOf(pre.attr("class"))
                 ?: codeLanguageOf(pre.selectFirst("code")?.attr("class").orEmpty())
-            if (!language.isNullOrBlank()) pre.attr("language", language)
+            pre.removeAttr("lang").removeAttr("lng")
+            if (language == null) pre.removeAttr("language") else pre.attr("language", language)
         }
     }
 

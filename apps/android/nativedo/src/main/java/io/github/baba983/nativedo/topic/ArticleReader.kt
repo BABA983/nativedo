@@ -13,6 +13,7 @@ import android.view.Gravity
 import android.view.Menu
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -35,6 +36,7 @@ import org.jsoup.safety.Safelist
 import org.telegram.messenger.AndroidUtilities
 import org.telegram.messenger.AndroidUtilities.dp
 import org.telegram.messenger.AndroidUtilities.addToClipboard
+import org.telegram.messenger.LocaleController
 import org.telegram.messenger.MessageObject
 import org.telegram.messenger.R
 import org.telegram.messenger.RichMessageLayout
@@ -44,6 +46,7 @@ import org.telegram.messenger.browser.Browser
 import org.telegram.ui.ActionBar.ActionBar
 import org.telegram.ui.ActionBar.ActionBarMenuItem
 import org.telegram.ui.ActionBar.BaseFragment
+import org.telegram.ui.ActionBar.BottomSheet
 import org.telegram.ui.ActionBar.Theme
 import org.telegram.ui.Cells.ChatMessageCell
 import org.telegram.ui.Cells.TextSelectionHelper
@@ -121,6 +124,7 @@ class ArticleReader private constructor(
             // own # handler requires a ChatMessageCell and would otherwise consume the tap.
             for (link in doc.select("a[href^=#]")) link.attr("href", "/t/$topicId${link.attr("href")}")
             for (image in doc.select("img")) image.replaceWith(TextNode(image.attr("alt").ifBlank { "［图片］" }))
+            if (!draftPreview) DiscourseDates.localize(doc.body())
             for (wrapper in doc.select("span, div")) {
                 if (!draftPreview && wrapper.hasClass("math")) wrapper.attr("class", "math")
                 else wrapper.removeAttr("class")
@@ -571,6 +575,18 @@ class ArticleReader private constructor(
         if (screen != null) presentFragment(screen) else Browser.openUrl(parentActivity, target)
     }
 
+    private fun showLinkActions(target: String) {
+        val activity = parentActivity ?: return
+        if (positionKey == null || isFinished || isPaused || beforeFind != null) return
+        val sheet = BottomSheet.Builder(activity, false, resourceProvider)
+            .setTitle(android.net.Uri.decode(target))
+            .setTitleMultipleLines(true)
+            .setItems(arrayOf(LocaleController.getString(R.string.Open), LocaleController.getString(R.string.Copy))) { _, which ->
+                if (which == 0) openLink(target) else addToClipboard(target)
+            }
+        showDialog(sheet.create())
+    }
+
     private fun copyCode(code: String) {
         if (code.isNotEmpty() && addToClipboard(code)) BulletinFactory.of(this).createCopyBulletin("代码已复制").show()
     }
@@ -826,7 +842,33 @@ class ArticleReader private constructor(
 
         private inner class Body(context: Context) : View(context), TextSelectionHelper.ArticleSelectableView {
             override fun onAttachedToWindow() { super.onAttachedToWindow(); rich?.attach(this) }
-            override fun onDetachedFromWindow() { selection.clear(true); rich?.detach(this); super.onDetachedFromWindow() }
+            override fun onDetachedFromWindow() {
+                cancelLinkPress()
+                selection.clear(true)
+                rich?.detach(this)
+                super.onDetachedFromWindow()
+            }
+
+            // RichMessageLayout handles haptics and suppresses the tap, but dispatches a long
+            // press only to a chat cell. Follow its pressed text rather than selecting the URL.
+            private var linkPress: Runnable? = null
+
+            private fun cancelLinkPress() {
+                linkPress?.let { removeCallbacks(it) }
+                linkPress = null
+            }
+
+            private fun trackLink(layout: RichMessageLayout, event: MotionEvent) {
+                if (!layout.isPressingLink) return
+                val part = layout.textBlocks.firstOrNull { it is RichMessageLayout.Text && it.isPressingLink } ?: return
+                val text = part.layout.text as? Spannable ?: return
+                val line = part.layout.getLineForVertical(event.y.toInt() - part.y)
+                val offset = part.layout.getOffsetForHorizontal(line, event.x - part.x)
+                val link = text.getSpans(offset, offset, ReaderLink::class.java).firstOrNull() ?: return
+                linkPress = Runnable {
+                    if (rich === layout && layout.isPressingLink) showLinkActions(link.url)
+                }.also { postDelayed(it, ViewConfiguration.getLongPressTimeout().toLong()) }
+            }
 
             override fun fillTextLayoutBlocks(blocks: ArrayList<TextSelectionHelper.TextLayoutBlock>) {
                 rich?.let { blocks.addAll(it.textBlocks) }
@@ -849,6 +891,7 @@ class ArticleReader private constructor(
 
             override fun onTouchEvent(event: MotionEvent): Boolean {
                 val layout = rich ?: return false
+                if (event.actionMasked != MotionEvent.ACTION_MOVE) cancelLinkPress()
                 if (beforeFind != null) return true
                 if (selection.isInSelectionMode) {
                     if (!handles.checkOnTap(event)) handles.onTouchEvent(event)
@@ -857,10 +900,11 @@ class ArticleReader private constructor(
                     layout.onTouchEvent(cancel)
                     cancel.recycle()
                 } else {
-                    selection.onTouchEvent(event)
                     // reposition() replaces joinedText, but without a chat cell it only invalidates.
                     val visible = layout.joinedText
                     layout.onTouchEvent(event)
+                    if (event.actionMasked == MotionEvent.ACTION_DOWN) trackLink(layout, event)
+                    if (linkPress == null) selection.onTouchEvent(event)
                     if (layout.joinedText !== visible) {
                         selection.clear(true)
                         bindBlocks(layout)
