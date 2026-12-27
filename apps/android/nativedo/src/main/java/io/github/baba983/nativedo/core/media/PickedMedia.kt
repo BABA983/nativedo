@@ -4,22 +4,38 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /** A file the user picked: our own copy in the cache, with the name the picker reported. */
-data class PickedMedia(
+class PickedMedia(
     val file: File,
     val name: String,
     val mimeType: String?,
-)
+    private val inUse: MutableSet<String>? = null,
+) {
+    internal fun release() {
+        inUse?.remove(file.absolutePath)
+    }
+
+    fun discard() {
+        release()
+        file.delete()
+    }
+}
 
 /**
  * Copies a picker's content URI into the app cache, because the upload needs a path and a name we
- * own. A read that fails cleans up after itself and reports null, so the caller can say so instead
- * of uploading half a file.
+ * own. Each copy gets a unique path and a single owner, from the first read through discard.
  */
 object PickedMediaResolver {
 
-    fun resolve(context: Context, uri: Uri): PickedMedia? {
+    class InsufficientSpace : IOException("本地存储空间不足，无法复制附件")
+
+    suspend fun resolve(context: Context, uri: Uri, inUse: MutableSet<String>): PickedMedia {
         val reported = displayName(context, uri)
         val name = (reported ?: uri.lastPathSegment?.substringAfterLast('/') ?: DEFAULT_NAME)
             .substringAfterLast('/')
@@ -30,19 +46,36 @@ object PickedMediaResolver {
             null
         }
         val directory = File(context.cacheDir, CACHE_DIR)
-        val target = try {
-            directory.mkdirs()
-            File.createTempFile("pick-", ".${name.substringAfterLast('.', "tmp").take(16)}", directory)
-        } catch (error: Exception) {
-            return null
+        directory.mkdirs()
+        val target = File.createTempFile("pick-", ".${name.substringAfterLast('.', "tmp").take(16)}", directory)
+        val picked = PickedMedia(target, name, mimeType ?: mediaMimeTypeFor(name), inUse)
+        inUse.add(target.absolutePath)
+        try {
+            val input = context.contentResolver.openInputStream(uri) ?: throw IOException("无法读取所选文件")
+            input.use { source ->
+                target.outputStream().use { sink -> copyWithinSpace(source, sink, target.usableSpace) }
+            }
+            return picked
+        } catch (error: Throwable) {
+            picked.discard()
+            throw error
         }
-        return try {
-            val input = checkNotNull(context.contentResolver.openInputStream(uri))
-            input.use { source -> target.outputStream().use { sink -> source.copyTo(sink) } }
-            PickedMedia(file = target, name = name, mimeType = mimeType ?: mediaMimeTypeFor(name))
-        } catch (error: Exception) {
-            target.delete()
-            null
+    }
+
+    // Providers need not report an accurate length. Probe one extra byte to distinguish an exact
+    // fit from overflow; a concurrent writer can still exhaust space, handled like any failed IO.
+    internal suspend fun copyWithinSpace(source: InputStream, sink: OutputStream, available: Long) {
+        var remaining = available
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val length = if (remaining < buffer.size) remaining.toInt() + 1 else buffer.size
+            val count = source.read(buffer, 0, length)
+            if (count < 0) return
+            if (count == 0) throw IOException("无法读取所选文件")
+            if (count > remaining) throw InsufficientSpace()
+            sink.write(buffer, 0, count)
+            remaining -= count
         }
     }
 

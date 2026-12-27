@@ -19,9 +19,11 @@ import java.security.MessageDigest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Request
+import org.telegram.messenger.AutoDeleteMediaTask
 import org.telegram.messenger.FileLoader
 
 /**
@@ -264,25 +266,28 @@ object ChatLoader {
         val generation = container.sessionCoordinator.currentRequestContext().generation
         val owner = container.sessionStore.snapshot()?.username
         scope.launch {
-            val picked = runCatching {
-                withContext(Dispatchers.IO) { PickedMediaResolver.resolve(appContext, uri) }
-            }.getOrElse { error ->
-                releasePermission?.run()
-                onFailed(error)
+            // Record ownership before dispatching back: cancellation can drop a withContext result.
+            var pending: PickedMedia? = null
+            val picked = try {
+                try {
+                    withContext(Dispatchers.IO) {
+                        PickedMediaResolver.resolve(appContext, uri, AutoDeleteMediaTask.usingFilePaths)
+                            .also { pending = it }
+                    }
+                } finally {
+                    releasePermission?.run()
+                }
+            } catch (error: Exception) {
+                pending?.discard()
+                ensureActive()
+                // Provider exception text can include a private path or URI.
+                onFailed(if (error is PickedMediaResolver.InsufficientSpace) error else IOException("无法读取所选文件"))
                 return@launch
             }
-            // The copy is what makes the grant disposable: hand it back now, and not one moment
-            // earlier, because the provider's stream was still being read above.
-            releasePermission?.run()
-            if (picked == null) {
-                onFailed(IOException("无法读取所选文件"))
-                return@launch
-            }
-            val currentOwner = container.sessionStore.snapshot()?.username
             if (generation != container.sessionCoordinator.currentRequestContext().generation ||
-                currentOwner != owner
+                container.sessionStore.snapshot()?.username != owner
             ) {
-                picked.file.delete()
+                picked.discard()
                 onFailed(IOException("登录状态已改变，请重新选择附件"))
                 return@launch
             }

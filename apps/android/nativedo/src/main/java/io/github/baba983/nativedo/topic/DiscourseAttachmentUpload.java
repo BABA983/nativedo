@@ -69,11 +69,11 @@ public final class DiscourseAttachmentUpload {
             void next(Runnable grant) {
                 ChatLoader.INSTANCE.stageAttachment(container, context, remaining.next(), grant, picked -> {
                     if (!stillOwned()) {
-                        picked.getFile().delete();
+                        picked.discard();
                         return kotlin.Unit.INSTANCE;
                     }
                     DiscourseLoader.INSTANCE.uploadReplyMedia(container, picked, markup -> {
-                        picked.getFile().delete();
+                        picked.discard();
                         if (stillOwned()) {
                             sink.onUploaded(markup);
                             if (remaining.hasNext()) next(null);
@@ -81,7 +81,7 @@ public final class DiscourseAttachmentUpload {
                         }
                         return kotlin.Unit.INSTANCE;
                     }, error -> {
-                        picked.getFile().delete();
+                        picked.discard();
                         failed(error);
                         return kotlin.Unit.INSTANCE;
                     });

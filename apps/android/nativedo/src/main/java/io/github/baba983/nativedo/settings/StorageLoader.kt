@@ -55,6 +55,15 @@ object StorageLoader {
             .distinct()
     }
 
+    // FileLoader falls back to the private cache when external storage is unavailable.
+    // Scratch files still follow their own grace period and must not be counted twice.
+    internal fun mediaChildren(dir: File): List<File> {
+        val privateCache = dir == ApplicationLoader.applicationContext.cacheDir
+        return dir.listFiles().orEmpty().filterNot {
+            it.name == "drafts" || (privateCache && it.name in StorageJanitor.TEMP_DIRS)
+        }
+    }
+
     private fun sizeOf(file: File?): Long {
         if (file == null || !file.exists()) {
             return 0L
@@ -62,9 +71,7 @@ object StorageLoader {
         if (file.isFile) {
             return file.length()
         }
-        var total = 0L
-        file.listFiles()?.forEach { child -> total += sizeOf(child) }
-        return total
+        return mediaChildren(file).sumOf { sizeOf(it) }
     }
 
     /** Measures the three groups off the UI thread and answers on the calling (main) thread. */
@@ -99,24 +106,10 @@ object StorageLoader {
     fun clear(onDone: (Long) -> Unit) {
         scope.launch {
             val freed = withContext(Dispatchers.IO) {
-                var freed = 0L
-                for (dir in cacheDirs()) {
-                    val children = dir.listFiles() ?: continue
-                    for (child in children) {
-                        if (child.name == "drafts") {
-                            continue
-                        }
-                        val before = sizeOf(child)
-                        if (deleteRecursively(child)) {
-                            freed += before
-                        }
-                    }
+                val freed = cacheDirs().sumOf { dir ->
+                    mediaChildren(dir).sumOf { StorageJanitor.clearUnused(it) }
                 }
-                // Scratch files written in the last hour may still be an upload or a recording in
-                // progress; anything older is abandoned and goes with the cache.
-                val before = tempDirs().sumOf { sizeOf(it) }
-                StorageJanitor.sweepTemp(ApplicationLoader.applicationContext, System.currentTimeMillis() - HOUR_MS)
-                freed + before - tempDirs().sumOf { sizeOf(it) }
+                freed + StorageJanitor.sweepTemp(ApplicationLoader.applicationContext, System.currentTimeMillis() - HOUR_MS)
             }
             runCatching { ImageLoader.getInstance().clearMemory() }
             onDone(freed)
@@ -128,11 +121,4 @@ object StorageLoader {
         StorageJanitor.TEMP_DIRS.map { File(ApplicationLoader.applicationContext.cacheDir, it) }
 
     private const val HOUR_MS = 60L * 60 * 1000
-
-    private fun deleteRecursively(file: File): Boolean {
-        if (file.isDirectory) {
-            file.listFiles()?.forEach { child -> deleteRecursively(child) }
-        }
-        return file.delete()
-    }
 }

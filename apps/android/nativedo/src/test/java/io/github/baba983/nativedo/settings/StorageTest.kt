@@ -32,6 +32,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 import org.telegram.messenger.ApplicationLoader
+import org.telegram.messenger.AutoDeleteMediaTask
 import org.telegram.messenger.FileLoader
 import org.telegram.ui.ActionBar.AlertDialog
 import org.telegram.ui.MainTabsLayout
@@ -115,6 +116,46 @@ internal class StorageTest {
         harness.await("only the confirmed three-day limit removes the old file") { !cached.exists() }
         assertTrue(StorageJanitor.keepDays(harness.context) == 3)
         assertTrue(StorageJanitor.limitMb(harness.context) == 1024)
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun manualAndAutomaticCleanupSkipLockedFilesButDeleteTheirStaleNeighbours() {
+        bootToSettings()
+        val cache = FileLoader.checkDirectory(FileLoader.MEDIA_DIR_CACHE)!!
+        val media = File(cache, "nested-media").apply { mkdirs() }
+        val uploads = File(harness.context.cacheDir, "reply-media").apply { mkdirs() }
+        fun stale(parent: File, name: String) = File(parent, name).apply {
+            writeBytes(ByteArray(123))
+            assertTrue(setLastModified(System.currentTimeMillis() - 10 * 86_400_000L))
+        }
+        val locked = listOf(stale(media, "busy.bin"), stale(uploads, "retry.bin"))
+        val recent = File(uploads, "fresh.bin").apply { writeText("new") }
+        locked.forEach { AutoDeleteMediaTask.lockFile(it) }
+        try {
+            val expired = listOf(stale(media, "expired.bin"), stale(uploads, "orphan.bin"))
+            var done = false
+            StorageJanitor.update(harness.context, 3, 0) { done = true }
+            harness.await("the automatic sweep") { done }
+            assertTrue(expired.none { it.exists() })
+            assertTrue(locked.all { it.exists() })
+
+            val stale = listOf(stale(media, "unused.bin"), stale(uploads, "abandoned.bin"))
+            var freed: Long? = null
+            StorageLoader.clear { freed = it }
+            harness.await("the manual sweep") { freed != null }
+            assertTrue(freed!! >= 246L)
+            assertTrue(stale.none { it.exists() })
+            assertTrue(locked.all { it.exists() })
+            assertTrue(recent.exists())
+        } finally {
+            locked.forEach { AutoDeleteMediaTask.unlockFile(it) }
+        }
+        var cleared = false
+        StorageLoader.clear { cleared = true }
+        harness.await("the copies are eligible again") { cleared }
+        assertTrue(locked.none { it.exists() })
+        assertTrue(recent.exists())
         harness.assertNoTelegramSideEffects()
     }
 

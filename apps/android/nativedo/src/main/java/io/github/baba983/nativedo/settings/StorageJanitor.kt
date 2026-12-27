@@ -93,7 +93,7 @@ object StorageJanitor {
         var remaining = files.values.toMutableList()
         if (keepDays > 0) {
             val cutoff = now - keepDays * DAY_MS
-            remaining = remaining.filterNot { it.lastModified() < cutoff && it.delete() }.toMutableList()
+            remaining = remaining.filterNot { it.lastModified() < cutoff && deleteUnused(it) }.toMutableList()
         }
         if (limitMb > 0) {
             val limit = limitMb * 1024L * 1024L
@@ -101,36 +101,48 @@ object StorageJanitor {
             for (file in remaining.sortedBy { it.lastModified() }) {
                 if (total <= limit) break
                 val size = file.length()
-                if (file.delete()) total -= size
+                if (deleteUnused(file)) total -= size
             }
         }
     }
 
     private fun collect(dir: File, into: MutableMap<String, File>) {
-        val children = dir.listFiles() ?: return
+        val children = StorageLoader.mediaChildren(dir)
         for (child in children) {
             if (child.isDirectory) {
-                if (child.name != "drafts") collect(child, into)
+                collect(child, into)
             } else if (child.name != ".nomedia" && !AutoDeleteMediaTask.usingFilePaths.contains(child.absolutePath)) {
                 into[child.absolutePath] = child
             }
         }
     }
 
-    /** Deletes the app's scratch files last written before [cutoff]: work that newer is still in flight. */
-    internal fun sweepTemp(context: Context, cutoff: Long) {
-        for (name in TEMP_DIRS) {
-            File(context.cacheDir, name).listFiles()?.forEach { file ->
-                if (file.lastModified() < cutoff) file.deleteRecursively()
-            }
+    // A file may have acquired an owner since the size scan.
+    private fun deleteUnused(file: File): Boolean =
+        file.absolutePath !in AutoDeleteMediaTask.usingFilePaths && file.delete()
+
+    /** Count only deleted bytes: a locked descendant can keep its directory alive. */
+    internal fun clearUnused(file: File, cutoff: Long = Long.MAX_VALUE): Long {
+        if (file.absolutePath in AutoDeleteMediaTask.usingFilePaths) return 0L
+        if (file.isDirectory) {
+            val bytes = StorageLoader.mediaChildren(file).sumOf { clearUnused(it, cutoff) }
+            if (file.lastModified() < cutoff) deleteUnused(file)
+            return bytes
         }
+        val size = file.length()
+        return if (file.lastModified() < cutoff && deleteUnused(file)) size else 0L
+    }
+
+    /** Age alone cannot distinguish an abandoned copy from a draft still awaiting retry. */
+    internal fun sweepTemp(context: Context, cutoff: Long): Long = TEMP_DIRS.sumOf { name ->
+        File(context.cacheDir, name).listFiles()?.sumOf { clearUnused(it, cutoff) } ?: 0L
     }
 
     private fun sweepLogs(now: Long) {
         if (!BuildVars.LOGS_ENABLED) return
         val dir = AndroidUtilities.getLogsDir() ?: return
         dir.listFiles()?.forEach { file ->
-            if (file.isFile && file.lastModified() < now - LOG_KEEP_MS) file.delete()
+            if (file.isFile && file.lastModified() < now - LOG_KEEP_MS) deleteUnused(file)
         }
     }
 

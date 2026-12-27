@@ -1,5 +1,6 @@
 package io.github.baba983.nativedo.feature.chat.data
 
+import io.github.baba983.nativedo.core.media.PickedMedia
 import java.io.File
 
 /** Where one staged chat attachment stands on its way to the site. */
@@ -27,10 +28,12 @@ enum class ChatAttachmentState {
  */
 class StagedChatAttachment internal constructor(
     val id: Long,
-    val file: File,
-    val name: String,
-    val mimeType: String?,
+    internal val picked: PickedMedia,
 ) {
+    val file: File get() = picked.file
+    val name: String get() = picked.name
+    val mimeType: String? get() = picked.mimeType
+
     var state: ChatAttachmentState = ChatAttachmentState.Staged
         private set
 
@@ -102,19 +105,20 @@ class ChatAttachmentStaging {
 
     fun find(id: Long): StagedChatAttachment? = slots[id]
 
-    /** Adds a private copy; the caller has already staged its bytes and owns the file until then. */
-    fun stage(id: Long, file: File, name: String, mimeType: String?): StagedChatAttachment {
-        val item = StagedChatAttachment(id, file, name, mimeType)
+    /** Keep the copy locked across both failed uploads and failed message writes. */
+    fun stage(id: Long, picked: PickedMedia): StagedChatAttachment {
+        val item = StagedChatAttachment(id, picked)
         slots[id] = item
         return item
     }
 
     /** Drops [id] from the staging; the caller deletes its private copy. */
-    fun remove(id: Long): StagedChatAttachment? = slots.remove(id)
+    fun remove(id: Long): StagedChatAttachment? = slots.remove(id)?.also { it.picked.release() }
 
     /** Drops everything; the caller deletes the copies this answers. */
     fun clear(): List<StagedChatAttachment> {
         val removed = items()
+        removed.forEach { it.picked.release() }
         slots.clear()
         return removed
     }

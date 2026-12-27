@@ -2085,11 +2085,10 @@ public class ChatChannelFragment extends BaseFragment {
                 picked -> {
                     if (epoch != loadEpoch || isFinished) {
                         stagedAttachments.remove(slot);
-                        picked.getFile().delete();
+                        picked.discard();
                         return kotlin.Unit.INSTANCE;
                     }
-                    StagedChatAttachment staged = stagedAttachments.stage(slot,
-                            picked.getFile(), picked.getName(), picked.getMimeType());
+                    StagedChatAttachment staged = stagedAttachments.stage(slot, picked);
                     uploadStagedAttachment(staged, epoch);
                     return kotlin.Unit.INSTANCE;
                 },

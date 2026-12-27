@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import io.github.baba983.nativedo.app.NativeDo
+import io.github.baba983.nativedo.core.media.PickedMediaResolver
 import io.github.baba983.nativedo.core.session.SessionExpiredReason
 import io.github.baba983.nativedo.feature.chat.data.ChatAttachmentState
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
@@ -21,11 +22,16 @@ import io.github.baba983.nativedo.harness.shadows.ShadowSQLiteCursor
 import io.github.baba983.nativedo.harness.shadows.ShadowSQLiteDatabase
 import io.github.baba983.nativedo.harness.shadows.ShadowSQLitePreparedStatement
 import io.github.baba983.nativedo.harness.shadows.ShadowUtilities
+import io.github.baba983.nativedo.settings.StorageJanitor
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.net.URLDecoder
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -40,6 +46,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 import org.telegram.messenger.ApplicationLoader
+import org.telegram.messenger.AutoDeleteMediaTask
 import org.telegram.ui.Components.BackupImageView
 import org.telegram.ui.Components.ChatActivityEnterView
 import org.telegram.ui.PhotoViewer
@@ -100,6 +107,74 @@ internal class ChatAttachmentTest {
     fun tearDown() {
         NativeDo.setContainerFactory { context -> site.authenticatedContainer(context) }
         site.stop()
+    }
+
+    @Test
+    fun localSpaceAllowsAnExactFitAndStopsAtTheFirstExcessByte() = runBlocking {
+        for (budget in listOf(0, DEFAULT_BUFFER_SIZE, DEFAULT_BUFFER_SIZE + 1)) {
+            val bytes = ByteArray(budget) { 42 }
+            val exact = ByteArrayOutputStream()
+            PickedMediaResolver.copyWithinSpace(ByteArrayInputStream(bytes), exact, budget.toLong())
+            assertTrue(bytes.contentEquals(exact.toByteArray()))
+            val longer = ByteArrayInputStream(bytes + byteArrayOf(1, 2))
+            val partial = ByteArrayOutputStream()
+            val failure = runCatching {
+                PickedMediaResolver.copyWithinSpace(longer, partial, budget.toLong())
+            }.exceptionOrNull()
+            assertTrue(failure is IOException)
+            assertTrue(partial.size() <= budget)
+            assertEquals("no more than one byte of lookahead", 1, longer.available())
+        }
+    }
+
+    @Test
+    fun aFailedOrCancelledCopyLeavesNeitherPartialBytesNorALock() {
+        serveJoinedChannel()
+        site.serveJson("chat/api/channels/71/messages.json", harness.fixture("chat-messages.json"))
+        val fragment = openChannel()
+        harness.await("the messages") { fragment.messageCount() == 3 }
+        val dir = File(harness.context.cacheDir, "reply-media")
+        val locks = AutoDeleteMediaTask.usingFilePaths
+        val before = dir.listFiles().orEmpty().toSet()
+        fun partial() = dir.listFiles().orEmpty().single { it !in before }
+        lateinit var failed: File
+        var releases = 0
+        val broken = object : ByteArrayInputStream(byteArrayOf(1)) {
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (available() == 0) {
+                    failed = partial()
+                    throw IOException("provider stopped")
+                }
+                return super.read(b, off, len)
+            }
+        }
+        fragment.attachMediaUri(contentUri("broken.txt", broken)) { releases++ }
+        harness.await("the failed copy returns its grant") { releases > 0 }
+        assertEquals(1, releases)
+        assertFalse(failed.exists())
+        assertFalse(failed.absolutePath in locks)
+
+        lateinit var cancelled: File
+        runBlocking {
+            val copy = launch {
+                val stream = object : ByteArrayInputStream(byteArrayOf(2)) {
+                    override fun read(b: ByteArray, off: Int, len: Int): Int {
+                        cancelled = partial()
+                        assertTrue(cancelled.absolutePath in locks)
+                        this@launch.cancel()
+                        return super.read(b, off, len)
+                    }
+                }
+                PickedMediaResolver.resolve(harness.context, contentUri("cancel.txt", stream), locks)
+            }
+            copy.join()
+            assertTrue(copy.isCancelled)
+        }
+        assertFalse(cancelled.exists())
+        assertFalse(cancelled.absolutePath in locks)
+        assertEquals(0, fragment.stagedAttachmentCountForTest())
+        assertFalse(site.requestPaths.contains("uploads.json"))
+        harness.assertNoTelegramSideEffects()
     }
 
     @Test
@@ -391,11 +466,19 @@ internal class ChatAttachmentTest {
         assertEquals("the text is untouched", "这个文件给你", fragment.composerTextForTest())
         assertTrue("the preview is kept for the retry", fragment.isAttachmentStripShownForTest())
 
+        val copy = fragment.stagedAttachmentFileForTest(0)
+        assertTrue(copy.absolutePath in AutoDeleteMediaTask.usingFilePaths)
+        assertTrue(copy.setLastModified(System.currentTimeMillis() - 2 * 86_400_000L))
+        StorageJanitor.sweepTemp(harness.context, System.currentTimeMillis() - 86_400_000L)
+        assertTrue("a retry still owns its old copy", copy.exists())
+
         accepted.set(true)
         fragment.sendForTest("这个文件给你")
         harness.await("the retried upload and the write") {
             site.requestPaths.count { it == "chat/71.json" } == 1 && fragment.stagedAttachmentCountForTest() == 0
         }
+        assertFalse(copy.absolutePath in AutoDeleteMediaTask.usingFilePaths)
+        assertFalse(copy.exists())
         assertEquals("the retry uploaded the file again, once", 2,
             site.requestPaths.count { it == "uploads.json" })
         assertEquals("the accepted upload is referenced",
@@ -574,8 +657,10 @@ internal class ChatAttachmentTest {
         }
         val copy = fragment.stagedAttachmentFileForTest(0)
 
+        assertTrue(copy.absolutePath in AutoDeleteMediaTask.usingFilePaths)
         fragment.removeStagedAttachmentForTest(0)
 
+        assertFalse(copy.absolutePath in AutoDeleteMediaTask.usingFilePaths)
         assertEquals("the preview is gone", 0, fragment.stagedAttachmentCountForTest())
         assertFalse("and so is its private copy", copy.exists())
         assertFalse("an accepted upload alone sends nothing", site.requestPaths.contains("chat/71.json"))
@@ -604,6 +689,7 @@ internal class ChatAttachmentTest {
 
         assertEquals("a stale preview does not outlive the account", 0,
             fragment.stagedAttachmentCountForTest())
+        assertFalse(copy.absolutePath in AutoDeleteMediaTask.usingFilePaths)
         assertFalse("its private copy goes with it", copy.exists())
         assertFalse("no write is made for it", site.requestPaths.contains("chat/71.json"))
         harness.assertNoTelegramSideEffects()

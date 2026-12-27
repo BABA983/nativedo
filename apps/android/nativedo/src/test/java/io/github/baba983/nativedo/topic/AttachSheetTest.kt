@@ -345,15 +345,22 @@ internal class AttachSheetTest {
         val progress = viewsUnder(composer.textFieldContainer)
             .filterIsInstance<org.telegram.ui.Components.ContextProgressView>()
             .single { it.contentDescription == "正在上传附件" }
+        val copies = File(harness.context.cacheDir, "reply-media")
+        val locks = org.telegram.messenger.AutoDeleteMediaTask.usingFilePaths
+        fun activeCopy() = copies.listFiles().orEmpty().single { it.absolutePath in locks }
+        lateinit var refused: File
         try {
             sheetWriteButton(sheet).performClick()
             harness.await("the first upload") { calls.get() == 1 }
+            val accepted = activeCopy()
             harness.idleClock(SETTLE_MS)
             harness.renderApp("topic-reply-upload-empty-busy")
             assertTrue(composer.fieldText.isNullOrEmpty() && progress.isShown && progress.width > 0)
             assertFalse(composer.sendButtonContainer.isShown)
             first.countDown()
             harness.await("the second photo to be in flight") { calls.get() == 2 }
+            assertFalse(accepted.exists() || accepted.absolutePath in locks)
+            refused = activeCopy()
             composer.sendMessage()
             repeat(25) { harness.frame(); harness.layoutApp(); harness.drawApp() }
             harness.renderApp("topic-reply-upload-batch-busy")
@@ -364,6 +371,7 @@ internal class AttachSheetTest {
         }
         harness.await("the refused second upload") { shownText().any { it.contains("回复失败") } }
         harness.idleClock(SETTLE_MS)
+        assertFalse(refused.exists() || refused.absolutePath in locks)
         assertFalse(progress.isShown)
         assertTrue(composer.sendButtonContainer.isShown)
         assertEquals(1, composer.fieldText.toString().lines().count { "upload://" in it })
