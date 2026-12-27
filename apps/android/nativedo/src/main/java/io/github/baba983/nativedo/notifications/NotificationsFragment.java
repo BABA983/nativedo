@@ -3,12 +3,14 @@ package io.github.baba983.nativedo.notifications;
 import android.content.Context;
 import android.os.Bundle;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 
 import androidx.annotation.NonNull;
 import androidx.core.view.ViewCompat;
+import androidx.recyclerview.widget.ItemTouchHelper;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -255,7 +257,19 @@ public class NotificationsFragment extends BaseFragment
             actionBar.setAddToContainer(false);
         }
 
-        listView = new RecyclerListView(context);
+        listView = new RecyclerListView(context) {
+            final ReadSwipe swipe = new ReadSwipe(this);
+
+            @Override public boolean dispatchTouchEvent(MotionEvent event) {
+                swipe.beforeDispatch(event);
+                boolean handled = super.dispatchTouchEvent(event);
+                // Reserve the edge for a row, but let FeedRefreshLayout take vertical pulls.
+                if (swipe.row != null && refreshLayout.getParent() != null) {
+                    refreshLayout.getParent().requestDisallowInterceptTouchEvent(true);
+                }
+                return handled;
+            }
+        };
         listView.setLayoutManager(new LinearLayoutManager(context));
         adapter = new NotificationAdapter();
         listView.setAdapter(adapter);
@@ -298,13 +312,14 @@ public class NotificationsFragment extends BaseFragment
             }
             NotificationItem item = items.get(position - rowsAbove());
             boolean opens = DiscourseNotifications.INSTANCE.hasDestination(item);
-            if (item.isRead() && !opens) {
+            boolean canRead = !item.isRead() && item.getId() > 0;
+            if (!canRead && !opens) {
                 return false;
             }
             org.telegram.ui.Components.ItemOptions.makeOptions(this, view)
                     .setScrimViewBackground(listView.getClipBackground(view))
-                    .addIf(!item.isRead(), org.telegram.messenger.R.drawable.msg_markread, "标为已读",
-                            () -> markRead(item, true))
+                    .addIf(canRead, org.telegram.messenger.R.drawable.msg_markread, "标为已读",
+                            () -> markRead(item, () -> showMarkReadFailure(item.getId())))
                     .addIf(opens, org.telegram.messenger.R.drawable.msg_openin, "打开", () -> open(item))
                     .setMinWidth(190)
                     .show();
@@ -615,7 +630,7 @@ public class NotificationsFragment extends BaseFragment
             openDestination(item);
         }
         if (!item.isRead()) {
-            markRead(item, !opens);
+            markRead(item, opens ? null : () -> showMarkReadFailure(item.getId()));
         }
     }
 
@@ -666,16 +681,81 @@ public class NotificationsFragment extends BaseFragment
         return kind != 0 && stateUi == null && (empty || !items.isEmpty()) ? 1 : 0;
     }
 
+    /** Like PrivateMessagesFragment's ArchiveSwipe, recover the cell even on a completed swipe. */
+    private final class ReadSwipe extends ItemTouchHelper.SimpleCallback {
+        final RecyclerListView list;
+        final ItemTouchHelper helper = new ItemTouchHelper(this);
+        View row;
+        RecyclerView.ViewHolder sliding;
+        NotificationItem item;
+        WriteGuard guard;
+        float startX;
+
+        ReadSwipe(RecyclerListView list) {
+            super(0, 0);
+            this.list = list;
+            helper.attachToRecyclerView(list);
+        }
+
+        void beforeDispatch(MotionEvent event) {
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                row = null;
+                startX = event.getX();
+                if (startX < list.getWidth() - AndroidUtilities.dp(72) || stateUi != null
+                        || allReadInFlight != null || !(lastSessionState instanceof AppSessionState.Authenticated)) return;
+                View child = list.findChildViewUnder(startX, event.getY());
+                if (!(child instanceof DialogCell) || child.getTranslationX() != 0) return;
+                int index = list.getChildAdapterPosition(child) - rowsAbove();
+                if (index < 0 || index >= items.size()) return;
+                item = items.get(index);
+                if (item.isRead() || item.getId() <= 0 || readsInFlight.contains(item.getId())) return;
+                row = child;
+                guard = writeGuard();
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL
+                    || action == MotionEvent.ACTION_POINTER_DOWN) {
+                View released = row;
+                row = null;
+                if (action != MotionEvent.ACTION_UP || sliding == null || sliding.itemView != released
+                        || released.getParent() != list || startX - event.getX() < list.getWidth() * .45f
+                        || helper.checkHorizontalSwipe(sliding, ItemTouchHelper.LEFT) == 0
+                        || guard.isStale() || list != listView || getParentActivity() == null) return;
+                int index = list.getChildAdapterPosition(released) - rowsAbove();
+                if (index < 0 || index >= items.size() || items.get(index) != item) return;
+                markRead(item, () -> org.telegram.ui.Components.BulletinFactory.of(NotificationsFragment.this)
+                        .createErrorBulletin("标记已读失败").show());
+            }
+        }
+
+        @Override public int getSwipeDirs(RecyclerView recycler, RecyclerView.ViewHolder holder) {
+            // The helper checks again on release, including CANCEL. Never let it remove the row.
+            return sliding == null && holder.itemView == row ? ItemTouchHelper.LEFT : 0;
+        }
+
+        @Override public void onSelectedChanged(RecyclerView.ViewHolder holder, int state) {
+            super.onSelectedChanged(holder, state);
+            sliding = holder;
+            if (holder != null) list.cancelClickRunnables(true);
+        }
+
+        @Override public boolean isLongPressDragEnabled() { return false; }
+        @Override public float getSwipeThreshold(RecyclerView.ViewHolder holder) { return .45f; }
+        @Override public float getSwipeEscapeVelocity(float velocity) { return Float.MAX_VALUE; }
+        @Override public boolean onMove(RecyclerView list, RecyclerView.ViewHolder from, RecyclerView.ViewHolder to) { return false; }
+        @Override public void onSwiped(RecyclerView.ViewHolder holder, int direction) { }
+    }
+
     /**
      * Marks one notification read on the site, and moves the row only when the site took the write.
      * The callbacks carry the account and view generation the write started under; a late answer for
      * a session that has since changed drops instead of marking the next account's rows or
-     * re-reading its badge. A refusal keeps the row as it was, and [sayFailure] says so with the
-     * retry it offers; behind a post that opened, the row still being unread is enough.
+     * re-reading its badge. A refusal leaves the row unread; a swipe offers no retry.
      */
-    private void markRead(NotificationItem item, boolean sayFailure) {
+    private void markRead(NotificationItem item, Runnable onFailure) {
         final long id = item.getId();
-        if (container == null || allReadInFlight != null || !readsInFlight.add(id)) {
+        if (id <= 0 || item.isRead() || itemById(id) != item || container == null
+                || !(lastSessionState instanceof AppSessionState.Authenticated)
+                || allReadInFlight != null || !readsInFlight.add(id)) {
             return;
         }
         final WriteGuard guard = writeGuard();
@@ -693,8 +773,8 @@ public class NotificationsFragment extends BaseFragment
             }
             readsInFlight.remove(id);
             FileLog.e("mark notification read failed", error);
-            if (sayFailure) {
-                showMarkReadFailure(id);
+            if (onFailure != null) {
+                onFailure.run();
             }
             return kotlin.Unit.INSTANCE;
         });
@@ -888,7 +968,7 @@ public class NotificationsFragment extends BaseFragment
                         } else {
                             NotificationItem item = itemById(id);
                             if (item != null) {
-                                markRead(item, true);
+                                markRead(item, () -> showMarkReadFailure(id));
                             }
                         }
                     }).show();
@@ -1184,7 +1264,16 @@ public class NotificationsFragment extends BaseFragment
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
                 return new RecyclerListView.Holder(cell);
             }
-            DialogCell cell = new DialogCell(null, context, false, false, currentAccount, resourceProvider);
+            DialogCell cell = new DialogCell(null, context, false, false, currentAccount, resourceProvider) {
+                {
+                    overrideSwipeAction = true;
+                    overrideSwipeActionBackgroundColorKey = Theme.key_chats_archiveBackground;
+                    overrideSwipeActionRevealBackgroundColorKey = Theme.key_chats_archivePinBackground;
+                    overrideSwipeActionStringKey = "SwipeMarkAsRead";
+                    overrideSwipeActionStringId = org.telegram.messenger.R.string.SwipeMarkAsRead;
+                    overrideSwipeActionDrawable = Theme.dialogs_swipeReadDrawable;
+                }
+            };
             cell.setLayoutParams(new RecyclerView.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, AndroidUtilities.dp(72)));
             return new RecyclerListView.Holder(cell);

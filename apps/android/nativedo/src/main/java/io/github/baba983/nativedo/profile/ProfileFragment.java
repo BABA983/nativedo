@@ -1619,7 +1619,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
     private CharSequence profileBio(String cooked) {
         if (TextUtils.isEmpty(cooked)) return "";
         org.jsoup.nodes.Document document = org.jsoup.Jsoup.parseBodyFragment(cooked);
-        document.select("script, style, img").remove();
+        document.select("script, style, img, [hidden], spoiler, [data-spoiler], .spoiler, .spoiled").remove();
         document.outputSettings().prettyPrint(false);
         SpannableStringBuilder text = new SpannableStringBuilder(HtmlCompat.fromHtml(
                 document.body().html(), HtmlCompat.FROM_HTML_MODE_COMPACT));
@@ -2751,6 +2751,23 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
                 }
                 default: {
                     TextDetailCell cell = new TextDetailCell(context, 18, resourceProvider, true, true);
+                    // SpoilersTextView handles span hits before delegating ordinary presses to View.
+                    if (viewType == TYPE_BIO) {
+                        cell.textView.setOnLongClickListener(view -> {
+                            String text = cell.textView.getText().toString();
+                            if (!cell.isShown() || text.isEmpty() || getParentActivity() == null) return false;
+                            ItemOptions.makeOptions(ProfileFragment.this, cell)
+                                    .setScrimViewBackground(listView.getClipBackground(cell))
+                                    .setLongPressSelectionEnabled(false)
+                                    .add(org.telegram.messenger.R.drawable.msg_copy, "复制", () -> {
+                                        if (AndroidUtilities.addToClipboard(text)) {
+                                            org.telegram.ui.Components.BulletinFactory.of(ProfileFragment.this)
+                                                    .createCopyBulletin("已复制").show();
+                                        }
+                                    }).show();
+                            return true;
+                        });
+                    }
                     // Its SpoilersTextView handles span hit testing. Upstream's default long press
                     // opens the link; copy instead, ignoring a delayed press after a rebind.
                     cell.textView.setOnLinkLongPressListener(span -> {

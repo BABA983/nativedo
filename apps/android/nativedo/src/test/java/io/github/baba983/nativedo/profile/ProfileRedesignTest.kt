@@ -386,7 +386,7 @@ internal class ProfileRedesignTest {
     fun cookedBioAndWebsiteKeepLabelsCopyTargetsAndRouteSiteLinks() {
         val website = "https://example.org/home?from=profile"
         val user = JSONObject().put("username", "baba")
-            .put("bio_cooked", """<p>先 <a href="/u/reader"><b>主页</b></a> 和 <a href="https://example.org/page">主页</a> <a href="javascript:alert(1)">无效</a></p>""")
+            .put("bio_cooked", """<p>先 <a href="/u/reader"><b>主页</b></a> 和 <a href="https://example.org/page">主页</a> <a href="javascript:alert(1)">无效</a><span hidden>隐藏</span><span class="spoiler">剧透</span></p>""")
             .put("website_name", "我的博客").put("website", website)
         site.serveJson("u/baba.json", JSONObject().put("user", user).toString())
         site.serveJson("u/reader.json", """{"user":{"username":"reader"}}""")
@@ -417,9 +417,9 @@ internal class ProfileRedesignTest {
         adapter.onBindViewHolder(holder, list.getChildAdapterPosition(detailCell("用户名")!!))
         assertTrue("a recycled plain field has no target", links(holder.itemView as TextDetailCell).isEmpty())
 
-        fun press(cell: TextDetailCell, index: Int, hold: Boolean) {
+        fun press(cell: TextDetailCell, index: Int?, hold: Boolean) {
             val view = cell.textView
-            val offset = (view.text as Spanned).getSpanStart(links(cell)[index])
+            val offset = if (index == null) 0 else (view.text as Spanned).getSpanStart(links(cell)[index])
             val layout = view.layout
             val line = layout.getLineForOffset(offset)
             val x = view.left + view.paddingLeft + layout.getPrimaryHorizontal(offset) + 1f
@@ -439,6 +439,17 @@ internal class ProfileRedesignTest {
         assertEquals(website, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
         press(bio, 1, true)
         assertEquals("https://example.org/page", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+        press(bio, null, true)
+        harness.idleClock(400)
+        val menu = latestItemOptionsMenu(harness.activity)
+        assertEquals(listOf("复制"), menuItemLabels(menu))
+        assertEquals("https://example.org/page", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+        clickMenuItem(menu, "复制")
+        harness.idleClock(400)
+        val copied = clipboard.primaryClip!!.getItemAt(0)
+        assertEquals("先 主页 和 主页 无效", copied.text.toString())
+        assertFalse(copied.text is Spanned)
+        assertTrue(copied.htmlText == null)
         assertTrue(harness.topFragment() === profile)
         press(bio, 0, false)
         harness.await("the native linked profile") {

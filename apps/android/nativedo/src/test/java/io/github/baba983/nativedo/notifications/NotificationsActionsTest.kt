@@ -1,5 +1,7 @@
 package io.github.baba983.nativedo.notifications
 
+import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
@@ -381,6 +383,74 @@ internal class NotificationsActionsTest {
         }
         harness.renderApp("notifications-all-read")
         harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun onlyACompletedEdgeSwipeMarksOneUnreadRowWithoutOpeningIt() {
+        harness.bootApp()
+        harness.await("the topic list to load") { rowCount() == 2 }
+        presentNotifications()
+        swipeNotification(travel = .25f)
+        swipeNotification(end = MotionEvent.ACTION_CANCEL)
+        swipeNotification(start = .7f)
+        assertEquals(0, markReadRequests())
+        swipeNotification(capture = true)
+        harness.await("only the reply is read") {
+            notificationCells().map { it.getHasUnread() } == listOf(false, true)
+        }
+        assertEquals("id=$NOTIFICATION_ID", site.requestBodyFor("notifications/mark-read.json"))
+        swipeNotification()
+        assertEquals(1, markReadRequests())
+        assertTrue(harness.visibleFragment() is NotificationsFragment)
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun invalidIdsAndRefusedSwipesNeverClearTheInboxOrRetry() {
+        site.serveJson("notifications.json", notificationsJson().replace("\"id\":$NOTIFICATION_ID,", "\"id\":0,"))
+        site.serveResponse("notifications/mark-read.json") {
+            MockResponse().setResponseCode(422).setBody("""{"errors":["不能标记已读"]}""")
+        }
+        harness.bootApp()
+        harness.await("the topic list to load") { rowCount() == 2 }
+        presentNotifications()
+        swipeNotification()
+        assertEquals(0, markReadRequests())
+        swipeNotification(position = 1)
+        val note = harness.awaitNote("标记已读失败")
+        assertTrue("重试" !in textsOf(note.layout))
+        harness.idleClock(3000)
+        assertEquals(1, markReadRequests())
+        assertEquals("id=$BADGE_ID", site.requestBodyFor("notifications/mark-read.json"))
+        assertEquals(listOf(true, true), notificationCells().map { it.getHasUnread() })
+        harness.assertNoTelegramSideEffects()
+    }
+
+    private fun swipeNotification(
+        position: Int = 0, start: Float = .91f, travel: Float = .6f,
+        end: Int = MotionEvent.ACTION_UP, capture: Boolean = false,
+    ) {
+        harness.idleClock(450)
+        harness.layoutApp()
+        val list = listView()!!
+        val cell = list.findViewHolderForAdapterPosition(position)!!.itemView as DialogCell
+        val down = SystemClock.uptimeMillis()
+        fun send(action: Int, step: Int) {
+            val x = list.width * (start - travel * step / 16f)
+            val event = MotionEvent.obtain(down, down + step * 16L, action, x, cell.y + cell.height / 2f, 0)
+            list.dispatchTouchEvent(event)
+            event.recycle()
+        }
+        send(MotionEvent.ACTION_DOWN, 0)
+        for (step in 1..16) send(MotionEvent.ACTION_MOVE, step)
+        if (capture) {
+            harness.renderAppFrame("notification-read-swipe", 0)
+            assertTrue(cell.translationX < -cell.width * .45f)
+        }
+        send(end, 16)
+        harness.idleClock(700)
+        harness.layoutApp()
+        assertEquals("the row recovered", 0f, cell.translationX, 0f)
     }
 
     @Test
