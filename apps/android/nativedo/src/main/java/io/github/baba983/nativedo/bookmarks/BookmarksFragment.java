@@ -12,20 +12,28 @@ import androidx.recyclerview.widget.RecyclerView;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.ImageLocation;
+import org.telegram.messenger.browser.Browser;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.DialogCell;
 import org.telegram.ui.Cells.LoadingCell;
 import org.telegram.ui.Cells.TextSettingsCell;
+import org.telegram.ui.Components.AlertsCreator;
+import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.EmptyTextProgressView;
 import org.telegram.ui.Components.FeedRefreshLayout;
 import org.telegram.ui.Components.FlickerLoadingView;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RecyclerListView;
 
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 
 import io.github.baba983.nativedo.app.NativeDo;
 import io.github.baba983.nativedo.auth.LoginWebViewFragment;
@@ -38,6 +46,7 @@ import io.github.baba983.nativedo.topic.DiscourseAvatars;
 import io.github.baba983.nativedo.topic.DiscourseRows;
 import io.github.baba983.nativedo.topic.RowsAdapter;
 import io.github.baba983.nativedo.topic.TopicFragment;
+import io.github.baba983.nativedo.topic.TopicLoadFailure;
 
 /**
  * The reader's own bookmarks, the way the site lists them.
@@ -68,7 +77,10 @@ public class BookmarksFragment extends BaseFragment {
     private int failedPage;
     private int failedRemoved;
     private final List<Bookmark> bookmarks = new ArrayList<>();
-    private final java.util.Set<Long> pendingRemoval = new java.util.HashSet<>();
+    private int rowsGeneration;
+    /** Notes and reminders replace each other; also reserve the id throughout deletion's undo window. */
+    private final java.util.Set<Long> pendingWrites = new java.util.HashSet<>();
+    private final java.util.Map<Long, Bookmark> editedDuringRefresh = new java.util.HashMap<>();
     /** A stale page can still carry a deleted id. Bookmarking the same post again gets a new id. */
     private final java.util.Set<Long> deletedIds = new java.util.HashSet<>();
     /** One author per row, so the picture is fetched once and the row can be re-bound for it. */
@@ -113,7 +125,9 @@ public class BookmarksFragment extends BaseFragment {
             if (!(view instanceof DialogCell) || position < 0 || position >= bookmarks.size()) {
                 return false;
             }
-            showBookmarkOptions(view, bookmarks.get(position));
+            Bookmark bookmark = bookmarks.get(position);
+            if (!canEdit(bookmark, rowsGeneration)) return false;
+            showBookmarkOptions(view, bookmark);
             return true;
         });
         listView.addOnScrollListener(new RecyclerView.OnScrollListener() {
@@ -164,21 +178,27 @@ public class BookmarksFragment extends BaseFragment {
         super.onFragmentDestroy();
     }
 
-    /** Upstream's ItemOptions over the pressed row: copy the post's address or drop the bookmark. */
+    private int sessionGeneration() {
+        return container.getSessionCoordinator().currentRequestContext().getGeneration();
+    }
+
+    private boolean current(int generation) {
+        return !isFinished && !finishing && getParentActivity() != null && generation == sessionGeneration()
+                && generation == rowsGeneration && sessionUsername() != null;
+    }
+
+    private boolean canEdit(Bookmark bookmark, int generation) {
+        int index = indexOf(bookmark.getId());
+        return current(generation) && !isPaused() && index >= 0 && !pendingWrites.contains(bookmark.getId())
+                && bookmark.getName().equals(bookmarks.get(index).getName())
+                && bookmark.getReminderAt().equals(bookmarks.get(index).getReminderAt());
+    }
+
     private void showBookmarkOptions(View cell, Bookmark bookmark) {
-        if (getParentActivity() == null || container == null) {
-            return;
-        }
+        int generation = rowsGeneration;
         String url = container.getBaseUrl() + "t/" + bookmark.getTopicId()
                 + (bookmark.getPostNumber() > 0 ? "/" + bookmark.getPostNumber() : "");
         boolean reminds = !bookmark.getReminderAt().isEmpty();
-        java.util.function.Consumer<String> onReminder = at -> {
-            int index = indexOf(bookmark.getId());
-            if (index >= 0) {
-                bookmarks.set(index, bookmarks.get(index).withReminder(at));
-                adapter.rowsChanged(false);
-            }
-        };
         org.telegram.ui.Components.ItemOptions.makeOptions(this, cell)
                 .setScrimViewBackground(listView.getClipBackground(cell))
                 .add(org.telegram.messenger.R.drawable.msg_link, "复制链接", () -> {
@@ -186,32 +206,128 @@ public class BookmarksFragment extends BaseFragment {
                         org.telegram.ui.Components.BulletinFactory.of(this).createCopyLinkBulletin().show();
                     }
                 })
-                .add(org.telegram.messenger.R.drawable.msg_calendar2, reminds ? "修改提醒" : "设置提醒", () ->
-                        BookmarkReminders.ask(this, container, bookmark.getId(), bookmark.getName(), onReminder))
+                .add(org.telegram.messenger.R.drawable.msg_edit, "编辑备注", () -> editNote(bookmark, generation))
+                .add(org.telegram.messenger.R.drawable.msg_calendar2, reminds ? "修改提醒" : "设置提醒", () -> {
+                    if (canEdit(bookmark, generation)) BookmarkReminders.choose(this,
+                            seconds -> setReminder(bookmark, generation, seconds));
+                })
                 .addIf(reminds, org.telegram.messenger.R.drawable.msg_mute, "取消提醒", () ->
-                        BookmarkReminders.clear(this, container, bookmark.getId(), bookmark.getName(), onReminder))
+                        setReminder(bookmark, generation, 0))
                 .add(org.telegram.messenger.R.drawable.msg_unfave, "取消书签", true, () -> {
-                    if (!pendingRemoval.add(bookmark.getId())) return;
-                    int generation = container.getSessionCoordinator().currentRequestContext().getGeneration();
-                    org.telegram.ui.Components.BulletinFactory.of(this).createUndoBulletin("即将取消书签",
-                            () -> pendingRemoval.remove(bookmark.getId()), () -> {
-                                if (isFinished || indexOf(bookmark.getId()) < 0 || generation !=
-                                        container.getSessionCoordinator().currentRequestContext().getGeneration()) {
-                                    pendingRemoval.remove(bookmark.getId());
+                    if (!canEdit(bookmark, generation)) return;
+                    pendingWrites.add(bookmark.getId());
+                    BulletinFactory.of(this).createUndoBulletin("即将取消书签",
+                            () -> pendingWrites.remove(bookmark.getId()), () -> {
+                                if (!current(generation) || indexOf(bookmark.getId()) < 0) {
+                                    pendingWrites.remove(bookmark.getId());
                                     return;
                                 }
-                                removeBookmark(bookmark);
+                                removeBookmark(bookmark, generation);
                             }).show();
                 })
                 .setMinWidth(190)
                 .show();
     }
 
+    private void editNote(Bookmark bookmark, int generation) {
+        if (!canEdit(bookmark, generation)) return;
+        AlertsCreator.ThemedCursorEditText input = new AlertsCreator.ThemedCursorEditText(getParentActivity());
+        input.setSingleLine(true);
+        input.setTextSize(16);
+        ThemeBind.textColor(input, Theme.key_dialogTextBlack, resourceProvider);
+        ThemeBind.hintTextColor(input, Theme.key_groupcreate_hintText, resourceProvider);
+        input.setCursorColorKey(Theme.key_windowBackgroundWhiteBlueText4, resourceProvider);
+        input.setPadding(AndroidUtilities.dp(24), AndroidUtilities.dp(12), AndroidUtilities.dp(24), AndroidUtilities.dp(12));
+        input.setHint("留空即可清除备注");
+        input.setText(bookmark.getName());
+        input.setSelection(input.length());
+        AlertDialog dialog = new AlertDialog.Builder(getParentActivity(), resourceProvider)
+                .setTitle("编辑书签备注")
+                .setMessage(bookmark.getTitle())
+                .setView(input)
+                .setNegativeButton("取消", (d, which) -> d.dismiss())
+                .setPositiveButton("保存", (editor, which) -> {
+                    if (!editor.isShowing() || !input.isEnabled()) return;
+                    if (!canEdit(bookmark, generation)) {
+                        input.setError("书签状态已变化，请重新打开");
+                        return;
+                    }
+                    String name = input.getText().toString().trim();
+                    if (name.equals(bookmark.getName())) {
+                        editor.dismiss();
+                        return;
+                    }
+                    String at = bookmark.getReminderAt();
+                    if (!at.isEmpty() && !futureReminder(at)) {
+                        input.setError("提醒已过期或无效，请先修改或取消提醒");
+                        return;
+                    }
+                    Browser.Progress progress = editor.makeButtonLoading(which, false, false);
+                    progress.init();
+                    input.setEnabled(false);
+                    update(bookmark.withDetails(name, at), generation, error -> {
+                        if (!editor.isShowing()) return;
+                        progress.end();
+                        if (error == null) editor.dismiss();
+                        else {
+                            input.setEnabled(true);
+                            input.setError(TopicLoadFailure.textOf(error));
+                        }
+                    });
+                }).create();
+        dialog.setDismissDialogByButtons(false);
+        dialog.setOnShowListener(d -> {
+            input.requestFocus();
+            AndroidUtilities.showKeyboard(input);
+        });
+        showDialog(dialog);
+    }
+
+    private static boolean futureReminder(String at) {
+        try {
+            return Instant.parse(at).isAfter(Instant.now());
+        } catch (DateTimeParseException invalid) {
+            return false;
+        }
+    }
+
+    private void setReminder(Bookmark bookmark, int generation, long seconds) {
+        if (!canEdit(bookmark, generation)) return;
+        String at = seconds == 0 ? "" : Instant.ofEpochSecond(seconds).toString();
+        update(bookmark.withDetails(bookmark.getName(), at), generation, error -> {
+            if (isPaused()) return;
+            if (error == null) BookmarkReminders.confirmed(this, seconds);
+            else BulletinFactory.of(this).createErrorBulletin(TopicLoadFailure.textOf(error)).show();
+        });
+    }
+
+    private void update(Bookmark edited, int generation, Consumer<Throwable> done) {
+        long id = edited.getId();
+        pendingWrites.add(id);
+        String at = edited.getReminderAt();
+        BookmarksLoader.INSTANCE.setReminder(container, id, edited.getName(), at.isEmpty() ? null : at, () -> {
+            pendingWrites.remove(id);
+            if (!current(generation)) return kotlin.Unit.INSTANCE;
+            if (refreshing) editedDuringRefresh.put(id, edited);
+            int index = indexOf(id);
+            if (index >= 0) {
+                bookmarks.set(index, bookmarks.get(index).withDetails(edited.getName(), at));
+                adapter.rowsChanged(false);
+            }
+            done.accept(null);
+            return kotlin.Unit.INSTANCE;
+        }, error -> {
+            pendingWrites.remove(id);
+            if (current(generation)) done.accept(error);
+            return kotlin.Unit.INSTANCE;
+        });
+    }
+
     /** The row leaves only once the site has dropped the bookmark; a refusal keeps it and says so. */
-    private void removeBookmark(Bookmark bookmark) {
+    private void removeBookmark(Bookmark bookmark, int generation) {
         BookmarksLoader.INSTANCE.remove(container, bookmark.getId(), () -> {
-            pendingRemoval.remove(bookmark.getId());
-            if (isFinished) return kotlin.Unit.INSTANCE;
+            pendingWrites.remove(bookmark.getId());
+            if (!current(generation)) return kotlin.Unit.INSTANCE;
             deletedIds.add(bookmark.getId());
             int index = indexOf(bookmark.getId());
             if (index >= 0) {
@@ -224,9 +340,9 @@ public class BookmarksFragment extends BaseFragment {
             }
             return kotlin.Unit.INSTANCE;
         }, error -> {
-            pendingRemoval.remove(bookmark.getId());
+            pendingWrites.remove(bookmark.getId());
             FileLog.e("remove bookmark failed", error);
-            if (getParentActivity() != null) {
+            if (current(generation) && !isPaused()) {
                 org.telegram.ui.Components.BulletinFactory.of(this).createErrorBulletin("取消书签失败，请重试").show();
             }
             return kotlin.Unit.INSTANCE;
@@ -251,7 +367,13 @@ public class BookmarksFragment extends BaseFragment {
         if (container == null || isFinished || (!replace && (loading || reachedTheEnd))) {
             return;
         }
+        final int generation = sessionGeneration();
+        if (!bookmarks.isEmpty() && rowsGeneration != generation && !replace) {
+            loadPage(true);
+            return;
+        }
         final int epoch = ++readEpoch;
+        editedDuringRefresh.clear();
         // A removal while the retry row is visible belongs to the *following* read.
         final int counted = replace || failure == null ? removed : failedRemoved;
         final int asked = replace ? 0 : failure != null ? failedPage
@@ -274,6 +396,11 @@ public class BookmarksFragment extends BaseFragment {
         BookmarksLoader.INSTANCE.page(container, username, asked, loaded -> {
             if (isFinished || epoch != readEpoch) return kotlin.Unit.INSTANCE;
             finishRead();
+            if (generation != sessionGeneration()) {
+                loadPage(true);
+                return kotlin.Unit.INSTANCE;
+            }
+            rowsGeneration = generation;
             if (replace) {
                 bookmarks.clear();
                 authors.clear();
@@ -284,6 +411,8 @@ public class BookmarksFragment extends BaseFragment {
             int before = bookmarks.size();
             for (Bookmark bookmark : loaded) {
                 if (!deletedIds.contains(bookmark.getId()) && indexOf(bookmark.getId()) < 0) {
+                    Bookmark edited = editedDuringRefresh.get(bookmark.getId());
+                    if (edited != null) bookmark = bookmark.withDetails(edited.getName(), edited.getReminderAt());
                     bookmarks.add(bookmark);
                     authors.add(author(bookmark));
                 }
@@ -302,6 +431,10 @@ public class BookmarksFragment extends BaseFragment {
         }, error -> {
             if (isFinished || epoch != readEpoch) return kotlin.Unit.INSTANCE;
             finishRead();
+            if (generation != sessionGeneration()) {
+                loadPage(true);
+                return kotlin.Unit.INSTANCE;
+            }
             FileLog.e("bookmarks failed", error);
             failedPage = asked;
             failedRemoved = counted;

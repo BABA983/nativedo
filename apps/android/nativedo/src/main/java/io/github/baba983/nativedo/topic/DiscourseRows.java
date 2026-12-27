@@ -138,9 +138,10 @@ public final class DiscourseRows {
         row.id = (int) (bookmark.getTopicId() & 0x7fffffff);
         row.name = bookmark.getTitle();
         String reminderAt = bookmark.getReminderAt();
-        row.message = reminderAt.isEmpty() ? bookmark.getExcerpt()
+        String preview = bookmark.getName().isEmpty() ? bookmark.getExcerpt() : "备注：" + bookmark.getName();
+        row.message = reminderAt.isEmpty() ? preview
                 : "提醒：" + org.telegram.messenger.LocaleController.formatShortDateTime(epochSeconds(reminderAt))
-                        + " · " + bookmark.getExcerpt();
+                        + (preview.isEmpty() ? "" : " · " + preview);
         row.date = epochSeconds(bookmark.getCreatedAt());
         return row;
     }

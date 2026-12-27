@@ -23,5 +23,5 @@ data class Bookmark(
     /** When the site reminds the reader, or blank. */
     val reminderAt: String = "",
 ) {
-    fun withReminder(at: String): Bookmark = copy(reminderAt = at)
+    fun withDetails(note: String, at: String): Bookmark = copy(name = note, reminderAt = at)
 }

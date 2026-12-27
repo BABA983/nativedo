@@ -87,6 +87,8 @@ public class SearchPanel extends FrameLayout {
 
         void openTopic(TopicSummary topic);
 
+        void showLinkOptions(View row, TopicSummary topic);
+
         void openPerson(SearchUserSummary person);
 
         void filterByCategory(CategorySummary category);
@@ -773,11 +775,21 @@ public class SearchPanel extends FrameLayout {
             listView.setLayoutManager(new LinearLayoutManager(context));
             adapter = new PageAdapter(kind);
             listView.setAdapter(adapter);
-            DiscourseRows.enableRowActions(listView, false);
+            boolean links = kind == PAGE_TOPICS || kind == PAGE_POSTS;
+            DiscourseRows.enableRowActions(listView, links);
             listView.setVerticalScrollBarEnabled(false);
             listView.setClipToPadding(false);
             itemsEnterAnimator = new RecyclerItemsEnterAnimator(listView, true);
             listView.setOnItemClickListener((view, position) -> adapter.open(position));
+            if (links) {
+                listView.setOnItemLongClickListener((view, position) -> {
+                    List<TopicSummary> hits = kind == PAGE_POSTS ? postHits : topicHits;
+                    if (!(view instanceof DialogCell) || position < 0 || position >= hits.size()
+                            || adapter.showsRecent() || listView.getChildAdapterPosition(view) != position) return false;
+                    delegate.showLinkOptions(view, hits.get(position));
+                    return true;
+                });
+            }
 
             loadingView = new FlickerLoadingView(context, resourcesProvider);
             loadingView.setViewType(upstreamLoadingViewType(kind));

@@ -232,8 +232,16 @@ internal class SearchTest {
         println("search: the post hit is a " + row.javaClass.simpleName)
         val node = row.createAccessibilityNodeInfo()
         assertTrue(node.contentDescription.toString().contains("Welcome to NativeDo Android"))
-        assertTrue(node.isClickable && !node.isLongClickable)
-        assertTrue(!row.performAccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK, null))
+        assertTrue(node.isClickable && node.isLongClickable)
+        assertTrue(row.performAccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK, null))
+        harness.idle()
+        val options = latestItemOptionsMenu(harness.activity)
+        assertEquals(listOf("复制链接", "分享"), menuItemLabels(options))
+        clickMenuItem(options, "分享")
+        val chooser = org.robolectric.Shadows.shadowOf(harness.activity).nextStartedActivity
+        val send = chooser.getParcelableExtra<android.content.Intent>(android.content.Intent.EXTRA_INTENT)!!
+        assertEquals(site.url("t/$TOPIC_ID/$FLOOR"), send.getStringExtra(android.content.Intent.EXTRA_TEXT))
+        harness.idleClock(350)
         assertTrue(row.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null))
         harness.await("the topic at the floor the post is on") {
             site.requestPaths.contains("t/$TOPIC_ID/$FLOOR.json")

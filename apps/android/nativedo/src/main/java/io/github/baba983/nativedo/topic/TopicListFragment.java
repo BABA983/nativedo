@@ -985,7 +985,7 @@ public class TopicListFragment extends BaseFragment
             if (page.feed == null || position < 0 || position >= page.feed.topics.size()) {
                 return false;
             }
-            showTopicOptions(view, page.feed.topics.get(position));
+            showTopicOptions(view, page.feed.topics.get(position), false);
             return true;
         });
         // DialogsActivity's own scroller (4066), which the snap rides the list with.
@@ -3366,6 +3366,12 @@ public class TopicListFragment extends BaseFragment
     private class SearchDelegate implements io.github.baba983.nativedo.search.SearchPanel.Delegate {
 
         @Override
+        public void showLinkOptions(View row, TopicSummary topic) {
+            AndroidUtilities.hideKeyboard(row);
+            showTopicOptions(row, topic, true);
+        }
+
+        @Override
         public void openTopic(TopicSummary topic) {
             presentFragment(TopicFragment.forFloor(
                     topic.getId(), topic.getTitle(), topic.getTargetPostNumber(),
@@ -3506,18 +3512,22 @@ public class TopicListFragment extends BaseFragment
      * the actions a topic row can take without opening it. A row does not know the reader's
      * bookmark or level, so the menu offers to add the bookmark and toggles only the mute it shows.
      */
-    private void showTopicOptions(View cell, TopicSummary topic) {
+    private void showTopicOptions(View cell, TopicSummary topic, boolean fromSearch) {
         if (getParentActivity() == null || container == null) {
             return;
         }
-        String url = topicUrl(topic);
-        org.telegram.ui.Components.ItemOptions.makeOptions(this, cell)
+        Integer number = topic.getTargetPostNumber();
+        String url = fromSearch && number != null && number > 0
+                ? container.getBaseUrl() + "t/" + topic.getId() + "/" + number : topicUrl(topic);
+        var options = org.telegram.ui.Components.ItemOptions.makeOptions(this, cell)
                 .setScrimViewBackground(cell.getParent() instanceof RecyclerListView
-                        ? ((RecyclerListView) cell.getParent()).getClipBackground(cell) : null)
-                .add(org.telegram.messenger.R.drawable.msg_fave, "收藏话题", () -> bookmarkTopic(topic))
-                .add(topic.isMuted() ? org.telegram.messenger.R.drawable.msg_unmute : org.telegram.messenger.R.drawable.msg_mute,
-                        topic.isMuted() ? "取消静音" : "静音话题", () -> muteTopic(topic, !topic.isMuted()))
-                .add(org.telegram.messenger.R.drawable.msg_link, "复制链接", () -> {
+                        ? ((RecyclerListView) cell.getParent()).getClipBackground(cell) : null);
+        if (!fromSearch) {
+            options.add(org.telegram.messenger.R.drawable.msg_fave, "收藏话题", () -> bookmarkTopic(topic))
+                    .add(topic.isMuted() ? org.telegram.messenger.R.drawable.msg_unmute : org.telegram.messenger.R.drawable.msg_mute,
+                            topic.isMuted() ? "取消静音" : "静音话题", () -> muteTopic(topic, !topic.isMuted()));
+        }
+        options.add(org.telegram.messenger.R.drawable.msg_link, "复制链接", () -> {
                     if (AndroidUtilities.addToClipboard(url)) {
                         org.telegram.ui.Components.BulletinFactory.of(this).createCopyLinkBulletin().show();
                     }

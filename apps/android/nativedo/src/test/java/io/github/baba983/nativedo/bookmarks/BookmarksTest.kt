@@ -38,9 +38,12 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 import org.telegram.messenger.AndroidUtilities.dp
 import org.telegram.messenger.ApplicationLoader
+import org.telegram.ui.ActionBar.AlertDialog
 import org.telegram.ui.Cells.ChatMessageCell
+import org.telegram.ui.Components.AlertsCreator
 import java.net.URLDecoder
 
 /**
@@ -337,9 +340,10 @@ internal class BookmarksTest {
         harness.idle()
         val rowMenu = menuItems()
         println("bookmarks: the row menu offers $rowMenu")
-        assertEquals("the row offers its link and the way back", listOf("复制链接", "设置提醒", "取消书签"), rowMenu)
+        assertEquals(listOf("复制链接", "编辑备注", "设置提醒", "取消书签"), rowMenu)
         clickMenuItem(menuRows(), "取消书签")
         harness.idleClock(500)
+        assertTrue("no edit while deletion is pending", !list.longClickItem(second, 1))
         val undo = views(org.telegram.ui.Components.Bulletin.getVisibleBulletin().layout)
             .filterIsInstance<org.telegram.ui.Components.Bulletin.UndoButton>().single()
         harness.renderApp("bookmark-undo")
@@ -440,6 +444,138 @@ internal class BookmarksTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    private fun openNote(): Pair<AlertDialog, AlertsCreator.ThemedCursorEditText> {
+        openRowMenu(0)
+        clickMenuItem(menuRows(), "编辑备注")
+        harness.idleClock(400)
+        val dialog = ShadowDialog.getLatestDialog() as AlertDialog
+        return dialog to views(dialog.window!!.decorView).filterIsInstance<AlertsCreator.ThemedCursorEditText>().single()
+    }
+
+    private fun firstDescription() = contentListOf(harness.activity)!!
+        .findViewHolderForAdapterPosition(0)?.itemView?.createAccessibilityNodeInfo()?.contentDescription.toString()
+
+    /** A refusal must not lose the draft, a stale refresh must not undo it, and clearing it must not cancel the reminder. */
+    @Test
+    fun editingAndClearingTheNotePreservesTheTitleAndReminderAcrossAnOlderRefresh() {
+        val at = java.time.Instant.now().plusSeconds(86400).toString()
+        val route = "u/baba/bookmarks.json"
+        val release = java.util.concurrent.CountDownLatch(1)
+        val reads = java.util.concurrent.atomic.AtomicInteger()
+        site.serveJsonFor(route) { path ->
+            if ("page=0" in path) {
+                if (reads.incrementAndGet() > 1) release.await(15, java.util.concurrent.TimeUnit.SECONDS)
+                """{"bookmarks":[{"id":42,"topic_id":101,"title":"原话题","name":"旧备注","reminder_at":"$at","excerpt":"摘要"}]}"""
+            } else """{"bookmarks":[]}"""
+        }
+        val writes = java.util.concurrent.atomic.AtomicInteger()
+        site.serveResponse("bookmarks/42.json") {
+            val reply = okhttp3.mockwebserver.MockResponse().setHeader("Content-Type", "application/json")
+            if (writes.incrementAndGet() == 1) reply.setResponseCode(400).setBody("""{"errors":["修改失败"]}""")
+            else reply.setBody("""{"success":"OK"}""")
+        }
+        harness.bootApp()
+        harness.await("feed") { rowCount() == 2 }
+        harness.present(BookmarksFragment())
+        harness.await("bookmarks") { site.queriesFor(route).size == 2 && rowCount() == 1 }
+        assertTrue(firstDescription().startsWith("原话题，提醒："))
+        assertTrue("备注：旧备注" in firstDescription())
+        try {
+            pullBookmarks()
+            harness.await("stale snapshot held") { reads.get() == 2 }
+            val (editor, input) = openNote()
+            assertEquals("旧备注", input.text.toString())
+            input.setText("新备注 & +")
+            val save = editor.getButton(AlertDialog.BUTTON_POSITIVE)
+            save.performClick()
+            save.performClick()
+            harness.await("refusal keeps the draft") { input.isEnabled && input.error != null }
+            assertTrue(editor.isShowing)
+            assertEquals(1, writes.get())
+            assertEquals("新备注 & +", input.text.toString())
+            assertTrue("旧备注" in firstDescription())
+            save.performClick()
+            harness.await("explicit retry accepted") { !editor.isShowing && "新备注 & +" in firstDescription() }
+            assertEquals(mapOf("name" to "新备注 & +", "reminder_at" to at), reminderFields())
+        } finally {
+            release.countDown()
+        }
+        harness.await("refresh drained") { site.queriesFor(route).size == 4 && rowCount() == 1 }
+        assertTrue("新备注 & +" in firstDescription())
+        val (editor, input) = openNote()
+        assertEquals("新备注 & +", input.text.toString())
+        input.setText("")
+        editor.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        harness.await("excerpt restored") { !editor.isShowing && "摘要" in firstDescription() }
+        assertTrue(firstDescription().startsWith("原话题，提醒："))
+        assertEquals(mapOf("reminder_at" to at), reminderFields())
+        assertEquals(3, site.recordedRequests.count { it == "PUT /bookmarks/42.json" })
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun anOpenEditorCannotOverwriteANewerReminderOrWriteAfterLogout() {
+        val route = "u/baba/bookmarks.json"
+        val release = java.util.concurrent.CountDownLatch(1)
+        val reads = java.util.concurrent.atomic.AtomicInteger()
+        val at = java.time.Instant.now().plusSeconds(86400).toString()
+        site.serveJsonFor(route) { path ->
+            if ("page=0" !in path) return@serveJsonFor """{"bookmarks":[]}"""
+            val reminder = if (reads.incrementAndGet() == 1) "" else {
+                release.await(15, java.util.concurrent.TimeUnit.SECONDS)
+                at
+            }
+            """{"bookmarks":[{"id":42,"topic_id":101,"title":"原话题","reminder_at":"$reminder"}]}"""
+        }
+        harness.bootApp()
+        harness.await("feed") { rowCount() == 2 }
+        harness.present(BookmarksFragment())
+        harness.await("bookmark") { site.queriesFor(route).size == 2 && rowCount() == 1 }
+        val (editor, input) = try {
+            pullBookmarks()
+            harness.await("refresh in flight") { reads.get() == 2 }
+            openNote()
+        } finally {
+            release.countDown()
+        }
+        input.setText("旧快照")
+        harness.await("reminder changed underneath the editor") { "提醒：" in firstDescription() }
+        editor.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        assertTrue(editor.isShowing && input.error != null)
+        editor.dismiss()
+        harness.idleClock(400)
+        val (next, nextInput) = openNote()
+        nextInput.setText("不同会话")
+        NativeDo.container(harness.activity).sessionCoordinator.onLogout()
+        next.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        harness.idleClock(400)
+        assertTrue(site.recordedRequests.none { it.startsWith("PUT /bookmarks/") })
+        next.dismiss()
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun aNoteCannotSilentlyClearAnExpiredReminder() {
+        site.serveJsonFor("u/baba/bookmarks.json") { path ->
+            if ("page=0" in path) {
+                """{"bookmarks":[{"id":42,"topic_id":101,"title":"话题","reminder_at":"2020-01-01T00:00:00Z"}]}"""
+            } else """{"bookmarks":[]}"""
+        }
+        harness.bootApp()
+        harness.await("feed") { rowCount() == 2 }
+        harness.present(BookmarksFragment())
+        harness.await("bookmark") { rowCount() == 1 }
+        val (editor, input) = openNote()
+        assertEquals("", input.text.toString())
+        input.setText("不要丢失提醒")
+        editor.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        harness.idleClock(400)
+        assertTrue(editor.isShowing && "过期" in input.error.toString())
+        assertTrue(site.recordedRequests.none { it.startsWith("PUT /bookmarks/") })
+        editor.dismiss()
+        harness.assertNoTelegramSideEffects()
+    }
+
     /**
      * Reminders. The failures: one set for the wrong bookmark or the wrong hour (the site speaks
      * UTC), one that wipes the note the reader gave the bookmark on the web, a row that does not say
@@ -473,14 +609,13 @@ internal class BookmarksTest {
         harness.layoutApp()
         harness.renderApp("bookmark-with-reminder")
         openRowMenu(0)
-        assertEquals(listOf("复制链接", "修改提醒", "取消提醒", "取消书签"), menuItems())
+        assertEquals(listOf("复制链接", "编辑备注", "修改提醒", "取消提醒", "取消书签"), menuItems())
         clickMenuItem(menuRows(), "取消提醒")
         harness.await("the reminder to go") { site.requestBodiesFor("bookmarks/42.json").size == 2 }
         assertEquals(mapOf("name" to "Baba"), reminderFields())
-        harness.await("the row to be as it was") {
-            openRowMenu(0)
-            menuItems() == listOf("复制链接", "设置提醒", "取消书签")
-        }
+        awaitInNote("已取消提醒")
+        openRowMenu(0)
+        assertEquals(listOf("复制链接", "编辑备注", "设置提醒", "取消书签"), menuItems())
         harness.assertNoTelegramSideEffects()
     }
 

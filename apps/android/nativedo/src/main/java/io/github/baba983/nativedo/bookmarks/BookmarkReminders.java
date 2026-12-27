@@ -10,7 +10,9 @@ import org.telegram.ui.Components.BulletinFactory;
 
 import java.time.Instant;
 import java.util.Calendar;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.LongConsumer;
 
 import io.github.baba983.nativedo.core.di.AppContainer;
 import io.github.baba983.nativedo.topic.TopicLoadFailure;
@@ -24,6 +26,27 @@ public final class BookmarkReminders {
     /** [name] is the bookmark's note, which the write has to repeat; [onSet] gets the new time. */
     public static void ask(BaseFragment fragment, AppContainer container, long bookmarkId, String name,
             Consumer<String> onSet) {
+        int generation = container.getSessionCoordinator().currentRequestContext().getGeneration();
+        BooleanSupplier active = () -> !fragment.isFinished && !fragment.isPaused() && fragment.getParentActivity() != null
+                && generation == container.getSessionCoordinator().currentRequestContext().getGeneration();
+        choose(fragment, seconds -> {
+            if (!active.getAsBoolean()) return;
+            String at = Instant.ofEpochSecond(seconds).toString();
+            BookmarksLoader.INSTANCE.setReminder(container, bookmarkId, name, at, () -> {
+                if (active.getAsBoolean()) {
+                    onSet.accept(at);
+                    confirmed(fragment, seconds);
+                }
+                return kotlin.Unit.INSTANCE;
+            }, error -> {
+                FileLog.e("bookmark reminder failed", error);
+                if (active.getAsBoolean()) note(fragment, R.raw.error, TopicLoadFailure.textOf(error));
+                return kotlin.Unit.INSTANCE;
+            });
+        });
+    }
+
+    static void choose(BaseFragment fragment, LongConsumer onTime) {
         if (fragment.getParentActivity() == null || fragment.isFinished) {
             return;
         }
@@ -40,34 +63,18 @@ public final class BookmarkReminders {
                 .setTitle("什么时候提醒你", true)
                 .setItems(names, (dialog, which) -> {
                     if (which < times.length) {
-                        write(fragment, container, bookmarkId, name, seconds(times[which]), onSet);
+                        onTime.accept(seconds(times[which]));
                     } else if (fragment.getParentActivity() != null) {
                         AlertsCreator.createDatePickerDialog(fragment.getParentActivity(), "提醒时间", "设置提醒",
-                                seconds(soon), (notify, date, repeat) ->
-                                        write(fragment, container, bookmarkId, name, date, onSet));
+                                seconds(soon), (notify, date, repeat) -> onTime.accept(date));
                     }
                 })
                 .create());
     }
 
-    public static void clear(BaseFragment fragment, AppContainer container, long bookmarkId, String name,
-            Consumer<String> onSet) {
-        write(fragment, container, bookmarkId, name, 0, onSet);
-    }
-
-    private static void write(BaseFragment fragment, AppContainer container, long bookmarkId, String name,
-            long seconds, Consumer<String> onSet) {
-        String at = seconds == 0 ? null : Instant.ofEpochSecond(seconds).toString();
-        BookmarksLoader.INSTANCE.setReminder(container, bookmarkId, name, at, () -> {
-            onSet.accept(at == null ? "" : at);
-            note(fragment, R.raw.contact_check, at == null
-                    ? "已取消提醒" : LocaleController.formatShortDateTime(seconds) + " 提醒你");
-            return kotlin.Unit.INSTANCE;
-        }, error -> {
-            FileLog.e("bookmark reminder failed", error);
-            note(fragment, R.raw.error, TopicLoadFailure.textOf(error));
-            return kotlin.Unit.INSTANCE;
-        });
+    static void confirmed(BaseFragment fragment, long seconds) {
+        note(fragment, R.raw.contact_check, seconds == 0
+                ? "已取消提醒" : LocaleController.formatShortDateTime(seconds) + " 提醒你");
     }
 
     private static void note(BaseFragment fragment, int icon, String text) {
