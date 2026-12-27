@@ -37,6 +37,7 @@ import org.telegram.ui.Cells.TextSelectionHelper
 import org.telegram.ui.Components.AnimatedTextView
 import org.telegram.ui.Components.ChatActivityEnterView
 import org.telegram.ui.Components.SeekBarView
+import org.telegram.ui.Components.TextPaintImageReceiverSpan
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -131,6 +132,117 @@ internal class ArticleReaderHostTest {
         val line = part.layout.getLineForOffset(at)
         touch(action, part.x + part.layout.getPrimaryHorizontal(at),
             part.y + (part.layout.getLineTop(line) + part.layout.getLineBottom(line)) / 2f)
+    }
+
+    // Stripping class/start flattens TeX and restarts a continued list. Restoring all
+    // classes would also turn unrelated wrappers into interactive checklist metadata.
+    @Test fun readerKeepsOnlyFormulaClassesAndIntegerListStartsAcrossReflow() {
+        openReader(topic("<p>Energy <span class='math extra' onclick='privateEvent()'>E = mc^2</span></p>" +
+            "<div class='extra math'>\\frac{1}{3}</div><div class='not-math'>Plain</div>" +
+            "<div hidden class='math'>privateFormula</div><span class='math spoiler'>privateInline</span>" +
+            "<ol start=' 7 '><li class='checkbox'>Seven</li><li>Eight</li></ol>" +
+            "<ol start='9x'><li>Default</li></ol><ol start='99999999999'><li>Overflow</li></ol>" +
+            "<p>${"More notes. ".repeat(50)}</p>"))
+        fun checkPage() {
+            val inline = layout().textBlocks.single { "Energy" in it.layout.text }.layout.text as Spanned
+            assertEquals(1, inline.getSpans(0, inline.length, TextPaintImageReceiverSpan::class.java).size)
+            assertEquals(1, layout().blocks.filterIsInstance<RichMessageLayout.RichMathBlock>().size)
+            assertTrue(views().any { it.contentDescription?.contains("\\frac{1}{3}") == true })
+            assertTrue("Plain" in layout().joinedText)
+            assertFalse("private" in layout().joinedText)
+            assertFalse(views().any { it.contentDescription?.contains("private") == true })
+            assertEquals(listOf("7.", "8.", "1.", "1."), layout().blocks.mapNotNull { it.accessibilityListMarker?.toString() })
+            assertTrue(layout().blocks.none { it.isAccessibilityElementCheckbox(0) })
+        }
+        checkPage()
+        harness.renderApp("reader-formulas-numbering")
+        tap("放大字号")
+        checkPage()
+        harness.renderApp("reader-formulas-numbering-resized")
+        harness.assertNoTelegramSideEffects()
+    }
+
+    // A bare # must not become the home page. A matching id on another route must not
+    // steal its link. Footnote ids can be inside a long paragraph and on the link itself.
+    @Test fun readerJumpsToAuthorAnchorsAndBackWithoutOpeningAnotherPage() {
+        val filler = "Some more material for this chapter. ".repeat(45)
+        val id = org.json.JSONObject(harness.fixture("topic-detail.json")).getLong("id")
+        val owner = topic("<p><a href='#part%2B2'>Chapter</a> <a href='#hidden'>Missing</a></p>" +
+            "<p>$filler</p><h2 id='part+2'>Second section</h2>" +
+            "<p>Source <sup><a id='fnref:1' href='${site.url("t/guide/$id/1#fn:1")}'>Note</a></sup></p>" +
+            "<p><a href='/t/778899#fn:1'>Other topic</a></p><p>$filler</p>" +
+            "<h2 hidden id='hidden'>privateSection</h2><ol><li id='fn:1'><p>Footnote <a href='#fnref:1'>Return</a></p></li></ol>" +
+            "<p>$filler</p>")
+        openReader(owner)
+        val reader = harness.visibleFragment()
+        val requests = site.recordedRequests
+        fun follow(word: String) {
+            touchText(MotionEvent.ACTION_DOWN, word, 2)
+            touchText(MotionEvent.ACTION_UP, word, 2)
+            harness.idleClock(400)
+            harness.layoutApp()
+        }
+        fun atTop(word: String) {
+            assertSame(reader, harness.visibleFragment())
+            val part = layout().textBlocks.single { word in it.layout.text }
+            val layer = (page().getChildAt(0) as ViewGroup).getChildAt(0)
+            assertEquals(dp(20f).toFloat(), layer.top + part.y * layer.scaleY - page().scrollY, 3f)
+        }
+        follow("Missing")
+        assertEquals(0, page().scrollY)
+        assertFalse("privateSection" in layout().joinedText)
+        follow("Chapter")
+        atTop("Second section")
+        harness.renderApp("reader-author-heading")
+        tap("放大字号")
+        follow("Note")
+        atTop("Footnote")
+        harness.renderApp("reader-author-footnote")
+        follow("Return")
+        atTop("Source")
+        harness.renderApp("reader-author-backlink")
+        assertEquals(requests, site.recordedRequests)
+        site.serveSinglePost(778899L) { it.put("cooked", "<p>Other</p>") }
+        follow("Other topic")
+        harness.await("other topic with matching fragment") { harness.visibleFragment() is TopicFragment && harness.visibleFragment() !== owner }
+        harness.assertNoTelegramSideEffects()
+    }
+
+    // A delayed search cannot apply an old query or paint a layout destroyed by resizing
+    // or closing the search field. Exercise the real searchQueue with a long visible page.
+    @Test fun longFindDebouncesAndOnlyMarksTheCurrentVisibleLayout() {
+        val filler = "<p>${"Long reading sample. ".repeat(50)}</p>".repeat(34)
+        openReader(topic("<p>First result</p>$filler<p>Last result</p><span class='spoiler'>Last secret</span>"))
+        val reader = harness.topFragment() as ArticleReader
+        val requests = site.recordedRequests
+        val item = reader.actionBar.createMenu().getItem(1)
+        assertTrue(item.performClick())
+        harness.idleClock(500)
+        harness.layoutApp()
+        val field = item.searchField
+        field.setText("sample")
+        field.setText("Last")
+        harness.idleClock(150)
+        assertTrue(views().any { it.contentDescription == "查找中…" })
+        val old = layout()
+        tap("放大字号")
+        harness.await("resized long search") { views().any { it.contentDescription == "1 / 1" } }
+        fun marked(page: RichMessageLayout) = page.textBlocks.filterIsInstance<RichMessageLayout.Text>().filter { it.markPath != null }
+        assertNotSame(old, layout())
+        assertTrue(marked(old).isEmpty())
+        assertTrue("Last result" in marked(layout()).single().layout.text)
+        assertTrue(page().scrollY > page().height)
+        harness.renderApp("reader-long-find-resized")
+        field.setText("result")
+        assertTrue(marked(layout()).isEmpty())
+        reader.actionBar.closeSearchField()
+        harness.idleClock(800)
+        harness.layoutApp()
+        assertTrue(marked(layout()).isEmpty())
+        assertEquals(0, page().scrollY)
+        assertEquals(requests, site.recordedRequests)
+        harness.renderApp("reader-long-find-closed")
+        harness.assertNoTelegramSideEffects()
     }
 
     // Losing li attributes turns completed work back into ordinary bullets. Restoring the

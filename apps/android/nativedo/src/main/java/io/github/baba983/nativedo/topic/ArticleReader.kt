@@ -25,18 +25,21 @@ import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.app.SiteLinks
 import io.github.baba983.nativedo.core.model.Post
 import io.github.baba983.nativedo.core.model.TopicDetail
+import io.github.baba983.nativedo.core.web.DiscourseLinks
 import io.github.baba983.nativedo.hooks.NativeDoHooks
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
 import org.jsoup.nodes.TextNode
 import org.jsoup.safety.Cleaner
 import org.jsoup.safety.Safelist
+import org.telegram.messenger.AndroidUtilities
 import org.telegram.messenger.AndroidUtilities.dp
 import org.telegram.messenger.AndroidUtilities.addToClipboard
 import org.telegram.messenger.MessageObject
 import org.telegram.messenger.R
 import org.telegram.messenger.RichMessageLayout
 import org.telegram.messenger.SharedConfig
+import org.telegram.messenger.Utilities
 import org.telegram.messenger.browser.Browser
 import org.telegram.ui.ActionBar.ActionBar
 import org.telegram.ui.ActionBar.ActionBarMenuItem
@@ -57,6 +60,7 @@ class ArticleReader private constructor(
     private val message: MessageObject,
     private val positionKey: String?,
     private val actions: List<Pair<String, Runnable?>>,
+    private val fragments: ReaderFragments? = null,
 ) : BaseFragment() {
     companion object {
         private const val FIND = 101
@@ -79,10 +83,12 @@ class ArticleReader private constructor(
             val html = DiscoursePostBody.segments(post.cookedHtml).joinToString("") {
                 if (it.isPoll) "<p>［投票 · 请返回主题参与］</p>" else it.html
             }
+            val fragments = ReaderFragments(topic.id, container.baseUrl)
             host.presentFragment(ArticleReader(
-                topic.title, page(post, topic.id, container.baseUrl, html),
+                topic.title, page(post, topic.id, container.baseUrl, html, fragments),
                 "${container.baseUrl}|$account|${topic.id}|${post.id}",
                 listOf("回复" to reply, (if (bookmarked) "取消收藏" else "收藏") to bookmark, "查看回复" to replies),
+                fragments,
             ))
         }
 
@@ -90,14 +96,15 @@ class ArticleReader private constructor(
             val html = DiscourseRichText.rawToHtml(source)
             val draft = Post(id = 1, authorUsername = "", cookedHtml = "")
             host.presentFragment(ArticleReader(
-                "Markdown 预览", page(draft, 1, NativeDo.container(host.fragmentView.context).baseUrl, html, draftPreview = true),
+                "Markdown 预览", page(draft, 1, NativeDo.container(host.fragmentView.context).baseUrl, html),
                 null, listOf("继续编辑" to Runnable {}),
             ))
         }
 
         // Only text and formatting enter RichHtml. In particular an unsent draft cannot insert
         // Telegram media IDs, widgets or an image URL that an attached layout would resolve.
-        private fun page(post: Post, topicId: Long, base: String, html: String, draftPreview: Boolean = false): MessageObject {
+        private fun page(post: Post, topicId: Long, base: String, html: String, fragments: ReaderFragments? = null): MessageObject {
+            val draftPreview = fragments == null
             val doc = Jsoup.parseBodyFragment(html, base)
             // Stripping a spoiler's wrapper must not silently disclose it, including to TalkBack.
             for (hidden in doc.select("spoiler, [data-spoiler], [hidden]")) hidden.replaceWith(TextNode("［隐藏内容］"))
@@ -110,7 +117,19 @@ class ArticleReader private constructor(
                 }
             }
             if (draftPreview) doc.select("a").unwrap()
+            // Resolve bare fragments against this post, not the site's home page. Telegram's
+            // own # handler requires a ChatMessageCell and would otherwise consume the tap.
+            for (link in doc.select("a[href^=#]")) link.attr("href", "/t/$topicId${link.attr("href")}")
             for (image in doc.select("img")) image.replaceWith(TextNode(image.attr("alt").ifBlank { "［图片］" }))
+            for (wrapper in doc.select("span, div")) {
+                if (!draftPreview && wrapper.hasClass("math")) wrapper.attr("class", "math")
+                else wrapper.removeAttr("class")
+            }
+            for (list in doc.select("ol[start]")) {
+                val start = list.attr("start").trim().toIntOrNull()
+                if (start == null || start > Int.MAX_VALUE - (list.childrenSize() - 1).coerceAtLeast(0)) list.removeAttr("start")
+                else list.attr("start", start.toString())
+            }
             // Only the display flags travel to the cell-less reader, never checklist write metadata.
             for (item in doc.select("li[data-checkbox]")) {
                 item.attr("data-checkbox", "1")
@@ -132,16 +151,19 @@ class ArticleReader private constructor(
             val allowed = Safelist.none().addTags(
                 "p", "br", "b", "strong", "em", "i", "u", "s", "del", "strike", "code", "pre", "hr",
                 "ul", "ol", "li", "blockquote", "h1", "h2", "h3", "h4", "h5", "h6", "sub", "sup",
-                "table", "thead", "tbody", "th", "tr", "td", "details", "summary", "cite", "a", "div",
+                "table", "thead", "tbody", "th", "tr", "td", "details", "summary", "cite", "a", "div", "span",
             ).addAttributes("a", "href").addProtocols("a", "href", "https", "http")
+                .addAttributes("span", "class").addAttributes("div", "class").addAttributes("ol", "start")
                 .addAttributes("blockquote", "class").addAttributes("pre", "language")
                 .addAttributes("li", "data-checkbox", "data-checked")
                 .addAttributes("td", "colspan", "rowspan", "align", "valign")
                 .addAttributes("th", "colspan", "rowspan", "align", "valign")
+            if (!draftPreview) allowed.addAttributes(":all", "id").addAttributes("a", "name")
             val clean = Cleaner(allowed).clean(doc)
             clean.outputSettings().prettyPrint(false)
             for (table in clean.select("table")) boundTable(table)
             clean.select("details").attr("open", "")
+            fragments?.mark(clean.body())
             val body = PreparedPostBody(clean.body().html(), emptyList(), emptyList())
             return DiscourseRows.postMessage(post, topicId, hashMapOf(), body, base)
         }
@@ -342,6 +364,11 @@ class ArticleReader private constructor(
 
     private data class Hit(val part: RichMessageLayout.Text, val start: Int, val end: Int)
 
+    override fun onFragmentDestroy() {
+        find?.cancel()
+        super.onFragmentDestroy()
+    }
+
     private inner class Find(context: Context) {
         val panel = LinearLayout(context).apply { visibility = View.GONE }
         private val count = AnimatedTextView(context, true, true, true).apply {
@@ -355,7 +382,10 @@ class ArticleReader private constructor(
         private val previous = arrow("上一个", R.drawable.msg_go_up, -1)
         private val next = arrow("下一个", R.drawable.msg_go_down, 1)
         private var query = ""
-        private val hits = ArrayList<List<Hit>>()
+        private var hits: List<Int> = emptyList()
+        private var source: CharSequence? = null
+        private var generation = 0
+        private var delayed: Runnable? = null
         private val originals = mutableMapOf<RichMessageLayout.Text, LinkPath?>()
         var index = -1
             private set
@@ -370,44 +400,76 @@ class ArticleReader private constructor(
             panel.addView(this, dp(48f), -1)
         }
 
+        fun cancel() {
+            generation++
+            delayed?.let { AndroidUtilities.cancelRunOnUIThread(it) }
+            delayed = null
+        }
+
         fun change(value: String, target: Int = 0) {
-            hits.clear()
-            index = -1
+            cancel()
             query = value
-            // The visible blocks are joined with the same newlines as the article selection.
-            val layout = article.rich
-            if (query.isNotBlank() && layout != null) {
-                val text = layout.joinedText.toString()
-                val offsets = layout.textBlockCharOffsets
-                var start = text.indexOf(query, ignoreCase = true)
-                while (start >= 0) {
-                    val match = ArrayList<Hit>()
-                    val first = offsets.binarySearch(start).let { if (it >= 0) it else -it - 2 }
-                    for (i in first until offsets.size) {
-                        val offset = offsets[i]
-                        if (offset >= start + query.length) break
-                        val part = layout.textBlocks[i] as? RichMessageLayout.Text ?: continue
-                        val from = maxOf(0, start - offset)
-                        val to = minOf(part.layout.text.length, start + query.length - offset)
-                        if (from < to) match.add(Hit(part, from, to))
-                    }
-                    if (match.isNotEmpty()) hits.add(match)
-                    start = text.indexOf(query, start + query.length, ignoreCase = true)
-                }
+            val visible = article.rich?.joinedText
+            source = visible
+            hits = emptyList()
+            if (value.isBlank() || visible == null) return select(-1)
+            fun applyResults(results: List<Int>) {
+                hits = results
+                select(if (hits.isEmpty()) -1 else target.coerceIn(hits.indices))
             }
-            select(if (hits.isEmpty()) -1 else target.coerceIn(hits.indices))
+            if (visible.length < 32_768) return applyResults(matches(visible.toString(), value))
+            // Like ArticleViewer.processSearch, delay typing bursts. Only the immutable text
+            // crosses to searchQueue; resolve the selected range against live layouts on UI.
+            val token = generation
+            delayed = Runnable {
+                val text = visible.toString()
+                Utilities.searchQueue.postRunnable {
+                    val results = matches(text, value)
+                    AndroidUtilities.runOnUIThread {
+                        if (token == generation && find === this && beforeFind != null && !isFinished &&
+                            article.rich?.joinedText === visible) {
+                            delayed = null
+                            applyResults(results)
+                        }
+                    }
+                }
+            }.also { AndroidUtilities.runOnUIThread(it, 400) }
+            select(-1)
+        }
+
+        private fun matches(text: String, value: String): List<Int> = buildList {
+            var start = text.indexOf(value, ignoreCase = true)
+            while (start >= 0) {
+                add(start)
+                start = text.indexOf(value, start + value.length, ignoreCase = true)
+            }
+        }
+
+        private fun range(start: Int): List<Hit> = buildList {
+            val layout = article.rich ?: return@buildList
+            val offsets = layout.textBlockCharOffsets
+            val first = offsets.binarySearch(start).let { if (it >= 0) it else -it - 2 }
+            for (i in first until offsets.size) {
+                val offset = offsets[i]
+                if (offset >= start + query.length) break
+                val part = layout.textBlocks[i] as? RichMessageLayout.Text ?: continue
+                val from = maxOf(0, start - offset)
+                val to = minOf(part.layout.text.length, start + query.length - offset)
+                if (from < to) add(Hit(part, from, to))
+            }
         }
 
         fun reflow() {
-            if (hits.getOrNull(index)?.first()?.part !in article.rich?.textBlocks.orEmpty()) change(query, index) else reveal()
+            if (source !== article.rich?.joinedText) change(query, index) else select(index)
         }
 
         fun select(target: Int) {
-            if (hits.isNotEmpty() && target !in hits.indices) return
+            if (target != -1 && target !in hits.indices) return
             for ((part, original) in originals) part.markPath = original
             originals.clear()
             index = target
-            for (hit in hits.getOrNull(target).orEmpty()) {
+            val selected = hits.getOrNull(target)?.let { range(it) }.orEmpty()
+            for (hit in selected) {
                 val original = hit.part.markPath
                 originals[hit.part] = original
                 // Use Telegram's own mark layer so code, tables and RTL keep their transforms.
@@ -419,7 +481,11 @@ class ArticleReader private constructor(
                     setAllowReset(true)
                 }
             }
-            val label = if (query.isBlank()) "输入关键词" else "${index + 1} / ${hits.size}"
+            val label = when {
+                query.isBlank() -> "输入关键词"
+                delayed != null -> "查找中…"
+                else -> "${index + 1} / ${hits.size}"
+            }
             count.setText(label, panel.isShown)
             count.contentDescription = label
             previous.isEnabled = index > 0
@@ -427,11 +493,7 @@ class ArticleReader private constructor(
             previous.alpha = if (previous.isEnabled) 1f else .4f
             next.alpha = if (next.isEnabled) 1f else .4f
             article.refreshMark()
-            reveal()
-        }
-
-        private fun reveal() {
-            val hit = hits.getOrNull(index)?.first()
+            val hit = selected.firstOrNull()
             pending = if (hit == null) beforeFind else null
             if (hit != null) article.reveal(hit) else pending?.let { scroll.scrollTo(0, article.offset(it)) }
         }
@@ -464,8 +526,47 @@ class ArticleReader private constructor(
 
     private data class Anchor(val block: Int, val fraction: Float)
 
+    private class ReaderFragments(private val topicId: Long, private val base: String) {
+        data class Marker(val names: List<String>, val href: String)
+        val markers = mutableMapOf<String, Marker>()
+
+        fun localName(target: String): String? {
+            if ('#' !in target) return null
+            val topic = DiscourseLinks.topicLink(target, base) ?: return null
+            if (topic.topicId != topicId || topic.floor !in 0..1) return null
+            return android.net.Uri.decode(target.substringAfter('#'))
+        }
+
+        // RichHtml drops ids. Carry the destination on the first text run through its URL
+        // importer, then replace it with Telegram's inert AnchorSpan in bindBlocks. No
+        // sentinel characters in selection/search, and a footnote reference keeps its href.
+        fun mark(body: Element) {
+            for (node in body.select("[id], a[name]")) {
+                val names = listOf(node.id(), node.attr("name")).filter { it.isNotBlank() }
+                node.removeAttr("id").removeAttr("name")
+                if (names.isEmpty()) continue
+                val root = if (node.normalName() == "a" && !node.hasText()) {
+                    node.closest("h1,h2,h3,h4,h5,h6,p,li") ?: node.nextElementSibling() ?: continue
+                } else node
+                val run = root.nodeStream(TextNode::class.java).filter { !it.isBlank }.findFirst().orElse(null) ?: continue
+                val parent = run.parent() as? Element ?: continue
+                if (parent.closest("pre, .math") != null) continue
+                val link = parent.closest("a") ?: Element("a").also { run.replaceWith(it); it.appendChild(run) }
+                val href = link.attr("href")
+                val previous = markers[href]
+                val key = if (previous == null) "reader-anchor:${markers.size}" else href
+                markers[key] = Marker(previous?.names.orEmpty() + names, previous?.href ?: href)
+                link.attr("href", key)
+            }
+        }
+    }
+
     private fun openLink(target: String) {
         if (positionKey == null || isFinished || parentActivity == null) return
+        fragments?.localName(target)?.let { name ->
+            if (beforeFind == null) article.jumpTo(name)
+            return
+        }
         val screen = SiteLinks.screenFor(target, NativeDo.container(article.context).baseUrl)
         if (screen != null) presentFragment(screen) else Browser.openUrl(parentActivity, target)
     }
@@ -663,7 +764,20 @@ class ArticleReader private constructor(
             scroll.scrollTo(0, margin + (y * scale).roundToInt() - scroll.height / 3)
         }
 
-        private inner class ReaderLink(private val source: URLSpan) : URLSpan(source.url) {
+        fun jumpTo(name: String) {
+            val layout = rich ?: return
+            if (name.isEmpty()) return scroll.scrollTo(0, 0)
+            for (part in layout.textBlocks) {
+                val text = part.layout.text as? Spannable ?: continue
+                val anchor = text.getSpans(0, text.length, RichMessageLayout.AnchorSpan::class.java)
+                    .firstOrNull { it.name == name } ?: continue
+                val line = part.layout.getLineForOffset(text.getSpanStart(anchor))
+                scroll.scrollTo(0, ((part.y + part.layout.getLineTop(line)) * scale).roundToInt())
+                return
+            }
+        }
+
+        private inner class ReaderLink(private val source: URLSpan, target: String) : URLSpan(target) {
             override fun updateDrawState(ds: TextPaint) = source.updateDrawState(ds)
             override fun onClick(widget: View) = openLink(url)
         }
@@ -675,8 +789,15 @@ class ArticleReader private constructor(
                 val text = part.layout.text as? Spannable ?: continue
                 for (link in text.getSpans(0, text.length, URLSpan::class.java)) {
                     if (link is ReaderLink) continue
-                    if (positionKey != null) text.setSpan(ReaderLink(link),
-                        text.getSpanStart(link), text.getSpanEnd(link), text.getSpanFlags(link))
+                    val start = text.getSpanStart(link)
+                    val end = text.getSpanEnd(link)
+                    val flags = text.getSpanFlags(link)
+                    val marker = fragments?.markers?.get(link.url)
+                    for (name in marker?.names.orEmpty()) {
+                        text.setSpan(RichMessageLayout.AnchorSpan(name), start, end, flags)
+                    }
+                    val href = marker?.href ?: link.url
+                    if (positionKey != null && href.isNotEmpty()) text.setSpan(ReaderLink(link, href), start, end, flags)
                     text.removeSpan(link)
                 }
             }
