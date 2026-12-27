@@ -7,6 +7,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.ui.Components.DialogsItemAnimator;
 import org.telegram.ui.Components.RecyclerAnimationScrollHelper;
+import org.telegram.ui.Components.RecyclerItemsEnterAnimator;
 import org.telegram.ui.Components.RecyclerListView;
 
 import java.util.ArrayList;
@@ -22,6 +23,7 @@ public abstract class RowsAdapter extends RecyclerListView.SelectionAdapter {
 
     private RecyclerListView list;
     private DialogsItemAnimator animator;
+    private RecyclerItemsEnterAnimator entrance;
     private RecyclerAnimationScrollHelper topScroll;
     private List<Long> ids = new ArrayList<>();
     private List<Object> contents = new ArrayList<>();
@@ -41,11 +43,44 @@ public abstract class RowsAdapter extends RecyclerListView.SelectionAdapter {
     public void onAttachedToRecyclerView(@NonNull RecyclerView recyclerView) {
         super.onAttachedToRecyclerView(recyclerView);
         list = (RecyclerListView) recyclerView;
+        list.setItemAnimator(null);
         animator = new DialogsItemAnimator(list);
         topScroll = new RecyclerAnimationScrollHelper(list, (LinearLayoutManager) list.getLayoutManager());
         topScroll.forceUseStableId = true;
         topScroll.isDialogs = true;
         topScroll.setScrollListener(this::onTopScroll);
+    }
+
+    public static boolean animationsEnabled() {
+        return org.telegram.messenger.SharedConfig.animationsEnabled()
+                && (android.os.Build.VERSION.SDK_INT < 26 || android.animation.ValueAnimator.areAnimatorsEnabled());
+    }
+
+    /** Called only by the first non-empty read, never by rebinds or a diff. */
+    public void enterRows(int first) {
+        if (list != null && list.isShown() && animationsEnabled()) {
+            entrance = new RecyclerItemsEnterAnimator(list, false);
+            // Upstream includes positions >= from - 1. Leave any section header alone.
+            entrance.showItemsAnimated(first + 1);
+        }
+    }
+
+    public void stopAnimations() {
+        if (list == null) return;
+        if (entrance != null) {
+            entrance.cancel();
+            entrance.dispatchDraw();
+            list.setItemsEnterAnimator(null);
+            entrance = null;
+        }
+        list.setItemAnimator(null);
+    }
+
+    @Override
+    public void onDetachedFromRecyclerView(@NonNull RecyclerView recyclerView) {
+        stopAnimations();
+        list = null;
+        super.onDetachedFromRecyclerView(recyclerView);
     }
 
     /** Every row is drawn again: another list altogether, or other colours. */
@@ -92,7 +127,7 @@ public abstract class RowsAdapter extends RecyclerListView.SelectionAdapter {
         final LinearLayoutManager manager = (LinearLayoutManager) list.getLayoutManager();
         final android.view.View first = manager.findFirstVisibleItemPosition() == 0
                 ? manager.findViewByPosition(0) : null;
-        list.setItemAnimator(animated ? animator : null);
+        list.setItemAnimator(animated && list.isShown() && animationsEnabled() ? animator : null);
         changes.dispatchUpdatesTo(this);
         if (first != null) {
             manager.scrollToPositionWithOffset(0, first.getTop() - list.getPaddingTop());

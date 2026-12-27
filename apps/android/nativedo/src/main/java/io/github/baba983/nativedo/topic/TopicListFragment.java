@@ -896,6 +896,7 @@ public class TopicListFragment extends BaseFragment
         final List<TopicSummary> topics = new ArrayList<>();
         /** One author per row, kept so the avatar download can refresh the row it belongs to. */
         final List<TLRPC.User> authors = new ArrayList<>();
+        boolean entered;
         boolean loaded;
         boolean loading;
         boolean failed;
@@ -1182,6 +1183,7 @@ public class TopicListFragment extends BaseFragment
      */
     private void bindPage(ViewPage page, int tabId, boolean restoreScroll) {
         final CategoryFeed feed = feedFor(tabId);
+        if (page.feed != feed) page.adapter.stopAnimations();
         page.selectedType = tabId;
         page.feed = feed;
         page.adapter.notifyDataSetChanged();
@@ -1234,9 +1236,12 @@ public class TopicListFragment extends BaseFragment
                         TopicReadMarks.INSTANCE.siteAgrees(topic.getId(), topic.getUnreadCount());
                         feed.authors.add(DiscourseRows.topicAuthor(topic, container.getBaseUrl()));
                     }
+                    boolean firstRows = !feed.entered && !loaded.isEmpty();
+                    feed.entered |= firstRows;
                     if (page.feed == feed) {
-                        page.adapter.rowsChanged(true);
+                        page.adapter.rowsChanged(!firstRows);
                         updatePageState(page);
+                        if (firstRows) page.adapter.enterRows(0);
                         if (page.refreshLayout != null) {
                             page.refreshLayout.setRefreshing(false);
                         }
@@ -1562,9 +1567,11 @@ public class TopicListFragment extends BaseFragment
 
     /** The tag filter moved: every cached feed is a different list now. */
     private void invalidateFeeds() {
+        stopListAnimations();
         for (int index = 0; index < feedCache.size(); index++) {
             final CategoryFeed feed = feedCache.valueAt(index);
             feed.generation++;
+            feed.entered = false;
             feed.loaded = false;
             feed.loading = false;
             feed.failed = false;
@@ -1905,6 +1912,7 @@ public class TopicListFragment extends BaseFragment
                                         tabsView.selectTabWithId(viewPages[0].selectedType, 1.0f);
                                     }
                                 }
+                                viewPages[1].adapter.stopAnimations();
                                 viewPages[1].setVisibility(View.GONE);
                                 // The pair has come to rest: the header takes the offset of the
                                 // page that stayed in front (the one that just took it, when the
@@ -2327,8 +2335,22 @@ public class TopicListFragment extends BaseFragment
         titles.setVisibility(containersAlpha > 0 ? android.view.View.VISIBLE : android.view.View.INVISIBLE);
     }
 
+    private void stopListAnimations() {
+        if (viewPages == null) return;
+        for (ViewPage page : viewPages) {
+            if (page != null && page.adapter != null) page.adapter.stopAnimations();
+        }
+    }
+
+    @Override
+    public void onPause() {
+        stopListAnimations();
+        super.onPause();
+    }
+
     @Override
     public void onFragmentDestroy() {
+        stopListAnimations();
         // The pill's feed, the session observer, the strip's own theme listener and the reader's
         // read-mark listener do not outlive the screen: a destroyed page leaves no listener behind
         // that would draw into a dead view.
@@ -2356,6 +2378,7 @@ public class TopicListFragment extends BaseFragment
      */
     @Override
     public void clearViews() {
+        stopListAnimations();
         stopSessionObservation();
         super.clearViews();
     }
@@ -4061,6 +4084,7 @@ public class TopicListFragment extends BaseFragment
         final ViewPage temp = viewPages[0];
         viewPages[0] = viewPages[1];
         viewPages[1] = temp;
+        temp.adapter.stopAnimations();
         viewPages[1].setVisibility(View.GONE);
         viewPages[1].setTranslationX(0);
         if (tabsView != null) {

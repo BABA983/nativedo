@@ -1,5 +1,6 @@
 package io.github.baba983.nativedo.bookmarks
 
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
@@ -37,6 +38,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.telegram.messenger.AndroidUtilities.dp
 import org.telegram.messenger.ApplicationLoader
 import org.telegram.ui.Cells.ChatMessageCell
 import java.net.URLDecoder
@@ -84,6 +86,70 @@ internal class BookmarksTest {
     fun tearDown() {
         NativeDo.setContainerFactory { context -> site.authenticatedContainer(context) }
         site.stop()
+    }
+
+    private fun pullBookmarks() {
+        harness.layoutApp()
+        val refresh = views(harness.visibleFragment()!!.fragmentView)
+            .filterIsInstance<org.telegram.ui.Components.FeedRefreshLayout>().single { it.isShown }
+        fun touch(action: Int, y: Int) {
+            val event = MotionEvent.obtain(0, 0, action, refresh.width / 2f, dp(y.toFloat()).toFloat(), 0)
+            refresh.dispatchTouchEvent(event)
+            event.recycle()
+        }
+        touch(MotionEvent.ACTION_DOWN, 80)
+        for (step in 1..10) touch(MotionEvent.ACTION_MOVE, 80 + step * 24)
+        touch(MotionEvent.ACTION_UP, 320)
+    }
+
+    @Test
+    fun pullingFromTheProfileBookmarksKeepsRowsOnFailureAndRetriesPageZeroInsteadOfAppending() {
+        site.serveFixture("u/baba.json", "user-profile.json")
+        site.serveJson("user_actions.json", """{"user_actions":[]}""")
+        val route = "u/baba/bookmarks.json"
+        val release = java.util.concurrent.CountDownLatch(1)
+        val reads = java.util.concurrent.atomic.AtomicInteger()
+        site.serveResponseByQuery(route) { path ->
+            val response = okhttp3.mockwebserver.MockResponse().setHeader("Content-Type", "application/json")
+            if ("page=0" in path) {
+                when (reads.incrementAndGet()) {
+                    1 -> response.setBody(harness.fixture("user-bookmarks.json"))
+                    2 -> response.setResponseCode(502)
+                    else -> response.setBody("""{"bookmarks":[{"id":90,"topic_id":390,"title":"新书签"}]}""")
+                }
+            } else if (reads.get() == 1) {
+                release.await(15, java.util.concurrent.TimeUnit.SECONDS)
+                response.setBody("""{"bookmarks":[{"id":91,"topic_id":391,"title":"旧分页"}]}""")
+            } else response.setBody("""{"bookmarks":[]}""")
+        }
+        harness.bootApp()
+        harness.await("feed") { rowCount() == 2 }
+        val profile = ProfileFragment.forUser("baba", "Baba")
+        harness.present(profile)
+        harness.await("own profile") { profile.hasAction(ProfileActionsView.KEY_BOOKMARKS) }
+        profile.onActionClicked(ProfileActionsView.KEY_BOOKMARKS, 0f, 0f)
+        try {
+            harness.await("old page one in flight") { site.queriesFor(route).size == 2 && rowCount() == 3 }
+            val list = contentListOf(harness.activity)!!
+            pullBookmarks()
+            fun row(index: Int) = list.findViewHolderForAdapterPosition(index)?.itemView
+            harness.await("refresh retry below the old rows") { row(2) is org.telegram.ui.Cells.TextSettingsCell }
+            assertEquals(listOf(42L, 41L), (0..1).map { list.adapter!!.getItemId(it) })
+            release.countDown()
+            harness.idleClock(500)
+            val retry = row(2) as org.telegram.ui.Cells.TextSettingsCell
+            list.clickItem(retry, 2)
+            list.clickItem(retry, 2)
+            harness.await("only the new bookmark remains") {
+                site.queriesFor(route).size == 5 && rowCount() == 1 && list.adapter!!.getItemId(0) == 90L
+            }
+            assertTrue(row(0)!!.createAccessibilityNodeInfo().contentDescription.toString().startsWith("新书签"))
+            assertEquals(listOf(0, 1, 0, 0, 1).map { "page=$it&limit=20" }, site.queriesFor(route))
+            assertTrue(site.recordedRequests.none { it.startsWith("DELETE") })
+            harness.assertNoTelegramSideEffects()
+        } finally {
+            release.countDown()
+        }
     }
 
     @Test
@@ -277,17 +343,34 @@ internal class BookmarksTest {
         val undo = views(org.telegram.ui.Components.Bulletin.getVisibleBulletin().layout)
             .filterIsInstance<org.telegram.ui.Components.Bulletin.UndoButton>().single()
         harness.renderApp("bookmark-undo")
+        pullBookmarks()
         undo.performClick()
         harness.idleClock(6000)
+        harness.await("refresh after undo") { site.queriesFor("u/baba/bookmarks.json").size == 4 && rowCount() == 2 }
         assertTrue(site.recordedRequests.none { it.startsWith("DELETE") })
-        assertEquals(2, rowCount())
+        // Hold an old snapshot across the DELETE. It may neither restore the row nor repeat the write.
+        val release = java.util.concurrent.CountDownLatch(1)
+        site.serveResponseByQuery("u/baba/bookmarks.json") { path ->
+            release.await(15, java.util.concurrent.TimeUnit.SECONDS)
+            okhttp3.mockwebserver.MockResponse().setHeader("Content-Type", "application/json").setBody(
+                if ("page=0" in path) harness.fixture("user-bookmarks.json") else """{"bookmarks":[]}""",
+            )
+        }
         openRowMenu(1)
         clickMenuItem(menuRows(), "取消书签")
-        harness.idleClock(6000)
-        harness.await("the site to be told the second bookmark goes") {
-            site.recordedRequests.any { it == "DELETE /bookmarks/$SECOND_BOOKMARK_ID.json" }
+        harness.idleClock(500)
+        try {
+            pullBookmarks()
+            harness.await("refresh during the undo window") { site.queriesFor("u/baba/bookmarks.json").size == 5 }
+            harness.idleClock(6000)
+            harness.await("the acknowledged row to leave") { rowCount() == 1 }
+        } finally {
+            release.countDown()
         }
-        harness.await("and the row to leave") { rowCount() == 1 }
+        harness.await("the stale refresh and the end of the list") {
+            site.queriesFor("u/baba/bookmarks.json").drop(5).any { "page=1" in it } && rowCount() == 1
+        }
+        assertEquals(1, site.recordedRequests.count { it == "DELETE /bookmarks/$SECOND_BOOKMARK_ID.json" })
 
         // A bookmark is a post in a topic: the row opens that topic at that floor. The row left is
         // the first bookmark, so this also shows the long press removed the one it was on.

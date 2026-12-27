@@ -72,10 +72,21 @@ object DiscourseReactionUi {
 
     /** Call only for an accepted add/change, not a removal, retry or server refresh. */
     @JvmStatic
-    fun animateReaction(cell: View, container: AppContainer, id: String, catalog: Map<String, String>) {
+    fun animateReaction(cell: org.telegram.ui.Cells.ChatMessageCell, container: AppContainer, id: String, catalog: Map<String, String>) {
+        if (!RowsAdapter.animationsEnabled() || !org.telegram.messenger.LiteMode.isEnabled(
+                org.telegram.messenger.LiteMode.FLAG_ANIMATED_EMOJI_REACTIONS)) return
         val root = cell.rootView as? ViewGroup ?: return
         val rect = android.graphics.Rect()
         if (!cell.isAttachedToWindow || !cell.getGlobalVisibleRect(rect)) return
+        val reaction = org.telegram.ui.Components.Reactions.ReactionsLayoutInBubble.VisibleReaction
+            .fromEmojicon(DiscourseReactions.emoticonOf(id))
+        cell.getReactionButton(reaction)?.let {
+            it.bounce.bounce()
+            return
+        }
+        // Chat may still be waiting for its first chip. PNGs cannot complete Telegram's
+        // Lottie overlay, so keep a short local preview anchored to this message only.
+        val message = cell.messageObject
         val side = AndroidUtilities.dp(68f)
         val picture = ReactionPicture(cell.context, 56)
         picture.bind(container, id, catalog[id])
@@ -88,11 +99,27 @@ object DiscourseReactionUi {
         picture.measure(spec, spec)
         picture.layout(x, y, x + side, y + side)
         root.overlay.add(picture)
+        val anchor = object : View.OnAttachStateChangeListener, android.view.ViewTreeObserver.OnPreDrawListener {
+            override fun onViewAttachedToWindow(view: View) = Unit
+            override fun onViewDetachedFromWindow(view: View) {
+                cell.removeOnAttachStateChangeListener(this)
+                if (root.viewTreeObserver.isAlive) root.viewTreeObserver.removeOnPreDrawListener(this)
+                picture.animate().cancel()
+                root.overlay.remove(picture)
+            }
+            override fun onPreDraw(): Boolean {
+                if (cell.messageObject !== message || !cell.getGlobalVisibleRect(rect)) onViewDetachedFromWindow(cell)
+                else picture.offsetTopAndBottom(rect.centerY() - side / 2 - picture.top)
+                return true
+            }
+        }
+        cell.addOnAttachStateChangeListener(anchor)
+        root.viewTreeObserver.addOnPreDrawListener(anchor)
         picture.animate().scaleX(1f).scaleY(1f).translationY(-side * .35f)
             .setInterpolator(android.view.animation.OvershootInterpolator()).setDuration(220).withEndAction {
                 picture.animate().alpha(0f).translationY(-side * 1.1f)
                     .setInterpolator(android.view.animation.AccelerateInterpolator()).setDuration(260)
-                    .withEndAction { root.overlay.remove(picture) }.start()
+                    .withEndAction { anchor.onViewDetachedFromWindow(cell) }.start()
             }.start()
     }
 

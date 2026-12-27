@@ -66,6 +66,7 @@ import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.ProfileButtonsGlass;
 import org.telegram.ui.Components.ProfileGooeyView;
+import org.telegram.ui.Components.RecyclerItemsEnterAnimator;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.blur3.ViewGroupPartRenderer;
 import org.telegram.ui.Components.blur3.utils.Blur3Utils;
@@ -109,6 +110,7 @@ import io.github.baba983.nativedo.topic.DiscourseAvatars;
 import io.github.baba983.nativedo.topic.DiscourseLoader;
 import io.github.baba983.nativedo.topic.DiscourseRows;
 import io.github.baba983.nativedo.topic.NewTopicFragment;
+import io.github.baba983.nativedo.topic.RowsAdapter;
 import io.github.baba983.nativedo.topic.TopicFragment;
 import me.vkryl.android.animator.FactorAnimator;
 
@@ -980,6 +982,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
      */
     @Override
     public void clearViews() {
+        stopPageEntrances();
         stopSessionObservation();
         invalidateProfileActions();
         profile = null;
@@ -987,8 +990,21 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         super.clearViews();
     }
 
+    private void stopPageEntrances() {
+        for (TabPageState page : tabPages) {
+            if (page != null) page.stopEntrance();
+        }
+    }
+
+    @Override
+    public void onPause() {
+        stopPageEntrances();
+        super.onPause();
+    }
+
     @Override
     public void onFragmentDestroy() {
+        stopPageEntrances();
         org.telegram.messenger.NotificationCenter.getGlobalInstance().removeObserver(
                 themeObserver, org.telegram.messenger.NotificationCenter.needSetDayNightTheme);
         stopSessionObservation();
@@ -1029,6 +1045,11 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         boolean identityChanged = !SessionUi.identity(lastSessionState).equals(SessionUi.identity(state));
         lastSessionState = state;
         if (identityChanged) {
+            for (TabPageState page : tabPages) {
+                if (page == null) continue;
+                page.stopEntrance();
+                page.entered = false;
+            }
             invalidateProfileActions();
             resetForReload();
         }
@@ -1990,6 +2011,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
 
                     @Override
                     public void onPageSelected(int index) {
+                        stopPageEntrances();
                         pageState(tabAt(index)).loadFirstIfNeeded();
                         updateHeaderSubtitle(true);
                         // The pager added the incoming page inside its own touch of the tree; the
@@ -2154,6 +2176,8 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         boolean loading;
         boolean finished;
         boolean firstLoaded;
+        boolean entered;
+        RecyclerItemsEnterAnimator entrance;
         SessionUiState failure;
         /**
          * Bumped when the account the root follows changes. A page captures it before a read and
@@ -2175,6 +2199,26 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
                     LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 
             listView = new RecyclerListView(context) {
+                @Override
+                protected void onLayout(boolean changed, int l, int t, int r, int b) {
+                    super.onLayout(changed, l, t, r, b);
+                    // A fast read can beat the pager attaching this page to the profile.
+                    if (!entered && !items.isEmpty() && getChildCount() > 0 && isShown() && mediaView != null
+                            && tabAt(mediaView.getCurrentTab()) == tab && !isPaused() && !isFinished) {
+                        entered = true;
+                        if (RowsAdapter.animationsEnabled()) {
+                            entrance = new RecyclerItemsEnterAnimator(this, false);
+                            entrance.showItemsAnimated(1);
+                        }
+                    }
+                }
+
+                @Override
+                protected void onDetachedFromWindow() {
+                    stopEntrance();
+                    super.onDetachedFromWindow();
+                }
+
                 @Override
                 public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
                     super.onInitializeAccessibilityNodeInfo(info);
@@ -2246,6 +2290,14 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
                     LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
         }
 
+        void stopEntrance() {
+            if (entrance == null) return;
+            entrance.cancel();
+            entrance.dispatchDraw();
+            listView.setItemsEnterAnimator(null);
+            entrance = null;
+        }
+
         void loadFirstIfNeeded() {
             if (firstLoaded) {
                 return;
@@ -2259,6 +2311,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
          * stream, and any read still in flight is discarded by its bumped [generation].
          */
         void resetForNewIdentity() {
+            stopEntrance();
             generation++;
             items.clear();
             offset = 0;

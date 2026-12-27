@@ -113,6 +113,7 @@ public class NotificationsFragment extends BaseFragment
     private NotificationAdapter adapter;
     /** Upstream's own pull-to-refresh around the list, as the topic list has it. */
     private FeedRefreshLayout refreshLayout;
+    private boolean entered;
     /** Whether the reader pulled for the read in hand, so its drop has to be put away. */
     private boolean pulling;
     /** A refresh was asked while a read was out, which may have been answered before what it is for. */
@@ -370,6 +371,7 @@ public class NotificationsFragment extends BaseFragment
      */
     @Override
     public void clearViews() {
+        if (adapter != null) adapter.stopAnimations();
         stopSessionObservation();
         loadEpoch++;
         // The answers still out belong to the old views and are dropped, so nothing is waiting.
@@ -382,7 +384,14 @@ public class NotificationsFragment extends BaseFragment
     }
 
     @Override
+    public void onPause() {
+        if (adapter != null) adapter.stopAnimations();
+        super.onPause();
+    }
+
+    @Override
     public void onFragmentDestroy() {
+        if (adapter != null) adapter.stopAnimations();
         org.telegram.messenger.NotificationCenter.getGlobalInstance().removeObserver(
                 themeObserver, org.telegram.messenger.NotificationCenter.needSetDayNightTheme);
         org.telegram.messenger.NotificationCenter.getGlobalInstance().removeObserver(
@@ -437,6 +446,8 @@ public class NotificationsFragment extends BaseFragment
 
     /** Drops every row and restarts the paging bookkeeping, so nothing of the old account stays. */
     private void resetForReload() {
+        if (adapter != null) adapter.stopAnimations();
+        entered = false;
         items.clear();
         actors.clear();
         empty = false;
@@ -1042,6 +1053,10 @@ public class NotificationsFragment extends BaseFragment
             }
             empty = items.isEmpty();
             notifyRowsChanged();
+            if (!entered && !empty && askedBeforeCreatedAt == null) {
+                entered = true;
+                adapter.enterRows(rowsAbove());
+            }
             fetchAvatars();
             readEnded();
             // A page too short to fill the screen cannot be scrolled, so no scroll asks for more.

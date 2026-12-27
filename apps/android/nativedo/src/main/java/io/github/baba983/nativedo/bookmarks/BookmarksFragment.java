@@ -19,6 +19,7 @@ import org.telegram.ui.Cells.DialogCell;
 import org.telegram.ui.Cells.LoadingCell;
 import org.telegram.ui.Cells.TextSettingsCell;
 import org.telegram.ui.Components.EmptyTextProgressView;
+import org.telegram.ui.Components.FeedRefreshLayout;
 import org.telegram.ui.Components.FlickerLoadingView;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RecyclerListView;
@@ -35,6 +36,7 @@ import io.github.baba983.nativedo.sessionui.SessionUiAction;
 import io.github.baba983.nativedo.sessionui.SessionUiState;
 import io.github.baba983.nativedo.topic.DiscourseAvatars;
 import io.github.baba983.nativedo.topic.DiscourseRows;
+import io.github.baba983.nativedo.topic.RowsAdapter;
 import io.github.baba983.nativedo.topic.TopicFragment;
 
 /**
@@ -52,6 +54,11 @@ public class BookmarksFragment extends BaseFragment {
     private static final int PAGE_SIZE = 20;
 
     private RecyclerListView listView;
+    private BookmarkAdapter adapter;
+    private FeedRefreshLayout refreshLayout;
+    private int readEpoch;
+    private boolean refreshing;
+    private boolean failedRefresh;
     /** The chat list's shimmer, until the first page is answered. */
     private FlickerLoadingView progressView;
     /** What stands in for the rows: why there are none, and the tap that acts on it. */
@@ -62,6 +69,8 @@ public class BookmarksFragment extends BaseFragment {
     private int failedRemoved;
     private final List<Bookmark> bookmarks = new ArrayList<>();
     private final java.util.Set<Long> pendingRemoval = new java.util.HashSet<>();
+    /** A stale page can still carry a deleted id. Bookmarking the same post again gets a new id. */
+    private final java.util.Set<Long> deletedIds = new java.util.HashSet<>();
     /** One author per row, so the picture is fetched once and the row can be re-bound for it. */
     private final List<TLRPC.User> authors = new ArrayList<>();
     private AppContainer container;
@@ -88,7 +97,8 @@ public class BookmarksFragment extends BaseFragment {
 
         listView = new RecyclerListView(context);
         listView.setLayoutManager(new LinearLayoutManager(context));
-        listView.setAdapter(new BookmarkAdapter());
+        adapter = new BookmarkAdapter();
+        listView.setAdapter(adapter);
         DiscourseRows.enableRowActions(listView, true);
         listView.setVerticalScrollBarEnabled(false);
         listView.setPadding(0, AndroidUtilities.dp(4), 0, AndroidUtilities.dp(4));
@@ -128,14 +138,30 @@ public class BookmarksFragment extends BaseFragment {
 
         FrameLayout frame = new FrameLayout(context);
         frame.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
-        frame.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+        refreshLayout = new FeedRefreshLayout(context, listView, resourceProvider, () -> loadPage(true));
+        frame.addView(refreshLayout, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
         frame.addView(progressView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
         frame.addView(emptyView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
         fragmentView = frame;
         container = NativeDo.container(getParentActivity());
+        adapter.notifyDataSetChanged();
         if (failure == null && bookmarks.isEmpty()) loadPage();
         updateStateView();
         return fragmentView;
+    }
+
+    @Override
+    public void onPause() {
+        if (adapter != null) adapter.stopAnimations();
+        super.onPause();
+    }
+
+    @Override
+    public void onFragmentDestroy() {
+        readEpoch++;
+        if (adapter != null) adapter.stopAnimations();
+        if (refreshLayout != null) refreshLayout.setRefreshing(false);
+        super.onFragmentDestroy();
     }
 
     /** Upstream's ItemOptions over the pressed row: copy the post's address or drop the bookmark. */
@@ -150,7 +176,7 @@ public class BookmarksFragment extends BaseFragment {
             int index = indexOf(bookmark.getId());
             if (index >= 0) {
                 bookmarks.set(index, bookmarks.get(index).withReminder(at));
-                listView.getAdapter().notifyItemChanged(index);
+                adapter.rowsChanged(false);
             }
         };
         org.telegram.ui.Components.ItemOptions.makeOptions(this, cell)
@@ -169,7 +195,7 @@ public class BookmarksFragment extends BaseFragment {
                     int generation = container.getSessionCoordinator().currentRequestContext().getGeneration();
                     org.telegram.ui.Components.BulletinFactory.of(this).createUndoBulletin("即将取消书签",
                             () -> pendingRemoval.remove(bookmark.getId()), () -> {
-                                if (isFinished || !bookmarks.contains(bookmark) || generation !=
+                                if (isFinished || indexOf(bookmark.getId()) < 0 || generation !=
                                         container.getSessionCoordinator().currentRequestContext().getGeneration()) {
                                     pendingRemoval.remove(bookmark.getId());
                                     return;
@@ -185,18 +211,16 @@ public class BookmarksFragment extends BaseFragment {
     private void removeBookmark(Bookmark bookmark) {
         BookmarksLoader.INSTANCE.remove(container, bookmark.getId(), () -> {
             pendingRemoval.remove(bookmark.getId());
+            if (isFinished) return kotlin.Unit.INSTANCE;
+            deletedIds.add(bookmark.getId());
             int index = indexOf(bookmark.getId());
             if (index >= 0) {
                 bookmarks.remove(index);
                 authors.remove(index);
                 removed++;
-                if (bookmarks.isEmpty()) {
-                    // A footer is not a bookmark: drop it too and keep a failed read paused.
-                    notifyRowsChanged();
-                    if (failure == null) loadPage();
-                } else {
-                    listView.getAdapter().notifyItemRemoved(index);
-                }
+                adapter.rowsChanged(!isPaused());
+                updateStateView();
+                if (bookmarks.isEmpty() && failure == null) loadPage();
             }
             return kotlin.Unit.INSTANCE;
         }, error -> {
@@ -220,14 +244,23 @@ public class BookmarksFragment extends BaseFragment {
     }
 
     private void loadPage() {
-        if (container == null || loading || reachedTheEnd || isFinished) {
+        loadPage(failure != null && failedRefresh);
+    }
+
+    private void loadPage(boolean replace) {
+        if (container == null || isFinished || (!replace && (loading || reachedTheEnd))) {
             return;
         }
+        final int epoch = ++readEpoch;
         // A removal while the retry row is visible belongs to the *following* read.
-        final int counted = failure == null ? removed : failedRemoved;
-        final int asked = failure == null ? Math.max(0, page - (counted + PAGE_SIZE - 1) / PAGE_SIZE) : failedPage;
+        final int counted = replace || failure == null ? removed : failedRemoved;
+        final int asked = replace ? 0 : failure != null ? failedPage
+                : Math.max(0, page - (counted + PAGE_SIZE - 1) / PAGE_SIZE);
+        refreshing = replace;
+        failedRefresh = replace;
         String username = sessionUsername();
         if (username == null) {
+            finishRead();
             failedPage = asked;
             failedRemoved = counted;
             failure = SessionUiState.SignIn;
@@ -235,34 +268,40 @@ public class BookmarksFragment extends BaseFragment {
             return;
         }
         loading = true;
+        if (replace && failure != null) refreshLayout.setRefreshing(true);
         failure = null;
         if (!bookmarks.isEmpty()) notifyRowsChanged();
         BookmarksLoader.INSTANCE.page(container, username, asked, loaded -> {
-            if (isFinished) return kotlin.Unit.INSTANCE;
-            loading = false;
+            if (isFinished || epoch != readEpoch) return kotlin.Unit.INSTANCE;
+            finishRead();
+            if (replace) {
+                bookmarks.clear();
+                authors.clear();
+            }
             page = asked + 1;
             removed -= counted;
             reachedTheEnd = loaded.isEmpty();
             int before = bookmarks.size();
             for (Bookmark bookmark : loaded) {
-                if (indexOf(bookmark.getId()) < 0) {
+                if (!deletedIds.contains(bookmark.getId()) && indexOf(bookmark.getId()) < 0) {
                     bookmarks.add(bookmark);
                     authors.add(author(bookmark));
                 }
             }
             if (bookmarks.size() == before && !reachedTheEnd) {
+                if (replace) notifyRowsChanged();
                 loadPage();
                 return kotlin.Unit.INSTANCE;
             }
             notifyRowsChanged();
             // After a removal, the replacement bookmark may occupy exactly the loading row.
             // RecyclerView then reports no change in visible positions and sends no scroll.
-            if (before > 0 && !reachedTheEnd) listView.post(this::loadNextPageIfNeeded);
+            if ((replace || before > 0) && !reachedTheEnd) listView.post(this::loadNextPageIfNeeded);
             fetchAvatars();
             return kotlin.Unit.INSTANCE;
         }, error -> {
-            if (isFinished) return kotlin.Unit.INSTANCE;
-            loading = false;
+            if (isFinished || epoch != readEpoch) return kotlin.Unit.INSTANCE;
+            finishRead();
             FileLog.e("bookmarks failed", error);
             failedPage = asked;
             failedRemoved = counted;
@@ -270,6 +309,12 @@ public class BookmarksFragment extends BaseFragment {
             notifyRowsChanged();
             return kotlin.Unit.INSTANCE;
         });
+    }
+
+    private void finishRead() {
+        loading = false;
+        if (refreshing) refreshLayout.setRefreshing(false);
+        refreshing = false;
     }
 
     private int indexOf(long id) {
@@ -365,7 +410,7 @@ public class BookmarksFragment extends BaseFragment {
                         // Rows above it may have gone while the picture was on its way.
                         int row = authors.indexOf(author);
                         if (row >= 0) {
-                            listView.getAdapter().notifyItemChanged(row);
+                            adapter.redrawRow(bookmarks.get(row).getId());
                         }
                         return kotlin.Unit.INSTANCE;
                     });
@@ -379,8 +424,18 @@ public class BookmarksFragment extends BaseFragment {
         updateStateView();
     }
 
-    private class BookmarkAdapter extends RecyclerListView.SelectionAdapter {
+    private class BookmarkAdapter extends RowsAdapter {
         private static final int ROW = 0, LOADING = 1, RETRY = 2;
+
+        @Override
+        public long getItemId(int position) {
+            return position < bookmarks.size() ? bookmarks.get(position).getId() : -getItemViewType(position);
+        }
+
+        @Override
+        protected Object content(int position) {
+            return position < bookmarks.size() ? bookmarks.get(position) : loading ? LOADING : failure;
+        }
 
         @Override
         public int getItemViewType(int position) {
@@ -428,7 +483,7 @@ public class BookmarksFragment extends BaseFragment {
 
         @Override
         public int getItemCount() {
-            return bookmarks.size() + (!bookmarks.isEmpty() && (loading || failure != null) ? 1 : 0);
+            return bookmarks.size() + (!bookmarks.isEmpty() && !refreshing && (loading || failure != null) ? 1 : 0);
         }
 
         @Override

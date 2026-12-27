@@ -496,8 +496,21 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
         super.clearViews();
     }
 
+    private void stopListAnimations() {
+        for (BoxPage page : pages) {
+            if (page.adapter != null) page.adapter.stopAnimations();
+        }
+    }
+
+    @Override
+    public void onPause() {
+        stopListAnimations();
+        super.onPause();
+    }
+
     @Override
     public void onFragmentDestroy() {
+        stopListAnimations();
         TopicReadMarks.INSTANCE.removeListener(readMarkListener);
         NotificationCenter.getGlobalInstance().removeObserver(
                 themeObserver, NotificationCenter.needSetDayNightTheme);
@@ -728,6 +741,9 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
     private void onPagerLanded(int position) {
         if (position < 0 || position >= pages.length) {
             return;
+        }
+        if (position != currentTab && pages[currentTab].adapter != null) {
+            pages[currentTab].adapter.stopAnimations();
         }
         currentTab = position;
         if (actionBar != null) {
@@ -1037,6 +1053,10 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
             page.reachedTheEnd = loaded.getMoreTopicsUrl() == null || added == 0;
             page.empty = page.items.isEmpty();
             notifyRowsChanged(page);
+            if (asked == 0 && !page.entered && !page.empty) {
+                page.entered = true;
+                if (page.adapter != null && page.tab == currentTab) page.adapter.enterRows(0);
+            }
             fetchAvatars(page);
             readEnded(page);
             return kotlin.Unit.INSTANCE;
@@ -1296,6 +1316,7 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
         boolean empty;
         /** Set once a read has been sent for this box: switching back to it does not re-read it. */
         boolean loaded;
+        boolean entered;
         /** Set when the reader came back or something arrived since this box was read. */
         boolean stale;
         int page;
@@ -1324,6 +1345,8 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
 
         /** Drops every row and restarts the paging bookkeeping, so nothing of the old account stays. */
         void reset() {
+            if (adapter != null) adapter.stopAnimations();
+            entered = false;
             items.clear();
             authors.clear();
             seenIds.clear();
@@ -1341,6 +1364,7 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
 
         /** The views are gone with the screen: keep the scroll, drop the references. */
         void detachViews() {
+            if (adapter != null) adapter.stopAnimations();
             if (listView != null && listView.getLayoutManager() != null) {
                 layoutManagerState = listView.getLayoutManager().onSaveInstanceState();
             }
