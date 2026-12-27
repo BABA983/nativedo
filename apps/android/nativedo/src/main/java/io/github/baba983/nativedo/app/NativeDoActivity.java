@@ -257,8 +257,8 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
             }
 
             @Override
-            public BaseFragment createBrowserSettings() {
-                return new io.github.baba983.nativedo.settings.BrowserSettingsFragment();
+            public BaseFragment createBrowserSettings(org.telegram.ui.ArticleViewer viewer) {
+                return new io.github.baba983.nativedo.settings.BrowserSettingsFragment(viewer);
             }
         };
         // Bound to this activity, not to the process: two live shells (a launcher instance and a

@@ -427,7 +427,6 @@ public class ChatChannelFragment extends BaseFragment {
             @Override public void onStateChanged(boolean selected) {
                 if (selected) listView.cancelSlidingView();
             }
-            @Override public void onTextCopied() { showTextCopied(); }
         });
         // PostListView's swipe lockout acts on the chat layout manager (upstream's own), so a
         // plain LinearLayoutManager would silently disable it here.

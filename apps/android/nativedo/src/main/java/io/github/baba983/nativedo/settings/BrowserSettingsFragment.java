@@ -1,5 +1,6 @@
 package io.github.baba983.nativedo.settings;
 
+import android.app.Activity;
 import android.content.Context;
 import android.view.View;
 import android.view.ViewGroup;
@@ -10,6 +11,7 @@ import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.Utilities;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.ui.ActionBar.AlertDialog;
+import org.telegram.ui.ArticleViewer;
 import org.telegram.ui.Components.AlertsCreator;
 import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.RecyclerListView;
@@ -23,9 +25,11 @@ import org.telegram.ui.web.SearchEngine;
 import org.telegram.ui.web.WebBrowserSettings.WebsiteView;
 import org.telegram.ui.web.WebMetadataCache;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.TreeSet;
 
+import io.github.baba983.nativedo.hooks.NativeDoHooks;
 import io.github.baba983.nativedo.settings.LinkOpenSettings.Mode;
 
 /** Local browser preference on upstream cells; no account settings or shared-cookie deletion. */
@@ -35,6 +39,36 @@ public class BrowserSettingsFragment extends UniversalFragment {
             SAVE = 6, HISTORY = 7, CLEAR_HISTORY = 8, CACHE = 9, SEARCH = 10, SUGGESTIONS = 11,
             SERIF = 12, COLORS = 13;
     private final LinkOpenSettings settings = LinkOpenSettings.INSTANCE;
+    private final WeakReference<ArticleViewer> origin;
+
+    public BrowserSettingsFragment() {
+        origin = null;
+    }
+
+    public BrowserSettingsFragment(ArticleViewer viewer) {
+        origin = new WeakReference<>(viewer);
+    }
+
+    private void openHistoryEntry(BrowserHistory.Entry entry) {
+        Activity activity = getParentActivity();
+        if (isFinished || activity == null || activity.isFinishing() || activity.isDestroyed()
+                || entry == null || entry.url == null || entry.url.isEmpty()) return;
+        if (origin == null) {
+            Browser.openUrl(activity, entry.url);
+            return;
+        }
+        // HistoryFragment has already popped itself. Close only its owning settings sheet.
+        if (parentDialog == null || !parentDialog.isShowing()) return;
+        ArticleViewer viewer = origin.get();
+        origin.clear();
+        finishFragment();
+        // openHistoryEntry would launch a new browser if the original web page was released.
+        if (!NativeDoHooks.browserHostPresent(activity) || viewer == null || viewer.sheet == null || !viewer.sheet.isShown()) return;
+        ArticleViewer.PageLayout page = viewer.getCurrentPageLayout();
+        if (page != null && page.isWeb() && page.getWebView() != null && page.getWebView().isAttachedToWindow()) {
+            viewer.openHistoryEntry(entry);
+        }
+    }
 
     /** Upstream's own browser-settings screen uses the simple glass header. */
     @Override
@@ -165,7 +199,7 @@ public class BrowserSettingsFragment extends UniversalFragment {
             case COLORS: SharedConfig.toggleBrowserAdaptableColors(); break;
             case SAVE: settings.setSaveHistory(context, !settings.savesHistory(context)); break;
             case HISTORY:
-                presentFragment(new HistoryFragment(null, entry -> Browser.openUrl(context, entry.url)));
+                presentFragment(new HistoryFragment(null, this::openHistoryEntry));
                 return;
             case CLEAR_HISTORY:
                 confirm("清除全部网页访问记录和地址栏搜索词？", () -> {

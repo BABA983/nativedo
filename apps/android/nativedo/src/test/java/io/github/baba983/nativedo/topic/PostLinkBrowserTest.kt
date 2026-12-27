@@ -384,6 +384,54 @@ internal class PostLinkBrowserTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    private fun settingsHistory(sheet: ArticleViewer.Sheet): HistoryFragment {
+        BrowserHistory.pushHistory(historyEntry(SECOND_LINK).apply {
+            id = 321L
+            meta.sitename = "Saved title"
+        })
+        openOverflow(webActionBar(sheet))
+        clickMenuItem(latestItemOptionsMenu(harness.activity), LocaleController.getString(org.telegram.messenger.R.string.Settings))
+        harness.idleClock(600)
+        val settings = hostedFragment(BrowserSettingsFragment::class.java) as BrowserSettingsFragment
+        val list = settings.listView
+        val adapter = list.adapter as org.telegram.ui.Components.UniversalAdapter
+        list.clickItem(list, (0 until adapter.itemCount).first { adapter.getItem(it).text == "查看浏览历史" })
+        harness.idleClock(600)
+        return hostedFragment(HistoryFragment::class.java) as HistoryFragment
+    }
+
+    private fun chooseHistory(history: HistoryFragment) {
+        val list = history.listView
+        val adapter = list.adapter as org.telegram.ui.Components.UniversalAdapter
+        list.clickItem(list, (0 until adapter.itemCount).first {
+            (adapter.getItem(it).object2 as? BrowserHistory.Entry)?.url == SECOND_LINK
+        })
+        harness.idleClock(700)
+        assertTrue(sheetStack().isEmpty())
+    }
+
+    @Test fun settingsHistoryReturnsMetadataToTheSameWebViewAndClosesBothScreens() {
+        val sheet = openBrowser()
+        val web = checkNotNull(sheet.articleViewer.lastWebView)
+        val before = ArticleViewer.activeSheets.toSet()
+        chooseHistory(settingsHistory(sheet))
+        assertEquals(before, ArticleViewer.activeSheets)
+        assertSame(web, sheet.articleViewer.lastWebView)
+        assertEquals(SECOND_LINK, web.url)
+        assertEquals("Saved title", web.lastSiteName)
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test fun settingsHistoryCannotReopenAReleasedViewer() {
+        val sheet = openBrowser()
+        val history = settingsHistory(sheet)
+        sheet.release()
+        val before = ArticleViewer.activeSheets.toSet()
+        chooseHistory(history)
+        assertEquals(before, ArticleViewer.activeSheets)
+        harness.assertNoTelegramSideEffects()
+    }
+
     /**
      * The browser overflow's Share row goes to Android's own chooser, not Telegram's {@code
      * ShareAlert} (which would send the link as a Telegram message), and the saved-message rows are

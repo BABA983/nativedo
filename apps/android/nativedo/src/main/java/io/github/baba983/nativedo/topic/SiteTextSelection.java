@@ -3,6 +3,9 @@ package io.github.baba983.nativedo.topic;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Bundle;
+import android.text.Spanned;
+import android.text.style.ReplacementSpan;
+import android.text.style.URLSpan;
 import android.view.Gravity;
 import android.view.Menu;
 import android.view.View;
@@ -10,10 +13,12 @@ import android.widget.FrameLayout;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.MessageObject;
+import org.telegram.messenger.RichMessageLayout;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.Cells.TextSelectionHelper;
+import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.TextSelectionHint;
 import org.telegram.ui.web.SearchEngine;
@@ -47,6 +52,57 @@ public class SiteTextSelection extends TextSelectionHelper.ChatListTextSelection
     public static boolean hasText(MessageObject message) {
         return message != null && message.richLayout != null && !message.richLayout.textBlocks.isEmpty()
                 && !message.richLayout.joinedText.toString().trim().isEmpty();
+    }
+
+    @Override protected boolean onCopyOverride() {
+        if (getSelectedCell() == null || getSelectedCell().getMessageObject() == null) return true;
+        CharSequence text = getText(getSelectedCell(), false);
+        if (text == null || selectionStart < 0 || selectionStart >= selectionEnd || selectionEnd > text.length()) return true;
+        RichMessageLayout rich = isRich ? getSelectedCell().getMessageObject().richLayout : null;
+        copySelection(owner, text.subSequence(selectionStart, selectionEnd).toString(),
+                rich != null && text == rich.joinedText ? rich : null, selectionStart, selectionEnd);
+        return true; // handled even on failure: never retry the write through Telegram's fallback
+    }
+
+    static void copySelection(BaseFragment owner, String plain, RichMessageLayout rich, int start, int end) {
+        if (owner.isFinished || owner.getParentActivity() == null || plain.isEmpty()) return;
+        // A String also prevents addToClipboard from silently re-serializing spans on plain fallback.
+        if (AndroidUtilities.addToClipboard(plain, selectionHtml(rich, plain, start, end))) {
+            BulletinFactory.of(owner).createCopyBulletin("已复制").show();
+        }
+    }
+
+    private static String selectionHtml(RichMessageLayout rich, String plain, int start, int end) {
+        if (rich == null || start < 0 || end > rich.joinedText.length() || end - start != plain.length()
+                || !plain.contentEquals(rich.joinedText.subSequence(start, end))) return null;
+        try {
+            for (int i = 0; i < rich.textBlocks.size(); i++) {
+                int offset = rich.textBlockCharOffsets.get(i);
+                if (offset >= end) break;
+                CharSequence text = rich.textBlocks.get(i).getLayout().getText();
+                if (offset + text.length() <= start) continue;
+                RichMessageLayout.RichBlock block = rich.blocks.get(rich.textBlockBlockIndex.get(i));
+                // Telegram exports the *whole* table for even a one-character intersection.
+                if (!block.currVisible || block instanceof RichMessageLayout.RichTableBlock) return null;
+                if (text instanceof Spanned spans) {
+                    int from = Math.max(0, start - offset), to = Math.min(text.length(), end - offset);
+                    // Inline buttons can carry separate copy text; a clipped link can disclose its full URL.
+                    if (spans.getSpans(from, to, ReplacementSpan.class).length != 0) return null;
+                    for (URLSpan url : spans.getSpans(from, to, URLSpan.class)) {
+                        if (spans.getSpanStart(url) < from || spans.getSpanEnd(url) > to) return null;
+                    }
+                }
+            }
+            String html = rich.getSelectionHtml(start, end);
+            // Android pastes the closing paragraph as two newlines, even for a single word.
+            if (html != null && html.startsWith("<p>") && html.endsWith("</p>")) {
+                String inline = html.substring(3, html.length() - 4).replace("</p><p>", "<br>");
+                if (!inline.contains("</p>")) return inline;
+            }
+            return html;
+        } catch (RuntimeException ignored) {
+            return null;
+        }
     }
 
     /** The menu's dim layer is detached on every exit, including scroll and outside taps. */

@@ -155,6 +155,7 @@ internal class ArticleReaderHostTest {
         checkPage()
     }
 
+    @Config(shadows = [NoSystemClipboardNotice::class])
     @Test fun readerLinkHoldOffersCopyAndNativeOpenWithoutSelectingOrTappingOnRelease() {
         val target = site.url("t/778899?test=a+b%20c")
         val owner = topic("<p><a href='/t/111111'>Other</a> and <a href='$target'>Related</a></p>" +
@@ -178,10 +179,16 @@ internal class ArticleReaderHostTest {
                 sheet.itemViews.map { it.textView.text.toString() })
             return sheet
         }
+        val first = hold()
+        assertCopyRefused(LocaleController.getString(R.string.LinkCopied)) {
+            first.dismissWithButtonClick(1)
+            harness.idleClock(600)
+        }
         hold().dismissWithButtonClick(1)
         harness.idleClock(600)
         val clipboard = harness.activity.getSystemService(ClipboardManager::class.java)
         assertEquals(target, clipboard.primaryClip!!.getItemAt(0).text.toString())
+        harness.awaitNote(LocaleController.getString(R.string.LinkCopied))
         assertSame(reader, harness.topFragment())
         site.serveSinglePost(778899L) { it.put("cooked", "<p>Destination</p>") }
         hold().dismissWithButtonClick(0)
@@ -534,6 +541,9 @@ internal class ArticleReaderHostTest {
         val end = layout().textBlocks.indexOfFirst { "Outside" in it.layout.text }
         assertTrue(selection().selectChildRange(body, 0, 0, end, 7))
         assertEquals("Toggle\nOutside", selection().selectedTextPublic.toString())
+        val clip = copyRange()
+        assertEquals("Toggle\nOutside", clip.text.toString())
+        assertFalse("HiddenLink" in clip.htmlText.orEmpty() || "Inside" in clip.htmlText.orEmpty())
         tap("目录")
         assertFalse(views().any { it.isShown && it.contentDescription == "Inside" })
         tap("回到开头")
@@ -558,6 +568,39 @@ internal class ArticleReaderHostTest {
         touchText(MotionEvent.ACTION_DOWN, "HiddenLink", 2)
         touchText(MotionEvent.ACTION_UP, "HiddenLink", 2)
         harness.await("reopened link") { harness.visibleFragment() is TopicFragment && harness.visibleFragment() !== owner }
+        harness.assertNoTelegramSideEffects()
+    }
+
+    private fun copyRange(): android.content.ClipData.Item {
+        assertTrue(selectionMenu().getValue(harness.activity.getString(android.R.string.copy))())
+        assertFalse(selection().isInSelectionMode)
+        return harness.activity.getSystemService(ClipboardManager::class.java).primaryClip!!.getItemAt(0)
+    }
+
+    @Config(shadows = [NoSystemClipboardNotice::class])
+    @Test fun copyUsesJoinedOffsetsForBothEndsAndNeverExpandsATableCell() {
+        openReader(topic("<p>Before</p><p>Alpha <strong>first</strong></p><p>Bravo after</p>" +
+            "<table><tr><td>Linux</td><td>Private</td></tr></table>" +
+            "<p>${"More reading. ".repeat(45)}</p>"))
+        val body = views().filterIsInstance<TextSelectionHelper.ArticleSelectableView>().single()
+        assertTrue(selection().selectChildRange(body, 1, 6, 2, 5))
+        val copy = selectionMenu().getValue(harness.activity.getString(android.R.string.copy))
+        assertCopyRefused("已复制") { assertTrue(copy()) }
+        assertFalse(selection().isInSelectionMode)
+        assertTrue(selection().selectChildRange(body, 1, 6, 2, 5))
+        val rich = copyRange()
+        assertEquals("first\nBravo", rich.text.toString())
+        assertEquals("first\nBravo", rich.coerceToStyledText(harness.activity).toString())
+        val html = checkNotNull(rich.htmlText)
+        assertTrue("first" in html && "Bravo" in html)
+        assertFalse(listOf("Before", "Alpha", "after", "Private").any { it in html })
+        harness.awaitNote("已复制")
+        val cell = layout().textBlocks.indexOfFirst { "Linux" in it.layout.text }
+        assertTrue(cell >= 0)
+        assertTrue(selection().selectChildRange(body, cell, 1, cell, 4))
+        val plain = copyRange()
+        assertEquals("inu", plain.text.toString())
+        assertNull(plain.htmlText)
         harness.assertNoTelegramSideEffects()
     }
 
@@ -760,6 +803,10 @@ internal class ArticleReaderHostTest {
         assertTrue(selection().selectChildRange(body, 0, 0, 0, 3))
         val menu = selectionMenu()
         assertFalse(listOf("在文章中查找", "站内搜索", "分享选文").any { it in menu })
+        val selected = selection().selectedTextPublic.toString()
+        val clip = copyRange()
+        assertEquals(selected, clip.text.toString())
+        assertNull(clip.htmlText)
         tap("继续编辑")
         assertSame(owner, harness.visibleFragment())
         assertEquals(draft, composer.editField!!.text.toString())

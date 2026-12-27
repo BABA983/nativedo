@@ -50,6 +50,26 @@ internal class NoSystemClipboardNotice {
     }
 }
 
+internal fun assertCopyRefused(notice: String, copy: () -> Unit) {
+    val app = ApplicationLoader.applicationContext
+    var attempts = 0
+    ApplicationLoader.applicationContext = object : ContextWrapper(app) {
+        override fun getSystemService(name: String): Any? {
+            if (name != Context.CLIPBOARD_SERVICE) return super.getSystemService(name)
+            attempts++
+            throw SecurityException("Clipboard unavailable")
+        }
+    }
+    try {
+        copy()
+        assertEquals(1, attempts)
+        // The topic can already be showing its own page retry bulletin.
+        assertTrue(textsOf(Bulletin.getVisibleBulletin()?.layout).none { notice in it })
+    } finally {
+        ApplicationLoader.applicationContext = app
+    }
+}
+
 @RunWith(RobolectricTestRunner::class)
 @Config(
     application = ApplicationLoader::class,
@@ -92,13 +112,53 @@ internal class CopyFeedbackTest {
         harness.layoutApp()
     }
 
-    private fun postMenu(label: String) {
+    private fun postCell(): ChatMessageCell {
         val list = contentListOf(harness.activity)!!
-        val cell = (0 until list.childCount).map(list::getChildAt).filterIsInstance<ChatMessageCell>().first()
+        return (0 until list.childCount).map(list::getChildAt).filterIsInstance<ChatMessageCell>().first()
+    }
+
+    private fun postMenu(label: String) {
+        val cell = postCell()
         cell.delegate.didLongPress(cell, 0f, 0f)
         harness.idleClock(400)
         clickMenuItem(latestItemOptionsMenu(harness.activity), label)
         harness.idleClock(350)
+    }
+
+    private fun copySelectedWord() {
+        // Let the topic finish opening before invoking the selection toolbar directly.
+        harness.idleClock(400)
+        val cell = postCell()
+        val helper = cell.delegate.textSelectionHelper
+        helper.isRich = true
+        helper.select(cell, 6, 11)
+        val callback = org.telegram.ui.Cells.TextSelectionHelper::class.java.getDeclaredMethod("createActionCallback")
+            .apply { isAccessible = true }.invoke(helper) as android.view.ActionMode.Callback
+        val menu = android.widget.PopupMenu(harness.activity, cell).menu
+        callback.onCreateActionMode(null, menu)
+        callback.onPrepareActionMode(null, menu)
+        assertTrue(callback.onActionItemClicked(null, menu.findItem(android.R.id.copy)))
+        assertTrue(!helper.isInSelectionMode)
+    }
+
+    @Test
+    @Config(shadows = [NoSystemClipboardNotice::class])
+    fun selectedWordKeepsFormattingWithoutTheRestOfThePost() {
+        openTopic()
+        copySelectedWord()
+        assertEquals("world", clip().text.toString())
+        assertEquals("<b>world</b>", clip().htmlText)
+        assertEquals("world", clip().coerceToStyledText(harness.activity).toString())
+        harness.awaitNote("已复制")
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test fun selectionDoesNotDuplicateSystemFeedback() {
+        openTopic()
+        copySelectedWord()
+        assertEquals("world", clip().text.toString())
+        assertTrue(textsOf(Bulletin.getVisibleBulletin()?.layout).none { "已复制" in it })
+        harness.assertNoTelegramSideEffects()
     }
 
     @Test
@@ -117,24 +177,8 @@ internal class CopyFeedbackTest {
     @Config(shadows = [NoSystemClipboardNotice::class])
     fun refusedClipboardWriteDoesNotClaimSuccessOrRetryAsPlainText() {
         openTopic()
-        val app = ApplicationLoader.applicationContext
-        var attempts = 0
-        ApplicationLoader.applicationContext = object : ContextWrapper(app) {
-            override fun getSystemService(name: String): Any? {
-                if (name != Context.CLIPBOARD_SERVICE) return super.getSystemService(name)
-                attempts++
-                throw SecurityException("Clipboard unavailable")
-            }
-        }
-        try {
-            postMenu("复制")
-            assertEquals(1, attempts)
-            // The topic can already be showing its own page retry bulletin.
-            val notices = textsOf(Bulletin.getVisibleBulletin()?.layout)
-            assertTrue(notices.none { "已复制" in it })
-        } finally {
-            ApplicationLoader.applicationContext = app
-        }
+        assertCopyRefused("已复制") { postMenu("复制") }
+        assertCopyRefused("已复制") { copySelectedWord() }
         harness.assertNoTelegramSideEffects()
     }
 

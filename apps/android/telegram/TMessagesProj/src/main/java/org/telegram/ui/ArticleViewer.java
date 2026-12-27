@@ -5183,7 +5183,7 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
 
     public void openWebSettings() {
         if (io.github.baba983.nativedo.hooks.NativeDoHooks.browserHostPresent(parentActivity)) { // NativeDo: this shell shows its own locally-backed browser settings
-            io.github.baba983.nativedo.hooks.NativeDoHooks.openBrowserSettings(parentActivity);
+            io.github.baba983.nativedo.hooks.NativeDoHooks.openBrowserSettings(parentActivity, this);
             return;
         }
         BaseFragment lastFragment = LaunchActivity.getSafeLastFragment();

@@ -502,7 +502,7 @@ public final class NativeDoHooks {
 
         java.util.ArrayList<org.telegram.ui.ActionBar.INavigationLayout> getSheetFragmentsStack();
 
-        org.telegram.ui.ActionBar.BaseFragment createBrowserSettings();
+        org.telegram.ui.ActionBar.BaseFragment createBrowserSettings(org.telegram.ui.ArticleViewer viewer);
     }
 
     /** A web result belongs to one document, not every attached Telegram browser. */
@@ -915,7 +915,8 @@ public final class NativeDoHooks {
     }
 
     /** Local settings only: Telegram account settings and shared-cookie clearing are not hosted. */
-    public static void openBrowserSettings(android.content.Context context) {
+    public static void openBrowserSettings(android.content.Context context, org.telegram.ui.ArticleViewer viewer) {
+        if (context == null || viewer == null) return;
         BrowserHost host = hostFor(context);
         org.telegram.ui.ActionBar.BaseFragment lastFragment = host == null ? null : host.getSafeLastFragment();
         if (lastFragment == null) {
@@ -923,7 +924,7 @@ public final class NativeDoHooks {
         }
         org.telegram.ui.ActionBar.BaseFragment.BottomSheetParams params = new org.telegram.ui.ActionBar.BaseFragment.BottomSheetParams();
         params.transitionFromLeft = true;
-        lastFragment.showAsSheet(host.createBrowserSettings(), params);
+        lastFragment.showAsSheet(host.createBrowserSettings(viewer), params);
     }
 
     /**

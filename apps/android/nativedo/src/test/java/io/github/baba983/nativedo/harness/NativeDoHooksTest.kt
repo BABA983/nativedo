@@ -261,6 +261,6 @@ internal class NativeDoHooksTest {
         override fun getSafeLastFragment(): BaseFragment? = null
         override fun checkSystemBarColors() {}
         override fun getSheetFragmentsStack(): ArrayList<INavigationLayout>? = null
-        override fun createBrowserSettings(): BaseFragment? = null
+        override fun createBrowserSettings(viewer: org.telegram.ui.ArticleViewer): BaseFragment? = null
     }
 }

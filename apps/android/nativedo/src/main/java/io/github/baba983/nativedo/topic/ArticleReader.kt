@@ -582,7 +582,10 @@ class ArticleReader private constructor(
             .setTitle(android.net.Uri.decode(target))
             .setTitleMultipleLines(true)
             .setItems(arrayOf(LocaleController.getString(R.string.Open), LocaleController.getString(R.string.Copy))) { _, which ->
-                if (which == 0) openLink(target) else addToClipboard(target)
+                if (which == 0) openLink(target)
+                else if (!isFinished && parentActivity != null && target.isNotEmpty() && addToClipboard(target)) {
+                    BulletinFactory.of(this).createCopyLinkBulletin().show()
+                }
             }
         showDialog(sheet.create())
     }
@@ -675,6 +678,22 @@ class ArticleReader private constructor(
                     settled.run()
                 }
                 super.clear(instant)
+            }
+
+            override fun onCopyOverride(): Boolean {
+                val plain = selectedTextPublic?.toString() ?: return true
+                // Article handles are child-relative. Only the visible layout's joined offsets
+                // can be passed to Telegram's HTML exporter, never the draft preview's spans.
+                val layout = rich?.takeIf { positionKey != null }
+                fun offset(child: Int, local: Int): Int {
+                    val part = layout?.textBlocks?.getOrNull(child) ?: return -1
+                    if (local !in 0..part.layout.text.length) return -1
+                    return layout.textBlockCharOffsets.getOrNull(child)?.plus(local) ?: -1
+                }
+                val a = offset(startChildPosition, startOffset)
+                val b = offset(endChildPosition, endOffset)
+                SiteTextSelection.copySelection(this@ArticleReader, plain, layout, minOf(a, b), maxOf(a, b))
+                return true
             }
 
             override fun addActions(menu: Menu) {
