@@ -92,7 +92,7 @@ internal class ReportTest {
         val post = detail.getJSONObject("post_stream").getJSONArray("posts").getJSONObject(0)
         post.put("actions_summary", open)
         val postId = post.getLong("id")
-        site.serveJson("t/$TOPIC_ID.json", detail.toString())
+        site.serveSinglePost(TOPIC_ID) { it.put("actions_summary", open) }
         var refuse = true
         site.serveFor("post_actions.json") {
             if (refuse) MockResponse().setResponseCode(422).setHeader("Content-Type", "application/json")
@@ -114,7 +114,7 @@ internal class ReportTest {
         harness.renderComposite(".amp/in/artifacts/nativedo/report-reasons.png")
         sheet.dismissWithButtonClick(2)
 
-        var form = awaitDialog<AlertDialog>()
+        val form = awaitDialog<AlertDialog>()
         assertFalse("the site wants words for this one", form.getButton(-1).isEnabled)
         val explanation = views(form.window!!.decorView).filterIsInstance<org.telegram.ui.Cells.TextInfoPrivacyCell>()
             .single().text.toString()
@@ -123,10 +123,12 @@ internal class ReportTest {
         harness.renderComposite(".amp/in/artifacts/nativedo/report-form.png")
         field(form).setText("看这里")
         form.getButton(-1).performClick()
+        form.getButton(-1).performClick()
+        assertTrue(form.isShowing && !field(form).isEnabled)
         harness.await("the refusal, in the site's words") {
-            (ShadowDialog.getLatestDialog() as? AlertDialog)?.let { it !== form && "正文过短" in textsOf(it) } == true
+            form.isShowing && field(form).isEnabled && "正文过短" in textsOf(form)
         }
-        form = ShadowDialog.getLatestDialog() as AlertDialog
+        assertEquals(1, site.recordedRequests.count { it == "POST /post_actions.json" })
         assertEquals("看这里", field(form).text.toString())
         assertTrue("the retry keeps the reason alongside the refusal", explanation in textsOf(form))
         harness.idleClock(500)

@@ -85,18 +85,20 @@ internal class BoostsTest {
 
     @Test
     fun aReaderBoostsAPostAndTakesTheirBoostBack() {
-        site.serveTopic(TOPIC_ID) { post ->
+        site.serveSinglePost(TOPIC_ID) { post ->
             post.put("can_boost", true)
             post.put("boosts", org.json.JSONArray().put(org.json.JSONObject(
                 """{"id":31,"cooked":"<p>写得好</p>","can_delete":false,"can_flag":true,
                    "user":{"id":8,"username":"alice","name":"Alice","avatar_template":"/a/{size}.png"}}""",
             )))
         }
-        site.serveJson(
-            "discourse-boosts/posts/$POST_ID/boosts",
-            """{"id":32,"cooked":"<p>收藏了</p>","can_delete":true,"can_flag":false,
-               "user":{"id":7,"username":"baba","name":"Baba","avatar_template":"/b/{size}.png"}}""",
-        )
+        var refuse = true
+        site.serveResponse("discourse-boosts/posts/$POST_ID/boosts") {
+            val response = MockResponse().setHeader("Content-Type", "application/json")
+            if (refuse) response.setResponseCode(422).setBody("""{"errors":["请稍后再试"]}""")
+            else response.setBody("""{"id":32,"cooked":"<p>收藏了</p>","can_delete":true,"can_flag":false,
+               "user":{"id":7,"username":"baba","name":"Baba","avatar_template":"/b/{size}.png"}}""")
+        }
         site.serveResponse("discourse-boosts/boosts/32") { MockResponse().setResponseCode(204) }
 
         harness.bootApp()
@@ -124,14 +126,22 @@ internal class BoostsTest {
         harness.idle()
         assertTrue("a short note is", send.isEnabled)
         send.performClick()
+        send.performClick()
+        assertTrue(dialog.isShowing && !input.isEnabled)
 
-        harness.await("the boost to reach the site") {
-            site.recordedRequests.any { it == "POST /discourse-boosts/posts/$POST_ID/boosts" }
-        }
+        harness.await("the refusal leaves the same field editable") { dialog.isShowing && input.isEnabled }
+        assertEquals("收藏了", input.text.toString())
+        assertEquals(1, site.recordedRequests.count { it == "POST /discourse-boosts/posts/$POST_ID/boosts" })
+        harness.idleClock(400)
+        harness.renderComposite(".amp/in/artifacts/nativedo/boost-refused.png")
+        refuse = false
+        send.performClick()
         val body = site.requestBodyFor("discourse-boosts/posts/$POST_ID/boosts")!!
         assertEquals("the text goes as the site's raw field", "raw=" + java.net.URLEncoder.encode("收藏了", "UTF-8"), body)
         assertEquals("with the write token", "csrf-token-demo", site.csrfHeaderFor("discourse-boosts/posts/$POST_ID/boosts"))
         harness.await("the site's answer to be drawn") { pills().size == 2 && pills()[1] == "baba 的 Boost：收藏了" }
+        assertFalse(dialog.isShowing)
+        assertEquals(2, site.recordedRequests.count { it == "POST /discourse-boosts/posts/$POST_ID/boosts" })
         assertEquals("after the boost already there; one per reader, so nothing more to add",
             listOf("alice 的 Boost：写得好", "baba 的 Boost：收藏了"), pills())
         harness.renderApp("topic-boosts-own")

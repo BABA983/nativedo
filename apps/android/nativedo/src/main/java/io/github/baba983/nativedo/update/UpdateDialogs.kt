@@ -4,6 +4,7 @@ import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.BulletSpan as HtmlBullet
 import android.text.style.RelativeSizeSpan
+import android.view.View
 import androidx.core.text.HtmlCompat
 import okhttp3.OkHttpClient
 import org.commonmark.parser.Parser
@@ -60,18 +61,32 @@ object UpdateDialogs {
 
     private fun download(fragment: BaseFragment, info: UpdateInfo, client: OkHttpClient) {
         val activity = fragment.parentActivity ?: return
+        val host = fragment.fragmentView?.takeIf { it.isAttachedToWindow } ?: return
         val progress = AlertDialog(activity, AlertDialog.ALERT_TYPE_LOADING)
         progress.setMessage("正在下载 ${info.versionName}…")
         progress.setCanCancel(false)
         var stop: () -> Unit = {}
         progress.setNegativeButton("取消", null)
-        progress.setOnDismissListener { stop() }
+        // BaseFragment.showDialog dismisses on every pause, including backgrounding. Only leaving
+        // the page or closing this dialog should cancel a download.
+        val owner = object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = Unit
+            override fun onViewDetachedFromWindow(v: View) = progress.dismiss()
+        }
+        progress.setOnDismissListener {
+            host.removeOnAttachStateChangeListener(owner)
+            stop()
+        }
         progress.show()
-        stop = AppUpdates.download(activity, client, info, { progress.setProgress(it) }) { apk, error ->
+        host.addOnAttachStateChangeListener(owner)
+        stop = AppUpdates.download(activity, client, info, { progress.setProgress(it) }) done@{ apk, error ->
+            if (!progress.isShowing) return@done
             progress.dismiss()
+            if (fragment.isFinished || fragment.fragmentView !== host || !host.isAttachedToWindow ||
+                activity.isFinishing || activity.isDestroyed) return@done
             if (apk != null) {
                 activity.startActivity(AppUpdates.installIntent(activity, apk))
-                return@download
+                return@done
             }
             val failed = AlertDialog.Builder(activity)
             failed.setTitle("更新失败")

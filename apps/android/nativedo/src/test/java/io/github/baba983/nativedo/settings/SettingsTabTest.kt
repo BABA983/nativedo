@@ -409,6 +409,18 @@ internal class SettingsTabTest {
             assertNull(org.robolectric.Shadows.shadowOf(harness.activity).nextStartedActivity)
             assertFalse("the partial file is not kept",
                 java.io.File(harness.context.cacheDir, "updates/nativedo-9.9.9.apk").exists())
+
+            clickNamedRow("检查更新")
+            harness.await("another offer") {
+                val offer = ShadowDialog.getLatestDialog() as? AlertDialog
+                offer != null && offer.isShowing && "发现新版本 9.9.9" in dialogTexts(offer)
+            }
+            confirmButton(ShadowDialog.getLatestDialog() as AlertDialog, "更新")
+            harness.await("another download") { site.requestPaths.count { it == "slow.apk" } == 2 }
+            val second = ShadowDialog.getLatestDialog() as AlertDialog
+            settings.clearViews()
+            harness.await("removing the page closes its progress window") { !second.isShowing }
+            assertNull(org.robolectric.Shadows.shadowOf(harness.activity).nextStartedActivity)
         } finally {
             release.countDown()
             io.github.baba983.nativedo.update.AppUpdates.enabled = false

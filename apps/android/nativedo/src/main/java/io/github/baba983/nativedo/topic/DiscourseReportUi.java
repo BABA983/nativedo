@@ -25,6 +25,7 @@ import org.telegram.ui.Components.LayoutHelper;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 
@@ -52,9 +53,11 @@ public final class DiscourseReportUi {
     }
 
     public static void show(BaseFragment fragment, AppContainer container, String author,
-            Predicate<ReportReason> offered, Sender sender) {
+            BooleanSupplier current, Predicate<ReportReason> offered, Sender sender) {
+        var previous = fragment.getVisibleDialog();
         DiscourseLoader.INSTANCE.reportReasons(container, reasons -> {
-            if (fragment.getParentActivity() == null || fragment.isFinished) {
+            if (fragment.getParentActivity() == null || fragment.isFinished || fragment.isPaused()
+                    || !current.getAsBoolean() || (fragment.getVisibleDialog() != null && fragment.getVisibleDialog() != previous)) {
                 return kotlin.Unit.INSTANCE;
             }
             List<ReportReason> choices = new ArrayList<>();
@@ -74,11 +77,11 @@ public final class DiscourseReportUi {
             fragment.showDialog(new BottomSheet.Builder(fragment.getParentActivity(), false, fragment.getResourceProvider())
                     .setTitle("举报", true)
                     .setItems(names, (dialog, which) ->
-                            confirm(fragment, author, choices.get(which), "", null, sender))
+                            confirm(fragment, author, choices.get(which), current, sender))
                     .create());
             return kotlin.Unit.INSTANCE;
         }, error -> {
-            showFailure(fragment, error);
+            if (current.getAsBoolean()) showFailure(fragment, error);
             return kotlin.Unit.INSTANCE;
         });
     }
@@ -95,11 +98,10 @@ public final class DiscourseReportUi {
         }
     }
 
-    /** [problem] is the site's answer to the last try, whose [typed] words are back in the field. */
-    private static void confirm(BaseFragment fragment, String author, ReportReason reason, String typed,
-            String problem, Sender sender) {
+    private static void confirm(BaseFragment fragment, String author, ReportReason reason,
+            BooleanSupplier current, Sender sender) {
         Activity activity = fragment.getParentActivity();
-        if (activity == null || fragment.isFinished) {
+        if (activity == null || fragment.isFinished || !current.getAsBoolean()) {
             return;
         }
         Theme.ResourcesProvider colors = fragment.getResourceProvider();
@@ -110,10 +112,12 @@ public final class DiscourseReportUi {
         if (KEY_ILLEGAL.equals(reason.getKey())) {
             about += "\n\n提交即表示你确认所写的内容准确且完整。";
         }
-        addText(box, about, Theme.key_dialogTextBlack, colors);
-        if (problem != null) {
-            addText(box, problem, Theme.key_text_RedBold, colors);
-        }
+        TextInfoPrivacyCell description = new TextInfoPrivacyCell(activity, 24, colors);
+        description.setTopPadding(4);
+        description.setBottomPadding(8);
+        description.setTextColorByKey(Theme.key_dialogTextBlack);
+        description.setText(about);
+        box.addView(description, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
         EditTextBoldCursor input = null;
         if (reason.getNeedsMessage()) {
             input = new EditTextBoldCursor(activity);
@@ -132,30 +136,39 @@ public final class DiscourseReportUi {
                     Theme.getColor(Theme.key_text_RedBold, colors));
             input.setBackground(null);
             input.setPadding(0, AndroidUtilities.dp(8), 0, AndroidUtilities.dp(8));
-            input.setText(typed);
-            input.setSelection(input.length());
             box.addView(input, LayoutHelper.createLinear(
                     LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 24, 4, 24, 8));
         }
         final EditTextBoldCursor field = input;
+        final String explanation = about;
         AlertDialog dialog = new AlertDialog.Builder(activity, colors)
                 .setTitle(nameOf(reason, author))
                 .setView(box)
                 .setPositiveButton(toAuthor ? "发送" : "举报", (d, which) -> {
+                    if (!d.isShowing() || !box.isEnabled() || !current.getAsBoolean()) return;
                     String message = field == null ? null : field.getText().toString().trim();
+                    if (message != null && message.isEmpty()) return;
+                    box.setEnabled(false);
+                    if (field != null) field.setEnabled(false);
+                    var progress = d.makeButtonLoading(which, false, false);
+                    progress.init();
                     sender.send(reason, message, () -> {
-                        if (fragment.getParentActivity() != null && !fragment.isFinished) {
+                        if (d.isShowing() && current.getAsBoolean()) {
+                            d.dismiss();
                             BulletinFactory.of(fragment).createSimpleBulletin(R.raw.contact_check,
                                     toAuthor ? "已发送给 @" + author : "已举报，版主会处理", true).show();
                         }
                     }, error -> {
-                        FileLog.e("report refused", error);
-                        confirm(fragment, author, reason, message == null ? "" : message,
-                                "没有提交成功：" + TopicLoadFailure.textOf(error), sender);
+                        if (!d.isShowing() || !current.getAsBoolean()) return;
+                        progress.end();
+                        box.setEnabled(true);
+                        if (field != null) field.setEnabled(true);
+                        description.setText(explanation + "\n\n没有提交成功：" + TopicLoadFailure.textOf(error));
                     });
                 })
-                .setNegativeButton("取消", null)
+                .setNegativeButton("取消", (d, which) -> d.dismiss())
                 .create();
+        dialog.setDismissDialogByButtons(false);
         if (field != null) {
             field.addTextChangedListener(new TextWatcherImpl() {
                 @Override
@@ -179,15 +192,6 @@ public final class DiscourseReportUi {
             submit.setEnabled(ready);
             submit.setAlpha(ready ? 1f : 0.5f);
         }
-    }
-
-    private static void addText(LinearLayout box, String text, int colorKey, Theme.ResourcesProvider colors) {
-        TextInfoPrivacyCell view = new TextInfoPrivacyCell(box.getContext(), 24, colors);
-        view.setTopPadding(4);
-        view.setBottomPadding(8);
-        view.setTextColorByKey(colorKey);
-        view.setText(text);
-        box.addView(view, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
     }
 
     private static String nameOf(ReportReason reason, String author) {

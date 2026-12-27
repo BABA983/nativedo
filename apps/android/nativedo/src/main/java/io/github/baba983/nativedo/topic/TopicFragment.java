@@ -6173,12 +6173,11 @@ public class TopicFragment extends BaseFragment
         final String account = draftAccount();
         final int session = sessionGeneration();
         DiscourseReportUi.show(this, container, post.getAuthorUsername(),
+                () -> writeStillOwned(session, account) && floorOfPost(post.getId()) >= 0,
                 reason -> post.getReportReasonIds().contains(reason.getId()),
                 (reason, message, done, failed) -> {
-                    if (!writeStillOwned(session, account)) {
-                        return;
-                    }
                     DiscourseLoader.INSTANCE.reportPost(container, post.getId(), reason.getId(), message, left -> {
+                        if (!writeStillOwned(session, account)) return kotlin.Unit.INSTANCE;
                         int floor = floorOfPost(post.getId());
                         if (floor >= 0) {
                             floors.set(floor, floors.get(floor).withReportReasons(left));
@@ -6210,6 +6209,8 @@ public class TopicFragment extends BaseFragment
         if (getParentActivity() == null || container == null || denyWriteWhileOffline()) {
             return;
         }
+        final String account = draftAccount();
+        final int session = sessionGeneration();
         org.telegram.ui.Components.EditTextBoldCursor input =
                 new org.telegram.ui.Components.EditTextBoldCursor(getParentActivity());
         input.setHint("一句话或几个表情");
@@ -6232,9 +6233,35 @@ public class TopicFragment extends BaseFragment
         org.telegram.ui.ActionBar.AlertDialog dialog = new org.telegram.ui.ActionBar.AlertDialog.Builder(getParentActivity())
                 .setTitle("Boost")
                 .setView(box)
-                .setPositiveButton("发送", (d, which) -> sendBoost(postId, input.getText().toString().trim()))
-                .setNegativeButton("取消", null)
+                .setPositiveButton("发送", (d, which) -> {
+                    String raw = input.getText().toString().trim();
+                    if (!d.isShowing() || !input.isEnabled() || DiscourseBoosts.problem(raw) != null
+                            || !writeStillOwned(session, account) || floorOfPost(postId) < 0) return;
+                    Browser.Progress progress = d.makeButtonLoading(which, false, false);
+                    progress.init();
+                    input.setEnabled(false);
+                    DiscourseLoader.INSTANCE.createBoost(container, postId, raw, boost -> {
+                        if (!writeStillOwned(session, account)) return kotlin.Unit.INSTANCE;
+                        if (d.isShowing()) d.dismiss();
+                        int floor = floorOfPost(postId);
+                        if (floor >= 0) {
+                            floors.set(floor, floors.get(floor).withBoost(boost));
+                            rebuildFloor(floor);
+                        }
+                        return kotlin.Unit.INSTANCE;
+                    }, error -> {
+                        if (d.isShowing() && writeStillOwned(session, account)) {
+                            progress.end();
+                            input.setEnabled(true);
+                            hint.setTextColor(getThemedColor(Theme.key_text_RedBold));
+                            hint.setText("Boost 失败：" + TopicLoadFailure.textOf(error));
+                        }
+                        return kotlin.Unit.INSTANCE;
+                    });
+                })
+                .setNegativeButton("取消", (d, which) -> d.dismiss())
                 .create();
+        dialog.setDismissDialogByButtons(false);
         input.addTextChangedListener(new org.telegram.messenger.utils.TextWatcherImpl() {
             @Override
             public void afterTextChanged(android.text.Editable text) {
@@ -6264,24 +6291,6 @@ public class TopicFragment extends BaseFragment
             AndroidUtilities.showKeyboard(input);
         });
         showDialog(dialog);
-    }
-
-    /** The post shows the boost the site answered with, never the text as typed. */
-    private void sendBoost(long postId, String raw) {
-        if (container == null || DiscourseBoosts.problem(raw) != null) {
-            return;
-        }
-        DiscourseLoader.INSTANCE.createBoost(container, postId, raw, boost -> {
-            int floor = floorOfPost(postId);
-            if (floor >= 0) {
-                floors.set(floor, floors.get(floor).withBoost(boost));
-                rebuildFloor(floor);
-            }
-            return kotlin.Unit.INSTANCE;
-        }, error -> {
-            showError("Boost 失败", error);
-            return kotlin.Unit.INSTANCE;
-        });
     }
 
     private void deleteBoost(long postId, io.github.baba983.nativedo.core.model.PostBoost boost) {

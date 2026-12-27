@@ -2849,18 +2849,20 @@ public class ChatChannelFragment extends BaseFragment {
      */
     private void report(ChatMessage message) {
         final int epoch = loadEpoch;
+        final int generation = container.getSessionCoordinator().currentRequestContext().getGeneration();
+        java.util.function.BooleanSupplier current = () -> !isFinished && epoch == loadEpoch && container != null
+                && generation == container.getSessionCoordinator().currentRequestContext().getGeneration();
         final long id = message.getId();
         final String author = message.getUser() == null ? "" : message.getUser().getUsername();
         ChatLoader.INSTANCE.messages(container, channelId, id, null, null, page -> {
-            if (epoch != loadEpoch) return kotlin.Unit.INSTANCE;
+            if (!current.getAsBoolean()) return kotlin.Unit.INSTANCE;
             List<String> keys = new ArrayList<>();
             for (ChatMessage read : page.getMessages()) {
                 if (read.getId() == id) keys.addAll(read.getReportKeys());
             }
-            io.github.baba983.nativedo.topic.DiscourseReportUi.show(this, container, author,
+            io.github.baba983.nativedo.topic.DiscourseReportUi.show(this, container, author, current,
                     reason -> keys.contains(reason.getKey()),
                     (reason, words, done, failed) -> {
-                        if (epoch != loadEpoch) return;
                         ChatLoader.INSTANCE.report(container, channelId, id, reason.getId(), words, () -> {
                             done.run();
                             return kotlin.Unit.INSTANCE;
@@ -2871,7 +2873,7 @@ public class ChatChannelFragment extends BaseFragment {
                     });
             return kotlin.Unit.INSTANCE;
         }, error -> {
-            if (epoch == loadEpoch) io.github.baba983.nativedo.topic.DiscourseReportUi.showFailure(this, error);
+            if (current.getAsBoolean()) io.github.baba983.nativedo.topic.DiscourseReportUi.showFailure(this, error);
             return kotlin.Unit.INSTANCE;
         });
     }
