@@ -10,7 +10,6 @@ import android.graphics.ColorFilter
 import android.graphics.PixelFormat
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
-import android.graphics.RectF
 import android.graphics.drawable.Drawable
 import android.text.SpannableString
 import android.text.Spanned
@@ -47,7 +46,6 @@ import org.telegram.messenger.AndroidUtilities
 import org.telegram.messenger.ImageLoader
 import org.telegram.messenger.LocaleController
 import org.telegram.messenger.ImageLocation
-import org.telegram.messenger.Utilities
 import org.telegram.messenger.ImageReceiver
 import org.telegram.messenger.FileLog
 import org.telegram.messenger.R
@@ -136,6 +134,7 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
     /** URLs whose bytes could not be produced: the tile keeps its name instead of retrying. */
     private val failedImages = HashSet<String>()
     private val pendingImages = HashSet<String>()
+    private val categoryIcons = mutableListOf<CategoryIconDrawable>()
 
     private var siteCategories: List<DiscourseEmojiCategory> = emptyList()
     private var categories: List<DiscourseEmojiCategory> = emptyList()
@@ -478,6 +477,7 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
             return
         }
         generation++
+        pendingImages.clear() // A previous generation's completion cannot satisfy a new tab.
         searching = false
         expandedHeightPx = 0
         updateBottomPadding()
@@ -510,6 +510,7 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
         expandedHeightPx = 0
         updateBottomPadding()
         visibility = GONE
+        clearTabs()
         // Drop the search field's focus so the system IME is told to close: a dismiss - back, or a
         // tap outside - is the panel going away, not the keyboard replacing it.
         search.getSearchEditText()?.clearFocus()
@@ -546,6 +547,7 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
         insetsController?.resetInAppKeyboardHeight(false)
         insertionTarget = null
         visibility = GONE
+        clearTabs()
         readyFiles.clear()
         pendingImages.clear()
     }
@@ -680,6 +682,7 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
         siteCategories = emptyList()
         categories = emptyList()
         state = State.EMPTY
+        clearTabs()
         tabs.visibility = GONE
         adapter.submit(emptyList())
         updateEmptyState()
@@ -688,17 +691,29 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
     // Site group names are arbitrary, including "recent". Only local groups precede the catalog.
     private fun isPersonalGroup(index: Int) = index < categories.size - siteCategories.size
 
-    private fun rebuildTabs() {
-        // A refreshed catalog replaces the strip: `removeTabs` clears the old ids, positions and
-        // views, so a group the site added or dropped is drawn rather than the previous set being
-        // kept because the strip was not empty.
+    private fun clearTabs() {
+        // Removing the actual tab views also detaches their image receivers.
         tabs.removeTabs()
+        categoryIcons.clear()
+    }
+
+    private fun rebuildTabs() {
+        clearTabs()
         categories.forEachIndexed { index, category ->
-            tabs.addTextTab(index, categoryTabLabel(index))
+            val icon = categoryTabIcon(index)
+            val label = if (icon == null) category.title else SpannableString(TAB_ICON_PLACEHOLDER).apply {
+                setSpan(ImageSpan(icon, DynamicDrawableSpan.ALIGN_CENTER), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            tabs.addTextTab(index, label)
             // The group's readable name stays on the tab for a screen reader; what the reader sees
             // is the group's own icon (below), not the name.
-            tabs.getTabsContainer().getChildAt(index)?.contentDescription = category.title
-            category.emojis.firstOrNull()?.let { icon -> requestImage(icon) }
+            val tab = tabs.getTabsContainer().getChildAt(index)
+            tab.contentDescription = category.title
+            if (icon is CategoryIconDrawable) {
+                categoryIcons.add(icon)
+                icon.bind(tab)
+                requestImage(category.emojis.first())
+            }
         }
         tabs.finishAddingTabs()
         tabs.setInitialTabId(0)
@@ -714,51 +729,56 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
      * description) for a screen reader; a group with no usable picture keeps its name as the tab's
      * text instead of an empty tab.
      */
-    private fun categoryTabLabel(index: Int): CharSequence {
+    private fun categoryTabIcon(index: Int): Drawable? {
         val category = categories[index]
-        val drawable: Drawable
         if (isPersonalGroup(index)) {
             val size = AndroidUtilities.dp(CATEGORY_ICON_DP.toFloat())
             val icon = if (category.id == RECENT_ID) R.drawable.msg_emoji_recent else R.drawable.msg_fave
-            drawable = context.getDrawable(icon)!!.mutate()
+            val drawable = context.getDrawable(icon)!!.mutate()
             drawable.setBounds(0, 0, size, size)
             drawable.colorFilter = PorterDuffColorFilter(
                 Theme.getColor(Theme.key_chat_emojiPanelIcon, resourcesProvider), PorterDuff.Mode.SRC_IN)
-        } else {
-            val icon = category.emojis.firstOrNull()
-            if (icon == null || icon.url.isEmpty()) {
-                return category.title
-            }
-            drawable = CategoryIconDrawable(icon.url)
+            return drawable
         }
-        return SpannableString(TAB_ICON_PLACEHOLDER).apply {
-            setSpan(
-                ImageSpan(drawable, DynamicDrawableSpan.ALIGN_CENTER),
-                0,
-                length,
-                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
-            )
-        }
+        val url = category.emojis.firstOrNull()?.url ?: return null
+        return if (url.isEmpty()) null else CategoryIconDrawable(url)
     }
 
-    /**
-     * One tab's icon: the site emoji picture, read from the picker's decoded-tile cache at draw time
-     * so a picture that arrives after the tab was built appears without rebuilding the strip. Its
-     * intrinsic size is fixed, so the tab measures the same whether or not the picture has landed;
-     * the placeholder character is replaced entirely by the picture.
-     */
-    private inner class CategoryIconDrawable(private val url: String) : Drawable() {
+    /** ImageSpan has no Drawable.Callback. Give the receiver the actual tab as its redraw target. */
+    private inner class CategoryIconDrawable(val url: String) : Drawable(), View.OnAttachStateChangeListener {
 
         private val size = AndroidUtilities.dp(CATEGORY_ICON_DP.toFloat())
         private val receiver = ImageReceiver()
-        private var requestedPath: String? = null
 
         init {
             // An ImageSpan built from a ready-made Drawable does not set the drawable's bounds, and
             // DynamicDrawableSpan sizes and places the span from `getBounds()`; without this the
             // span measures zero and draws nothing.
             setBounds(0, 0, size, size)
-            receiver.setDelegate { _, _, _, _ -> invalidateSelf() }
+            receiver.setAllowLoadingOnAttachedOnly(true)
+            receiver.setInvalidateAll(true) // The span's coordinates are local to the text layout.
+            receiver.setAspectFit(true)
+            receiver.setImageCoords(0f, 0f, size.toFloat(), size.toFloat())
+        }
+
+        fun bind(tab: View) {
+            tab.addOnAttachStateChangeListener(this)
+            if (tab.isAttachedToWindow) onViewAttachedToWindow(tab)
+            readyFileFor(url)?.let(::load)
+        }
+
+        fun load(file: File) {
+            receiver.setImage(ImageLocation.getForPath(file.absolutePath), "${size}_${size}", null, null, null, 0L, "png", null, 1)
+        }
+
+        override fun onViewAttachedToWindow(view: View) {
+            receiver.setParentView(view)
+            receiver.onAttachedToWindow()
+        }
+
+        override fun onViewDetachedFromWindow(view: View) {
+            receiver.onDetachedFromWindow()
+            receiver.setParentView(null)
         }
 
         override fun getIntrinsicWidth(): Int = size
@@ -768,36 +788,7 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
         override fun setColorFilter(colorFilter: ColorFilter?) {}
 
         override fun draw(canvas: Canvas) {
-            val file = readyFileFor(url) ?: return
-            val filter = "${size}_${size}"
-            if (requestedPath != file.absolutePath) {
-                requestedPath = file.absolutePath
-                receiver.setImage(ImageLocation.getForPath(file.absolutePath), filter, null, null, null, 0L, "png", null, 1)
-                receiver.setImageCoords(bounds.left.toFloat(), bounds.top.toFloat(), bounds.width().toFloat(), bounds.height().toFloat())
-            }
-            receiver.setImageCoords(bounds.left.toFloat(), bounds.top.toFloat(), bounds.width().toFloat(), bounds.height().toFloat())
-            // The receiver decodes async; the strip redraw that lands the icon reads upstream's
-            // memory cache under the same MD5(path)@filter key the loader publishes, so a decode
-            // that finished between draws is never stranded behind a receiver we never re-ask.
-            val cached = ImageLoader.getInstance().getFromMemCache(Utilities.MD5(file.absolutePath) + "@" + filter)
-            val bitmap = cached?.bitmap ?: receiver.bitmap ?: return
-            val scale = minOf(
-                bounds.width().toFloat() / bitmap.width,
-                bounds.height().toFloat() / bitmap.height,
-            )
-            val width = bitmap.width * scale
-            val height = bitmap.height * scale
-            val left = bounds.left + (bounds.width() - width) / 2f
-            val top = bounds.top + (bounds.height() - height) / 2f
-            canvas.drawBitmap(bitmap, null, RectF(left, top, left + width, top + height), null)
-        }
-    }
-
-    /** A tile picture that just landed may be a tab's icon; redraw the strip so the icon appears. */
-    private fun invalidateCategoryIcons() {
-        val container = tabs.getTabsContainer()
-        for (index in 0 until container.childCount) {
-            container.getChildAt(index).invalidate()
+            receiver.draw(canvas)
         }
     }
 
@@ -954,12 +945,13 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
         pendingImages.add(url)
         scope.launch(Dispatchers.Main) {
             val file = runCatching { imageFetcher(url) }.getOrNull()
-            pendingImages.remove(url)
             if (destroyed || !isOpen() || generationAtStart != generation) {
                 return@launch
             }
+            pendingImages.remove(url)
             if (file != null) {
                 readyFiles[url] = file
+                categoryIcons.forEach { if (it.url == url) it.load(file) }
             } else {
                 failedImages.add(url)
             }
@@ -968,9 +960,6 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
             adapter.items.forEachIndexed { position, item ->
                 if (item?.url == url) adapter.notifyItemChanged(position, url)
             }
-            // The same picture can be a category tab's icon; redraw the strip so it appears there
-            // without waiting for another draw.
-            invalidateCategoryIcons()
         }
     }
 

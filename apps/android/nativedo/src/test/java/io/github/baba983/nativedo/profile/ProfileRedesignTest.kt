@@ -1,7 +1,15 @@
 package io.github.baba983.nativedo.profile
 
+import android.content.ClipboardManager
+import android.content.Context
+import android.os.SystemClock
+import android.text.Spanned
+import android.text.style.URLSpan
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
+import androidx.recyclerview.widget.RecyclerView
 import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
@@ -373,6 +381,73 @@ internal class ProfileRedesignTest {
         return ShadowDialog.getLatestDialog() as AlertDialog
     }
 
+    /** Repeated labels must not collapse to one target or turn unsafe hrefs into actions. */
+    @Test
+    fun cookedBioAndWebsiteKeepLabelsCopyTargetsAndRouteSiteLinks() {
+        val website = "https://example.org/home?from=profile"
+        val user = JSONObject().put("username", "baba")
+            .put("bio_cooked", """<p>先 <a href="/u/reader"><b>主页</b></a> 和 <a href="https://example.org/page">主页</a> <a href="javascript:alert(1)">无效</a></p>""")
+            .put("website_name", "我的博客").put("website", website)
+        site.serveJson("u/baba.json", JSONObject().put("user", user).toString())
+        site.serveJson("u/reader.json", """{"user":{"username":"reader"}}""")
+        harness.bootApp()
+        harness.await("the topic list to load") { listRowCount() == 2 }
+        val profile = ProfileFragment.forUser("baba", "Baba")
+        harness.present(profile)
+        harness.await("the linked website") { detailValue("个人网站") == "我的博客" }
+        val bio = detailCell("关于我")!!
+        val web = detailCell("个人网站")!!
+        assertEquals("先 主页 和 主页 无效", bio.textView.text.toString())
+        fun links(cell: TextDetailCell): List<URLSpan> {
+            val text = cell.textView.text as? Spanned ?: return emptyList()
+            return text.getSpans(0, text.length, URLSpan::class.java).sortedBy { text.getSpanStart(it) }
+        }
+        assertEquals(listOf(site.url("u/reader"), "https://example.org/page"), links(bio).map { it.url })
+        assertEquals(website, links(web).single().url)
+        harness.idleClock(800)
+        copyToUiPolish(harness.renderApp("profile-cooked-links"), "profile-cooked-links")
+
+        val list = listView()!!
+        @Suppress("UNCHECKED_CAST")
+        val adapter = list.adapter as RecyclerView.Adapter<RecyclerView.ViewHolder>
+        val webPosition = list.getChildAdapterPosition(web)
+        val holder = adapter.createViewHolder(list, adapter.getItemViewType(webPosition))
+        adapter.onBindViewHolder(holder, webPosition)
+        assertEquals(website, links(holder.itemView as TextDetailCell).single().url)
+        adapter.onBindViewHolder(holder, list.getChildAdapterPosition(detailCell("用户名")!!))
+        assertTrue("a recycled plain field has no target", links(holder.itemView as TextDetailCell).isEmpty())
+
+        fun press(cell: TextDetailCell, index: Int, hold: Boolean) {
+            val view = cell.textView
+            val offset = (view.text as Spanned).getSpanStart(links(cell)[index])
+            val layout = view.layout
+            val line = layout.getLineForOffset(offset)
+            val x = view.left + view.paddingLeft + layout.getPrimaryHorizontal(offset) + 1f
+            val y = view.top + view.paddingTop + (layout.getLineTop(line) + layout.getLineBottom(line)) / 2f
+            val down = SystemClock.uptimeMillis()
+            fun send(action: Int) {
+                val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0)
+                cell.dispatchTouchEvent(event)
+                event.recycle()
+            }
+            send(MotionEvent.ACTION_DOWN)
+            if (hold) harness.idleClock(ViewConfiguration.getLongPressTimeout() + 50L)
+            send(MotionEvent.ACTION_UP)
+        }
+        val clipboard = harness.activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        press(web, 0, true)
+        assertEquals(website, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+        press(bio, 1, true)
+        assertEquals("https://example.org/page", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+        assertTrue(harness.topFragment() === profile)
+        press(bio, 0, false)
+        harness.await("the native linked profile") {
+            val top = harness.topFragment()
+            top is ProfileFragment && top !== profile && top.arguments?.getString("username") == "reader"
+        }
+        harness.assertNoTelegramSideEffects()
+    }
+
     /**
      * A profile that carries none of the optional fields (no bio, no location, no flags, and a site
      * whose summary and badge routes answer nothing) still opens and draws.
@@ -388,6 +463,7 @@ internal class ProfileRedesignTest {
             harness.layoutApp()
             detailValue("信任等级") == "0"
         }
+        assertTrue(detailCell("关于我") == null && detailCell("个人网站") == null)
         harness.renderApp("profile-minimal")
         harness.assertNoTelegramSideEffects()
     }
@@ -491,12 +567,14 @@ internal class ProfileRedesignTest {
         return profile.toString()
     }
 
-    private fun detailValue(label: String): String? {
+    private fun detailValue(label: String): String? = detailCell(label)?.textView?.text?.toString()
+
+    private fun detailCell(label: String): TextDetailCell? {
         val list = listView() ?: return null
         for (index in 0 until list.childCount) {
             val cell = list.getChildAt(index)
             if (cell is TextDetailCell && cell.valueTextView.text.toString() == label) {
-                return cell.textView.text.toString()
+                return cell
             }
         }
         return null

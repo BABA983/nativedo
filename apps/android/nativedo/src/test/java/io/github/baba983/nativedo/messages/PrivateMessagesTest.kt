@@ -25,6 +25,7 @@ import io.github.baba983.nativedo.harness.shadows.ShadowSQLiteCursor
 import io.github.baba983.nativedo.harness.shadows.ShadowSQLiteDatabase
 import io.github.baba983.nativedo.harness.shadows.ShadowSQLitePreparedStatement
 import io.github.baba983.nativedo.harness.shadows.ShadowUtilities
+import io.github.baba983.nativedo.messagecenter.MessageCenterFragment
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -40,6 +41,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 import org.telegram.messenger.ApplicationLoader
 import org.telegram.messenger.NotificationCenter
+import org.telegram.ui.ActionBar.AlertDialog
 import org.telegram.ui.ActionBar.Theme
 import org.telegram.ui.Cells.DialogCell
 import org.telegram.ui.Components.RecyclerListView
@@ -736,15 +738,72 @@ internal class PrivateMessagesTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    /** A drag in the actual center must not turn the category, write on CANCEL, or replay a refusal. */
+    @Test
+    fun archiveRevealInTheMessageCenterNeedsOneExplicitConfirmation() {
+        val path = "t/$INBOX_TOPIC_ID/archive-message.json"
+        val answer = CountDownLatch(1)
+        site.serveJsonFor("topics/private-messages/baba.json") { query ->
+            if (query.contains("page=1")) EMPTY_PAGE else harness.fixture("private-messages.json")
+        }
+        site.serveFor(path) { method ->
+            assertEquals("PUT", method)
+            answer.await(20, TimeUnit.SECONDS)
+            okhttp3.mockwebserver.MockResponse().setResponseCode(422).setBody("""{"errors":["稍后再试"]}""")
+        }
+        harness.bootApp()
+        harness.await("the topic list to load") { listRowCount() == 2 }
+        val center = MessageCenterFragment.create(MessageCenterFragment.PAGE_MESSAGES)
+        harness.present(center)
+        harness.await("the center's inbox") {
+            (center.currentVisibleFragment as? PrivateMessagesFragment)?.listView()?.adapter?.itemCount == 2
+        }
+        val page = center.currentVisibleFragment as PrivateMessagesFragment
+        val pager = views(center.fragmentView).filterIsInstance<ViewPagerFixed>().first()
+        try {
+            dragMessage(page, pager, travel = .2f)
+            assertNull(page.visibleDialog)
+            dragMessage(page, pager, end = MotionEvent.ACTION_CANCEL, capture = "pm-archive-slide")
+            assertNull(page.visibleDialog)
+            dragMessage(page, pager)
+            val cancelled = page.visibleDialog as AlertDialog
+            harness.renderComposite(".amp/in/artifacts/nativedo/pm-archive-confirm.png")
+            cancelled.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick()
+            harness.idleClock(400)
+            cancelled.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
+            assertSame(page, center.currentVisibleFragment)
+            assertFalse(site.requestPaths.contains(path))
+            dragMessage(page, pager)
+            val button = (page.visibleDialog as AlertDialog).getButton(android.content.DialogInterface.BUTTON_POSITIVE)
+            button.performClick()
+            button.performClick()
+            harness.await("one explicit archive") { path in site.requestPaths }
+            assertEquals("no optimistic removal", 2, page.listView()!!.adapter!!.itemCount)
+            answer.countDown()
+            harness.awaitNote("归档失败")
+            assertEquals(2, page.listView()!!.adapter!!.itemCount)
+            assertEquals(1, site.requestPaths.count { it == path })
+            harness.assertNoTelegramSideEffects()
+        } finally {
+            answer.countDown()
+        }
+    }
+
     /**
      * Archiving. The failure modes: a refused write that drops the row anyway, a row that stays in
      * the inbox after the site archived it, an archive that never shows what was just put there,
      * and a message that cannot come back.
      */
     @Test
-    fun aMessageGoesToTheArchiveAndComesBack() {
+    fun aMessageGoesToTheArchiveAndComesBack() = archiveRoundTrip(false)
+
+    @Test
+    fun rowSwipesArchiveAndRestoreWithoutStealingOrdinaryPagerDrags() = archiveRoundTrip(true)
+
+    private fun archiveRoundTrip(swipe: Boolean) {
         var archived = false
         var refuse = true
+        val restore = CountDownLatch(if (swipe) 1 else 0)
         fun box(inArchive: Boolean): String {
             val json = org.json.JSONObject(harness.fixture("private-messages.json"))
             val list = json.getJSONObject("topic_list")
@@ -760,6 +819,7 @@ internal class PrivateMessagesTest {
         }
         site.serveJsonFor("topics/private-messages/baba.json") { box(false) }
         site.serveJsonFor("topics/private-messages-archive/baba.json") { box(true) }
+        site.serveJson("topics/private-messages-sent/baba.json", EMPTY_PAGE)
         site.serveFor("t/$INBOX_TOPIC_ID/archive-message.json") { method ->
             assertEquals("PUT", method)
             if (refuse) return@serveFor okhttp3.mockwebserver.MockResponse().setResponseCode(422)
@@ -767,7 +827,9 @@ internal class PrivateMessagesTest {
             archived = true
             okhttp3.mockwebserver.MockResponse()
         }
-        site.serveFor("t/$INBOX_TOPIC_ID/move-to-inbox.json") {
+        site.serveFor("t/$INBOX_TOPIC_ID/move-to-inbox.json") { method ->
+            assertEquals("PUT", method)
+            restore.await(20, TimeUnit.SECONDS)
             archived = false
             okhttp3.mockwebserver.MockResponse()
         }
@@ -783,16 +845,29 @@ internal class PrivateMessagesTest {
             assertTrue(cell.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_LONG_CLICK, null))
             harness.layoutApp()
         }
-        hold(0)
-        harness.idleClock(500)
-        harness.renderComposite(".amp/in/artifacts/nativedo/pm-archive-menu.png")
-        clickMenuItem(latestItemOptionsMenu(harness.activity), "归档")
-        harness.awaitNote("归档失败")
-        assertEquals("a refusal keeps the row", 2, listRowCount())
+        if (swipe) {
+            dragMessage(fragment, fragment.pager()!!, start = .72f)
+            assertEquals(PrivateMessageBox.Sent, fragment.currentBox())
+            assertNull(fragment.visibleDialog)
+            tapTab(fragment.tabsView()!!, "收件箱")
+        } else {
+            hold(0)
+            harness.idleClock(500)
+            harness.renderComposite(".amp/in/artifacts/nativedo/pm-archive-menu.png")
+            clickMenuItem(latestItemOptionsMenu(harness.activity), "归档")
+            harness.awaitNote("归档失败")
+            assertEquals("a refusal keeps the row", 2, listRowCount())
+        }
 
         refuse = false
-        hold(0)
-        clickMenuItem(latestItemOptionsMenu(harness.activity), "归档")
+        if (swipe) {
+            dragMessage(fragment, fragment.pager()!!, capture = "pm-inbox-slide")
+            assertFalse(site.requestPaths.any { it.endsWith("/archive-message.json") })
+            (fragment.visibleDialog as AlertDialog).getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
+        } else {
+            hold(0)
+            clickMenuItem(latestItemOptionsMenu(harness.activity), "归档")
+        }
         harness.await("the row to leave the inbox") { listRowCount() == 1 }
 
         tapTab(fragment.tabsView()!!, "归档")
@@ -802,13 +877,31 @@ internal class PrivateMessagesTest {
         }
         harness.layoutApp()
         harness.renderApp("pm-archive")
-        hold(0)
-        assertFalse("归档" in menuItemLabels(latestItemOptionsMenu(harness.activity)))
-        clickMenuItem(latestItemOptionsMenu(harness.activity), "移回收件箱")
+        if (swipe) {
+            dragMessage(fragment, fragment.pager()!!, capture = "pm-unarchive-slide")
+            assertFalse(site.requestPaths.any { it.endsWith("/move-to-inbox.json") })
+            try {
+                (fragment.visibleDialog as AlertDialog).getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
+                harness.await("restore in flight") { "t/$INBOX_TOPIC_ID/move-to-inbox.json" in site.requestPaths }
+                tapTab(fragment.tabsView()!!, "收件箱")
+                assertEquals(PrivateMessageBox.Inbox, fragment.currentBox())
+                assertEquals("still awaiting the site", 1, fragment.listView()!!.adapter!!.itemCount)
+            } finally {
+                restore.countDown()
+            }
+            harness.await("the late answer refreshes the destination") { fragment.listView()!!.adapter!!.itemCount == 2 }
+            tapTab(fragment.tabsView()!!, "归档")
+        } else {
+            hold(0)
+            assertFalse("归档" in menuItemLabels(latestItemOptionsMenu(harness.activity)))
+            clickMenuItem(latestItemOptionsMenu(harness.activity), "移回收件箱")
+        }
         harness.await("the empty archive to say so") { "没有归档的私信" in shownText() }
 
         tapTab(fragment.tabsView()!!, "收件箱")
         harness.await("the message back in the inbox") { fragment.listView()!!.adapter!!.itemCount == 2 }
+        assertEquals(if (swipe) 1 else 2, site.requestPaths.count { it.endsWith("/archive-message.json") })
+        assertEquals(1, site.requestPaths.count { it.endsWith("/move-to-inbox.json") })
         harness.assertNoTelegramSideEffects()
     }
 
@@ -940,6 +1033,37 @@ internal class PrivateMessagesTest {
     private fun fragment(): PrivateMessagesFragment =
         harness.visibleFragment() as? PrivateMessagesFragment
             ?: throw AssertionError("the screen is not on top")
+
+    /** Dispatch through the owning pager, not the helper: either pager can intercept before the list. */
+    private fun dragMessage(
+        page: PrivateMessagesFragment, pager: ViewPagerFixed, start: Float = .91f, travel: Float = .6f,
+        end: Int = MotionEvent.ACTION_UP, capture: String? = null,
+    ) {
+        harness.idleClock(450)
+        harness.layoutApp()
+        val cell = page.listView()!!.findViewHolderForAdapterPosition(0)!!.itemView as DialogCell
+        val origin = IntArray(2).also { pager.getLocationOnScreen(it) }
+        val location = IntArray(2).also { cell.getLocationOnScreen(it) }
+        val y = location[1] - origin[1] + cell.height / 2f
+        val down = android.os.SystemClock.uptimeMillis()
+        fun send(action: Int, step: Int) {
+            val x = location[0] - origin[0] + cell.width * (start - travel * step / 16f)
+            val event = MotionEvent.obtain(down, down + step * 16L, action, x, y, 0)
+            pager.dispatchTouchEvent(event)
+            event.recycle()
+        }
+        send(MotionEvent.ACTION_DOWN, 0)
+        for (step in 1..16) send(MotionEvent.ACTION_MOVE, step)
+        if (capture != null) {
+            harness.renderAppFrame(capture, 0)
+            assertTrue("the DialogCell itself slid", cell.translationX < -cell.width * .45f)
+            assertEquals(0f, pager.getViewPages()[0]!!.translationX, 0f)
+        }
+        send(end, 16)
+        harness.idleClock(700)
+        harness.layoutApp()
+        assertEquals("no stranded row", 0f, cell.translationX, 0f)
+    }
 
     /** The strip's tab labels, in the order the strip shows them. */
     private fun tabLabels(strip: ScrollSlidingTextTabStrip): Set<String> =

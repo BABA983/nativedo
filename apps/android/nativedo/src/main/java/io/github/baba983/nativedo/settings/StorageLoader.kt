@@ -1,6 +1,7 @@
 package io.github.baba983.nativedo.settings
 
 import org.telegram.messenger.ApplicationLoader
+import org.telegram.messenger.AutoDeleteMediaTask
 import org.telegram.messenger.FileLoader
 import org.telegram.messenger.ImageLoader
 import kotlinx.coroutines.CoroutineScope
@@ -27,8 +28,7 @@ data class StorageSizes(
  *
  * <p>What is never touched is everything outside those directories - the session store, the
  * cookie jar and the WebView's own data do not live under them, and clearing a cache is not
- * signing out. The cleanup mirrors upstream's own: files and subdirectories are removed, the
- * directories themselves stay, and a `drafts` directory is left alone (upstream's
+ * signing out. The cleanup removes files but leaves directories and `drafts` alone (upstream's
  * `CacheControlActivity.cleanDirJava` skips it). The app's own scratch directories - picked
  * uploads, recordings, update packages - are counted as other cache, and clearing drops what in
  * them is more than an hour old.</p>
@@ -37,61 +37,73 @@ object StorageLoader {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    /** Every cache directory this client writes into, as upstream's FileLoader names them. */
-    internal fun cacheDirs(): List<File> {
-        val types = intArrayOf(
-            FileLoader.MEDIA_DIR_IMAGE,
-            FileLoader.MEDIA_DIR_IMAGE_PUBLIC,
-            FileLoader.MEDIA_DIR_VIDEO,
-            FileLoader.MEDIA_DIR_VIDEO_PUBLIC,
-            FileLoader.MEDIA_DIR_DOCUMENT,
-            FileLoader.MEDIA_DIR_FILES,
-            FileLoader.MEDIA_DIR_CACHE,
-            FileLoader.MEDIA_DIR_AUDIO,
-            FileLoader.MEDIA_DIR_STORIES,
-        )
-        return types.map { type -> FileLoader.checkDirectory(type) }
-            .filterNotNull()
-            .distinct()
-    }
+    const val IMAGES = 1
+    const val DOCUMENTS = 2
+    const val OTHER = 4
+    const val ALL = IMAGES or DOCUMENTS or OTHER
 
-    // FileLoader falls back to the private cache when external storage is unavailable.
-    // Scratch files still follow their own grace period and must not be counted twice.
-    internal fun mediaChildren(dir: File): List<File> {
-        val privateCache = dir == ApplicationLoader.applicationContext.cacheDir
-        return dir.listFiles().orEmpty().filterNot {
-            it.name == "drafts" || (privateCache && it.name in StorageJanitor.TEMP_DIRS)
+    // Resolve ownership before filtering by selection. Shared fallback paths belong to Other;
+    // nested roots are always visited separately, never through their parent group.
+    internal fun visitMedia(selected: Int, visit: (Int, File) -> Unit) {
+        val roots = mutableMapOf<File, Int>()
+        val scratch = tempDirs(ApplicationLoader.applicationContext.cacheDir)
+        fun register(group: Int, vararg types: Int) {
+            for (type in types) {
+                val dir = FileLoader.checkDirectory(type)?.absoluteFile?.normalize() ?: continue
+                if (scratch.any { dir.startsWith(it) } || dir.path.split(File.separator).contains("drafts")) continue
+                val owner = roots[dir]
+                roots[dir] = if (owner == null || owner == group) group else OTHER
+            }
+        }
+        register(IMAGES, FileLoader.MEDIA_DIR_IMAGE, FileLoader.MEDIA_DIR_IMAGE_PUBLIC,
+            FileLoader.MEDIA_DIR_VIDEO, FileLoader.MEDIA_DIR_VIDEO_PUBLIC)
+        register(DOCUMENTS, FileLoader.MEDIA_DIR_DOCUMENT, FileLoader.MEDIA_DIR_FILES)
+        register(OTHER, FileLoader.MEDIA_DIR_CACHE, FileLoader.MEDIA_DIR_AUDIO, FileLoader.MEDIA_DIR_STORIES)
+        val excluded = roots.keys + scratch
+        for ((dir, group) in roots) {
+            if (selected and group != 0) walk(dir, excluded) { visit(group, it) }
         }
     }
 
-    private fun sizeOf(file: File?): Long {
-        if (file == null || !file.exists()) {
-            return 0L
-        }
+    private fun safeEntry(file: File): Boolean {
+        if (file.name == "drafts" || file.name == ".nomedia" || file.absolutePath in AutoDeleteMediaTask.usingFilePaths) return false
+        // Android can canonicalize the app's /data/user/0 to /data/data. Trust only the
+        // system cache root, never a symlink below it. Keep the original path for file locks.
+        return runCatching {
+            val cache = ApplicationLoader.applicationContext.cacheDir
+            val expected = if (file.startsWith(cache)) cache.canonicalFile.resolve(file.relativeTo(cache)) else file.absoluteFile
+            file.canonicalFile == expected
+        }.getOrDefault(false)
+    }
+
+    private fun walk(file: File, excluded: Set<File>, visit: (File) -> Unit) {
+        if (!safeEntry(file)) return
         if (file.isFile) {
-            return file.length()
+            visit(file)
+            return
         }
-        return mediaChildren(file).sumOf { sizeOf(it) }
+        for (child in file.listFiles().orEmpty()) {
+            if (child !in excluded) walk(child, excluded, visit)
+        }
+    }
+
+    internal fun visitTemp(cacheDir: File, cutoff: Long, visit: (File) -> Unit) {
+        for (dir in tempDirs(cacheDir)) {
+            walk(dir, emptySet()) { if (it.lastModified() < cutoff) visit(it) }
+        }
     }
 
     /** Measures the three groups off the UI thread and answers on the calling (main) thread. */
     fun sizes(onDone: (StorageSizes) -> Unit) {
         scope.launch {
             val sizes = withContext(Dispatchers.IO) {
-                fun group(vararg types: Int): Long = types.sumOf { type ->
-                    sizeOf(FileLoader.checkDirectory(type))
+                val bytes = mutableMapOf<Int, Long>()
+                visitMedia(ALL) { group, file -> bytes[group] = (bytes[group] ?: 0L) + file.length() }
+                var temp = 0L
+                visitTemp(ApplicationLoader.applicationContext.cacheDir, System.currentTimeMillis() - HOUR_MS) {
+                    temp += it.length()
                 }
-                StorageSizes(
-                    imagesAndVideos = group(
-                        FileLoader.MEDIA_DIR_IMAGE, FileLoader.MEDIA_DIR_IMAGE_PUBLIC,
-                        FileLoader.MEDIA_DIR_VIDEO, FileLoader.MEDIA_DIR_VIDEO_PUBLIC,
-                    ),
-                    documents = group(FileLoader.MEDIA_DIR_DOCUMENT, FileLoader.MEDIA_DIR_FILES),
-                    otherCache = group(
-                        FileLoader.MEDIA_DIR_CACHE, FileLoader.MEDIA_DIR_AUDIO,
-                        FileLoader.MEDIA_DIR_STORIES,
-                    ) + tempDirs().sumOf { sizeOf(it) },
-                )
+                StorageSizes(bytes[IMAGES] ?: 0L, bytes[DOCUMENTS] ?: 0L, (bytes[OTHER] ?: 0L) + temp)
             }
             onDone(sizes)
         }
@@ -103,22 +115,23 @@ object StorageLoader {
      * gone the in-memory image cache is dropped too, so a row cannot keep drawing a file the
      * reader just cleared.
      */
-    fun clear(onDone: (Long) -> Unit) {
+    fun clear(selected: Int = ALL, onDone: (Long) -> Unit) {
         scope.launch {
             val freed = withContext(Dispatchers.IO) {
-                val freed = cacheDirs().sumOf { dir ->
-                    mediaChildren(dir).sumOf { StorageJanitor.clearUnused(it) }
+                var bytes = 0L
+                visitMedia(selected) { _, file -> bytes += StorageJanitor.clearUnused(file) }
+                if (selected and OTHER != 0) {
+                    bytes += StorageJanitor.sweepTemp(ApplicationLoader.applicationContext, System.currentTimeMillis() - HOUR_MS)
                 }
-                freed + StorageJanitor.sweepTemp(ApplicationLoader.applicationContext, System.currentTimeMillis() - HOUR_MS)
+                bytes
             }
-            runCatching { ImageLoader.getInstance().clearMemory() }
+            if (selected and (IMAGES or OTHER) != 0) runCatching { ImageLoader.getInstance().clearMemory() }
             onDone(freed)
         }
     }
 
     /** The app's own scratch directories under its private cache, which upstream's loader does not name. */
-    private fun tempDirs(): List<File> =
-        StorageJanitor.TEMP_DIRS.map { File(ApplicationLoader.applicationContext.cacheDir, it) }
+    private fun tempDirs(cacheDir: File): List<File> = StorageJanitor.TEMP_DIRS.map { File(cacheDir, it) }
 
     private const val HOUR_MS = 60L * 60 * 1000
 }

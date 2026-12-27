@@ -15,7 +15,10 @@ import android.graphics.PointF;
 import android.graphics.RectF;
 import android.media.MediaMetadataRetriever;
 import android.os.Bundle;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
 import android.text.TextUtils;
+import android.text.style.URLSpan;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
@@ -30,6 +33,7 @@ import android.widget.FrameLayout;
 import androidx.annotation.NonNull;
 import androidx.core.graphics.ColorUtils;
 import androidx.core.math.MathUtils;
+import androidx.core.text.HtmlCompat;
 import androidx.core.view.NestedScrollingParent3;
 import androidx.core.view.NestedScrollingParentHelper;
 import androidx.core.view.ViewCompat;
@@ -93,6 +97,7 @@ import java.util.Locale;
 
 import io.github.baba983.nativedo.app.NativeDo;
 import io.github.baba983.nativedo.app.NativeDoMainTabsActivity;
+import io.github.baba983.nativedo.app.SiteLinks;
 import io.github.baba983.nativedo.auth.LoginWebViewFragment;
 import io.github.baba983.nativedo.core.di.AppContainer;
 import io.github.baba983.nativedo.core.model.TopicSummary;
@@ -219,8 +224,6 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
     private boolean ownProfile;
     /** The gesture bar the list has to clear; the shell forwards it, this screen pads its end. */
     private int bottomInset;
-    /** The site's bio with its cooked tags taken off, which both the head and the bio row draw. */
-    private String bioText = "";
     private TLRPC.User avatarUser;
     /** The initials the header draws until the site's picture is on disk. */
     private AvatarDrawable avatarPlaceholder;
@@ -934,7 +937,11 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
     }
 
     private void copyProfileLink() {
-        if (AndroidUtilities.addToClipboard(profileUrl())) {
+        copyLink(profileUrl());
+    }
+
+    private void copyLink(String url) {
+        if (AndroidUtilities.addToClipboard(url)) {
             org.telegram.ui.Components.BulletinFactory.of(this).createCopyLinkBulletin().show();
         }
     }
@@ -1607,6 +1614,44 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
                 && !AndroidUtilities.isAccessibilityScreenReaderEnabled();
     }
 
+    // Keep each cooked anchor's own range, including repeated labels. Never leave Android's
+    // unrestricted URLSpan on the view, even when the address is malformed or not a web link.
+    private CharSequence profileBio(String cooked) {
+        if (TextUtils.isEmpty(cooked)) return "";
+        org.jsoup.nodes.Document document = org.jsoup.Jsoup.parseBodyFragment(cooked);
+        document.select("script, style, img").remove();
+        document.outputSettings().prettyPrint(false);
+        SpannableStringBuilder text = new SpannableStringBuilder(HtmlCompat.fromHtml(
+                document.body().html(), HtmlCompat.FROM_HTML_MODE_COMPACT));
+        for (URLSpan span : text.getSpans(0, text.length(), URLSpan.class)) {
+            int start = text.getSpanStart(span);
+            int end = text.getSpanEnd(span);
+            text.removeSpan(span);
+            addProfileLink(text, start, end, span.getURL());
+        }
+        int first = 0, last = text.length();
+        while (first < last && Character.isWhitespace(text.charAt(first))) first++;
+        while (last > first && Character.isWhitespace(text.charAt(last - 1))) last--;
+        return text.subSequence(first, last);
+    }
+
+    private void addProfileLink(SpannableStringBuilder text, int start, int end, String href) {
+        if (start >= end || href == null || href.trim().isEmpty()) return;
+        String address = href.trim();
+        okhttp3.HttpUrl target = address.startsWith("/")
+                ? okhttp3.HttpUrl.get(container.getBaseUrl()).resolve(address)
+                : okhttp3.HttpUrl.parse(address);
+        if (target == null) return;
+        text.setSpan(new URLSpan(target.toString()) {
+            @Override public void onClick(View widget) {
+                if (getParentActivity() == null) return;
+                BaseFragment screen = SiteLinks.screenFor(getURL(), container.getBaseUrl());
+                if (screen != null) presentFragment(screen);
+                else org.telegram.messenger.browser.Browser.openUrl(getParentActivity(), getURL());
+            }
+        }, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+    }
+
     /**
      * The screen's rows, in the order it shows them: the bio upstream's info block leads with
      * (ProfileActivity's AboutLinkCell slot), then the reader's fields, then their stats. Every
@@ -1628,10 +1673,8 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
             }
         }
         rows.clear();
-        // The site sends the bio as cooked HTML; the head and the bio row both draw text, so the
-        // tags come off once, here.
-        bioText = loaded.getBio() == null ? "" : org.jsoup.Jsoup.parse(loaded.getBio()).text().trim();
-        if (!bioText.isEmpty()) {
+        CharSequence bioText = profileBio(loaded.getBio());
+        if (!TextUtils.isEmpty(bioText)) {
             rows.add(Row.bio(bioText));
             rows.add(Row.shadow("资料"));
         }
@@ -1641,7 +1684,13 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         addIfPresent("头衔", loaded.getTitle());
         addIfPresent("用户组", loaded.getPrimaryGroupName());
         addIfPresent("所在地", loaded.getLocation());
-        addIfPresent("个人网站", loaded.getWebsiteName().isEmpty() ? loaded.getWebsite() : loaded.getWebsiteName());
+        String website = loaded.getWebsite().trim();
+        String name = loaded.getWebsiteName().trim();
+        if (!website.isEmpty() || !name.isEmpty()) {
+            SpannableStringBuilder label = new SpannableStringBuilder(name.isEmpty() ? website : name);
+            addProfileLink(label, 0, label.length(), website);
+            rows.add(Row.detail("个人网站", label));
+        }
         addIfPresent("加入时间", date(loaded.getCreatedAt()));
         addIfPresent("最近活跃", date(loaded.getLastSeenAt()));
         addIfPresent("最后发帖", date(loaded.getLastPostedAt()));
@@ -2702,6 +2751,15 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
                 }
                 default: {
                     TextDetailCell cell = new TextDetailCell(context, 18, resourceProvider, true, true);
+                    // Its SpoilersTextView handles span hit testing. Upstream's default long press
+                    // opens the link; copy instead, ignoring a delayed press after a rebind.
+                    cell.textView.setOnLinkLongPressListener(span -> {
+                        CharSequence current = cell.textView.getText();
+                        if (cell.isAttachedToWindow() && span instanceof URLSpan && current instanceof Spanned
+                                && ((Spanned) current).getSpanStart(span) >= 0) {
+                            copyLink(((URLSpan) span).getURL());
+                        }
+                    });
                     // The same one line `ProfileActivity` sets on every cell of its info block: a
                     // reader who hears the row hears the answer first.
                     cell.setContentDescriptionValueFirst(true);
@@ -4195,9 +4253,9 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
     private static class Row {
         final int type;
         final String label;
-        final String value;
+        final CharSequence value;
 
-        private Row(int type, String label, String value) {
+        private Row(int type, String label, CharSequence value) {
             this.type = type;
             this.label = label;
             this.value = value;
@@ -4207,11 +4265,11 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
             return new Row(TYPE_SECTION, label, null);
         }
 
-        static Row detail(String label, String value) {
+        static Row detail(String label, CharSequence value) {
             return new Row(TYPE_DETAIL, label, value);
         }
 
-        static Row bio(String text) {
+        static Row bio(CharSequence text) {
             return new Row(TYPE_BIO, "关于我", text);
         }
 

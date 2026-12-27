@@ -31,10 +31,13 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
+import org.telegram.messenger.AndroidUtilities
 import org.telegram.messenger.ApplicationLoader
 import org.telegram.messenger.AutoDeleteMediaTask
 import org.telegram.messenger.FileLoader
 import org.telegram.ui.ActionBar.AlertDialog
+import org.telegram.ui.Cells.CheckBoxCell
+import org.telegram.ui.Components.UniversalAdapter
 import org.telegram.ui.MainTabsLayout
 import java.io.File
 
@@ -157,6 +160,87 @@ internal class StorageTest {
         assertTrue(locked.none { it.exists() })
         assertTrue(recent.exists())
         harness.assertNoTelegramSideEffects()
+    }
+
+    // A selected parent must not absorb a nested image root; duplicate aliases must not inflate
+    // the amount in the dialog, and cancelling must not perform even a partial sweep.
+    @Test
+    fun onlyConfirmedGroupsAreClearedAndTheChartRowsCountEachEligibleFileOnce() {
+        bootToSettings()
+        val cache = File(harness.context.cacheDir, "group-test").apply { mkdirs() }
+        val docs = File(cache, "docs").apply { mkdirs() }
+        val images = File(docs, "images").apply { mkdirs() }
+        FileLoader.setMediaDirs(android.util.SparseArray<File>().apply {
+            put(FileLoader.MEDIA_DIR_CACHE, cache)
+            put(FileLoader.MEDIA_DIR_AUDIO, cache)
+            put(FileLoader.MEDIA_DIR_VIDEO_PUBLIC, cache)
+            put(FileLoader.MEDIA_DIR_DOCUMENT, docs)
+            put(FileLoader.MEDIA_DIR_FILES, File(docs, "."))
+            put(FileLoader.MEDIA_DIR_IMAGE, images)
+            put(FileLoader.MEDIA_DIR_IMAGE_PUBLIC, images)
+        })
+        fun file(dir: File, name: String, length: Int) = File(dir, name).apply {
+            parentFile!!.mkdirs()
+            writeBytes(ByteArray(length))
+        }
+        val document = file(docs, "manual.pdf", 8192)
+        val photo = file(images, "photo.jpg", 16384)
+        java.nio.file.Files.createSymbolicLink(File(docs, "alias").toPath(), images.toPath())
+        val cached = file(cache, "avatar.bin", 4096)
+        val draft = file(docs, "drafts/keep", 4096)
+        val marker = file(docs, ".nomedia", 7)
+        val busy = file(docs, "busy", 4096)
+        val scratch = File(harness.context.cacheDir, "reply-media")
+        val recent = file(scratch, "upload", 4096)
+        val stale = file(scratch, "old", 2048)
+        assertTrue(stale.setLastModified(System.currentTimeMillis() - 7_200_000L))
+        AutoDeleteMediaTask.lockFile(busy)
+        try {
+            clickNamedRow("缓存占用与清理")
+            harness.await("storage") { harness.visibleFragment() is StorageFragment }
+            val list = checkNotNull(contentListOf(harness.activity))
+            val adapter = list.adapter as UniversalAdapter
+            fun clear() = (0 until adapter.itemCount).map { adapter.getItem(it) }.single { it.text == "清理缓存" }
+            fun toggle(group: Int) {
+                harness.layoutApp()
+                fun current() = viewsUnder(list).filterIsInstance<CheckBoxCell>().firstOrNull {
+                    adapter.getItem(list.getChildAdapterPosition(it))?.id == group
+                }
+                val cell = checkNotNull(current())
+                val previous = cell.isChecked
+                list.clickItem(cell, list.getChildAdapterPosition(cell))
+                harness.await("checkbox $group toggled") { current()?.isChecked == !previous }
+            }
+            harness.await("eligible bytes measured") { clear().enabled }
+            val eligible = listOf(document, photo, cached, stale).sumOf { it.length() }
+            assertEquals(AndroidUtilities.formatFileSize(eligible), clear().textValue.toString())
+            toggle(StorageLoader.IMAGES)
+            toggle(StorageLoader.OTHER)
+            toggle(StorageLoader.DOCUMENTS)
+            assertFalse(clear().enabled)
+            toggle(StorageLoader.DOCUMENTS)
+            val amount = AndroidUtilities.formatFileSize(document.length())
+            assertEquals(amount, clear().textValue.toString())
+            harness.idleClock(500)
+            harness.renderApp("storage-documents-selected")
+            clickNamedRow("清理缓存")
+            val dialog = ShadowDialog.getLatestDialog() as AlertDialog
+            val message = textsOf(dialog.window!!.decorView).single { "将清理" in it }
+            assertTrue("文件" in message && amount in message && "图片" !in message && "其他缓存" !in message)
+            harness.renderComposite(".amp/in/artifacts/nativedo/storage-documents-confirm.png")
+            confirmButton(dialog, "取消")
+            assertTrue(document.exists())
+            clickNamedRow("清理缓存")
+            confirmButton(ShadowDialog.getLatestDialog() as AlertDialog, "清理")
+            harness.await("selected bytes remeasured") {
+                !document.exists() && !clear().enabled && clear().textValue == AndroidUtilities.formatFileSize(0L)
+            }
+            assertTrue(listOf(photo, cached, draft, marker, busy, recent, stale).all { it.isFile })
+            assertTrue(container.cookieJar.hasAuthenticatedCookies())
+            harness.assertNoTelegramSideEffects()
+        } finally {
+            AutoDeleteMediaTask.unlockFile(busy)
+        }
     }
 
     @Test

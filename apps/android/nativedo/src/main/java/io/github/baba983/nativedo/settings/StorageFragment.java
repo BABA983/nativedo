@@ -33,10 +33,9 @@ import java.util.ArrayList;
  */
 public class StorageFragment extends BaseFragment {
 
-    private static final int ROW_IMAGES = 1;
-    private static final int ROW_DOCUMENTS = 2;
-    private static final int ROW_OTHER = 3;
-    private static final int ROW_CLEAR = 4;
+    private static final int[] GROUPS = {StorageLoader.IMAGES, StorageLoader.DOCUMENTS, StorageLoader.OTHER};
+    private static final String[] LABELS = {"图片与视频", "文件", "其他缓存"};
+    private static final int ROW_CLEAR = 8;
     private static final int ROW_KEEP = 5;
     private static final int ROW_LIMIT = 6;
     private static final int ROW_PREVIEWS = 7;
@@ -56,6 +55,8 @@ public class StorageFragment extends BaseFragment {
     private CacheChart chart;
     private UniversalRecyclerView listView;
     private StorageSizes sizes;
+    private int selected = StorageLoader.ALL;
+    private int measurement;
     private boolean measuring = true;
     private boolean clearing;
 
@@ -129,18 +130,40 @@ public class StorageFragment extends BaseFragment {
     }
 
     private void loadSizes() {
+        int request = ++measurement;
         measuring = true;
         notifyRowsChanged();
         StorageLoader.INSTANCE.sizes(loaded -> {
+            if (request != measurement || isFinished) return kotlin.Unit.INSTANCE;
             sizes = loaded;
             measuring = false;
-            chart.setSegments(loaded.getTotal(), true,
-                    CacheChart.SegmentSize.of(loaded.getImagesAndVideos()),
-                    CacheChart.SegmentSize.of(loaded.getDocuments()),
-                    CacheChart.SegmentSize.of(loaded.getOtherCache()));
-            notifyRowsChanged();
+            updateSelection();
             return kotlin.Unit.INSTANCE;
         });
+    }
+
+    private long bytes(int group) {
+        if (sizes == null) return 0;
+        if (group == StorageLoader.IMAGES) return sizes.getImagesAndVideos();
+        if (group == StorageLoader.DOCUMENTS) return sizes.getDocuments();
+        return sizes.getOtherCache();
+    }
+
+    private long selectedBytes() {
+        long total = 0;
+        for (int group : GROUPS) {
+            if ((selected & group) != 0) total += bytes(group);
+        }
+        return total;
+    }
+
+    private void updateSelection() {
+        CacheChart.SegmentSize[] segments = new CacheChart.SegmentSize[GROUPS.length];
+        for (int i = 0; i < GROUPS.length; i++) {
+            segments[i] = CacheChart.SegmentSize.of(bytes(GROUPS[i]), (selected & GROUPS[i]) != 0);
+        }
+        chart.setSegments(sizes.getTotal(), true, segments);
+        notifyRowsChanged();
     }
 
     private void notifyRowsChanged() {
@@ -151,14 +174,18 @@ public class StorageFragment extends BaseFragment {
 
     private void fillItems(ArrayList<UItem> items) {
         items.add(UItem.asCustom(chart));
-        items.add(UItem.asSettingsCell(ROW_IMAGES, legend(0, "图片与视频"), sizeText(sizes == null ? 0 : sizes.getImagesAndVideos())));
-        items.add(UItem.asSettingsCell(ROW_DOCUMENTS, legend(1, "文件"), sizeText(sizes == null ? 0 : sizes.getDocuments())));
-        items.add(UItem.asSettingsCell(ROW_OTHER, legend(2, "其他缓存"), sizeText(sizes == null ? 0 : sizes.getOtherCache())));
+        // UniversalAdapter binds round checkbox rows to upstream CheckBoxCell.
+        for (int i = 0; i < GROUPS.length; i++) {
+            int group = GROUPS[i];
+            items.add(UItem.asRoundCheckbox(group, legend(i, LABELS[i] + "  " + sizeText(bytes(group))))
+                    .setChecked((selected & group) != 0).setEnabled(!measuring && !clearing));
+        }
         items.add(UItem.asShadow(measuring
                 ? "正在计算缓存占用…"
-                : "共 " + sizeText(sizes == null ? 0 : sizes.getTotal())
-                        + "。缓存只包含图片、视频与附件；账号、草稿与阅读进度不在其中，清理缓存不会让你退出登录。"));
-        items.add(UItem.asButton(ROW_CLEAR, "清理缓存").red());
+                : "共 " + sizeText(sizes.getTotal()) + "，已选 " + sizeText(selectedBytes())
+                        + "。清理后需要时会重新下载，不影响登录状态、草稿与阅读进度。"));
+        items.add(UItem.asButton(ROW_CLEAR, "清理缓存", clearing ? "清理中…" : sizeText(selectedBytes()))
+                .red().setEnabled(!measuring && !clearing && selectedBytes() > 0));
 
         Context context = getContext();
         if (context == null) {
@@ -234,7 +261,12 @@ public class StorageFragment extends BaseFragment {
     }
 
     private void onClick(UItem item) {
-        if (item.id == ROW_CLEAR) {
+        if (!item.enabled || clearing) return;
+        if (item.id == StorageLoader.IMAGES || item.id == StorageLoader.DOCUMENTS || item.id == StorageLoader.OTHER) {
+            if (measuring) return;
+            selected ^= item.id;
+            updateSelection();
+        } else if (item.id == ROW_CLEAR) {
             confirmClear();
         } else if (item.id == ROW_PREVIEWS) {
             MediaDataSettings.setPreviewsOnMobile(getContext(), !MediaDataSettings.previewsOnMobile(getContext()));
@@ -247,22 +279,32 @@ public class StorageFragment extends BaseFragment {
     }
 
     private void confirmClear() {
-        if (getParentActivity() == null || clearing) {
+        if (getParentActivity() == null || measuring || clearing || selectedBytes() == 0) {
             return;
+        }
+        int confirmed = selected;
+        ArrayList<String> names = new ArrayList<>();
+        for (int i = 0; i < GROUPS.length; i++) {
+            if ((confirmed & GROUPS[i]) != 0) names.add(LABELS[i]);
         }
         AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
         builder.setTitle("清理缓存");
-        builder.setMessage("将删除已缓存的图片、视频与附件，下次打开时会重新下载。登录状态与草稿不受影响。");
-        builder.setPositiveButton("清理", (dialog, which) -> clear());
+        builder.setMessage("将清理" + android.text.TextUtils.join("、", names) + "，共 " + sizeText(selectedBytes())
+                + "。登录状态与草稿不受影响。");
+        builder.setPositiveButton("清理", (dialog, which) -> {
+            if (getVisibleDialog() == dialog && !clearing && !measuring && !isFinished) clear(confirmed);
+        });
         builder.setNegativeButton("取消", null);
         AlertDialog alert = builder.create();
         showDialog(alert);
         alert.redPositive();
     }
 
-    private void clear() {
+    private void clear(int confirmed) {
         clearing = true;
-        StorageLoader.INSTANCE.clear(freed -> {
+        notifyRowsChanged();
+        StorageLoader.INSTANCE.clear(confirmed, freed -> {
+            if (isFinished) return kotlin.Unit.INSTANCE;
             clearing = false;
             loadSizes();
             if (getParentActivity() != null) {

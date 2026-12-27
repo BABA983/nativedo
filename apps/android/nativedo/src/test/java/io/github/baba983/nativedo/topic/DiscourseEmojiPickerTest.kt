@@ -6,6 +6,8 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.os.SystemClock
+import android.text.Spanned
+import android.text.style.ImageSpan
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -45,11 +47,13 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
 import org.telegram.messenger.AndroidUtilities
 import org.telegram.messenger.ApplicationLoader
+import org.telegram.messenger.ImageReceiver
 import org.telegram.ui.ActionBar.AlertDialog
 import org.telegram.ui.ActionBar.BaseFragment
 import org.telegram.ui.ActionBar.Theme
@@ -433,6 +437,49 @@ internal class DiscourseEmojiPickerTest {
     }
 
     // ------------------------------------------------------------------ category icons
+
+    /** A draw must not be needed to start a decode, and a file-ready repaint is too early. */
+    @Test
+    fun delayedCategoryDecodeInvalidatesItsIdleTabAndDismissReleasesIt() {
+        val screen = openScreen()
+        val color = Color.rgb(198, 64, 90)
+        site.serveImage("emoji/slow.png", solidPng(color, 96))
+        site.serveJson("emojis.json", catalog("custom" to listOf("slow" to imageUrl("slow"))))
+        val release = kotlinx.coroutines.CompletableDeferred<Unit>()
+        screen.picker.imageFetcher = { url ->
+            release.await()
+            DiscourseReactionEmoji.cache(screen.container.imageOkHttpClient, url)
+        }
+        openPicker(screen)
+        harness.await("the idle strip before the file arrives") { tabView(screen, 0) != null }
+        val tab = tabView(screen, 0)!!
+        val text = tab.text as Spanned
+        val icon = text.getSpans(0, text.length, ImageSpan::class.java).single().drawable
+        val receiver = icon.javaClass.getDeclaredField("receiver").apply { isAccessible = true }.get(icon) as ImageReceiver
+        assertTrue(receiver.isAttachedToWindow && receiver.parentView === tab)
+        assertTrue(receiver.bitmap == null)
+        // Ignore invalidations from the request itself: clear the flag at bitmap delivery,
+        // before ImageReceiver invalidates its parent. Don't poll by drawing the strip.
+        var delivered = false
+        receiver.setDelegate { _, set, _, _ ->
+            if (set) {
+                delivered = true
+                shadowOf(tab).clearWasInvalidated()
+            }
+        }
+        release.complete(Unit)
+        harness.await("the tab receiver to decode without a manual draw") { delivered && receiver.bitmap != null }
+        assertTrue("decode invalidated the tab", shadowOf(tab).wasInvalidated())
+        assertTrue(stripShows(screen, 0, color))
+        retain(harness.renderApp("emoji-picker-idle-icon"), "emoji-picker-idle-icon.png")
+        screen.picker.dismiss()
+        assertFalse(receiver.isAttachedToWindow)
+        assertTrue(receiver.parentView == null && receiver.bitmap == null)
+        screen.picker.show()
+        harness.await("a new tab bound from the warm file") { tabView(screen, 0) != null && tabView(screen, 0) !== tab }
+        harness.await("the reopened icon") { stripShows(screen, 0, color) }
+        harness.assertNoTelegramSideEffects()
+    }
 
     /**
      * Failure mode: the category tabs still show the group's title as text instead of the group's
