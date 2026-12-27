@@ -4,9 +4,12 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 
+import org.telegram.messenger.AndroidUtilities;
+import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.ChatActivityEnterView;
-import org.telegram.ui.Components.ContextProgressView;
 import org.telegram.ui.Components.LayoutHelper;
+import org.telegram.ui.Components.MediaActionDrawable;
+import org.telegram.ui.Components.RadialProgress2;
 
 import io.github.baba983.nativedo.hooks.NativeDoHooks;
 
@@ -36,13 +39,67 @@ public abstract class DiscourseComposerDelegate
     private NativeDoHooks.ComposerRecordHost recordHost;
 
     /** The send slot stays in place even when the field is empty and the paperclip is fading. */
-    static ContextProgressView installUploadProgress(ChatActivityEnterView composer) {
-        ContextProgressView progress = new ContextProgressView(composer.getContext(), 0);
-        progress.setContentDescription("正在上传附件");
+    static UploadProgress installUploadProgress(ChatActivityEnterView composer) {
+        UploadProgress progress = new UploadProgress(composer.getContext());
         progress.setVisibility(View.GONE);
         int side = ChatActivityEnterView.DEFAULT_HEIGHT;
         composer.textFieldContainer.addView(progress, LayoutHelper.createFrame(side, side, Gravity.BOTTOM | Gravity.RIGHT));
         return progress;
+    }
+
+    static final class UploadProgress extends android.widget.TextView {
+        private final RadialProgress2 ring = new RadialProgress2(this);
+        private Runnable cancelBatch;
+
+        UploadProgress(android.content.Context context) {
+            super(context);
+            ring.setColorKeys(Theme.key_chat_inLoader, Theme.key_chat_inLoaderSelected,
+                    Theme.key_chat_inMediaIcon, Theme.key_chat_inMediaIconSelected);
+            ring.setCircleRadius(AndroidUtilities.dp(21));
+            // Leave the center of Telegram's progress ring free for both the file and its progress.
+            ring.setIcon(MediaActionDrawable.ICON_EMPTY, false, false);
+            setGravity(Gravity.CENTER);
+            setIncludeFontPadding(false);
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 10);
+            setTypeface(AndroidUtilities.bold());
+            setOnClickListener(v -> cancel());
+        }
+
+        void cancel() {
+            if (cancelBatch != null) cancelBatch.run();
+        }
+
+        void bind(Runnable cancel) {
+            cancelBatch = cancel;
+            setVisibility(cancel == null ? GONE : VISIBLE);
+        }
+
+        void report(int index, int count, float fraction) {
+            ring.setProgress(fraction, false);
+            String percent = (int) (100 * fraction) + "%";
+            setTextColor(Theme.getColor(Theme.key_chat_inMediaIcon));
+            setText(count > 1 ? index + "/" + count + "\n" + percent : percent);
+            String status = fraction == 1f ? "100%，等待网站确认" : percent;
+            setContentDescription("正在上传附件 " + index + "/" + count + "，" + status + "，点按取消本批上传");
+            invalidate();
+        }
+
+        @Override protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            ring.onAttachedToWindow();
+        }
+
+        @Override protected void onDetachedFromWindow() {
+            ring.onDetachedFromWindow();
+            super.onDetachedFromWindow();
+        }
+
+        @Override protected void onDraw(android.graphics.Canvas canvas) {
+            int x = getWidth() / 2, y = getHeight() / 2, radius = AndroidUtilities.dp(21);
+            ring.setProgressRect(x - radius, y - radius, x + radius, y + radius);
+            ring.draw(canvas);
+            super.onDraw(canvas);
+        }
     }
 
     /**

@@ -19,15 +19,21 @@ internal class ProgressRequestBody(
     private val onProgress: (Float) -> Unit,
 ) : RequestBody() {
 
-    private var lastReported = -1f
+    private var started = false
+
+    override fun isOneShot(): Boolean = true
 
     override fun contentType(): MediaType? = mimeType?.toMediaTypeOrNull()
 
     override fun contentLength(): Long = file.length()
 
     override fun writeTo(sink: BufferedSink) {
+        // A multipart wrapper may not propagate the part's one-shot flag.
+        if (started) throw java.net.ProtocolException("Upload already attempted")
+        started = true
         val total = contentLength().coerceAtLeast(1L)
         var written = 0L
+        var lastPercent = -1
         file.source().use { source ->
             val buffer = Buffer()
             while (true) {
@@ -35,17 +41,13 @@ internal class ProgressRequestBody(
                 if (read == -1L) break
                 sink.write(buffer, read)
                 written += read
-                report(written, total)
+                val fraction = (written.toFloat() / total).coerceAtMost(1f)
+                val percent = (fraction * 100).toInt()
+                if (percent > lastPercent) {
+                    lastPercent = percent
+                    onProgress(fraction)
+                }
             }
-        }
-        report(total, total)
-    }
-
-    private fun report(written: Long, total: Long) {
-        val progress = (written.toFloat() / total).coerceIn(0f, 1f)
-        if (progress - lastReported >= 0.01f || progress >= 1f) {
-            lastReported = progress
-            onProgress(progress)
         }
     }
 

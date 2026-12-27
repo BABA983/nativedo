@@ -3,6 +3,7 @@ package io.github.baba983.nativedo.topic
 import android.app.Activity
 import android.app.AppOpsManager
 import android.app.Dialog
+import android.content.ClipData
 import android.content.DialogInterface
 import android.content.Intent
 import android.graphics.Bitmap
@@ -466,8 +467,7 @@ internal class AttachSheetTest {
             ChatAttachAlertPhotoLayout.selectedPhotosOrder.add(id)
         }
         val progress = viewsUnder(composer.textFieldContainer)
-            .filterIsInstance<org.telegram.ui.Components.ContextProgressView>()
-            .single { it.contentDescription == "正在上传附件" }
+            .filterIsInstance<DiscourseComposerDelegate.UploadProgress>().single()
         val copies = File(harness.context.cacheDir, "reply-media")
         val locks = org.telegram.messenger.AutoDeleteMediaTask.usingFilePaths
         fun activeCopy() = copies.listFiles().orEmpty().single { it.absolutePath in locks }
@@ -478,6 +478,7 @@ internal class AttachSheetTest {
             val accepted = activeCopy()
             harness.idleClock(SETTLE_MS)
             harness.renderApp("topic-reply-upload-empty-busy")
+            assertTrue(progress.contentDescription.toString().contains("1/3，100%，等待网站确认"))
             assertTrue(composer.fieldText.isNullOrEmpty() && progress.isShown && progress.width > 0)
             assertFalse(composer.sendButtonContainer.isShown)
             first.countDown()
@@ -487,6 +488,7 @@ internal class AttachSheetTest {
             composer.sendMessage()
             repeat(25) { harness.frame(); harness.layoutApp(); harness.drawApp() }
             harness.renderApp("topic-reply-upload-batch-busy")
+            assertTrue(progress.contentDescription.toString().contains("2/3，100%，等待网站确认"))
             assertTrue(progress.isShown && composer.fieldText.toString().contains("upload://"))
         } finally {
             first.countDown()
@@ -500,6 +502,97 @@ internal class AttachSheetTest {
         assertEquals(1, composer.fieldText.toString().lines().count { "upload://" in it })
         assertEquals("no retry or third file", 2, calls.get())
         assertFalse(site.recordedRequests.contains("POST /posts.json"))
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /** A mirrored URI must not upload twice; cancelling file two keeps one and never starts three. */
+    @Test
+    fun cancelFileSelectionAfterFirstInsertIgnoresLateAcknowledgement() {
+        val composer = openTopicWithComposer()
+        val release = java.util.concurrent.CountDownLatch(1)
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        site.serveResponse("uploads.json") {
+            if (calls.incrementAndGet() == 2) release.await(20, java.util.concurrent.TimeUnit.SECONDS)
+            okhttp3.mockwebserver.MockResponse().setHeader("Content-Type", "application/json")
+                .setBody(harness.fixture("upload-response.json"))
+        }
+        val activity = harness.activity
+        openSheetFromPaperclip().startDocumentSelectActivity()
+        val picker = shadowOf(activity).nextStartedActivityForResult ?: error("no file picker")
+        assertTrue(picker.intent.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false))
+        val files = (1..3).map { index ->
+            Uri.parse("content://io.github.baba983.nativedo.test/part-$index.txt").also {
+                shadowOf(activity.contentResolver).registerInputStream(it, "bytes-$index".byteInputStream())
+            }
+        }
+        val result = Intent().setData(files[1]).apply {
+            clipData = ClipData.newRawUri("files", files.first()).apply {
+                addItem(ClipData.Item(files.first()))
+                addItem(ClipData.Item(Uri.parse("file:///not-a-provider")))
+                addItem(ClipData.Item("not a file"))
+                addItem(ClipData.Item(files[1]))
+                addItem(ClipData.Item(files[2]))
+            }
+        }
+        val progress = viewsUnder(composer.textFieldContainer)
+            .filterIsInstance<DiscourseComposerDelegate.UploadProgress>().single()
+        try {
+            shadowOf(activity).receiveResult(picker.intent, Activity.RESULT_OK, result)
+            harness.await("second file awaiting confirmation") {
+                calls.get() == 2 && progress.contentDescription.toString().contains("2/3，100%")
+            }
+            val requests = site.requestBodiesFor("uploads.json")
+            assertTrue(requests[0].contains("bytes-1") && requests[1].contains("bytes-2"))
+            assertTrue(progress.performClick())
+            assertFalse(progress.isShown)
+            assertTrue(composer.sendButtonContainer.isShown)
+        } finally {
+            release.countDown()
+        }
+        val locks = org.telegram.messenger.AutoDeleteMediaTask.usingFilePaths
+        harness.await("cancelled copy released") {
+            File(harness.context.cacheDir, "reply-media").listFiles().orEmpty().none { it.absolutePath in locks }
+        }
+        harness.idleClock(SETTLE_MS)
+        assertEquals(1, composer.fieldText.toString().lines().count { "upload://" in it })
+        assertEquals(2, calls.get())
+        assertFalse(shownText().any { it.contains("回复失败") })
+        assertFalse(site.recordedRequests.contains("POST /posts.json"))
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun cancellingDuringCopyReleasesTheGrantOnceAndNeverStartsThePost() {
+        val composer = openTopicWithComposer()
+        val owner = harness.visibleFragment() as TopicFragment
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val reads = java.util.concurrent.atomic.AtomicInteger()
+        val releases = java.util.concurrent.atomic.AtomicInteger()
+        val stream = object : java.io.ByteArrayInputStream(ByteArray(32 * 1024)) {
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                reads.incrementAndGet()
+                check(gate.await(20, java.util.concurrent.TimeUnit.SECONDS))
+                return super.read(b, off, len)
+            }
+        }
+        val uri = Uri.parse("content://io.github.baba983.nativedo.test/slow.txt")
+        shadowOf(harness.activity.contentResolver).registerInputStream(uri, stream)
+        val progress = viewsUnder(composer.textFieldContainer)
+            .filterIsInstance<DiscourseComposerDelegate.UploadProgress>().single()
+        try {
+            owner.attachMediaUri(uri) { releases.incrementAndGet() }
+            harness.await("provider reading") { reads.get() == 1 }
+            assertTrue(progress.contentDescription.toString().contains("1/1，0%"))
+            progress.performClick()
+            assertFalse(progress.isShown)
+            assertEquals(0, releases.get())
+        } finally {
+            gate.countDown()
+        }
+        harness.await("cancelled copy closed") { releases.get() == 1 }
+        assertEquals(1, reads.get())
+        assertFalse(site.requestPaths.contains("uploads.json"))
+        assertTrue(composer.fieldText.isNullOrEmpty())
         harness.assertNoTelegramSideEffects()
     }
 

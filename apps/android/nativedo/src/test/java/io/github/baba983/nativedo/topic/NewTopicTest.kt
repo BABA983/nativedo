@@ -462,11 +462,13 @@ internal class NewTopicTest {
         val uri = Uri.parse("content://io.github.baba983.nativedo.test/screenshot.png")
         shadowOf(activity.contentResolver).registerInputStream(uri, transparentPng().inputStream())
         val progress = viewsUnder(composer.textFieldContainer)
-            .filterIsInstance<org.telegram.ui.Components.ContextProgressView>()
-            .single { it.contentDescription == "正在上传附件" }
+            .filterIsInstance<DiscourseComposerDelegate.UploadProgress>().single()
         try {
             shadowOf(activity).receiveResult(requested.intent, Activity.RESULT_OK, Intent().setData(uri))
-            harness.await("the selected image to reach the site") { site.requestPaths.contains("uploads.json") }
+            harness.await("the selected image sent but not yet accepted") {
+                site.requestPaths.contains("uploads.json") &&
+                    progress.contentDescription.toString().contains("1/1，100%，等待网站确认")
+            }
             harness.renderApp("new-topic-upload-empty-busy")
             assertTrue(composer.fieldText.isNullOrEmpty() && progress.isShown && progress.width > 0)
             assertTrue(!composer.sendButtonContainer.isShown)

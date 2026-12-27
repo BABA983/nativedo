@@ -18,6 +18,7 @@ import io.github.baba983.nativedo.feature.topic.data.TopicRepository
 import io.github.baba983.nativedo.settings.MediaDataSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import org.telegram.tgnet.TLRPC
@@ -769,14 +770,16 @@ object DiscourseLoader {
         picked: PickedMedia,
         onUploaded: (String) -> Unit,
         onFailed: (Throwable) -> Unit,
-    ) {
-        scope.launch {
+        onProgress: ((Float) -> Unit)? = null,
+    ): Job {
+        return scope.launch {
             runCatching {
                 val uploaded =
                     container.discourseApiClient.uploadFile(
                         file = picked.file,
                         mimeType = picked.mimeType,
-                        onProgress = { },
+                        // OkHttp writes on its own thread. Tie queued UI updates to this upload.
+                        onProgress = { fraction -> if (onProgress != null) launch { onProgress(fraction) } },
                         filename = picked.name,
                     )
                 // A site that answers an upload without a resolvable target leaves nothing to point

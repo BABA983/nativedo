@@ -34,6 +34,7 @@ import org.telegram.ui.iv.ChatAttachAlertRichLayout;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.function.BooleanSupplier;
 
@@ -114,7 +115,7 @@ public class DiscourseAttachSheet extends ChatAttachAlert
     private Bulletin richUndo;
     private boolean applied;
     private AlertDialog editRefusal;
-    private boolean awaitingPicker;
+    private int pickerLimit;
 
     /**
      * @param host         the screen hosting the sheet; upstream uses it for the activity and the
@@ -138,6 +139,7 @@ public class DiscourseAttachSheet extends ChatAttachAlert
         // system-file entry. Upstream's Telegram send never runs because the delegate is this.
         setDelegate((ChatAttachViewDelegate) this);
         setDocumentsDelegate(this);
+        setMaxSelectedPhotos(10, true);
         // Like ChatActivity, request the initial snapshot even when no permission result is due.
         getPhotoLayout().loadGalleryPhotos();
         // The gallery recomputes these rows on every selection change, including in preview.
@@ -168,27 +170,42 @@ public class DiscourseAttachSheet extends ChatAttachAlert
 
     /** The activity forwards results to its current top screen, not necessarily the picker owner. */
     public void openPicker(BaseFragment owner, int requestCode, String mimeType) {
-        if (owner != getBaseFragment() || awaitingPicker) return;
+        if (owner != getBaseFragment() || pickerLimit != 0) return;
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType(mimeType);
+        int limit = "*/*".equals(mimeType) ? maxSelectedPhotos : 1;
+        if (limit > 1) intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         try {
             owner.startActivityForResult(intent, requestCode);
-            awaitingPicker = true;
+            pickerLimit = limit;
         } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
             BulletinFactory.of(owner).createSimpleBulletin(org.telegram.messenger.R.raw.error,
                     "无法打开系统文件选择器", true).show();
         }
     }
 
-    @Nullable
-    public Uri takePickerResult(int resultCode, @Nullable Intent data) {
-        if (!awaitingPicker) return null;
-        awaitingPicker = false;
+    public void takePickerResult(int resultCode, @Nullable Intent data) {
+        int limit = pickerLimit;
+        pickerLimit = 0;
+        if (limit <= 0) return;
         if (resultCode != android.app.Activity.RESULT_OK || data == null
-                || (ownsDraft != null && !ownsDraft.getAsBoolean())) return null;
-        Uri uri = data.getData();
-        return uri != null && "content".equals(uri.getScheme()) ? uri : null;
+                || (ownsDraft != null && !ownsDraft.getAsBoolean())) return;
+        // Providers can mirror the first selection in data. Keep ClipData's order, not the mirror's.
+        LinkedHashSet<Uri> picked = new LinkedHashSet<>();
+        android.content.ClipData clip = data.getClipData();
+        int count = clip == null ? 0 : clip.getItemCount();
+        for (int i = 0; i <= count; i++) {
+            Uri uri = i == count ? data.getData() : clip.getItemAt(i).getUri();
+            if (uri == null || !"content".equals(uri.getScheme()) || android.text.TextUtils.isEmpty(uri.getAuthority())) continue;
+            if (picked.size() == limit && !picked.contains(uri)) {
+                BulletinFactory.of(getBaseFragment()).createSimpleBulletin(org.telegram.messenger.R.raw.error,
+                        "仅添加前 " + limit + " 个附件", true).show();
+                break;
+            }
+            picked.add(uri);
+        }
+        if (!picked.isEmpty()) listener.onAttachUris(new ArrayList<>(picked));
     }
 
     /**
@@ -471,7 +488,7 @@ public class DiscourseAttachSheet extends ChatAttachAlert
             showEditRefusal("无法上传已编辑的图片", "未找到编辑后的图片，原图不会上传。请重新编辑或取消选择这张图片。");
             return;
         }
-        if (!picked.isEmpty()) {
+        if (!picked.isEmpty() && (ownsDraft == null || ownsDraft.getAsBoolean())) {
             listener.onAttachUris(picked);
         }
         // The selection was handed off, not discarded; bypass upstream's discard confirmation.
@@ -488,16 +505,18 @@ public class DiscourseAttachSheet extends ChatAttachAlert
     public void didSelectFiles(ArrayList<String> files, String caption, ArrayList<TLRPC.MessageEntity> captionEntities,
             ArrayList<MessageObject> fmessages, boolean notify, int scheduleDate, int scheduleRepeatPeriod,
             long effectId, boolean invertMedia, long payStars) {
-        List<Uri> picked = new ArrayList<>();
+        if (destroyed || isDismissed() || (ownsDraft != null && !ownsDraft.getAsBoolean())) return;
+        LinkedHashSet<Uri> picked = new LinkedHashSet<>();
         if (files != null) {
             for (String path : files) {
-                if (path != null) {
+                if (path != null && !path.isEmpty()) {
                     picked.add(Uri.fromFile(new File(path)));
+                    if (picked.size() == maxSelectedPhotos) break;
                 }
             }
         }
         if (!picked.isEmpty()) {
-            listener.onAttachUris(picked);
+            listener.onAttachUris(new ArrayList<>(picked));
         }
         dismiss(true);
     }

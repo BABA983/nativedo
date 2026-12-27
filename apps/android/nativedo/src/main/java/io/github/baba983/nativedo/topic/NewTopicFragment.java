@@ -115,7 +115,7 @@ public class NewTopicFragment extends BaseFragment {
     private DiscourseAttachSheet attachSheet;
     /** True while a picked file is uploading; the sheet's entry takes no second tap. */
     private boolean uploadingAttachment;
-    private View uploadProgress;
+    private DiscourseComposerDelegate.UploadProgress uploadProgress;
 
     /** The web draft this form continues, or null; what it held when the form took it over. */
     private SiteDraft siteDraft;
@@ -500,6 +500,7 @@ public class NewTopicFragment extends BaseFragment {
         view.setAllowStickersAndGifs(false, false, false);
         composerDelegate = new SendDelegate();
         view.setDelegate(composerDelegate);
+        if (uploadProgress != null) uploadProgress.cancel();
         uploadProgress = DiscourseComposerDelegate.installUploadProgress(view);
         // The composer decides the button again whenever it is laid out (a keyboard, an emoji panel,
         // a first layout), so the decision is repeated there too; the island's own height is what
@@ -604,8 +605,7 @@ public class NewTopicFragment extends BaseFragment {
     @Override
     public void onActivityResultFragment(int requestCode, int resultCode, android.content.Intent data) {
         if (requestCode != PICK_ATTACHMENT_REQUEST || attachSheet == null) return;
-        android.net.Uri uri = attachSheet.takePickerResult(resultCode, data);
-        if (uri != null) attachMediaUri(uri);
+        attachSheet.takePickerResult(resultCode, data);
     }
 
     /**
@@ -630,21 +630,22 @@ public class NewTopicFragment extends BaseFragment {
     }
 
     private void attachMediaUris(java.util.List<android.net.Uri> uris, Runnable releasePermission) {
-        if (uris.isEmpty() || getParentActivity() == null || container == null || composer == null || uploadingAttachment) {
+        if (uris.isEmpty() || getParentActivity() == null || container == null || composer == null
+                || uploadingAttachment || sending || posted || destroyed || isFinished) {
             if (releasePermission != null) releasePermission.run();
             return;
         }
-        DiscourseAttachmentUpload.upload(getParentActivity(), container, uris, releasePermission,
+        ChatActivityEnterView owner = composer;
+        DiscourseAttachmentUpload.upload(getParentActivity(), container, uris, releasePermission, uploadProgress,
                 new DiscourseAttachmentUpload.Sink() {
                     @Override
                     public boolean isActive() {
-                        return composer != null;
+                        return !isFinished && !destroyed && composer == owner;
                     }
 
                     @Override
                     public void onUploadingChanged(boolean uploading) {
                         uploadingAttachment = uploading;
-                        uploadProgress.setVisibility(uploading ? View.VISIBLE : View.GONE);
                         composer.sendButtonContainer.setVisibility(uploading ? View.GONE : View.VISIBLE);
                         updateComposerActions();
                     }
@@ -1088,6 +1089,7 @@ public class NewTopicFragment extends BaseFragment {
 
     @Override
     public void onFragmentDestroy() {
+        if (uploadProgress != null) uploadProgress.cancel();
         if (inputInsets != null) {
             if (getParentActivity() instanceof NativeDoActivity) {
                 ((NativeDoActivity) getParentActivity()).getRootAnimatedInsetsListener()

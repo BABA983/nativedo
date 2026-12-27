@@ -1966,6 +1966,8 @@ public class ChatChannelFragment extends BaseFragment {
         if (!canPickAttachment()) {
             return;
         }
+        int epoch = loadEpoch;
+        int generation = container.getSessionCoordinator().currentRequestContext().getGeneration();
         attachSheet = new DiscourseAttachSheet(getParentActivity(), this, resourceProvider,
                 new DiscourseAttachSheet.Listener() {
                     @Override
@@ -1975,7 +1977,10 @@ public class ChatChannelFragment extends BaseFragment {
 
                     @Override
                     public void onAttachUris(List<Uri> uris) {
+                        if (isFinished || epoch != loadEpoch || container == null
+                                || generation != container.getSessionCoordinator().currentRequestContext().getGeneration()) return;
                         for (Uri uri : uris) {
+                            if (stagedAttachments.occupied() >= MAX_STAGED_ATTACHMENTS) break;
                             attachMediaUri(uri, null);
                         }
                     }
@@ -2027,8 +2032,7 @@ public class ChatChannelFragment extends BaseFragment {
             return;
         }
         if (attachSheet == null) return;
-        Uri uri = attachSheet.takePickerResult(resultCode, data);
-        if (uri != null) attachMediaUri(uri, null);
+        attachSheet.takePickerResult(resultCode, data);
     }
 
     /**

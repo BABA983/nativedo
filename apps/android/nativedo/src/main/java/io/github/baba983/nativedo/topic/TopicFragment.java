@@ -585,7 +585,7 @@ public class TopicFragment extends BaseFragment
     /** True while an edit write is in flight, so a second press is refused: one press, one write. */
     private boolean sendingEdit;
     private ChatActivityEnterView.SendButton editDone;
-    private View uploadProgress;
+    private DiscourseComposerDelegate.UploadProgress uploadProgress;
     /** True while a delete or a recover is in flight, so a second press is refused. */
     private boolean sendingDelete;
     /** Bumped when the screen is destroyed, so a late write callback cannot touch a dead view. */
@@ -764,8 +764,7 @@ public class TopicFragment extends BaseFragment
     public void onActivityResultFragment(int requestCode, int resultCode, android.content.Intent data) {
         if (postCellDelegate.handleSaveResult(requestCode, resultCode, data)) return;
         if (requestCode != PICK_ATTACHMENT_REQUEST || attachSheet == null) return;
-        android.net.Uri uri = attachSheet.takePickerResult(resultCode, data);
-        if (uri != null) attachMediaUri(uri);
+        attachSheet.takePickerResult(resultCode, data);
     }
 
     /**
@@ -792,15 +791,16 @@ public class TopicFragment extends BaseFragment
 
     private void attachMediaUris(java.util.List<android.net.Uri> uris, Runnable releasePermission) {
         if (uris.isEmpty() || getParentActivity() == null || container == null || composer == null
-                || uploadingAttachment || sendingEdit) {
+                || uploadingAttachment || sendingEdit || isFinished) {
             if (releasePermission != null) releasePermission.run();
             return;
         }
-        DiscourseAttachmentUpload.upload(getParentActivity(), container, uris, releasePermission,
+        ChatActivityEnterView owner = composer;
+        DiscourseAttachmentUpload.upload(getParentActivity(), container, uris, releasePermission, uploadProgress,
                 new DiscourseAttachmentUpload.Sink() {
                     @Override
                     public boolean isActive() {
-                        return composer != null;
+                        return !isFinished && composer == owner;
                     }
 
                     @Override
@@ -1585,6 +1585,7 @@ public class TopicFragment extends BaseFragment
         view.setAllowStickersAndGifs(false, false, false);
         composerDelegate = new ReplyDelegate();
         view.setDelegate(composerDelegate);
+        if (uploadProgress != null) uploadProgress.cancel();
         uploadProgress = DiscourseComposerDelegate.installUploadProgress(view);
         // Same slot as ChatActivityEnterView.createDoneButton, without a Telegram MessageObject.
         editDone = new ChatActivityEnterView.SendButton(view.getContext(),
@@ -1971,7 +1972,6 @@ public class TopicFragment extends BaseFragment
     /** A pick that is being uploaded; the strip says so and takes no second tap. */
     private void setUploadingAttachment(boolean uploading) {
         uploadingAttachment = uploading;
-        uploadProgress.setVisibility(uploading ? View.VISIBLE : View.GONE);
         updateComposerActions();
         if (attachStrip == null || attachStripLabel == null) {
             return;
@@ -4179,6 +4179,7 @@ public class TopicFragment extends BaseFragment
 
     @Override
     public void onFragmentDestroy() {
+        if (uploadProgress != null) uploadProgress.cancel();
         postCellDelegate.cancelLoading();
         if (inputInsets != null) {
             if (getParentActivity() instanceof NativeDoActivity) {

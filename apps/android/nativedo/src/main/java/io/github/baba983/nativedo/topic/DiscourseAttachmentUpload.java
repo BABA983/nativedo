@@ -47,60 +47,83 @@ public final class DiscourseAttachmentUpload {
      * Preserve selection order; a rejected file stops the batch without losing earlier inserts.
      * [releasePermission] returns a keyboard's read grant once the first file, its only one, is copied.
      */
-    public static void upload(@NonNull Context context, @NonNull AppContainer container,
-            java.util.List<Uri> uris, @Nullable Runnable releasePermission, @NonNull Sink sink) {
+    static void upload(@NonNull Context context, @NonNull AppContainer container,
+            java.util.List<Uri> uris, @Nullable Runnable releasePermission,
+            DiscourseComposerDelegate.UploadProgress progress, @NonNull Sink sink) {
         final int generation = container.getSessionCoordinator().currentRequestContext().getGeneration();
         final var owner = container.getSessionStore().snapshot();
-        java.util.Iterator<Uri> remaining = new java.util.ArrayList<>(uris).iterator();
+        final var files = new java.util.ArrayList<>(uris);
         class Batch {
+            int index;
+            boolean finished;
+            kotlinx.coroutines.Job request;
+
+            // Invalidate first: cancelling Retrofit may synchronously deliver a failure. A provider
+            // copy already in progress still owns its read grant and must discard its own result.
+            void finish(Throwable error) {
+                if (finished) return;
+                finished = true;
+                if (request != null) request.cancel(null);
+                progress.bind(null);
+                if (!sink.isActive()) return;
+                sink.onUploadingChanged(false);
+                if (error != null) sink.onUploadFailed(error);
+            }
+
             // The account can change during a local copy as well as during the HTTP request.
             boolean stillOwned() {
-                if (!sink.isActive()) return false;
+                if (finished || !sink.isActive()) return false;
                 var current = container.getSessionStore().snapshot();
                 if (generation != container.getSessionCoordinator().currentRequestContext().getGeneration()
                         || !java.util.Objects.equals(owner == null ? null : owner.getUsername(),
                                 current == null ? null : current.getUsername())) {
-                    failed(new java.io.IOException("登录状态已改变，请重新选择附件"));
+                    finish(new java.io.IOException("登录状态已改变，请重新选择附件"));
                     return false;
                 }
                 return true;
             }
 
             void next(Runnable grant) {
-                ChatLoader.INSTANCE.stageAttachment(container, context, remaining.next(), grant, picked -> {
+                Uri uri = files.get(index++);
+                int current = index;
+                progress.report(current, files.size(), 0f);
+                request = ChatLoader.INSTANCE.stageAttachment(container, context, uri, grant, picked -> {
+                    request = null;
                     if (!stillOwned()) {
                         picked.discard();
                         return kotlin.Unit.INSTANCE;
                     }
-                    DiscourseLoader.INSTANCE.uploadReplyMedia(container, picked, markup -> {
+                    request = DiscourseLoader.INSTANCE.uploadReplyMedia(container, picked, markup -> {
+                        request = null;
                         picked.discard();
                         if (stillOwned()) {
                             sink.onUploaded(markup);
-                            if (remaining.hasNext()) next(null);
-                            else sink.onUploadingChanged(false);
+                            if (index < files.size() && stillOwned()) next(null);
+                            else finish(null);
                         }
                         return kotlin.Unit.INSTANCE;
                     }, error -> {
+                        request = null;
                         picked.discard();
-                        failed(error);
+                        finish(error);
+                        return kotlin.Unit.INSTANCE;
+                    }, fraction -> {
+                        if (current == index && stillOwned()) progress.report(current, files.size(), fraction);
                         return kotlin.Unit.INSTANCE;
                     });
                     return kotlin.Unit.INSTANCE;
                 }, error -> {
-                    failed(error);
+                    request = null;
+                    finish(error);
                     return kotlin.Unit.INSTANCE;
                 });
             }
-
-            void failed(Throwable error) {
-                if (!sink.isActive()) return;
-                sink.onUploadingChanged(false);
-                sink.onUploadFailed(error);
-            }
         }
-        if (remaining.hasNext()) {
+        if (!files.isEmpty()) {
+            Batch batch = new Batch();
+            progress.bind(() -> batch.finish(null));
             sink.onUploadingChanged(true);
-            new Batch().next(releasePermission);
+            batch.next(releasePermission);
         }
     }
 }

@@ -49,6 +49,21 @@ internal class VoiceUploadTransportTest {
     }
 
     @Test
+    fun uploadProgressMeasuresTheFileNotMultipartOverheadAndFinishesOnce() {
+        val container = authenticated()
+        val file = tempRecording("progress.m4a")
+        file.writeBytes(ByteArray(256 * 1024))
+        val fractions = mutableListOf<Float>()
+        runBlocking {
+            container.discourseApiClient.uploadFile(file, "audio/mp4", { fractions.add(it) })
+        }
+        assertTrue(fractions.any { it > 0f && it < 1f })
+        assertTrue(fractions.zipWithNext().all { (a, b) -> a < b })
+        assertEquals(1f, fractions.last(), 0f)
+        assertEquals(1, site.requestPaths.count { it == "uploads.json" })
+    }
+
+    @Test
     fun aChatUploadIsSentAsTheSitesChatComposerKind() {
         val container = authenticated()
         val recording = tempRecording("voice-1.m4a")

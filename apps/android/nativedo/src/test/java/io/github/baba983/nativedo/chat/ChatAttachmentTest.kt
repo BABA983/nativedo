@@ -262,6 +262,36 @@ internal class ChatAttachmentTest {
     }
 
     @Test
+    fun multiPickKeepsClipOrderAndRespectsTheRemainingSlots() {
+        serveJoinedChannel()
+        site.serveJson("chat/api/channels/71/messages.json", harness.fixture("chat-messages.json"))
+        val nextId = java.util.concurrent.atomic.AtomicLong(5210)
+        site.serveResponse("uploads.json") { jsonResponse(uploadResponse(nextId.incrementAndGet(), "picked.txt")) }
+        val fragment = openChannel()
+        harness.await("the messages") { fragment.messageCount() == 3 }
+        val files = (1..5).map { contentUri("file$it.txt", byteArrayOf(1)) }
+        fragment.attachMediaUri(files.first(), null)
+        harness.await("first slot occupied") { fragment.stagedAttachmentStateForTest(0) == ChatAttachmentState.Uploaded }
+        openSheet(fragment).startDocumentSelectActivity()
+        harness.idleClock(200)
+        val picker = shadowOf(harness.activity).nextStartedActivityForResult ?: error("no picker")
+        assertTrue(picker.intent.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false))
+        val result = Intent().setData(files[1]).apply {
+            clipData = android.content.ClipData.newRawUri("files", files[1]).apply {
+                files.drop(1).forEach { addItem(android.content.ClipData.Item(it)) }
+            }
+        }
+        shadowOf(harness.activity).receiveResult(picker.intent, Activity.RESULT_OK, result)
+        harness.await("only the three remaining slots filled") {
+            (0..3).all { fragment.stagedAttachmentStateForTest(it) == ChatAttachmentState.Uploaded }
+        }
+        assertEquals((1..4).map { "file$it.txt" }, (0..3).map { fragment.stagedAttachmentNameForTest(it) })
+        assertEquals(4, site.requestPaths.count { it == "uploads.json" })
+        assertFalse(site.requestPaths.contains("chat/71.json"))
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
     fun thePaperclipStagesAndUploadsButNeverSends() {
         serveJoinedChannel()
         site.serveJson("chat/api/channels/71/messages.json", harness.fixture("chat-messages.json"))

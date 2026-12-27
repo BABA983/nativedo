@@ -19,6 +19,7 @@ import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -261,12 +262,12 @@ object ChatLoader {
         releasePermission: Runnable?,
         onStaged: (PickedMedia) -> Unit,
         onFailed: (Throwable) -> Unit,
-    ) {
+    ): Job {
         // The copy needs an application context: the screen's own may be gone before it lands.
         val appContext = context.applicationContext
         val generation = container.sessionCoordinator.currentRequestContext().generation
         val owner = container.sessionStore.snapshot()?.username
-        scope.launch {
+        return scope.launch {
             // Record ownership before dispatching back: cancellation can drop a withContext result.
             var pending: PickedMedia? = null
             val picked = try {
