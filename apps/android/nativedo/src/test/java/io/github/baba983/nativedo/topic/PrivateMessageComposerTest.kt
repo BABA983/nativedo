@@ -4,6 +4,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import io.github.baba983.nativedo.app.NativeDo
+import io.github.baba983.nativedo.feature.topic.data.PrivateMessageDraft
+import io.github.baba983.nativedo.feature.topic.data.PrivateMessageDraftKey
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
 import io.github.baba983.nativedo.harness.shadows.ShadowAnimatedFileNative
@@ -173,6 +175,58 @@ internal class PrivateMessageComposerTest {
         harness.await("the composer replaced by the created topic") {
             harness.visibleFragmentName() == "TopicFragment"
         }
+        assertEquals(PrivateMessageDraft(), NativeDo.container(harness.context).topicReplyDraftStore
+            .loadPrivateMessage(PrivateMessageDraftKey(site.baseUrl, "baba")))
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test fun aSentMessageDoesNotNavigateAwayFromTheNextDraft() = keepNextMessage(200, reopen = false)
+    @Test fun aRefusalDoesNotOverwriteTheNextMessage() = keepNextMessage(422, reopen = false)
+    @Test fun aSentMessageDoesNotClearAReopenedDraft() = keepNextMessage(200, reopen = true)
+    @Test fun aRefusalLeavesAReopenedMessageAlone() = keepNextMessage(422, reopen = true)
+
+    private fun keepNextMessage(status: Int, reopen: Boolean) {
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val fixture = if (status == 200) "private-message-post.json" else "error-422-post.json"
+        site.serveResponse("posts.json") {
+            gate.await(20, java.util.concurrent.TimeUnit.SECONDS)
+            okhttp3.mockwebserver.MockResponse().setResponseCode(status)
+                .setHeader("Content-Type", "application/json").setBody(harness.fixture(fixture))
+        }
+        harness.bootApp()
+        harness.await("the topic list") { rowCount() == 2 }
+        openForm("alice")
+        val sender = harness.visibleFragment() as NewTopicFragment
+        sender.titleField()!!.setText(PM_TITLE)
+        composer()!!.setFieldText(PM_BODY)
+        composer()!!.sendMessage()
+        val next = PrivateMessageDraft("另一封信", "alice,bob", "第二封私信的内容")
+        val current = try {
+            harness.await("the in-flight message") { site.recordedRequests.contains("POST /posts.json") }
+            if (reopen) {
+                sender.finishFragment(false)
+                harness.idleClock(600)
+                openForm("alice")
+            }
+            val form = harness.visibleFragment() as NewTopicFragment
+            form.titleField()!!.setText(next.title)
+            form.recipientsField()!!.setText(next.recipients)
+            composer()!!.setFieldText(next.raw)
+            form
+        } finally {
+            gate.countDown()
+        }
+        val sending = NewTopicFragment::class.java.getDeclaredField("sending").apply { isAccessible = true }
+        harness.await("the first message's response") { !sending.getBoolean(sender) }
+        harness.idleClock(600)
+        assertEquals(current, harness.visibleFragment())
+        assertEquals(next.title, current.titleField()!!.text.toString())
+        assertEquals(next.recipients, current.recipientsField()!!.text.toString())
+        assertEquals(next.raw, composer()!!.fieldText.toString())
+        assertEquals(next, NativeDo.container(harness.context).topicReplyDraftStore
+            .loadPrivateMessage(PrivateMessageDraftKey(site.baseUrl, "baba", "alice")))
+        assertEquals(1, site.recordedRequests.count { it == "POST /posts.json" })
+        assertTrue(site.requestPaths.none { it == "t/${createdTopicId()}.json" })
         harness.assertNoTelegramSideEffects()
     }
 

@@ -92,11 +92,8 @@ public class NewTopicFragment extends BaseFragment {
     private TextSettingsCell tagsRow;
     private AppContainer container;
     private boolean sending;
-    /**
-     * The body the site has not answered yet. The enter view empties its field before it hands the
-     * text over, so until the answer the stored form takes its body from here.
-     */
-    private String sendingRaw;
+    /** The stored form at send time, invalidated by the next edit on this screen. */
+    private Object sentDraft;
     /** Runs once this screen has closed and the one under it can show something. */
     private Runnable afterClose;
     /** True while a stored draft is being put back, so the restore is not written over itself. */
@@ -480,7 +477,7 @@ public class NewTopicFragment extends BaseFragment {
 
             @Override
             public boolean sendMessage() {
-                return !uploadingAttachment && super.sendMessage();
+                return !uploadingAttachment && !sending && super.sendMessage();
             }
 
             @Override
@@ -864,9 +861,13 @@ public class NewTopicFragment extends BaseFragment {
         if (container == null || restoringDraft || posted || editing != null) {
             return;
         }
+        sentDraft = null;
+        saveDraft(composer == null || composer.getFieldText() == null
+                ? "" : DiscourseComposerMarkdown.raw(composer.getFieldText()));
+    }
+
+    private void saveDraft(String raw) {
         String title = titleField == null ? "" : titleField.getText().toString();
-        String raw = sendingRaw != null ? sendingRaw : composer == null || composer.getFieldText() == null
-                ? "" : DiscourseComposerMarkdown.raw(composer.getFieldText());
         if (privateMessageMode) {
             String recipients = recipientsField == null ? "" : recipientsField.getText().toString();
             PrivateMessageDraft draft = new PrivateMessageDraft(title, recipients, raw);
@@ -880,6 +881,27 @@ public class NewTopicFragment extends BaseFragment {
         NewTopicDraft draft = new NewTopicDraft(title, categoryId, raw, tags);
         container.getTopicReplyDraftStore().saveNewTopic(
                 draftKey(), draft.equals(siteDraftForm) ? new NewTopicDraft() : draft);
+    }
+
+    private Object storedDraft() {
+        return privateMessageMode ? container.getTopicReplyDraftStore().loadPrivateMessage(pmDraftKey())
+                : container.getTopicReplyDraftStore().loadNewTopic(draftKey());
+    }
+
+    private void beginSend(String raw) {
+        sending = true;
+        // Upstream just emptied the field. Persist the submitted body once, not over later edits.
+        saveDraft(raw);
+        sentDraft = storedDraft();
+        updateComposerActions();
+    }
+
+    /** A reopened form can have changed the same key even after this fragment was destroyed. */
+    private boolean finishSend() {
+        sending = false;
+        boolean unchanged = sentDraft != null && sentDraft.equals(storedDraft());
+        sentDraft = null;
+        return unchanged;
     }
 
     /** Only a write the site accepted earns this; a failure keeps the form for the next press. */
@@ -1037,7 +1059,8 @@ public class NewTopicFragment extends BaseFragment {
     public void onPause() {
         super.onPause();
         if (attachSheet != null) attachSheet.onPause();
-        saveDraft();
+        // During a send, either the submitted form or its subsequent edits are already stored.
+        if (!sending) saveDraft();
         if (composerTools != null) {
             composerTools.onPause();
         }
@@ -1099,7 +1122,7 @@ public class NewTopicFragment extends BaseFragment {
         }
         // A write that has not landed yet must not be written into a screen that is gone.
         destroyed = true;
-        saveDraft();
+        if (!sending) saveDraft();
         saveSiteDraft(getParentActivity());
         if (attachSheet != null) {
             attachSheet.invalidateRichUndo();
@@ -1217,22 +1240,24 @@ public class NewTopicFragment extends BaseFragment {
             return;
         }
         final android.app.Activity host = getParentActivity();
-        sending = true;
-        sendingRaw = raw;
-        saveDraft();
-        updateComposerActions();
+        beginSend(raw);
         List<Long> tagIds = new ArrayList<>();
         for (Tag tag : tags) {
             tagIds.add(tag.getId());
         }
         DiscourseLoader.INSTANCE.newTopic(container, title, category.getId(), raw, tagIds, created -> {
-            sending = false;
-            sendingRaw = null;
-            onTopicCreated(host, created == null);
+            if (finishSend()) {
+                onTopicCreated(host, created == null);
+            } else {
+                noteOutcome(host, org.telegram.messenger.R.raw.contact_check,
+                        created == null ? "已提交，等待审核" : "帖子已发出");
+            }
             return kotlin.Unit.INSTANCE;
         }, error -> {
-            sending = false;
-            sendingRaw = null;
+            if (!finishSend()) {
+                noteOutcome(host, org.telegram.messenger.R.raw.error, "帖子没有发出：" + TopicLoadFailure.textOf(error));
+                return kotlin.Unit.INSTANCE;
+            }
             if (destroyed) {
                 // The form was stored as the writer left, body included.
                 noteOutcome(host, org.telegram.messenger.R.raw.error, "帖子没有发出，已存为草稿");
@@ -1273,18 +1298,17 @@ public class NewTopicFragment extends BaseFragment {
         }
         final int generation = container.getSessionCoordinator().currentRequestContext().getGeneration();
         final android.app.Activity host = getParentActivity();
-        sending = true;
-        sendingRaw = raw;
-        saveDraft();
-        updateComposerActions();
+        beginSend(raw);
         PrivateMessagesLoader.INSTANCE.send(container, title, recipients, raw, created -> {
-            sending = false;
-            sendingRaw = null;
+            boolean unchanged = finishSend();
             if (!senderMatches(sender)
                     || generation != container.getSessionCoordinator().currentRequestContext().getGeneration()) {
                 return kotlin.Unit.INSTANCE;
             }
-            if (destroyed) {
+            if (!unchanged) {
+                noteOutcome(host, org.telegram.messenger.R.raw.contact_check,
+                        created == null ? "已提交，等待审核" : "私信已发出");
+            } else if (destroyed) {
                 // The site has it, so the form stored as the writer left must not offer it again.
                 clearDraft();
             } else if (created == null) {
@@ -1294,10 +1318,13 @@ public class NewTopicFragment extends BaseFragment {
             }
             return kotlin.Unit.INSTANCE;
         }, error -> {
-            sending = false;
-            sendingRaw = null;
+            boolean unchanged = finishSend();
             if (!senderMatches(sender)
                     || generation != container.getSessionCoordinator().currentRequestContext().getGeneration()) {
+                return kotlin.Unit.INSTANCE;
+            }
+            if (!unchanged) {
+                noteOutcome(host, org.telegram.messenger.R.raw.error, "私信没有发出：" + TopicLoadFailure.textOf(error));
                 return kotlin.Unit.INSTANCE;
             }
             if (destroyed) {

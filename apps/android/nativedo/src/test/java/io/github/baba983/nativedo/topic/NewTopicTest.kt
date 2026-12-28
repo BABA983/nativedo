@@ -8,6 +8,8 @@ import android.os.Environment
 import android.view.View
 import android.view.ViewGroup
 import io.github.baba983.nativedo.app.NativeDo
+import io.github.baba983.nativedo.feature.topic.data.NewTopicDraft
+import io.github.baba983.nativedo.feature.topic.data.NewTopicDraftKey
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
 import io.github.baba983.nativedo.harness.awaitNote
@@ -214,6 +216,42 @@ internal class NewTopicTest {
         assertNotNull("the composer stays for the reader to fix the title", composer())
         assertEquals("a rejected title does not discard the body", BODY,
             composer.getFieldText()?.toString())
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test fun aPostedTopicDoesNotCloseTheNextDraft() = keepNextTopic(200, reopen = false)
+    @Test fun aRefusalDoesNotRestoreTheOldBodyOverTheNextDraft() = keepNextTopic(422, reopen = false)
+    @Test fun aPostedTopicDoesNotClearAReopenedDraft() = keepNextTopic(200, reopen = true)
+    @Test fun aRefusalLeavesAReopenedDraftAlone() = keepNextTopic(422, reopen = true)
+
+    private fun keepNextTopic(status: Int, reopen: Boolean) {
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val next = NewTopicDraft("另一个标题", 4, "下一篇帖子的内容")
+        val fixture = if (status == 200) "new-topic-post.json" else "error-422-post.json"
+        sendATopicThenHold(gate, status, harness.fixture(fixture))
+        val sender = harness.topFragment() as NewTopicFragment
+        val current = try {
+            if (reopen) {
+                sender.finishFragment(false)
+                harness.idleClock(600)
+                startTopic()
+                harness.await("the composer again") { composer() != null }
+            }
+            titleField()!!.setText(next.title)
+            composer()!!.setFieldText(next.raw)
+            harness.topFragment() as NewTopicFragment
+        } finally {
+            gate.countDown()
+        }
+        val sending = NewTopicFragment::class.java.getDeclaredField("sending").apply { isAccessible = true }
+        harness.await("the first topic's response") { !sending.getBoolean(sender) }
+        harness.idleClock(600)
+        assertEquals(current, harness.topFragment())
+        assertEquals(next.title, titleField()!!.text.toString())
+        assertEquals(next.raw, composer()!!.fieldText.toString())
+        assertEquals(next, NativeDo.container(harness.context).topicReplyDraftStore
+            .loadNewTopic(NewTopicDraftKey(site.baseUrl, "baba")))
+        assertEquals(1, site.recordedRequests.count { it == "POST /posts.json" })
         harness.assertNoTelegramSideEffects()
     }
 
