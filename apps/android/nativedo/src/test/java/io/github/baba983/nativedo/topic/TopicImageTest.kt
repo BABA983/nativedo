@@ -517,7 +517,96 @@ internal class TopicImageTest {
         renderViewer("photo-close-offscreen-mid")
         harness.idleClock(400)
         assertFalse("safe close without a source", viewer.isVisible)
+        assertTrue("the original thumbnail is restored even when closed offscreen", receiver.visible)
         retain(harness.renderApp("photo-offscreen-after"))
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun swipingAcrossAVideoKeepsTheStripAndSourceInStep() {
+        val paths = listOf("uploads/left.png", "uploads/poster.png", "uploads/right.png")
+        site.serveImage(paths[0], solidPng(400, 160, Color.RED))
+        site.serveImage(paths[2], solidPng(400, 160, Color.BLUE))
+        val poster = CountDownLatch(1)
+        val green = solidPng(400, 160, Color.GREEN)
+        site.serveResponse(paths[1]) {
+            check(poster.await(30, TimeUnit.SECONDS))
+            MockResponse().setHeader("Content-Type", "image/png").setBody(Buffer().write(green))
+        }
+        val clip = "uploads/gallery.mp4"
+        site.serveImage(clip, ByteArray(2048) { 7 }, contentType = "video/mp4")
+        site.serveCooked(TOPIC_ID, """
+            <p><img src="${site.url(paths[0])}" width="400" height="160"></p><p>中间是视频</p>
+            <div class="video-container"><video width="400" height="160" controls poster="${site.url(paths[1])}">
+            <source src="${site.url(clip)}" type="video/mp4"></video></div>
+            <p><img src="${site.url(paths[2])}" width="400" height="160"></p>
+        """.trimIndent())
+        harness.bootApp()
+        harness.await("home") { rowCount() == 2 }
+        harness.present(TopicFragment.forTopic(TOPIC_ID, "Gallery"))
+        harness.await("post") { rowCount() == 1 && laidOutCells().isNotEmpty() }
+        val layout = laidOutCells().first().messageObject!!.richLayout
+        val sources = mediaBlocks().map { layout.findMediaImageReceiver(it, IntArray(2))!! }
+        assertEquals(3, sources.size)
+        val viewer = PhotoViewer.getInstance()
+        try {
+            harness.await("photos before poster") { harness.drawApp(); sources[0].bitmap != null && sources[2].bitmap != null }
+            assertTrue(openTheImageAt(0))
+            renderViewer("gallery-open")
+            harness.idleClock(450)
+            assertTrue("cold adjacent video", (field(viewer, "rightImage") as ImageReceiver).hasImageSet())
+        } finally {
+            poster.countDown()
+        }
+        val window = field(viewer, "windowView") as View
+        val canvas = Canvas(Bitmap.createBitmap(harness.width, harness.height, Bitmap.Config.ARGB_8888))
+        fun checkPage(index: Int, name: String) {
+            repeat(3) { harness.idleClock(350); window.draw(canvas) }
+            repeat(12) { harness.idleClock(20); window.draw(canvas) }
+            renderViewer(name)
+            assertTrue(name, viewer.isVisible)
+            assertEquals(name, true, field(viewer, "isActionBarVisible"))
+            assertEquals(name, index, viewer.currentIndex)
+            assertEquals(name, index, strip().index)
+            val count = field(viewer, "countView")!!
+            val number = field(count, "left") as org.telegram.ui.Components.AnimatedTextView.AnimatedTextDrawable
+            assertEquals(name, (index + 1).toString(), number.text.toString())
+            assertSame(name, sources[index], (field(viewer, "currentPlaceObject") as PhotoViewer.PlaceProviderObject).imageReceiver)
+            assertEquals(name, sources.mapIndexed { i, _ -> i != index }, sources.map { it.visible })
+        }
+        fun drag(dx: Float, dy: Float, end: Int) {
+            val now = android.os.SystemClock.uptimeMillis()
+            for (i in 0..10) {
+                val action = when (i) { 0 -> MotionEvent.ACTION_DOWN; 10 -> end; else -> MotionEvent.ACTION_MOVE }
+                MotionEvent.obtain(now, now + i * 20L, action, window.width * (.5f + dx * (i - 5) / 10),
+                    window.height * (.5f + dy * (i - 5) / 10), 0).also { window.dispatchTouchEvent(it); it.recycle() }
+                harness.idleClock(20)
+                window.draw(canvas)
+            }
+        }
+        harness.await("the strip includes the video's own poster") { harness.idleUpstreamQueues(); stripCellColor(1) == Color.GREEN }
+        checkPage(0, "gallery-first")
+        assertTrue("the video poster can be swiped to", (field(viewer, "rightImage") as ImageReceiver).hasImageSet())
+        drag(-.8f, 0f, MotionEvent.ACTION_UP)
+        checkPage(1, "gallery-video")
+        window.measure(View.MeasureSpec.makeMeasureSpec(harness.height, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(harness.width, View.MeasureSpec.EXACTLY))
+        window.layout(0, 0, harness.height, harness.width)
+        assertEquals(1, viewer.currentIndex)
+        checkPage(1, "gallery-return")
+        drag(-.8f, 0f, MotionEvent.ACTION_UP)
+        checkPage(2, "gallery-last")
+        drag(0f, .12f, MotionEvent.ACTION_UP)
+        checkPage(2, "gallery-short")
+        drag(0f, .45f, MotionEvent.ACTION_CANCEL)
+        checkPage(2, "gallery-cancel")
+        drag(.8f, 0f, MotionEvent.ACTION_UP)
+        checkPage(1, "gallery-back")
+        drag(0f, .45f, MotionEvent.ACTION_UP)
+        harness.idleClock(450)
+        assertFalse(viewer.isVisible)
+        assertTrue(sources.all { it.visible })
+        retain(harness.renderApp("gallery-source"))
         harness.assertNoTelegramSideEffects()
     }
 

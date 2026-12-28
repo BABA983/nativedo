@@ -19292,6 +19292,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                     hidePressedDrawables();
                     moving = false;
                     dragY = ev.getY();
+                    io.github.baba983.nativedo.hooks.NativeDoHooks.beginGalleryDrag(placeProvider, isActionBarVisible);
                     if (isActionBarVisible && containerView.getTag() != null) {
                         toggleActionBar(false, true);
                     } else if (pickerView.getVisibility() == View.VISIBLE) {
@@ -19419,7 +19420,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                 zooming = false;
                 moving = false;
             } else if (draggingDown) {
-                if (Math.abs(dragY - ev.getY()) > getContainerViewHeight() / 6.0f) {
+                if (io.github.baba983.nativedo.hooks.NativeDoHooks.dismissGallery(placeProvider, ev, Math.abs(dragY - ev.getY()) > getContainerViewHeight() / 6.0f, () -> toggleActionBar(true, true))) {
                     closePhoto(true, false);
                 } else {
                     if (pickerView.getVisibility() == View.VISIBLE) {

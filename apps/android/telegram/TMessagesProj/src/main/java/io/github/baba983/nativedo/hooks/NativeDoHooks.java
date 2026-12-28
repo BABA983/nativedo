@@ -290,6 +290,10 @@ public final class NativeDoHooks {
 
     /** Article thumbnails use the same local-only photo sources as their full-size blocks. */
     private static org.telegram.messenger.ImageLocation groupedPhotoThumb(org.telegram.tgnet.tl.TL_iv.PageBlock block) {
+        if (block.thumbObject instanceof StreamedDocument && block.thumb != null) {
+            java.io.File cover = org.telegram.messenger.FileLoader.getInstance(0).getPathToAttach(block.thumb, true);
+            return cover.length() > 0 ? org.telegram.messenger.ImageLocation.getForPath(cover.getAbsolutePath()) : null;
+        }
         if (!(block.thumbObject instanceof org.telegram.tgnet.TLRPC.Photo)) {
             return nativeDoApp() ? null : org.telegram.messenger.ImageLocation.getForObject(block.thumb, block.thumbObject);
         }
@@ -315,7 +319,7 @@ public final class NativeDoHooks {
         for (int i = 0; i < objects.size(); i++) {
             if (!(objects.get(i) instanceof org.telegram.tgnet.tl.TL_iv.PageBlock)) continue;
             org.telegram.tgnet.tl.TL_iv.PageBlock block = (org.telegram.tgnet.tl.TL_iv.PageBlock) objects.get(i);
-            if (!isClientMediaFile(org.telegram.messenger.FileLoader.getAttachFileName(block.thumb))) continue;
+            if (!(block.thumbObject instanceof StreamedDocument) && !isClientMediaFile(org.telegram.messenger.FileLoader.getAttachFileName(block.thumb))) continue;
             org.telegram.messenger.ImageLocation next = groupedPhotoThumb(block);
             org.telegram.messenger.ImageLocation previous = locations.get(i);
             if (next == null || previous != null && java.util.Objects.equals(previous.path, next.path)) continue;
@@ -1738,6 +1742,30 @@ public final class NativeDoHooks {
             return ((StreamedDocument) document).streamUri();
         }
         return org.telegram.messenger.FileStreamLoadOperation.prepareUri(account, document, parent);
+    }
+
+    /** The source can move offscreen or change during a drag or a configuration change. */
+    public static class GalleryProvider extends org.telegram.ui.PhotoViewer.EmptyPhotoViewerProvider {
+        protected org.telegram.messenger.ImageReceiver currentSource;
+        private boolean controlsBeforeDrag;
+
+        @Override
+        public void willHidePhotoViewer() {
+            // PhotoViewer itself restores only the final close target.
+            if (currentSource != null) currentSource.setVisible(true, true);
+        }
+    }
+
+    public static void beginGalleryDrag(org.telegram.ui.PhotoViewer.PhotoViewerProvider provider, boolean controls) {
+        if (provider instanceof GalleryProvider) ((GalleryProvider) provider).controlsBeforeDrag = controls;
+    }
+
+    public static boolean dismissGallery(org.telegram.ui.PhotoViewer.PhotoViewerProvider provider,
+            android.view.MotionEvent event, boolean pastThreshold, Runnable restoreControls) {
+        if (!(provider instanceof GalleryProvider)) return pastThreshold;
+        if (pastThreshold && event.getActionMasked() != android.view.MotionEvent.ACTION_CANCEL) return true;
+        if (((GalleryProvider) provider).controlsBeforeDrag) restoreControls.run();
+        return false;
     }
 
     /** The viewer's own page adapter, when it can answer for a video that would not play. */

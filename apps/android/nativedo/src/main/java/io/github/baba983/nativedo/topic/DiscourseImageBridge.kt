@@ -643,6 +643,10 @@ object DiscourseImageBridge {
             check(AtomicFileWrite.write(expected) { output -> file.inputStream().use { it.copyTo(output) } }) {
                 "cannot move ${expected.name} into place"
             }
+            // A viewer already open on a neighbouring photo needs both copies before it rebinds.
+            val name = photoFileName(cover)
+            NativeDoHooks.setClientMediaFile(name, true)
+            postPhotoNotification(NotificationCenter.fileLoaded, name, file.absolutePath)
         }.onFailure { error -> error.printStackTrace() }
     }
 

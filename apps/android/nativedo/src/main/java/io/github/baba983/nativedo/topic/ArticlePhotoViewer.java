@@ -173,7 +173,7 @@ public final class ArticlePhotoViewer {
     }
 
     /** ChatActivity's rich-media source lookup, using this topic's list and actual content insets. */
-    private static class SourceProvider extends PhotoViewer.EmptyPhotoViewerProvider {
+    private static class SourceProvider extends NativeDoHooks.GalleryProvider {
         private final MessageObject message;
         private final List<TL_iv.PageBlock> blocks;
         private final RecyclerListView list;
@@ -220,6 +220,7 @@ public final class ArticlePhotoViewer {
                 source.radius = receiver.getRoundRadius(true);
                 source.clipTopAddition = list.getPaddingTop();
                 source.clipBottomAddition = list.getPaddingBottom();
+                if (!closing) currentSource = receiver;
                 return source;
             }
             return null;
@@ -329,15 +330,21 @@ public final class ArticlePhotoViewer {
 
         @Override
         public TLRPC.PhotoSize getFileLocation(TLObject media, int[] size) {
-            if (!(media instanceof TLRPC.Photo)) {
+            TLRPC.PhotoSize full;
+            if (media instanceof TLRPC.Photo) {
+                full = FileLoader.getClosestPhotoSizeWithSize(
+                        ((TLRPC.Photo) media).sizes, AndroidUtilities.getPhotoSize());
+            } else if (media instanceof TLRPC.Document) {
+                TLRPC.Document document = (TLRPC.Document) media;
+                full = FileLoader.getClosestPhotoSizeWithSize(document.thumbs, 320, false, null, true);
+                if (full == null) full = FileLoader.getClosestPhotoSizeWithSize(document.thumbs, 90);
+                // Never ask Telegram for a poster still in flight from the site.
+                if (full != null && FileLoader.getInstance(0).getPathToAttach(full, true).length() == 0) full = null;
+            } else {
                 return null;
             }
-            TLRPC.PhotoSize full = FileLoader.getClosestPhotoSizeWithSize(
-                    ((TLRPC.Photo) media).sizes, AndroidUtilities.getPhotoSize());
-            if (full == null) {
-                return null;
-            }
-            size[0] = full.size == 0 ? -1 : full.size;
+            // ChatActivity uses -1 for missing posters so the adjacent page still has a drawable.
+            size[0] = full == null || full.size == 0 ? -1 : full.size;
             return full;
         }
 
