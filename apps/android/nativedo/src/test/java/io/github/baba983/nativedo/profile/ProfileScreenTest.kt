@@ -3,6 +3,8 @@ package io.github.baba983.nativedo.profile
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.view.MotionEvent
+import android.view.View
 import android.view.ViewGroup
 import androidx.recyclerview.widget.RecyclerView
 import io.github.baba983.nativedo.app.NativeDo
@@ -25,6 +27,7 @@ import io.github.baba983.nativedo.topic.DiscourseAvatars
 import io.github.baba983.nativedo.topic.TopicFragment
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -230,6 +233,93 @@ internal class ProfileScreenTest {
             detailValue("信任等级"),
         )
         harness.renderApp("profile-screen-mid")
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun tappingTheAvatarExpandsThenOpensAndLandscapeUsesTheSmallSource() {
+        val path = "uploads/tappable.png"
+        val json = staticProfile()
+        json.getJSONObject("user").put("avatar_template", "/$path")
+        site.serveJson("u/baba.json", json.toString())
+        site.serveImage(path, magentaPng(320, 320))
+        harness.bootApp()
+        harness.await("home") { rowCount() == 2 }
+        val profile = ProfileFragment.forUser("baba", "Baba")
+        harness.present(profile)
+        val root = profile.fragmentView
+        val small = ProfileFragment::class.java.getDeclaredField("avatarImage").apply { isAccessible = true }
+            .get(profile) as org.telegram.ui.ProfileActivity.AvatarImageView
+        val large = ProfileFragment::class.java.getDeclaredField("expandedPhotoView").apply { isAccessible = true }
+            .get(profile) as org.telegram.ui.Components.BackupImageView
+        harness.await("both pictures") { harness.drawApp(); small.imageReceiver.bitmap != null && large.imageReceiver.bitmap != null }
+        fun tap(view: View) {
+            val r = android.graphics.Rect()
+            assertTrue("source bounds: $view", view.getGlobalVisibleRect(r))
+            val origin = IntArray(2).also { root.getLocationOnScreen(it) }
+            val now = android.os.SystemClock.uptimeMillis()
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                MotionEvent.obtain(now, now + action * 40L, action, r.exactCenterX() - origin[0], r.exactCenterY() - origin[1], 0).also {
+                    root.dispatchTouchEvent(it); it.recycle()
+                }
+            }
+            harness.idleClock(700)
+        }
+        repeat(20) { harness.idleClock(20); harness.drawApp() }
+        val round = magentaPixels(harness.renderApp("avatar-round"))
+        assertTrue(round > 0)
+        tap(small)
+        repeat(20) { harness.idleClock(20); harness.drawApp() }
+        assertTrue("the expanded photo is drawn: $large", magentaPixels(harness.renderApp("avatar-square")) > round * 4)
+        assertTrue("the small avatar opens the square", large.isShown && !small.isShown)
+        val viewer = org.telegram.ui.PhotoViewer.getInstance()
+        fun checkViewer(source: org.telegram.ui.Components.BackupImageView) {
+            assertTrue("viewer opened from $source", viewer.isVisible)
+            val provider = viewer.javaClass.getDeclaredField("placeProvider").apply { isAccessible = true }
+                .get(viewer) as org.telegram.ui.PhotoViewer.PhotoViewerProvider
+            assertEquals("Baba", provider.getTitleFor(0))
+            assertEquals("@baba", provider.getSubtitleFor(0))
+            val place = viewer.javaClass.getDeclaredField("currentPlaceObject").apply { isAccessible = true }
+                .get(viewer) as org.telegram.ui.PhotoViewer.PlaceProviderObject
+            assertEquals(source.imageReceiver, place.imageReceiver)
+            viewer.closePhoto(true, false)
+            harness.idleClock(450)
+            assertTrue(!viewer.isVisible && source.imageReceiver.visible)
+        }
+        tap(large)
+        checkViewer(large)
+        fun resize(w: Int, h: Int) {
+            repeat(2) {
+                root.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY))
+                root.layout(0, 0, w, h)
+            }
+        }
+        resize(harness.height, harness.width)
+        assertTrue("the square cannot hide landscape rows", small.isShown && !large.isShown)
+        assertTrue(small.performClick())
+        harness.idleClock(500)
+        checkViewer(small)
+        resize(harness.width, harness.height)
+        assertTrue(small.isShown && !large.isShown)
+        val list = listView()!!
+        val manager = list.layoutManager!!
+        fun top() = manager.getDecoratedTop(manager.findViewByPosition(0)!!)
+        val rest = top()
+        val now = android.os.SystemClock.uptimeMillis()
+        fun pull(step: Int, action: Int) {
+            MotionEvent.obtain(now, now + step * 30L, action, list.width / 2f, list.height * (.35f + .04f * step), 0).also {
+                list.dispatchTouchEvent(it); it.recycle()
+            }
+            harness.frame()
+        }
+        pull(0, MotionEvent.ACTION_DOWN)
+        for (step in 1..9) pull(step, MotionEvent.ACTION_MOVE)
+        assertTrue("the gesture actually stretches the header", top() > rest)
+        pull(10, MotionEvent.ACTION_CANCEL)
+        harness.idleClock(800)
+        harness.renderApp("avatar-cancel")
+        assertEquals(rest, top())
+        assertTrue(small.isShown && !large.isShown && !viewer.isVisible)
         harness.assertNoTelegramSideEffects()
     }
 

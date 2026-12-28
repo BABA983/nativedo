@@ -214,6 +214,78 @@ internal class ProfileTabsTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    @Test
+    fun ownActionsKeepThreeTouchTargetsAcrossAccountChangesAndFreshViews() {
+        site.serveFixture("u/baba.json", "user-profile.json")
+        site.serveJson("u/carol.json", harness.fixture("user-profile.json").replace("baba", "carol"))
+        harness.bootApp()
+        harness.await("home") { listRowCount() == 2 }
+        val own = ProfileFragment.forRoot("baba", "Baba")
+        harness.present(own)
+        fun checkRow(page: ProfileFragment, name: String): ProfileActionsView {
+            harness.await(name) { harness.layoutApp(); detailValue("信任等级") == "3" && page.hasAction(ProfileActionsView.KEY_BOOKMARKS) }
+            repeat(25) { harness.idleClock(20); harness.drawApp() }
+            harness.renderApp(name)
+            val row = field<ProfileActionsView>(page, "actionsView")
+            val nodes = row.accessibilityNodeProvider
+            assertEquals(3, nodes.createAccessibilityNodeInfo(View.NO_ID)!!.childCount)
+            val hits = mutableListOf<Int>()
+            row.setOnActionClickListener { key, _, _ -> hits.add(key) }
+            val keys = listOf(ProfileActionsView.KEY_BOOKMARKS, ProfileActionsView.KEY_SETTINGS, ProfileActionsView.KEY_SHARE)
+            for ((index, key) in keys.withIndex()) {
+                val node = nodes.createAccessibilityNodeInfo(key)!!
+                val bounds = android.graphics.Rect().also { node.getBoundsInParent(it) }
+                val x = row.width * (index + .5f) / 3
+                assertTrue("$key: $bounds", bounds.contains(x.toInt(), bounds.centerY()))
+                for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                    MotionEvent.obtain(0, 10, action, x, bounds.exactCenterY(), 0).also {
+                        row.dispatchTouchEvent(it); it.recycle()
+                    }
+                }
+            }
+            harness.idleClock(500)
+            assertEquals(keys, hits)
+            return row
+        }
+        val original = checkRow(own, "profile-own-first")
+        kotlinx.coroutines.runBlocking { NativeDo.container(harness.context).sessionCoordinator.completeLoginFromDeviceKey("carol") }
+        harness.await("account change") { "u/carol.json" in site.requestPaths }
+        assertSame(original, checkRow(own, "profile-own-rebound"))
+        val fresh = ProfileFragment.forRoot("carol", "Carol")
+        harness.present(fresh)
+        checkRow(fresh, "profile-own-fresh")
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun slowReleasesSnapToTheWholeHeaderActionsAndRows() {
+        site.serveFixture("u/baba.json", "user-profile.json")
+        harness.bootApp()
+        harness.await("home") { listRowCount() == 2 }
+        harness.present(ProfileFragment.forUser("baba", "Baba"))
+        harness.await("profile") { harness.layoutApp(); detailValue("信任等级") == "3" }
+        val list = listView()!!
+        val manager = list.layoutManager!!
+        fun height() = manager.getDecoratedTop(manager.findViewByPosition(0)!!)
+        repeat(20) { harness.idleClock(20); harness.drawApp() }
+        fun releaseAt(dp: Int, target: Int, end: Int) {
+            list.scrollBy(0, height() - AndroidUtilities.dp(dp.toFloat()))
+            val now = android.os.SystemClock.uptimeMillis()
+            for (action in listOf(MotionEvent.ACTION_DOWN, end)) {
+                MotionEvent.obtain(now, now + action * 100L, action, list.width / 2f, list.height / 2f, 0).also {
+                    list.onTouchEvent(it); it.recycle()
+                }
+            }
+            harness.idleClock(750)
+            harness.renderApp("profile-snap-$target")
+            assertEquals("release at $dp", AndroidUtilities.dp(target.toFloat()), height())
+        }
+        releaseAt(150, 226, MotionEvent.ACTION_UP)
+        releaseAt(120, 74, MotionEvent.ACTION_UP)
+        releaseAt(36, 0, MotionEvent.ACTION_CANCEL)
+        harness.assertNoTelegramSideEffects()
+    }
+
     /**
      * The reader's own tab: the top-left button is the QR glyph (upstream's
      * ProfileActivity:2480-2491 with hasMainTabs) and it opens the QR screen for
@@ -480,6 +552,11 @@ internal class ProfileTabsTest {
         assertTrue("the pager is laid out", pager.measuredWidth > 0 && pager.measuredHeight > 0)
         assertEquals("the strip starts on 话题", 0, strip.getCurrentTabId())
 
+        swipe(pager, travelFraction = 0.8f, y = AndroidUtilities.dp(72f).toFloat())
+        release(pager)
+        harness.idleClock(500)
+        assertEquals("a swipe just under the strip does not page", 0, strip.getCurrentTabId())
+
         val tabs = strip.getChildAt(0) as ViewGroup
         val firstTab = tabs.getChildAt(0)
         val secondTab = tabs.getChildAt(1)
@@ -490,7 +567,7 @@ internal class ProfileTabsTest {
         )
 
         // A finger drag forward, held before release.
-        swipe(pager, travelFraction = 0.8f, release = false)
+        swipe(pager, travelFraction = 0.8f)
         val indicatorMidDrag = field<Int>(strip, "indicatorX")
         val firstCenter = (firstTab.left + firstTab.right) / 2f
         val secondCenter = (secondTab.left + secondTab.right) / 2f
@@ -778,9 +855,8 @@ internal class ProfileTabsTest {
      * Drags the pager [travelFraction] of its width to the left without releasing. The events go
      * through the pager's own touch path, so the strip is driven by the same state a finger moves.
      */
-    private fun swipe(pager: ViewPagerFixed, travelFraction: Float, release: Boolean) {
+    private fun swipe(pager: ViewPagerFixed, travelFraction: Float, y: Float = pager.measuredHeight * 0.5f) {
         val width = pager.measuredWidth
-        val y = pager.measuredHeight * 0.5f
         val startX = width * 0.9f
         pager.onTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, startX, y, 0))
         var time = 0L

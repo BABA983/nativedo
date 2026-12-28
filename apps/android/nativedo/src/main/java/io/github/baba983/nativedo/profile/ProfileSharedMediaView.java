@@ -6,6 +6,7 @@ import static org.telegram.messenger.AndroidUtilities.dp;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.widget.FrameLayout;
 
@@ -101,6 +102,22 @@ public class ProfileSharedMediaView extends FrameLayout {
         tabStrip.setPadding(0, dp(7), 0, dp(7));
         tabStrip.setClipToPadding(false);
         pager = new ViewPagerFixed(context, resourcesProvider) {
+            private boolean swipeFromRows;
+
+            @Override
+            public boolean onTouchEvent(MotionEvent event) {
+                if (event != null && event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                    // SharedMediaLayout reserves the strip and the first 42dp under it.
+                    swipeFromRows = event.getY() >= tabStrip.getY() + dp(48 + 42);
+                }
+                return super.onTouchEvent(event);
+            }
+
+            @Override
+            protected boolean canScroll(MotionEvent event) {
+                return swipeFromRows;
+            }
+
             @Override
             protected long getManualScrollDuration() {
                 // A tap switches pages the way SharedMediaLayout's does: its strip's own 320 ms

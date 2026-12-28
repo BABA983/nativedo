@@ -576,7 +576,16 @@ public class ProfileActionsView extends View {
         return super.verifyDrawable(who) || who instanceof LoadingDrawable;
     }
 
-    public void beginApplyingActions() {
+    void beginApplyingActions(int mode) {
+        if (this.mode != mode) {
+            actions.clear();
+            allAvailableActions.clear();
+            this.mode = mode;
+        }
+        if (hit != null) {
+            hit.bounce.setPressed(false);
+            hit = null;
+        }
         isApplying = true;
     }
 
@@ -780,6 +789,7 @@ public class ProfileActionsView extends View {
         }
 
         AndroidUtilities.runOnUIThread(() -> {
+            if (mode == MODE_MY_PROFILE) return;
             int oldCount = activeCount;
             activeCount = out.size();
 

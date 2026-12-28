@@ -106,6 +106,7 @@ import io.github.baba983.nativedo.core.model.UserProfile;
 import io.github.baba983.nativedo.core.session.AppSessionState;
 import io.github.baba983.nativedo.feature.profile.data.ProfileExtrasRepository;
 import io.github.baba983.nativedo.feature.profile.data.ProfileFeedRepository;
+import io.github.baba983.nativedo.hooks.NativeDoHooks;
 import io.github.baba983.nativedo.sessionui.SessionUi;
 import io.github.baba983.nativedo.sessionui.SessionUiAction;
 import io.github.baba983.nativedo.sessionui.SessionUiState;
@@ -488,7 +489,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         // the action row. The port keeps the capsule's flight as a host extra (`avatarFlight`): the
         // avatar still travels from the drawn capsule to the collapsed header's round 96 dp rest,
         // but nothing else passes through the expanded photo's state. That photo is opened only by
-        // an explicit pull (startAvatarExpand).
+        // an explicit pull or tap (startAvatarExpand).
         final boolean fromAvatar = getArguments() != null && getArguments().containsKey(ARG_AVATAR_X);
         playProfileAnimation = fromAvatar ? 1 : 0;
         avatarFlight = fromAvatar;
@@ -551,10 +552,14 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
                 return super.performAccessibilityAction(action, args);
             }
 
+            private boolean expandedAtDown;
+
             @Override
             public boolean onTouchEvent(MotionEvent e) {
                 final int action = e.getAction();
                 if (action == MotionEvent.ACTION_DOWN) {
+                    expandedAtDown = isPulledDown;
+                    listViewVelocityY = 0;
                     if (velocityTracker == null) {
                         velocityTracker = VelocityTracker.obtain();
                     } else {
@@ -580,19 +585,10 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
                 }
                 boolean result = super.onTouchEvent(e);
                 if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                    final View view = layoutManager.findViewByPosition(0);
-                    if (view != null && allowPullingDown) {
-                        if (isPulledDown) {
-                            final int actionBarHeight = ActionBar.getCurrentActionBarHeight()
-                                    + (actionBar.getOccupyStatusBar() ? AndroidUtilities.statusBarHeight : 0);
-                            listView.smoothScrollBy(0, layoutManager.getDecoratedTop(view) - listView.getMeasuredWidth()
-                                    - getActionsExtraHeight() + actionBarHeight,
-                                    CubicBezierInterpolator.EASE_OUT_QUINT);
-                        } else {
-                            listView.smoothScrollBy(0, layoutManager.getDecoratedTop(view) - getHeaderExtraHeight(),
-                                    CubicBezierInterpolator.EASE_OUT_QUINT);
-                        }
+                    if (action == MotionEvent.ACTION_CANCEL && !expandedAtDown && isPulledDown) {
+                        startAvatarCollapse(1f);
                     }
+                    settleHeader(action == MotionEvent.ACTION_UP ? listViewVelocityY : 0);
                 }
                 return result;
             }
@@ -662,6 +658,11 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         // The rows of the info list are text to read; the tappable things are the action row's
         // buttons and the pages' own rows, each with their own click handling.
         listView.addOnScrollListener(new RecyclerView.OnScrollListener() {
+            @Override
+            public void onScrollStateChanged(@NonNull RecyclerView recyclerView, int state) {
+                if (state == RecyclerView.SCROLL_STATE_IDLE) settleHeader(0);
+            }
+
             @Override
             public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
                 checkListViewScroll();
@@ -750,7 +751,14 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         avatarImage.setRoundRadiusForExpand(getSmallAvatarRoundRadius());
         avatarImage.setPivotX(0);
         avatarImage.setPivotY(0);
-        avatarImage.setOnClickListener(v -> openExpandedPhoto());
+        avatarImage.setOnClickListener(v -> {
+            if (!isPulledDown && canPullDown() && layoutManager.findViewByPosition(0) != null) {
+                allowPullingDown = true;
+                startAvatarExpand(1f);
+            } else {
+                openExpandedPhoto();
+            }
+        });
         avatarContainer.addView(avatarImage, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
         if (transitionAvatar != null) {
             // The capsule's picture whole, or the initials if it has not drawn yet.
@@ -777,7 +785,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
                         MeasureSpec.makeMeasureSpec(getExpandedPhotoHeight(width), MeasureSpec.EXACTLY));
             }
         };
-        expandedPhotoView.setVisibility(View.GONE);
+        expandedPhotoView.setVisibility(View.INVISIBLE);
         expandedPhotoView.setOnClickListener(v -> openExpandedPhoto());
         avatarContainer2.addView(expandedPhotoView, LayoutHelper.createFrame(
                 LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP));
@@ -975,6 +983,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
 
     private void invalidateProfileActions() {
         loadEpoch++;
+        resetAvatarExpansion();
         stopFollowProgress();
         savingLevel = false;
         dismissCurrentDialog();
@@ -1106,6 +1115,9 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         avatarUser = null;
         expandedAvatarUser = null;
         expandedAvatarBound = false;
+        actionsView.setVisibility(View.GONE);
+        avatarImage.setImageDrawable(headerAvatarDrawable());
+        expandedPhotoView.setImageDrawable(null);
         isFollowed = false;
         isMuted = false;
         rows.clear();
@@ -1510,7 +1522,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
      * payload carries no photo date, so no date is invented.
      */
     private void openExpandedPhoto() {
-        if (!isPulledDown || getParentActivity() == null) {
+        if (getParentActivity() == null || profile == null || stateUi != null) {
             return;
         }
         // The avatar is a file this client already downloaded, not a Telegram photo. Upstream's
@@ -1542,16 +1554,40 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
                 1, 0, 1L, stillFile.getAbsolutePath(), 0, false, 0, 0, stillFile.length());
         final PhotoViewer viewer = PhotoViewer.getInstance();
         viewer.setParentActivity(getParentActivity(), resourceProvider);
+        final int epoch = loadEpoch;
+        final String title = displayName();
+        final String handle = username();
         final boolean opened = viewer.openPhotoForSelect(Collections.singletonList(entry), 0,
-                PhotoViewer.SELECT_TYPE_NO_SELECT, false, new PhotoViewer.EmptyPhotoViewerProvider() {
+                PhotoViewer.SELECT_TYPE_NO_SELECT, false, new NativeDoHooks.GalleryProvider() {
+                    @Override
+                    public PhotoViewer.PlaceProviderObject getPlaceForPhoto(org.telegram.messenger.MessageObject message,
+                            TLRPC.FileLocation location, int index, boolean needPreview, boolean closing) {
+                        BackupImageView anchor = isPulledDown ? expandedPhotoView : avatarImage;
+                        if (epoch != loadEpoch || index != 0 || !anchor.isShown() || !anchor.isAttachedToWindow()
+                                || anchor.getImageReceiver().getBitmap() == null) return null;
+                        int[] coords = new int[2];
+                        anchor.getLocationInWindow(coords);
+                        PhotoViewer.PlaceProviderObject place = new PhotoViewer.PlaceProviderObject();
+                        place.viewX = coords[0];
+                        place.viewY = coords[1];
+                        place.parentView = anchor;
+                        place.imageReceiver = anchor.getImageReceiver();
+                        place.thumb = place.imageReceiver.getBitmapSafe();
+                        place.radius = place.imageReceiver.getRoundRadius(true);
+                        place.scale = anchor == avatarImage ? avatarContainer.getScaleX() : 1f;
+                        place.size = -1;
+                        if (!closing) currentSource = place.imageReceiver;
+                        return place;
+                    }
+
                     @Override
                     public CharSequence getTitleFor(int index) {
-                        return displayName();
+                        return title;
                     }
 
                     @Override
                     public CharSequence getSubtitleFor(int index) {
-                        return username().isEmpty() ? null : "@" + username();
+                        return handle.isEmpty() ? null : "@" + handle;
                     }
 
                     @Override
@@ -1609,7 +1645,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
     /** Upstream's own gate on the pull-down (ProfileActivity.java:12869): a real photo, portrait, no reader. */
     private boolean canPullDown() {
         return !AndroidUtilities.isTablet()
-                && AndroidUtilities.displaySize.x <= AndroidUtilities.displaySize.y
+                && listView.getMeasuredWidth() <= listView.getMeasuredHeight()
                 && avatarImage != null
                 && (avatarImage.getImageReceiver().hasNotThumb()
                     || transitionAvatar != null && transitionAvatar.hasNotThumb())
@@ -1759,12 +1795,13 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         if (actionsView == null) {
             return;
         }
-        actionsView.mode = ownProfile ? ProfileActionsView.MODE_MY_PROFILE : ProfileActionsView.MODE_USER;
-        actionsView.beginApplyingActions();
+        actionsView.beginApplyingActions(ownProfile ? ProfileActionsView.MODE_MY_PROFILE : ProfileActionsView.MODE_USER);
         if (ownProfile) {
-            actionsView.addBookmarks();
-            actionsView.addSettings();
-            actionsView.addShare();
+            if (!actionsView.hasAction(ProfileActionsView.KEY_BOOKMARKS)) {
+                actionsView.addBookmarks();
+                actionsView.addSettings();
+                actionsView.addShare();
+            }
         } else {
             actionsView.set(ProfileActionsView.KEY_CHAT, loaded.getCanChatUser());
             actionsView.set(ProfileActionsView.KEY_MESSAGE, loaded.getCanSendPrivateMessage());
@@ -2305,6 +2342,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
                 }
             };
             listView.setLayoutManager(new LinearLayoutManager(context));
+            listView.setScrollingTouchSlop(RecyclerView.TOUCH_SLOP_PAGING);
             adapter = new MediaRowsAdapter(this);
             listView.setAdapter(adapter);
             boolean activityTab = tab == TAB_TOPICS || tab == TAB_REPLIES || tab == TAB_LIKES;
@@ -2691,9 +2729,14 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
      * offset, not the padding. Seeded once the list has a width and rows to place.
      */
     private void settleHeaderInList() {
-        if (isPulledDown || listView == null || listView.getMeasuredWidth() <= 0) {
+        if (listView == null || listView.getMeasuredWidth() <= 0) {
             return;
         }
+        if (isPulledDown && (seededWidth != listView.getMeasuredWidth()
+                || listView.getMeasuredWidth() > listView.getMeasuredHeight())) {
+            resetAvatarExpansion();
+        }
+        if (isPulledDown) return;
         final int paddingTop = listView.getMeasuredWidth() + getActionsExtraHeight();
         if (listView.getPaddingTop() != paddingTop) {
             listView.setPadding(0, paddingTop, 0, listBottomPadding());
@@ -3001,6 +3044,38 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
                 headerFadeView.setTranslationY(-(listView.getY() + mediaView.getY()));
             }
         }
+    }
+
+    /** ProfileActivity.settleHeader, measured from the section's decorated edge. */
+    private void settleHeader(float velocityY) {
+        if (openAnimationInProgress || justFullyExpanded || !headerSeeded) return;
+        View first = layoutManager.findViewByPosition(0);
+        if (first == null) return;
+        int top = layoutManager.getDecoratedTop(first);
+        if (top <= 0) return;
+        int target = getHeaderExtraHeight();
+        if (isPulledDown) {
+            target = listView.getMeasuredWidth() + getActionsExtraHeight() - ActionBar.getCurrentActionBarHeight()
+                    - (actionBar.getOccupyStatusBar() ? AndroidUtilities.statusBarHeight : 0);
+        } else if (top < getActionsExtraHeight() * .6f) {
+            target = 0;
+        } else if (top < target * .6f || velocityY < -1000f) {
+            target = getActionsExtraHeight();
+        }
+        if (top != target) listView.smoothScrollBy(0, top - target, CubicBezierInterpolator.EASE_OUT_QUINT);
+    }
+
+    private void resetAvatarExpansion() {
+        allowPullingDown = false;
+        if (expandAnimator == null || !isPulledDown && !expandAnimator.isRunning()) return;
+        headerSeeded = false;
+        listView.stopScroll();
+        expandAnimator.cancel();
+        isPulledDown = false;
+        expandAnimatorValues[0] = 0f;
+        expandAnimatorValues[1] = 1f;
+        setAvatarExpandProgress(0f);
+        NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.needCheckSystemBarColors, true);
     }
 
     /** checkListViewScroll (ProfileActivity.java:8326) */
@@ -3574,7 +3649,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
                 // gone and the picture alone is the header.
                 avatarContainer.setVisibility(value >= 1f ? View.GONE : View.VISIBLE);
             } else {
-                expandedPhotoView.setVisibility(View.GONE);
+                expandedPhotoView.setVisibility(View.INVISIBLE);
                 avatarContainer.setVisibility(View.VISIBLE);
             }
         }
