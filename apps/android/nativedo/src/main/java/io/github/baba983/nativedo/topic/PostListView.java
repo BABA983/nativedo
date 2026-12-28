@@ -427,6 +427,7 @@ public class PostListView extends RecyclerListView {
     /** The touch half of upstream's swipe: ChatActivity's chat list `processTouchEvent`. */
     private void processTouchEvent(MotionEvent e) {
         if (e != null && e.getAction() == MotionEvent.ACTION_DOWN && !startedTrackingSlidingView && !maybeStartTrackingSlidingView && slidingView == null) {
+            if (swipeReplyListener == null) return;
             View view = getPressedChildView();
             if (view instanceof ChatMessageCell) {
                 if (slidingView != null) {

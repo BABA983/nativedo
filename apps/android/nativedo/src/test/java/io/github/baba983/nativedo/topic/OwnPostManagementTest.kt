@@ -1,5 +1,6 @@
 package io.github.baba983.nativedo.topic
 
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import androidx.recyclerview.widget.RecyclerView
@@ -224,6 +225,51 @@ internal class OwnPostManagementTest {
         )
         captureComposer("own-post-edit")
         harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun swipingAnotherPostCannotRelabelAnEditAsAReply() {
+        servedPost = postJson(raw = "Original")
+        val topic = JSONObject(topicJson(servedPost)).put("posts_count", 2).put("highest_post_number", 2)
+        val stream = topic.getJSONObject("post_stream")
+        stream.getJSONArray("stream").put(POST_ID + 1)
+        stream.getJSONArray("posts").put(postJson(raw = "Other").put("id", POST_ID + 1).put("post_number", 2))
+        site.serveJsonFor("t/$TOPIC_ID.json") { topic.toString() }
+        harness.bootApp()
+        harness.await("the topic list") { rowCount() == 2 }
+        harness.present(TopicFragment.forTopic(TOPIC_ID, "Edit"))
+        harness.await("both posts") { harness.layoutApp(); laidOutCells().size == 2 }
+        fun swipeSecond() {
+            val list = listView()!!
+            val cell = laidOutCells().single { it.messageObject.id.toLong() == POST_ID + 1 }
+            val down = android.os.SystemClock.uptimeMillis()
+            for (i in 0..9) {
+                val action = when (i) {
+                    0 -> MotionEvent.ACTION_DOWN
+                    9 -> MotionEvent.ACTION_UP
+                    else -> MotionEvent.ACTION_MOVE
+                }
+                val event = MotionEvent.obtain(down, down + i * 16L, action,
+                    list.width * (0.8f - i * 0.07f), cell.y + cell.height / 2f, 0)
+                list.dispatchTouchEvent(event)
+                event.recycle()
+                harness.frame()
+            }
+            harness.idleClock(500)
+        }
+        startEditing("Original")
+        composer().setFieldText("Edited **markdown**.")
+        harness.idleClock(500)
+        swipeSecond()
+        assertEquals("取消编辑", findCloseButton(composer())!!.contentDescription.toString())
+        editDone().performClick()
+        harness.await("the edit finished") { composer().fieldText.isNullOrEmpty() }
+        assertEquals(1, site.recordedRequests.count { it == "PUT /posts/$POST_ID.json" })
+        assertFalse(site.recordedRequests.contains("POST /posts.json"))
+        harness.idleClock(500)
+        harness.layoutApp()
+        swipeSecond()
+        assertEquals("the same swipe can reply after editing", 2, storedTarget())
     }
 
     private fun captureComposer(name: String) {

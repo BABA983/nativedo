@@ -869,7 +869,7 @@ public class TopicFragment extends BaseFragment
                     Post first = postByNumber.get(1);
                     boolean signedIn = !currentUsername().isEmpty();
                     ArticleReader.open(TopicFragment.this, topicDetail, first, topicBookmarked,
-                            signedIn ? () -> replyTo(floorOfPost(first.getId())) : null,
+                            signedIn && editFloor < 0 ? () -> replyTo(floorOfPost(first.getId())) : null,
                             signedIn ? TopicFragment.this::toggleTopicBookmark : null,
                             topicDetail != null && topicDetail.getHighestPostNumber() > 1 ? () -> jumpToFloor(2) : null);
                 } else if (id == MENU_ITEM_JUMP && topicDetail != null) {
@@ -1076,12 +1076,7 @@ public class TopicFragment extends BaseFragment
         listView.setAdapter(new PostAdapter());
         floorScroll = new org.telegram.ui.Components.RecyclerAnimationScrollHelper(listView, layoutManager);
         // One leftward drag on a post is the menu's 回复: the composer opens on that floor.
-        listView.setSwipeReplyListener(cell -> {
-            int floor = floorOf(cell.getMessageObject());
-            if (floor >= 0) {
-                replyTo(floor);
-            }
-        });
+        listView.setSwipeReplyListener(editFloor < 0 ? this::onSwipeReply : null);
         // Upstream's cell only arms its own long press when the touch landed on something it calls
         // pressable, which a rich message's text is not, so the row asks for the menu itself. Same
         // floor, same menu as a long press would open, anchored on the row that was pressed.
@@ -6034,8 +6029,10 @@ public class TopicFragment extends BaseFragment
                         : org.telegram.messenger.R.drawable.msg_fave,
                 bookmarked ? "取消书签" : "添加书签",
                 () -> toggleBookmark(floorOfPost(postId))));
-        actions.add(new DiscourseReactionUi.Action(org.telegram.messenger.R.drawable.menu_reply, "回复",
-                () -> replyTo(floorOfPost(postId))));
+        if (editFloor < 0) {
+            actions.add(new DiscourseReactionUi.Action(org.telegram.messenger.R.drawable.menu_reply, "回复",
+                    () -> replyTo(floorOfPost(postId))));
+        }
         // discourse-boosts: the site says whether the reader may add one (one per reader per post),
         // and a boost of their own is the one they may take back.
         io.github.baba983.nativedo.core.model.PostBoost ownBoost =
@@ -6540,13 +6537,17 @@ public class TopicFragment extends BaseFragment
         return second.trim().isEmpty() ? first : first + "\n\n" + second;
     }
 
+    private void onSwipeReply(ChatMessageCell cell) {
+        replyTo(floorOf(cell.getMessageObject()));
+    }
+
     /**
      * Answers one post. The target is the native reply strip above the field - upstream's own reply
      * panel - not text written into the field: a draft the reader already typed is never overwritten
      * to insert an {@code @name}, and cancelling the strip leaves the draft exactly as it was.
      */
     private void replyTo(int floor) {
-        if (floor < 0 || floor >= floors.size()) {
+        if (editFloor >= 0 || floor < 0 || floor >= floors.size()) {
             return;
         }
         Post post = floors.get(floor);
@@ -6931,6 +6932,7 @@ public class TopicFragment extends BaseFragment
         editReplyBackup = new TopicReplyDraft(fieldText(), replyToPostNumber);
         replyToPostNumber = null;
         editFloor = floor;
+        listView.setSwipeReplyListener(null);
         editPostId = post.getId();
         editPostNumber = post.getPostNumber();
         editOriginal = post.getRaw() == null ? "" : post.getRaw();
@@ -6967,6 +6969,7 @@ public class TopicFragment extends BaseFragment
      */
     private void exitEditMode() {
         editFloor = -1;
+        listView.setSwipeReplyListener(this::onSwipeReply);
         editPostId = -1;
         editPostNumber = null;
         TopicReplyDraft backup = editReplyBackup;
