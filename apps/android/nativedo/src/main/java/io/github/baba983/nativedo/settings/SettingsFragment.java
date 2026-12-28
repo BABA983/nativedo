@@ -326,6 +326,7 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
                 public void afterTextChanged(Editable s) {
                     if (!viewsAlive || searchField == null || searchField.editText.getText() != s) return;
                     // Diff the rows so the focused editor stays attached between keystrokes.
+                    listView.stopScroll();
                     listView.adapter.update(true);
                     listView.layoutManager.scrollToPositionWithOffset(0, 0);
                 }
@@ -1008,7 +1009,8 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
 
     @Override
     public boolean onBackPressed(boolean invoked) {
-        if (viewsAlive && searchField != null && searchField.editText.length() > 0) {
+        if (viewsAlive && searchField != null
+                && (searchField.editText.length() > 0 || searchField.editText.isFocused())) {
             if (invoked) clearSearch();
             return false;
         }
