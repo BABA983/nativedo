@@ -217,8 +217,12 @@ internal class AvatarRenderTest {
             }
             assertEquals("the second row's photo is still pending", 0,
                 greenPixels(harness.renderApp("list-avatar-pending")))
-            release.countDown()
             val author = DiscourseAvatars.user("searcher", "searcher", "/$path", site.baseUrl)
+            val row = laidOutChildren().filterIsInstance<DialogCell>()[1]
+            val placeholder = row.avatarImage.drawable as org.telegram.ui.Components.AvatarDrawable
+            assertEquals("the placeholder belongs to the author, not the topic",
+                org.telegram.ui.Components.AvatarDrawable(author).color, placeholder.color)
+            release.countDown()
             harness.await("the delayed list avatar to land on disk") { DiscourseAvatars.isCached(author) }
             harness.await("the second row to draw its delayed photo", iterations = 200) {
                 greenPixels(harness.renderApp("list-avatar-delayed")) > 1_000

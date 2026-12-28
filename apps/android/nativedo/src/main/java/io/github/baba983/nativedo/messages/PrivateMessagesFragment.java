@@ -18,7 +18,6 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.FileLog;
-import org.telegram.messenger.ImageLocation;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.TLRPC;
@@ -1601,14 +1600,7 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
                     topic, TopicReadMarks.INSTANCE.isReadInFull(topic.getId()));
             row.message = rowSummary(topic);
             DiscourseRows.bindDialog(cell, row);
-            // `setDialog` clears the row's avatar receiver, so the author's photo goes in after it.
-            // The description above names that same author, so the face and the line agree.
-            TLRPC.User user = page.authors.get(position);
-            ImageLocation avatar = DiscourseAvatars.INSTANCE.imageLocation(user);
-            if (avatar != null) {
-                cell.avatarImage.setImage(
-                        avatar, "50_50", cell.avatarImage.getDrawable(), null, user, 0);
-            }
+            DiscourseRows.bindTopicAuthor(cell, page.authors.get(position));
         }
 
         @Override

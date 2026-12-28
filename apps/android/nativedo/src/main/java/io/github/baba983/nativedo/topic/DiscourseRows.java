@@ -11,11 +11,13 @@ import androidx.core.view.accessibility.AccessibilityNodeInfoCompat;
 import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.ImageLocation;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.RichMessageLayout;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.DialogCell;
+import org.telegram.ui.Components.AvatarDrawable;
 import org.telegram.ui.Components.RecyclerListView;
 
 import java.text.ParsePosition;
@@ -51,6 +53,15 @@ public final class DiscourseRows {
         cell.setTitleOverride(row.name);
         cell.setDialog(row);
         describeDialog(cell, row);
+    }
+
+    /** Call after setDialog, which initializes the placeholder from the topic title. */
+    public static void bindTopicAuthor(DialogCell cell, TLRPC.User author) {
+        ImageLocation avatar = DiscourseAvatars.INSTANCE.imageLocation(author);
+        if (avatar != null || !TextUtils.isEmpty(author.first_name)) {
+            // DialogCell defers loading until attach, so getDrawable() may still belong to another row.
+            cell.avatarImage.setImage(avatar, "50_50", new AvatarDrawable(author), null, author, 0);
+        }
     }
 
     /** DialogCell's title override only reaches populated events, not the initial node. */

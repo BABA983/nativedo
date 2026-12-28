@@ -72,7 +72,6 @@ import io.github.baba983.nativedo.sessionui.SessionUiAction;
 import io.github.baba983.nativedo.sessionui.SessionUiState;
 import me.vkryl.android.animator.BoolAnimator;
 import me.vkryl.android.animator.FactorAnimator;
-import org.telegram.messenger.ImageLocation;
 import org.telegram.tgnet.TLRPC;
 
 /**
@@ -1551,17 +1550,8 @@ public class TopicListFragment extends BaseFragment
         }
         final TopicSummary topic = page.feed.topics.get(position);
         DiscourseRows.bindDialog(cell, DiscourseRows.topicRow(topic, TopicReadMarks.INSTANCE.isReadInFull(topic.getId())));
-        // `setDialog` clears the row's avatar receiver, so the author's photo goes in after it.
-        // The initials stay as the placeholder until the photo is on disk.
-        final ImageLocation avatar = position < page.feed.authors.size()
-                ? DiscourseAvatars.INSTANCE.imageLocation(page.feed.authors.get(position))
-                : null;
-        if (avatar != null) {
-            // The row's own drawable (the initials) stays as the placeholder: `setDialog` put it
-            // there, and passing it back is what upstream does when it sets a real avatar.
-            cell.avatarImage.setImage(
-                    avatar, "50_50", cell.avatarImage.getDrawable(), null,
-                    page.feed.authors.get(position), 0);
+        if (position < page.feed.authors.size()) {
+            DiscourseRows.bindTopicAuthor(cell, page.feed.authors.get(position));
         }
     }
 
