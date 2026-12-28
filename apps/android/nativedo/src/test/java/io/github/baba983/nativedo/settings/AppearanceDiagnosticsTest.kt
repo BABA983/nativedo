@@ -159,13 +159,25 @@ internal class AppearanceDiagnosticsTest {
         assertTrue(choices.size > 1)
         assertEquals(choices.size, choices.map { it.contentDescription }.distinct().size)
         assertTrue(choices.single { it.isChecked }.isSelected)
-        val next = choices.first { !it.isChecked }
+        val next = choices.last { !it.isChecked }
         next.performClick()
         harness.await("new accent checked") {
             accents().singleOrNull { it.isChecked }?.contentDescription == next.contentDescription
         }
         assertEquals(Theme.getCurrentTheme().themeAccents[choices.indexOf(next)].id,
             Theme.getCurrentTheme().currentAccentId)
+        harness.idleClock(700)
+        harness.topFragment()!!.finishFragment(false)
+        harness.await("back to settings") { harness.visibleFragment() is SettingsFragment }
+        click("主题")
+        harness.await("appearance reopened") { harness.visibleFragment() is AppearanceFragment }
+        harness.idleClock(500)
+        harness.layoutApp()
+        val selected = accents().single { it.isChecked }
+        assertEquals(next.contentDescription, selected.contentDescription)
+        val bounds = android.graphics.Rect()
+        assertTrue(selected.getGlobalVisibleRect(bounds) && bounds.width() == selected.width)
+        harness.renderApp("appearance-accent-reopened")
         val background = items().indexOfFirst { it.text == "从相册选择图片" }
         list.scrollToPosition(background)
         harness.layoutApp()

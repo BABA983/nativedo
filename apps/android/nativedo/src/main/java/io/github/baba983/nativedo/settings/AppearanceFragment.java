@@ -274,6 +274,7 @@ public class AppearanceFragment extends BaseFragment {
     }
 
     private void fillAccents(Context context) {
+        boolean restoreFocus = accentsRow.hasFocus();
         accentsRow.removeAllViews();
         Theme.ThemeInfo theme = Theme.getCurrentTheme();
         if (theme.themeAccents == null) {
@@ -287,6 +288,17 @@ public class AppearanceFragment extends BaseFragment {
             view.setContentDescription("强调色：" + name);
             view.setSelected(selected);
             view.setCheckColor(accent.accentColor, accent.accentColor);
+            if (selected) {
+                // The reveal rebuilds the row. Place the new selection after it has real bounds.
+                view.addOnLayoutChangeListener((v, left, top, right, bottom, ol, ot, or, ob) -> {
+                    if (restoreFocus) v.requestFocus();
+                    HorizontalScrollView scroll = (HorizontalScrollView) v.getParent().getParent();
+                    int margin = Math.min(AndroidUtilities.dp(52), Math.max(0, (scroll.getWidth() - v.getWidth()) / 2));
+                    int x = scroll.getScrollX();
+                    scroll.scrollTo(Math.max(right + margin - scroll.getWidth(), Math.min(x, left - margin)), 0);
+                });
+            }
+            view.setFocusable(true);
             view.setOnClickListener(v -> {
                 if (accent.id != Theme.getCurrentTheme().currentAccentId) {
                     Theme.switchThemeWithReveal(theme, false, accent.id, v);
