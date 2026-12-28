@@ -31,10 +31,13 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
+import org.robolectric.shadows.ShadowLog
 import org.telegram.messenger.ApplicationLoader
 import org.telegram.ui.ActionBar.AlertDialog
 import org.telegram.ui.Cells.TextCheckCell
 import org.telegram.ui.MainTabsLayout
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * The linux.do preference screens.
@@ -139,6 +142,98 @@ internal class PreferencesTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    @Test
+    fun aLateRefusalDoesNotUndoAnotherPreference() = overlappingPrivacyWrites(refusalFirst = false)
+
+    @Test
+    fun aLateSuccessDoesNotRestoreARefusedPreference() = overlappingPrivacyWrites(refusalFirst = true)
+
+    private fun overlappingPrivacyWrites(refusalFirst: Boolean) {
+        val shell = bootToSettings()
+        clickNamedRow("资料可见性与私信")
+        val visibility = "隐藏公开资料与在线状态"
+        val messages = "允许用户给我发私信"
+        harness.await("both privacy switches") {
+            currentFragmentName(shell) == "PreferencesFragment" &&
+                checkRow(visibility)?.isChecked == false && checkRow(messages)?.isChecked == true
+        }
+        val path = "u/baba.json"
+        val releaseRefusal = CountDownLatch(1)
+        val releaseSuccess = CountDownLatch(1)
+        val both = CountDownLatch(2)
+        site.serveResponse(path) {
+            val first = both.count == 2L
+            both.countDown()
+            val response = MockResponse().setHeader("Content-Type", "application/json")
+            if (first) {
+                check(releaseRefusal.await(15, TimeUnit.SECONDS))
+                response.setResponseCode(422).setBody("""{"errors":["资料设置被拒绝"]}""")
+            } else {
+                check(releaseSuccess.await(15, TimeUnit.SECONDS))
+                response.setBody("""{"success":"OK"}""")
+            }
+        }
+        fun saved() = savesOf("allow_private_messages") == 1
+        fun refused() = (ShadowDialog.getLatestDialog() as? AlertDialog)?.isShowing == true
+        try {
+            clickRow(visibility)
+            harness.await("the first write") { both.count == 1L }
+            clickRow(messages)
+            harness.await("the independent write") { both.count == 0L }
+            if (refusalFirst) releaseRefusal.countDown() else releaseSuccess.countDown()
+            harness.await("the unblocked callback") {
+                if (refusalFirst) refused() else saved()
+            }
+            harness.idleClock(500)
+            harness.layoutApp()
+            assertFalse("the other callback must not reset messages", checkRow(messages)!!.isChecked)
+            assertEquals(!refusalFirst, checkRow(visibility)!!.isChecked)
+        } finally {
+            releaseRefusal.countDown()
+            releaseSuccess.countDown()
+        }
+        harness.await("both callbacks") { refused() && saved() }
+        harness.idleClock(500)
+        harness.layoutApp()
+        assertFalse("visibility was refused", checkRow(visibility)!!.isChecked)
+        assertFalse("messages were saved", checkRow(messages)!!.isChecked)
+        assertEquals(listOf("hide_profile=true", "allow_private_messages=false"), site.requestBodiesFor(path))
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun aPendingSwitchIgnoresRepeatTapsUntilSaved() {
+        bootToSettings()
+        clickNamedRow("资料可见性与私信")
+        val visibility = "隐藏公开资料与在线状态"
+        harness.await("the visibility switch") { checkRow(visibility)?.isChecked == false }
+        val path = "u/baba.json"
+        val release = CountDownLatch(1)
+        site.serveResponse(path) {
+            check(release.await(15, TimeUnit.SECONDS))
+            MockResponse().setHeader("Content-Type", "application/json").setBody("""{"success":"OK"}""")
+        }
+        try {
+            clickRow(visibility)
+            harness.await("the pending write") { site.requestBodiesFor(path).size == 1 }
+            clickRow(visibility)
+            harness.idleClock(500)
+            harness.layoutApp()
+            assertTrue("the pending value still shows", checkRow(visibility)!!.isChecked)
+        } finally {
+            release.countDown()
+        }
+        harness.await("the first save") { savesOf("hide_profile") == 1 }
+        clickRow(visibility)
+        harness.await("the next save") { savesOf("hide_profile") == 2 }
+        assertEquals(listOf("hide_profile=true", "hide_profile=false"), site.requestBodiesFor(path))
+        harness.assertNoTelegramSideEffects()
+    }
+
+    private fun savesOf(field: String) = ShadowLog.getLogsForTag("NativeDoPreferences").count {
+        it.msg == "event=saved field=$field"
+    }
+
     /**
      * 活动摘要 is one choice over two site fields. The failure modes: "never" written as a
      * frequency of 0 (the site rejects it) or leaving `email_digests` on, and a frequency chosen
@@ -156,7 +251,7 @@ internal class PreferencesTest {
 
         clickRow("活动摘要")
         pickDialogItem("从不")
-        harness.await("the first write") { site.requestBodiesFor("u/baba.json").size == 1 }
+        harness.await("the first digest save") { savesOf("email_digests") == 1 }
         clickRow("活动摘要")
         pickDialogItem("每天")
         harness.await("the second write") { site.requestBodiesFor("u/baba.json").size == 2 }

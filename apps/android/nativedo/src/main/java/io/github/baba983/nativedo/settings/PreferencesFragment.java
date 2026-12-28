@@ -96,6 +96,7 @@ public class PreferencesFragment extends BaseFragment {
     private AppContainer container;
     private String username = "";
     private UserPreferences preferences;
+    private final Map<String, String> pendingFields = new LinkedHashMap<>();
     private boolean loading = true;
     private boolean failed;
 
@@ -224,6 +225,7 @@ public class PreferencesFragment extends BaseFragment {
             return;
         }
 
+        UserPreferences preferences = withFields(pendingFields);
         if (mode == MODE_DEVICES) {
             java.util.List<io.github.baba983.nativedo.core.model.LoginDevice> current = new ArrayList<>();
             java.util.List<io.github.baba983.nativedo.core.model.LoginDevice> others = new ArrayList<>();
@@ -382,6 +384,7 @@ public class PreferencesFragment extends BaseFragment {
                         EMAIL_LEVEL_LABELS, preferences.getEmailMessagesLevel());
                 break;
             case ROW_DIGEST:
+                if (pendingFields.containsKey("email_digests")) return;
                 choose("活动摘要", DIGEST_VALUES, DIGEST_LABELS, digestValue(preferences), value -> {
                     // The site's own page shows one "never" choice for two fields: it switches the
                     // summary off and leaves the frequency alone, or switches it on at a frequency.
@@ -541,27 +544,32 @@ public class PreferencesFragment extends BaseFragment {
     }
 
     private void chooseField(String title, String field, int[] values, String[] labels, int current) {
+        if (pendingFields.containsKey(field)) return;
         choose(title, values, labels, current,
                 value -> write(Collections.singletonMap(field, String.valueOf(value))));
     }
 
-    /**
-     * Draws the new values at once and puts them back when the site does not confirm the write.
-     * A row left changed after a refused write is the one wrong answer this screen must not give -
-     * the reader would believe the site holds a setting it never took.
-     */
-    private void write(Map<String, String> fields) {
-        UserPreferences before = preferences;
+    private UserPreferences withFields(Map<String, String> fields) {
         UserPreferences updated = preferences;
         for (Map.Entry<String, String> field : fields.entrySet()) {
             updated = updated.withField(field.getKey(), field.getValue());
         }
-        preferences = updated;
+        return updated;
+    }
+
+    /** Draw pending fields over the confirmed values. A refusal drops only this row's overlay. */
+    private void write(Map<String, String> fields) {
+        if (!Collections.disjoint(pendingFields.keySet(), fields.keySet())) return;
+        pendingFields.putAll(fields);
         notifyRowsChanged();
         PreferencesLoader.INSTANCE.save(container, username, fields,
-                () -> kotlin.Unit.INSTANCE,
+                () -> {
+                    preferences = withFields(fields);
+                    pendingFields.keySet().removeAll(fields.keySet());
+                    return kotlin.Unit.INSTANCE;
+                },
                 error -> {
-                    preferences = before;
+                    pendingFields.keySet().removeAll(fields.keySet());
                     notifyRowsChanged();
                     showSaveFailure(error);
                     return kotlin.Unit.INSTANCE;
