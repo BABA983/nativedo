@@ -2,12 +2,16 @@
 package io.github.baba983.nativedo.profile;
 
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.FrameLayout;
+
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.FileLog;
@@ -37,8 +41,8 @@ import io.github.baba983.nativedo.topic.DiscourseLoader;
  * {@code TelegramQRCodeWriter} - and its layout: the round avatar above the white card, the card
  * with the QR and the {@code @username} line under it, the close button on top, and the same
  * background pair upstream paints under its motion gradient (QrActivity.java:311: dark
- * {@code 0xFF121A2A}, light {@code 0xFF9BC38F}). The theme chooser, the share/scan buttons, the
- * timer token and the logo animation are Telegram-only and are left out.</p>
+ * {@code 0xFF121A2A}, light {@code 0xFF9BC38F}). The current {@code QrShareActivity} resolves
+ * account links and loads server backdrops. Share the forum link directly instead.</p>
  */
 public class ProfileQrFragment extends BaseFragment {
 
@@ -55,6 +59,7 @@ public class ProfileQrFragment extends BaseFragment {
     private TLRPC.User avatarUser;
     private BackupImageView avatarView;
     private ProfileQrView qrView;
+    private Insets systemBars = Insets.NONE;
 
     /** The QR screen for one profile: [url] is the link the QR encodes. */
     public static ProfileQrFragment forProfile(String username, String displayName, String avatarTemplate, String url) {
@@ -95,11 +100,20 @@ public class ProfileQrFragment extends BaseFragment {
         actionBar.setBackButtonImage(R.drawable.ic_ab_back);
         actionBar.backButtonImageView.setColorFilter(
                 new PorterDuffColorFilter(0xffffffff, PorterDuff.Mode.SRC_IN));
+        actionBar.createMenu().addItem(1, R.drawable.msg_share).setContentDescription("分享个人主页");
         actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
                 if (id == -1) {
                     finishFragment();
+                } else if (id == 1 && getParentActivity() != null) {
+                    Intent share = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, getLink());
+                    try {
+                        getParentActivity().startActivity(Intent.createChooser(share, null));
+                    } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
+                        org.telegram.ui.Components.BulletinFactory.of(ProfileQrFragment.this)
+                                .createErrorBulletin("无法打开分享菜单").show();
+                    }
                 }
             }
         });
@@ -116,23 +130,42 @@ public class ProfileQrFragment extends BaseFragment {
             @Override
             protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
                 super.onLayout(changed, left, top, right, bottom);
-                int width = getMeasuredWidth();
-                int height = getMeasuredHeight();
+                int width = getMeasuredWidth() - systemBars.left - systemBars.right;
+                int insetTop = Math.max(AndroidUtilities.statusBarHeight, systemBars.top);
+                int height = getMeasuredHeight() - insetTop - systemBars.bottom;
                 int cardWidth = qrView.getMeasuredWidth();
                 int cardHeight = qrView.getMeasuredHeight();
-                int cardLeft = (width - cardWidth) / 2;
-                int cardTop = AndroidUtilities.statusBarHeight
-                        + (height - AndroidUtilities.statusBarHeight - cardHeight - AndroidUtilities.dp(48)) / 2
-                        + AndroidUtilities.dp(48 + 4);
+                // Scale both around the card's top edge. Re-encoding at a smaller width would
+                // leave the fixed text and quiet zone competing with the code in short windows.
+                int overlap = AndroidUtilities.dp(48);
+                int gap = AndroidUtilities.dp(8);
+                float scale = Math.max(0f, Math.min(1f, Math.min((width - 2f * gap) / cardWidth,
+                        (height - 2f * gap) / (cardHeight + overlap))));
+                int center = systemBars.left + width / 2;
+                int cardLeft = center - cardWidth / 2;
+                int cardTop = insetTop + Math.round((height - (cardHeight - overlap) * scale) / 2f);
+                qrView.setPivotX(cardWidth / 2f);
+                qrView.setPivotY(0);
+                qrView.setScaleX(scale);
+                qrView.setScaleY(scale);
                 qrView.layout(cardLeft, cardTop, cardLeft + cardWidth, cardTop + cardHeight);
                 if (avatarView != null) {
-                    int avatarLeft = (width - avatarView.getMeasuredWidth()) / 2;
-                    int avatarTop = cardTop - AndroidUtilities.dp(48);
+                    int avatarLeft = center - avatarView.getMeasuredWidth() / 2;
+                    int avatarTop = cardTop - overlap;
+                    avatarView.setPivotX(avatarView.getMeasuredWidth() / 2f);
+                    avatarView.setPivotY(overlap);
+                    avatarView.setScaleX(scale);
+                    avatarView.setScaleY(scale);
                     avatarView.layout(avatarLeft, avatarTop,
                             avatarLeft + avatarView.getMeasuredWidth(), avatarTop + avatarView.getMeasuredHeight());
                 }
             }
         };
+        ViewCompat.setOnApplyWindowInsetsListener(rootLayout, (view, insets) -> {
+            systemBars = AndroidUtilities.getDefaultWindowInsets(insets, false);
+            view.requestLayout();
+            return insets;
+        });
         // QrActivity.java:307-313: the colour the motion gradient is painted over.
         rootLayout.setBackgroundColor(dark ? 0xFF121A2A : 0xFF9BC38F);
         rootLayout.setContentDescription(LocaleController.getString(R.string.QrCode));

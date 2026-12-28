@@ -273,6 +273,23 @@ internal class ProfileTabsTest {
         harness.await("the long profile QR") { harness.topFragment() === longCard }
         harness.layoutApp()
         checkQr("profile-qr-long", link, 4)
+        val metrics = harness.context.resources.displayMetrics
+        val width = metrics.widthPixels
+        val height = metrics.heightPixels
+        try {
+            metrics.widthPixels = AndroidUtilities.dp(640f)
+            metrics.heightPixels = AndroidUtilities.dp(360f)
+            harness.layoutApp()
+            checkQr("profile-qr-landscape", link, 4)
+            val share = longCard.actionBar.createMenu().getItem(1)
+            assertTrue(share.isShown && share.performClick())
+            val chooser = org.robolectric.Shadows.shadowOf(harness.activity).nextStartedActivity
+            val send = chooser.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!
+            assertEquals(link, send.getStringExtra(Intent.EXTRA_TEXT))
+        } finally {
+            metrics.widthPixels = width
+            metrics.heightPixels = height
+        }
 
         // A pushed profile is a step, not the reader's tab: back arrow, no QR.
         harness.present(ProfileFragment.forUser("baba", "Baba"))
