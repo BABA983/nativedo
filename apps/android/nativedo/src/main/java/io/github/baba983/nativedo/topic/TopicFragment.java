@@ -3221,7 +3221,8 @@ public class TopicFragment extends BaseFragment
         if (threadMode || topicSearch != null || showingCachedContent || reading.isOnlyOp()) {
             return false;
         }
-        if (textSelectionHelper != null && textSelectionHelper.isInSelectionMode()) {
+        if (picks.isActive() || listView.hasTextSelection()
+                || (composerTools != null && !composerTools.canBeginSlide())) {
             return false;
         }
         if (composer != null && composer.getEditField() != null
@@ -3270,6 +3271,11 @@ public class TopicFragment extends BaseFragment
             // The screen left, or another window replaced this one, while the card settled: the
             // release belongs to a screen nobody is looking at.
             if (!reading.isCurrent(generation) || listView == null) {
+                return;
+            }
+            if (!canPullNextTopic()) {
+                nextTopicNavigationStarted = false;
+                listView.cancelNextTopicPull();
                 return;
             }
             openNextTopic(candidate);

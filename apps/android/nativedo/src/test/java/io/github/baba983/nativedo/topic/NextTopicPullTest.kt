@@ -286,6 +286,76 @@ internal class NextTopicPullTest {
     }
 
     @Test
+    @Config(shadows = [ComposerVoiceHostTest.HostFfmpegLibrary::class])
+    fun anUnsentRecordingSurvivesAPullAtTheEnd() {
+        serveWholeTopicWithSuggestions()
+        serveNextTopic()
+        val fragment = openTopic()
+        awaitWholeStream(fragment)
+        val voice = fragment.voiceControllerForTest()!!
+        val file = java.io.File(harness.activity.cacheDir, "voice-alpha.m4a")
+        file.writeBytes(javaClass.classLoader!!.getResourceAsStream("voice-editor/${file.name}")!!.use { it.readBytes() })
+        org.robolectric.Shadows.shadowOf(org.robolectric.RuntimeEnvironment.getApplication())
+            .grantPermissions(android.Manifest.permission.RECORD_AUDIO)
+        voice.recorderFactoryForTest = {
+            object : io.github.baba983.nativedo.core.media.VoiceRecorder {
+                override var isRecording = false
+                override fun start(): Boolean { isRecording = true; return true }
+                override fun stop(): io.github.baba983.nativedo.core.media.VoiceRecording {
+                    isRecording = false
+                    return io.github.baba983.nativedo.core.media.VoiceRecording(file, file.name, "audio/mp4", 1523)
+                }
+                override fun abort() { isRecording = false; file.delete() }
+                override fun release() = Unit
+            }
+        }
+        fun mic(action: Int) {
+            val button = composer().audioVideoButtonContainer
+            val now = android.os.SystemClock.uptimeMillis()
+            val event = MotionEvent.obtain(now, now, action, button.width / 2f, button.height / 2f, 0)
+            button.dispatchTouchEvent(event)
+            event.recycle()
+            harness.idleClock(800)
+        }
+        settleAtTheEnd()
+        mic(MotionEvent.ACTION_DOWN)
+        assertTrue(composer().isRecordingAudioVideo)
+        dragUp(1400f, MotionEvent.ACTION_UP)
+        harness.idleClock(700)
+        assertEquals(TOPIC_ID, topicIdOnTop())
+        assertTrue(composer().isRecordingAudioVideo)
+        mic(MotionEvent.ACTION_UP)
+        settleAtTheEnd()
+        assertTrue(composer().hasAudioToSend())
+        dragUp(1400f, MotionEvent.ACTION_UP)
+        harness.idleClock(700)
+        assertEquals(TOPIC_ID, topicIdOnTop())
+        assertTrue(file.exists() && composer().hasAudioToSend())
+        assertTrue(site.requestPaths.none { it == "uploads.json" || it == "t/$NEXT_TOPIC_ID.json" })
+    }
+
+    @Test
+    fun selectingPostsKeepsThePullAway() {
+        serveWholeTopicWithSuggestions()
+        serveNextTopic()
+        val fragment = openTopic()
+        awaitWholeStream(fragment)
+        settleAtTheEnd()
+        val cell = viewsUnder(postList()).filterIsInstance<org.telegram.ui.Cells.ChatMessageCell>().last()
+        cell.delegate.didLongPress(cell, 0f, 0f)
+        io.github.baba983.nativedo.harness.clickMenuItem(latestItemOptionsMenu(harness.activity), "选择")
+        harness.idleClock(400)
+        assertTrue(fragment.actionBar.isActionModeShowed)
+        dragUp(1400f, MotionEvent.ACTION_UP)
+        harness.idleClock(700)
+        assertEquals(TOPIC_ID, topicIdOnTop())
+        assertTrue(fragment.actionBar.isActionModeShowed)
+        back()
+        assertEquals(TOPIC_ID, topicIdOnTop())
+        assertTrue(!fragment.actionBar.isActionModeShowed)
+    }
+
+    @Test
     fun aComposerDraftKeepsThePullAway() {
         serveWholeTopicWithSuggestions()
         serveNextTopic()
