@@ -865,9 +865,12 @@ internal class ChatChannelTest {
         assertEquals("the list has no size yet", 0, list.height)
         sizeless.countDown()
         harness.await("the window") { fragment.messageCount() == 25 }
+        harness.idleClock(300)
+        assertFalse("a zero-height tail is not visible", "chat/api/channels/71/read.json" in site.requestPaths)
 
         list.layoutParams = list.layoutParams.apply { this.height = height }
         harness.await("the newest message on screen") { cellOf(fragment, 9025L) != null }
+        harness.await("credit after layout") { "chat/api/channels/71/read.json" in site.requestPaths }
         harness.idleClock(300)
         assertEquals(
             "only the newest window was asked for",
@@ -1151,7 +1154,8 @@ internal class ChatChannelTest {
         val gate = java.util.concurrent.CountDownLatch(1)
         site.serveMessageBusPoll {
             gate.await(5, java.util.concurrent.TimeUnit.SECONDS)
-            busBatch(busMessage("/chat/71", 5002L, chatSent(9101L, "在底部收到的新消息", "baba", 7L)))
+            busBatch(busMessage("/chat/71", 5002L, chatSent(9101L, "在底部收到的新消息", "baba", 7L)
+                .replace("T10:00:00", "T09:25:00")))
         }
 
         val fragment = openChannel(71L, "站点反馈")
@@ -1313,6 +1317,95 @@ internal class ChatChannelTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    @Test fun unreadInsideLatestWindow() = unreadBoundary(49)
+    @Test fun unreadAtPageSeam() = unreadBoundary(50)
+    @Test fun unreadOneBeforePageSeam() = unreadBoundary(51)
+    @Test fun unreadBeforeAnOwnMessageAtPageSeam() = unreadBoundary(80)
+
+    // A page beginning with our own message does not prove the following one is the first unread.
+    private fun unreadBoundary(count: Int) {
+        val lastRead = 9050L - count
+        serveJoinedChannel(lastRead)
+        site.serveResponseByQuery("chat/api/channels/71/messages.json") { query ->
+            val past = query.contains("direction=past")
+            val page = org.json.JSONObject(window(if (past) 8951 else 9001, 50, past = !past, future = false))
+            val messages = page.getJSONArray("messages")
+            val alice = messages.getJSONObject(1).getJSONObject("user")
+            for (i in 0 until messages.length()) {
+                if (past || count != 80 || i != 0) messages.getJSONObject(i).put("user", alice)
+            }
+            MockResponse().setHeader("Content-Type", "application/json").setBody(page.toString())
+        }
+        val fragment = openChannel(71, "站点反馈")
+        val list = fragment.listViewForTest()
+        val manager = list.layoutManager as androidx.recyclerview.widget.LinearLayoutManager
+        harness.await("latest window") { fragment.messageCount() >= 50 }
+        harness.idleClock(500)
+        harness.layoutApp()
+        if (count >= 50) {
+            assertNotNull("unknown boundary keeps the latest entry", cellOf(fragment, 9050))
+            manager.scrollToPositionWithOffset(0, 0)
+        }
+        harness.await("past window") { harness.layoutApp(); fragment.messageCount() == 100 }
+        harness.idleClock(300)
+        harness.layoutApp()
+        val bar = AndroidUtilities.dp(40f)
+        if (count == 49) {
+            assertEquals("prepending preserves the bar's offset", list.paddingTop + bar, cellOf(fragment, 9002)!!.top)
+            assertFalse("tail unseen", "chat/api/channels/71/read.json" in site.requestPaths)
+        } else {
+            assertEquals("prepending preserves the message pixel", list.paddingTop, cellOf(fragment, 9001)!!.top)
+        }
+        manager.scrollToPositionWithOffset((lastRead + 1 - 8951).toInt(), 0)
+        harness.layoutApp()
+        val first = cellOf(fragment, lastRead + 1)!!
+        assertEquals("bar on the real boundary", bar, first.top - manager.getDecoratedTop(first))
+        assertFalse("the unread bar breaks a run", first.isPinnedTop)
+        if (count == 49) {
+            fun checkOneAvatar(name: String) {
+                harness.renderApp(name)
+                val faces = (0 until list.childCount).mapNotNull {
+                    (list.getChildAt(it) as? org.telegram.ui.Cells.ChatMessageCell)?.avatarImage
+                }.filter { it.visible && it.imageY >= list.paddingTop && it.imageY < list.height - list.paddingBottom }
+                assertEquals("one face follows the visible run", 1, faces.size)
+                assertTrue(faces.single().imageY + faces.single().imageHeight <= list.height - list.paddingBottom)
+            }
+            assertNull(cellOf(fragment, 9050))
+            checkOneAvatar("channel-group-scrolled")
+            list.scrollToPosition(manager.itemCount - 1)
+            harness.await("group tail") { cellOf(fragment, 9050) != null }
+            checkOneAvatar("channel-group-tail")
+            harness.await("visible tail credited") { "chat/api/channels/71/read.json" in site.requestPaths }
+        }
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test fun consecutiveMessagesRespectFiveMinutesAndLocalMidnight() {
+        serveJoinedChannel()
+        val page = org.json.JSONObject(messagesFixture(6))
+        val messages = page.getJSONArray("messages")
+        val alice = messages.getJSONObject(1).getJSONObject("user")
+        val local = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US)
+        val utc = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US)
+        utc.timeZone = java.util.TimeZone.getTimeZone("UTC")
+        listOf("02 23:44:59", "02 23:49:58", "02 23:54:58", "02 23:59:59", "03 00:00:01", "03 00:00:02")
+            .forEachIndexed { i, time ->
+                val row = messages.getJSONObject(i).put("created_at", utc.format(local.parse("2026-10-$time")!!))
+                if (i < 5) row.put("user", alice) else row.put("user", org.json.JSONObject("""{"id":9,"username":"bob"}"""))
+            }
+        site.serveJson("chat/api/channels/71/messages.json", page.toString())
+        val fragment = openChannel(71, "站点反馈")
+        harness.await("grouped messages") { cellOf(fragment, 9006) != null }
+        harness.idleClock(400)
+        harness.renderApp("chat-group-boundaries")
+        val midnight = cellOf(fragment, 9005)!!
+        assertEquals(AndroidUtilities.dp(40f), midnight.top - fragment.listViewForTest().layoutManager!!.getDecoratedTop(midnight))
+        for ((i, joined) in listOf(true, true, false, false, false).withIndex()) {
+            assertEquals("bottom of ${9001 + i}", joined, cellOf(fragment, 9001L + i)!!.isPinnedBottom)
+            assertEquals("top of ${9002 + i}", joined, cellOf(fragment, 9002L + i)!!.isPinnedTop)
+        }
+    }
+
     /**
      * A channel with more unread messages than a screen opens on Telegram's unread bar, above the
      * first one, as ChatActivity does. Failure modes: opening at the newest and skipping what the
@@ -1392,6 +1485,28 @@ internal class ChatChannelTest {
         assertSame("and the model behind it", untouchedMessage, fragment.chatMessageForTest(0))
         assertSame("a neighbouring row is not rebuilt either", neighbourObject, fragment.bubbleForTest(3))
         harness.assertNoTelegramSideEffects()
+    }
+
+    @Test fun deletingTheUnreadBoundarySkipsOurOwnMessages() {
+        serveJoinedChannel(lastRead = 9001)
+        site.serveJson("chat/api/channels/71/messages.json", messagesFixture(6))
+        site.serveBootstrap()
+        val gate = java.util.concurrent.CountDownLatch(1)
+        site.serveMessageBusPoll {
+            gate.await(5, java.util.concurrent.TimeUnit.SECONDS)
+            busBatch(busMessage("/chat/71", 5201L, """{"type":"delete","deleted_id":9002}"""))
+        }
+        val fragment = openChannel(71, "站点反馈")
+        val manager = fragment.listViewForTest().layoutManager!!
+        fun space(id: Long) = cellOf(fragment, id)!!.let { it.top - manager.getDecoratedTop(it) }
+        harness.await("first unread") { cellOf(fragment, 9002) != null }
+        assertEquals(AndroidUtilities.dp(40f), space(9002))
+        gate.countDown()
+        harness.await("boundary removed") { fragment.messageCount() == 5 }
+        harness.idleClock(500)
+        harness.layoutApp()
+        assertEquals(0, space(9003))
+        assertEquals(AndroidUtilities.dp(40f), space(9004))
     }
 
     /** A deletion removes its own row; every other message keeps its object and place. */

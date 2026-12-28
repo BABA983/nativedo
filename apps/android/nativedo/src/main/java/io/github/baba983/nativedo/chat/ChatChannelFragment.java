@@ -292,15 +292,14 @@ public class ChatChannelFragment extends BaseFragment {
     private final java.util.HashSet<Long> confirmedIds = new java.util.HashSet<>();
     /**
      * The first message the reader had not read when the channel opened, which ChatActivity marks
-     * with its "unread messages" bar and opens on; 0 when there is none. Decided once per entry
-     * from the membership's {@code last_read_message_id}, before this visit credits anything.
+     * with its "unread messages" bar. The opening cursor stays fixed even if this visit credits
+     * the tail before a past page reveals the boundary.
      */
     private long firstUnreadId;
-    private boolean unreadDecided;
-    /** Whether this visit has credited the newest as read; landing on the bar does not. */
-    private boolean newestCredited;
-    /** Upstream's own bar, drawn by the list's decoration above [firstUnreadId]'s row. */
-    private org.telegram.ui.Cells.ChatUnreadCell unreadDivider;
+    private Long openingLastRead;
+    /** Highest message already credited by this visit. */
+    private long creditedId;
+    private boolean creditAfterLayout;
     private io.github.baba983.nativedo.feature.chat.data.ChatDraftKey draftOwner;
     private final NotificationCenter.NotificationCenterDelegate themeObserver =
             (id, account, args) -> AndroidUtilities.runOnUIThread(this::updateColors);
@@ -439,44 +438,54 @@ public class ChatChannelFragment extends BaseFragment {
         });
         listView.setLayoutManager(chatLayoutManager);
         listView.setAdapter(new MessageAdapter());
-        unreadDivider = new org.telegram.ui.Cells.ChatUnreadCell(context, getResourceProvider());
+        var unreadDivider = new org.telegram.ui.Cells.ChatUnreadCell(context, getResourceProvider());
         unreadDivider.setText("未读消息");
-        // The bar is not a row: rows stay one per message, and the bar takes the space above one.
+        var dateDivider = new ChatActionCell(context, false, new DatePillThemeProvider());
+        dateDivider.setInvalidateColors(true);
+        // Keep one adapter position per site message. Both separators belong to the row below.
         listView.addItemDecoration(new RecyclerView.ItemDecoration() {
             @Override
             public void getItemOffsets(@NonNull android.graphics.Rect outRect, @NonNull View view,
                     @NonNull RecyclerView parent, @NonNull RecyclerView.State state) {
-                int row = unreadRow();
-                if (row >= 0 && parent.getChildAdapterPosition(view) == row) {
-                    outRect.top = AndroidUtilities.dp(40);
-                }
+                outRect.top = separatorHeight(parent.getChildAdapterPosition(view) - messageRowOffset());
             }
 
             @Override
             public void onDraw(@NonNull android.graphics.Canvas canvas, @NonNull RecyclerView parent,
                     @NonNull RecyclerView.State state) {
-                int row = unreadRow();
-                if (row < 0) return;
                 for (int i = 0; i < parent.getChildCount(); i++) {
                     View child = parent.getChildAt(i);
-                    if (parent.getChildAdapterPosition(child) != row) continue;
-                    if (unreadDivider.getWidth() != parent.getWidth()) {
-                        unreadDivider.measure(
-                                View.MeasureSpec.makeMeasureSpec(parent.getWidth(), View.MeasureSpec.EXACTLY),
-                                View.MeasureSpec.makeMeasureSpec(AndroidUtilities.dp(40), View.MeasureSpec.EXACTLY));
-                        unreadDivider.layout(0, 0, parent.getWidth(), unreadDivider.getMeasuredHeight());
+                    int index = parent.getChildAdapterPosition(child) - messageRowOffset();
+                    int height = separatorHeight(index);
+                    if (height == 0) continue;
+                    float y = child.getY() - height;
+                    if (startsDay(index)) {
+                        dateDivider.setCustomDate(bubbles.get(index).messageOwner.date, false, false);
+                        drawDivider(canvas, dateDivider, parent.getWidth(), y);
+                        y += AndroidUtilities.dp(40);
                     }
-                    canvas.save();
-                    canvas.translate(0, child.getTop() + child.getTranslationY() - unreadDivider.getHeight());
-                    unreadDivider.draw(canvas);
-                    canvas.restore();
+                    if (chatMessages.get(index).getId() == firstUnreadId) drawDivider(canvas, unreadDivider, parent.getWidth(), y);
                 }
+            }
+
+            private void drawDivider(android.graphics.Canvas canvas, View cell, int width, float y) {
+                int height = AndroidUtilities.dp(40);
+                if (cell.getWidth() != width || cell.isLayoutRequested()) {
+                    cell.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+                    cell.layout(0, 0, width, cell.getMeasuredHeight());
+                }
+                float top = y + (height - cell.getHeight()) / 2f;
+                if (cell instanceof ChatActionCell date) date.setVisiblePart(top, listView.getHeight());
+                canvas.save();
+                canvas.translate(0, top);
+                cell.draw(canvas);
+                canvas.restore();
             }
         });
         listView.setVerticalScrollBarEnabled(false);
         listView.setClipToPadding(false);
         listView.setAvatarSource(senderId -> users.get(senderId));
-        listView.setSwipeReplyListener(this::onSwipeReply);
         // ChatActivity's quick reaction; the site's default is the heart.
         listView.setDoubleTapListener(cell -> {
             int index = bubbles.indexOf(cell.getMessageObject());
@@ -498,6 +507,12 @@ public class ChatChannelFragment extends BaseFragment {
             if (!(view instanceof ChatMessageCell cell)) return false;
             cellDelegate.didLongPress(cell, 0, 0);
             return true;
+        });
+        listView.addOnLayoutChangeListener((view, l, t, r, b, oldL, oldT, oldR, oldB) -> {
+            if (creditAfterLayout && view == listView && b - t > view.getPaddingTop() + view.getPaddingBottom()) {
+                creditAfterLayout = false;
+                markNewestReadIfSeen();
+            }
         });
         listView.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
@@ -521,10 +536,10 @@ public class ChatChannelFragment extends BaseFragment {
                 loadNewerIfNeeded();
                 // Reaching the newest is what makes the arrivals seen; the count and its button go.
                 if (isAtBottom() && !canLoadMoreFuture
-                        && (pendingCount > 0 || returnToMessageId != null || firstUnreadId != 0 && !newestCredited)) {
+                        && (pendingCount > 0 || returnToMessageId != null || firstUnreadId != 0 && creditedId == 0)) {
                     returnToMessageId = null;
                     clearPending();
-                    markNewestRead();
+                    markNewestReadIfSeen();
                 }
                 updatePendingVisibility();
                 if (dy != 0 && !followingComposer) {
@@ -884,13 +899,12 @@ public class ChatChannelFragment extends BaseFragment {
 
     @Override
     public boolean canBeginSlide() {
-        return super.canBeginSlide() && (selection == null || !selection.isInSelectionMode())
-                && (composerTools == null || composerTools.canBeginSlide());
+        return super.canBeginSlide() && onBackPressed(false) && (composerTools == null || composerTools.canBeginSlide());
     }
 
     @Override
     public boolean isSwipeBackEnabled(android.view.MotionEvent event) {
-        return super.isSwipeBackEnabled(event) && (selection == null || !selection.isInSelectionMode());
+        return super.isSwipeBackEnabled(event) && canBeginSlide();
     }
 
     /**
@@ -1061,8 +1075,9 @@ public class ChatChannelFragment extends BaseFragment {
         users.clear();
         seenIds.clear();
         firstUnreadId = 0;
-        unreadDecided = false;
-        newestCredited = false;
+        openingLastRead = null;
+        creditedId = 0;
+        creditAfterLayout = false;
         canLoadMorePast = false;
         canLoadMoreFuture = false;
         loading = false;
@@ -1314,7 +1329,6 @@ public class ChatChannelFragment extends BaseFragment {
         }
         boolean wasEmpty = chatMessages.isEmpty();
         boolean wasAtBottom = isAtBottom();
-        int before = chatMessages.size();
         if (replace) {
             chatMessages.clear();
             bubbles.clear();
@@ -1322,15 +1336,7 @@ public class ChatChannelFragment extends BaseFragment {
             seenIds.clear();
         }
         int added = 0;
-        if (replace) {
-            for (ChatMessage message : page.getMessages()) {
-                if (seenIds.add(message.getId())) {
-                    chatMessages.add(message);
-                    added++;
-                }
-            }
-        } else if (newer) {
-            // A newer window below a window read around an older message: appended in order.
+        if (replace || newer) {
             for (ChatMessage message : page.getMessages()) {
                 if (seenIds.add(message.getId())) {
                     chatMessages.add(message);
@@ -1352,10 +1358,17 @@ public class ChatChannelFragment extends BaseFragment {
         // paginated read, so a past page must not end a window's detachment from the live tail.
         if (replace || !newer) canLoadMorePast = page.getCanLoadMorePast();
         if (replace || newer) canLoadMoreFuture = page.getCanLoadMoreFuture();
+        if (replace && wasEmpty && landOnMessageId == null && !landOnTarget && channel != null
+                && channel.getCurrentUserMembership() != null) {
+            openingLastRead = channel.getCurrentUserMembership().getLastReadMessageId();
+        }
+        if (openingLastRead != null) decideUnreadDivider();
         placeOutgoing();
-        int grown = chatMessages.size() - before;
         rebuildBubbles();
         notifyRowsChanged();
+        // scrollToPositionWithOffset positions the decorated row. Preserve the message itself,
+        // even when the newly loaded page first establishes a divider above that very message.
+        boolean restoreAnchor = added > 0;
         if (replace) {
             startLiveUpdates();
             // A window that replaces the view keeps the reader's place unless they were already at
@@ -1364,8 +1377,9 @@ public class ChatChannelFragment extends BaseFragment {
             boolean follow = landOnTarget || wasEmpty || wasAtBottom;
             Long land = landOnMessageId;
             landOnMessageId = null;
-            if (wasEmpty && !unreadDecided && land == null && !landOnTarget) decideUnreadDivider();
-            int unreadRow = wasEmpty ? unreadRow() : -1;
+            creditAfterLayout = land == null && follow;
+            restoreAnchor = !follow && land == null;
+            int unreadRow = wasEmpty && !landOnTarget ? unreadRow() : -1;
             if (land != null) {
                 // A window read around a reply's original lands on it, never on the tail: nothing
                 // newer is credited as read by the jump.
@@ -1373,24 +1387,16 @@ public class ChatChannelFragment extends BaseFragment {
             } else if (unreadRow >= 0 && manager != null) {
                 // ChatActivity opens on its unread bar; a short unread run still ends at the newest.
                 manager.scrollToPositionWithOffset(unreadRow, 0);
-                listView.post(this::markNewestReadIfSeen);
             } else if (follow) {
                 scrollToNewest();
-                listView.post(this::markNewestReadIfSeen);
-            } else if (anchorMessageId != null && manager != null) {
-                int restored = indexOfMessage(anchorMessageId);
-                if (restored >= 0) {
-                    manager.scrollToPositionWithOffset(messageRowOffset() + restored, anchorTop);
-                }
-                // A refresh that kept the reader's place never credits the unseen tail as read.
             }
             // A fresh full window supersedes whatever arrivals the button was counting.
             clearPending();
-        } else if (newer && added > 0 && anchor >= 0 && manager != null) {
-            // Rows were added below the reader; the rows they are reading stay where they are.
-            manager.scrollToPositionWithOffset(anchor, anchorTop);
-        } else if (!newer && grown != 0 && anchor >= 0 && manager != null) {
-            manager.scrollToPositionWithOffset(anchor + grown, anchorTop);
+        }
+        if (restoreAnchor && anchorMessageId != null && manager != null) {
+            int restored = indexOfMessage(anchorMessageId);
+            if (restored >= 0) manager.scrollToPositionWithOffset(messageRowOffset() + restored,
+                    anchorTop - separatorHeight(restored));
         }
         showPending();
         // A prepended or replaced window moves the rows; re-read the capsule so it never names the
@@ -1714,12 +1720,13 @@ public class ChatChannelFragment extends BaseFragment {
                     @Override
                     public void onLayoutChange(View v, int left, int top, int right, int bottom,
                                                int oldLeft, int oldTop, int oldRight, int oldBottom) {
-                        if (listView.getHeight() <= 0) {
+                        if (v != listView || v.getHeight() <= 0) {
                             return;
                         }
                         listView.removeOnLayoutChangeListener(this);
                         if (!chatMessages.isEmpty()) {
                             listView.scrollToPosition(messageRowOffset() + chatMessages.size() - 1);
+                            creditAfterLayout = true;
                         }
                     }
                 });
@@ -1744,9 +1751,9 @@ public class ChatChannelFragment extends BaseFragment {
         return -1;
     }
 
-    private void markNewestRead() {
-        // A window that is not the live tail has no newest message to credit.
-        if (canLoadMoreFuture) {
+    private void markNewestReadIfSeen() {
+        // An empty or not-yet-laid-out list cannot scroll either. Require the matching bubble.
+        if (canLoadMoreFuture || isPaused() || isFinished || listView == null || !isAtBottom()) {
             return;
         }
         if (container == null || chatMessages.isEmpty() || channel == null || !channel.isJoined()
@@ -1757,23 +1764,16 @@ public class ChatChannelFragment extends BaseFragment {
         for (int index = chatMessages.size() - 1; index >= 0; index--) {
             long id = chatMessages.get(index).getId();
             if (id > 0) {
-                newestCredited = true;
+                if (id <= creditedId) return;
+                View row = listView.getLayoutManager().findViewByPosition(messageRowOffset() + index);
+                if (!(row instanceof ChatMessageCell cell) || cell.getMessageObject() != bubbles.get(index)
+                        || row.getTop() >= listView.getHeight() - listView.getPaddingBottom()
+                        || row.getBottom() <= listView.getPaddingTop()) return;
+                creditedId = id;
                 ChatLoader.markRead(container, channelId, id);
                 return;
             }
         }
-    }
-
-    /**
-     * Credits the newest message as read only when it is really in front of the reader. An arrival
-     * below a reader who is in history is not seen, and marking it read would silently clear a count
-     * the site keeps on the reader's behalf.
-     */
-    private void markNewestReadIfSeen() {
-        if (!isAtBottom()) {
-            return;
-        }
-        markNewestRead();
     }
 
     /** Announces the arrivals a history reader has not seen yet. */
@@ -1823,7 +1823,7 @@ public class ChatChannelFragment extends BaseFragment {
         }
         scrollToNewest();
         clearPending();
-        listView.post(this::markNewestRead);
+        creditAfterLayout = true;
     }
 
     /** The arrivals button floats over the composer at the trailing edge, lifted by its band. */
@@ -2569,29 +2569,42 @@ public class ChatChannelFragment extends BaseFragment {
             bubble.messageOwner.id = (int) acceptedId;
             bubble.messageOwner.send_state = MessageObject.MESSAGE_SEND_STATE_SENT;
             invalidateRow(messageRowOffset() + index);
-            if (isAtBottom()) markNewestRead();
+            markNewestReadIfSeen();
         }
         if (index >= 0 && liveHolder == null) loadMessages(acceptedId, null, true, true);
     }
 
     /**
      * Where the unread bar goes: above the first message after the reader's last read one that is
-     * not their own. The first loaded message only marks that boundary when nothing older is left,
-     * since an older unread message would otherwise be hidden above the bar.
+     * not their own. Even a leading run of our own messages cannot establish that no earlier
+     * unread message exists. Wait until history covers the opening cursor or runs out.
      */
     private void decideUnreadDivider() {
-        unreadDecided = true;
-        firstUnreadId = 0;
-        io.github.baba983.nativedo.core.model.ChatMembership membership =
-                channel == null ? null : channel.getCurrentUserMembership();
-        Long lastRead = membership == null ? null : membership.getLastReadMessageId();
-        if (lastRead == null) return;
-        for (int index = 0; index < chatMessages.size(); index++) {
-            ChatMessage message = chatMessages.get(index);
-            if (message.getId() <= lastRead || isOwn(message)) continue;
-            if (index > 0 || !canLoadMorePast) firstUnreadId = message.getId();
-            return;
+        boolean covered = !canLoadMorePast;
+        for (ChatMessage message : chatMessages) {
+            if (message.getId() <= 0) continue;
+            if (message.getId() <= openingLastRead) {
+                covered = true;
+                continue;
+            }
+            if (!covered) return;
+            if (!isOwn(message)) {
+                firstUnreadId = message.getId();
+                break;
+            }
         }
+        if (firstUnreadId != 0 || !canLoadMoreFuture) openingLastRead = null;
+    }
+
+    private boolean startsDay(int index) {
+        return index > 0 && bubbles.get(index - 1).messageOwner.date > 0 && bubbles.get(index).messageOwner.date > 0
+                && bubbles.get(index - 1).dateKeyInt != bubbles.get(index).dateKeyInt;
+    }
+
+    private int separatorHeight(int index) {
+        if (stateUi != null || index < 0 || index >= bubbles.size()) return 0;
+        return (startsDay(index) ? AndroidUtilities.dp(40) : 0)
+                + (chatMessages.get(index).getId() == firstUnreadId ? AndroidUtilities.dp(40) : 0);
     }
 
     /** The adapter row the unread bar sits above, or -1 when there is none on the list. */
@@ -2626,6 +2639,7 @@ public class ChatChannelFragment extends BaseFragment {
         if (inputViews != null) {
             inputViews.setVisibility(canPost ? View.VISIBLE : View.GONE);
         }
+        if (listView != null) listView.setSwipeReplyListener(canPost && editingMessage == null ? this::onSwipeReply : null);
         applyListPadding();
     }
 
@@ -2748,6 +2762,7 @@ public class ChatChannelFragment extends BaseFragment {
         }
         replyTargetId = null;
         editingMessage = message;
+        listView.setSwipeReplyListener(null);
         composer.setFieldText(message.getMessage());
         bindEditPanel();
         composer.setFieldFocused();
@@ -2782,6 +2797,7 @@ public class ChatChannelFragment extends BaseFragment {
     private void endEdit() {
         CharSequence draft = draftBeforeEdit;
         forgetEdit();
+        updateComposerVisibility();
         // setFieldText synchronously saves the draft, including the current reply target.
         restoreDraftReplyTarget();
         if (replyTargetId == null && replyPanel != null) replyPanel.hide();
@@ -3135,7 +3151,7 @@ public class ChatChannelFragment extends BaseFragment {
             int position = messageRowOffset() + bubbles.size() - 1;
             adapter.notifyItemInserted(position);
             // The run boundary above the new message may have changed: its bottom pin is recomputed.
-            if (chatMessages.size() >= 2 && sameAuthor(chatMessages.size() - 2, chatMessages.size() - 1)) {
+            if (chatMessages.size() >= 2 && joinsPrevious(chatMessages.size() - 1)) {
                 invalidateRow(messageRowOffset() + bubbles.size() - 2);
             }
         }
@@ -3147,7 +3163,7 @@ public class ChatChannelFragment extends BaseFragment {
             clearPending();
         } else if (wasAtBottom) {
             scrollToNewest();
-            listView.post(this::markNewestRead);
+            creditAfterLayout = true;
             clearPending();
         } else {
             pendingCount++;
@@ -3171,12 +3187,23 @@ public class ChatChannelFragment extends BaseFragment {
         ChatMessage removed = chatMessages.remove(index);
         seenIds.remove(removed.getId());
         bubbles.remove(index);
+        if (deletedId == firstUnreadId) {
+            firstUnreadId = 0;
+            for (int i = index; i < chatMessages.size(); i++) {
+                ChatMessage candidate = chatMessages.get(i);
+                if (candidate.getId() > 0 && !isOwn(candidate)) {
+                    firstUnreadId = candidate.getId();
+                    break;
+                }
+            }
+        }
         if (index < bodies.size()) {
             bodies.remove(index);
         }
         MessageAdapter adapter = messageAdapter();
         if (adapter != null && stateUi == null) {
             adapter.notifyItemRemoved(messageRowOffset() + index);
+            listView.invalidateItemDecorations();
             if (index > 0) {
                 invalidateRow(messageRowOffset() + index - 1);
             }
@@ -3207,8 +3234,7 @@ public class ChatChannelFragment extends BaseFragment {
             cell.forceResetMessageObject();
             int index = adapterPosition - messageRowOffset();
             cell.setMessageObject(bubbles.get(index), null,
-                    index < bubbles.size() - 1 && sameAuthor(index, index + 1),
-                    index > 0 && sameAuthor(index - 1, index), false);
+                    joinsPrevious(index + 1), joinsPrevious(index), false);
             view.requestLayout();
             view.invalidate();
         }
@@ -3633,8 +3659,8 @@ public class ChatChannelFragment extends BaseFragment {
             }
             ChatMessageCell cell = (ChatMessageCell) holder.itemView;
             MessageObject message = bubbles.get(index);
-            boolean pinnedTop = index > 0 && sameAuthor(index - 1, index);
-            boolean pinnedBottom = index < bubbles.size() - 1 && sameAuthor(index, index + 1);
+            boolean pinnedTop = joinsPrevious(index);
+            boolean pinnedBottom = joinsPrevious(index + 1);
             cell.setMessageObject(message, null, pinnedBottom, pinnedTop, false);
             if (message.richLayout != null) {
                 message.richLayout.attach(cell);
@@ -3673,12 +3699,19 @@ public class ChatChannelFragment extends BaseFragment {
         }
     }
 
-    private boolean sameAuthor(int a, int b) {
-        ChatMessage first = chatMessages.get(a);
-        ChatMessage second = chatMessages.get(b);
-        String ua = first.getUser() == null ? "" : first.getUser().getUsername();
-        String ub = second.getUser() == null ? "" : second.getUser().getUsername();
-        return !ua.isEmpty() && ua.equals(ub);
+    private boolean joinsPrevious(int index) {
+        if (index <= 0 || index >= bubbles.size() || chatMessages.get(index).getId() == firstUnreadId) return false;
+        MessageObject before = bubbles.get(index - 1);
+        MessageObject after = bubbles.get(index);
+        // ChatActivity's five-minute runs stop at a date or unread separator.
+        if (before.isOutOwner() != after.isOutOwner() || before.dateKeyInt != after.dateKeyInt
+                || before.messageOwner.date <= 0 || after.messageOwner.date <= 0
+                || Math.abs(before.messageOwner.date - after.messageOwner.date) > 5 * 60) return false;
+        var a = chatMessages.get(index - 1).getUser();
+        var b = chatMessages.get(index).getUser();
+        if (a == null || b == null) return false;
+        if (a.getId() > 0 && b.getId() > 0) return a.getId() == b.getId();
+        return !a.getUsername().isEmpty() && a.getUsername().equals(b.getUsername());
     }
 
     /**
