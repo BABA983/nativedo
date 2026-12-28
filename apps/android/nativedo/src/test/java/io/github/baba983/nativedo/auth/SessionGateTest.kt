@@ -590,6 +590,22 @@ internal class SessionGateTest {
             .filterIsInstance<android.widget.TextView>().filter { it.isShown }.map { it.text.toString() }
         assertTrue("the failure is told in the app's language: $said",
             "打不开网页" in said && "网站返回错误 502" in said)
+        val panel = viewsUnder(harness.activity.window.decorView)
+            .filterIsInstance<org.telegram.ui.ArticleViewer.ErrorContainer>().single()
+        val labels = viewsUnder(panel.layout).filterIsInstance<android.widget.TextView>()
+        assertTrue(labels.size >= 3 && labels.all { it.currentTextColor == android.graphics.Color.BLACK && it.alpha >= .75f })
+        org.telegram.ui.ActionBar.Theme.switchThemeWithReveal(org.telegram.ui.ActionBar.Theme.getTheme("Night"), true, -1, panel)
+        harness.idleClock(800)
+        assertTrue(labels.all { it.currentTextColor == android.graphics.Color.WHITE })
+        shadow.webViewClient.onPageStarted(web, login, null)
+        shadow.webViewClient.onReceivedHttpError(web, mainFrame(login),
+            android.webkit.WebResourceResponse("text/html", "utf-8", 502, "Bad Gateway", emptyMap(), null))
+        harness.idleClock(400)
+        harness.renderApp("login-failed-dark")
+        assertTrue(labels.all { it.currentTextColor == android.graphics.Color.WHITE })
+        panel.buttonView.performClick()
+        harness.idleClock(400)
+        assertTrue(!panel.isShown)
         web.loadUrl("about:blank")
 
         val item = viewsUnder(harness.activity.window.decorView)

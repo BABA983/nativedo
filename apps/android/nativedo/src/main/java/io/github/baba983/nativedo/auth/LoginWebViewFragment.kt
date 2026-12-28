@@ -120,8 +120,12 @@ class LoginWebViewFragment @JvmOverloads constructor(
         }
         progressView = lineProgressView
         val telegramErrorContainer = ArticleViewer.ErrorContainer(context).apply {
-            setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite))
-            setDark(false, false)
+            updateErrorColors()
+            // ArticleViewer dims the code to 40%. Here it carries the actual failure message.
+            for (index in 0 until layout.childCount) {
+                val label = layout.getChildAt(index)
+                if (label is android.widget.TextView) label.alpha = label.alpha.coerceAtLeast(0.75f)
+            }
             buttonView.setOnClickListener { retryFailedPage() }
         }
         errorContainer = telegramErrorContainer
@@ -412,11 +416,16 @@ class LoginWebViewFragment @JvmOverloads constructor(
         showErrorContainer(failedUrl, code, description)
     }
 
+    private fun ArticleViewer.ErrorContainer.updateErrorColors() {
+        val background = Theme.getColor(Theme.key_windowBackgroundWhite)
+        setBackgroundColor(background)
+        setDark(AndroidUtilities.computePerceivedBrightness(background) <= 0.721f, false)
+    }
+
     private fun showErrorContainer(url: String?, code: Int, description: String?) {
         val container = errorContainer ?: return
         container.set(url, code, description.orEmpty())
-        container.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite))
-        container.setDark(false, false)
+        container.updateErrorColors()
         AndroidUtilities.updateViewVisibilityAnimated(container, true, 1f, false)
         container.bringToFront()
         progressView?.bringToFront()
@@ -567,9 +576,7 @@ class LoginWebViewFragment @JvmOverloads constructor(
             descriptions.add(ThemeDescription(progress, ThemeDescription.FLAG_PROGRESSBAR, null, null as android.graphics.Paint?, null, null, Theme.key_featuredStickers_addButton))
         }
         val errorDelegate = ThemeDescription.ThemeDescriptionDelegate {
-            val background = Theme.getColor(Theme.key_windowBackgroundWhite)
-            errorContainer?.setBackgroundColor(background)
-            errorContainer?.setDark(AndroidUtilities.computePerceivedBrightness(background) <= 0.721f, false)
+            errorContainer?.updateErrorColors()
         }
         descriptions.add(ThemeDescription(null, 0, null, null as android.graphics.Paint?, null, errorDelegate, Theme.key_windowBackgroundWhite))
         return descriptions
