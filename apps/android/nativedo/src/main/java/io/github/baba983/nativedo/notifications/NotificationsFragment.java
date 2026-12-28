@@ -61,7 +61,6 @@ import io.github.baba983.nativedo.sessionui.SessionUiState;
 import io.github.baba983.nativedo.topic.DiscourseAvatars;
 import io.github.baba983.nativedo.topic.DiscourseLoader;
 import io.github.baba983.nativedo.topic.DiscourseRows;
-import io.github.baba983.nativedo.topic.TopicFragment;
 
 /**
  * The reader's own notifications, {@code /notifications.json}, drawn by upstream's list row.
@@ -646,6 +645,8 @@ public class NotificationsFragment extends BaseFragment implements MessageCenter
      * read is not written again.
      */
     private void open(NotificationItem item) {
+        if (itemById(item.getId()) != item || !(lastSessionState instanceof AppSessionState.Authenticated)
+                || writeGuard().sessionChanged()) return;
         boolean opens = DiscourseNotifications.INSTANCE.hasDestination(item);
         if (opens) {
             openDestination(item);
@@ -660,25 +661,16 @@ public class NotificationsFragment extends BaseFragment implements MessageCenter
         if (getParentActivity() == null) {
             return;
         }
-        if (item.getTopicId() > 0) {
-            presentFragment(TopicFragment.forFloor(item.getTopicId(), item.getTitle(), item.getPostNumber()));
-            return;
-        }
-        if (DiscourseNotifications.INSTANCE.opensChannel(item)) {
-            presentFragment(io.github.baba983.nativedo.chat.ChatChannelFragment.forMessage(item.getChatChannelId(),
-                    item.getChatTitle().isEmpty() ? item.getActorUsername() : item.getChatTitle(),
-                    item.getChatMessageId()));
-            return;
-        }
-        String reader = lastSessionState instanceof AppSessionState.Authenticated
-                ? ((AppSessionState.Authenticated) lastSessionState).getUsername() : "";
-        String path = DiscourseNotifications.INSTANCE.sitePath(item, reader);
-        String url = path.startsWith("http") ? path : container.getBaseUrl() + path;
-        BaseFragment screen = io.github.baba983.nativedo.app.SiteLinks.screenFor(url, container.getBaseUrl());
+        String reader = ((AppSessionState.Authenticated) lastSessionState).getUsername();
+        String url = DiscourseNotifications.INSTANCE.destination(item, reader, container.getBaseUrl());
+        if (url == null) return;
+        String title = item.getTopicId() > 0 ? item.getTitle()
+                : item.getChatTitle().isEmpty() ? item.getActorUsername() : item.getChatTitle();
+        BaseFragment screen = io.github.baba983.nativedo.app.SiteLinks.screenFor(url, container.getBaseUrl(), title);
         if (screen != null) {
             presentFragment(screen);
         } else {
-            org.telegram.messenger.browser.Browser.openUrl(getParentActivity(), url);
+            io.github.baba983.nativedo.app.SiteLinks.openWebPage(getParentActivity(), url);
         }
     }
 

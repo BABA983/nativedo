@@ -119,7 +119,10 @@ object DiscourseLinks {
             else -> return null
         }
         val channelId = ids.firstOrNull()?.let(::topicId) ?: return null
-        return DiscourseChatLink(channelId, ids.getOrNull(1)?.let(::topicId) ?: 0L)
+        // A thread (/t/<thread>/<message>) belongs to the web, not the channel timeline.
+        if (ids.size > 2) return null
+        val messageId = if (ids.size == 2) topicId(ids[1]) ?: return null else 0L
+        return DiscourseChatLink(channelId, messageId)
     }
 
     /** Plain same-origin profile pages; JSON endpoints and profile subpages stay web links. */
@@ -248,7 +251,7 @@ private fun shortTopicLink(segments: List<String>): DiscourseTopicLink? {
  * [value] resolved against [baseUrl] when the result is same-origin: same scheme, host and port,
  * and carrying no userinfo. A link that only looks like the site's is not one.
  */
-private fun resolveSameOrigin(value: String, baseUrl: String): HttpUrl? {
+internal fun resolveSameOrigin(value: String, baseUrl: String): HttpUrl? {
     val base = baseUrl.toHttpUrlOrNull() ?: return null
     val resolved = base.resolve(value.trim()) ?: value.toHttpUrlOrNull() ?: return null
     if (resolved.scheme != base.scheme) return null

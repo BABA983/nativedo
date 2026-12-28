@@ -191,6 +191,21 @@ internal class DeeplinkRoutingTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    @Test
+    fun onlyTheLastNotificationTappedDuringLoginOpensAfterAuthentication() {
+        NativeDo.setContainerFactory { context -> AppContainer(context, site.baseUrl, null, null) }
+        fun tap(path: String) = Intent(io.github.baba983.nativedo.notifications.SystemNotifications.ACTION_OPEN,
+            Uri.parse(site.url(path))).putExtra(io.github.baba983.nativedo.notifications.SystemNotifications.EXTRA_READER, "baba")
+        val shell = harness.bootApp(tap("chat/c/-/71/9002"))
+        harness.await("login before a channel") { harness.visibleFragmentName() == "LoginWebViewFragment" }
+        controllerOf(shell).newIntent(tap("t/1/3"))
+        assertTrue(site.requestPaths.none { it.startsWith("chat/") || it.startsWith("t/") })
+        completeLoginWithTheSite()
+        harness.await("last floor after login") { topicIdOf(shell) == 1L && topicFloorOf(shell) == 3 }
+        assertTrue(site.requestPaths.none { it.startsWith("chat/api/channels/71") })
+        harness.assertNoTelegramSideEffects()
+    }
+
     /** A recreation after a cold-start link comes back to exactly one copy of the topic. */
     @Test
     fun aRecreationAfterAColdStartLinkOpensTheTopicOnce() {

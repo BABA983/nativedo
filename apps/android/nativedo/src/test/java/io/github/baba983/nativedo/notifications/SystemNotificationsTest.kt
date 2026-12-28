@@ -136,6 +136,64 @@ internal class SystemNotificationsTest {
     }
 
     @Test
+    fun chatMentionOpensTheSameMessageColdAndWarmAndSummaryOpensNotifications() {
+        site.serveFixture("chat/api/channels/71.json", "chat-channel.json")
+        site.serveFixture("chat/api/channels/71/messages.json", "chat-messages.json")
+        site.serveFixture("chat/api/channels/71/read.json", "chat-read.json")
+        val first = boot()
+        controllerOf(first).pause().stop()
+        val at = Instant.ofEpochMilli(System.currentTimeMillis() + 60_000)
+        serve("""{"id":601,"user_id":7,"notification_type":29,"read":false,"created_at":"$at",
+            "data":{"chat_channel_id":71,"chat_message_id":9002,"chat_channel_title":"站点反馈"}}""")
+        check()
+        val tap = shadowOf(children().single().contentIntent).savedIntent
+        val summary = shadowOf(manager.activeNotifications.single { it.id == 0 }.notification.contentIntent).savedIntent
+        controllerOf(first).destroy()
+        val shell = harness.bootApp(tap)
+        fun reachedMessage() = site.queriesFor("chat/api/channels/71/messages.json").count { "target_message_id=9002" in it }
+        harness.await("cold message anchor") { reachedMessage() == 1 }
+        harness.idleClock(500)
+        harness.topFragment()!!.finishFragment(false)
+        harness.await("home") { harness.visibleFragmentName() == "TopicListFragment" }
+        controllerOf(shell).newIntent(tap)
+        harness.await("warm message anchor") { reachedMessage() == 2 }
+        harness.idleClock(500)
+        controllerOf(shell).newIntent(summary)
+        harness.await("summary opens notifications") { harness.visibleFragmentName() == "NotificationsFragment" }
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun threadMentionKeepsTheThreadAndMessageInTheBrowser() {
+        val shell = boot()
+        controllerOf(shell).pause().stop()
+        val at = Instant.ofEpochMilli(System.currentTimeMillis() + 60_000)
+        serve("""{"id":602,"user_id":7,"notification_type":29,"read":false,"created_at":"$at",
+            "data":{"chat_channel_id":71,"chat_thread_id":23,"chat_message_id":9002}}""")
+        check()
+        val tap = shadowOf(children().single().contentIntent).savedIntent
+        assertEquals(site.url("chat/c/-/71/t/23/9002"), tap.dataString)
+        controllerOf(shell).restart().resume().newIntent(tap)
+        harness.idleClock(800) // ArticleViewer defers navigation until the sheet is open.
+        val layout = harness.topFragment()!!.parentLayout as org.telegram.ui.ActionBar.ActionBarLayout
+        harness.await("the thread's web page") {
+            val sheet = layout.getSheetFragment(false)?.lastSheet as? org.telegram.ui.ArticleViewer.Sheet
+            sheet?.articleViewer?.lastWebView?.url == tap.dataString
+        }
+        assertTrue(site.requestPaths.none { it.startsWith("chat/api/channels/71") })
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun anotherReadersNotificationCannotOpenTheirTopic() {
+        val tap = android.content.Intent(SystemNotifications.ACTION_OPEN, android.net.Uri.parse(site.baseUrl + "t/$TOPIC_ID/3"))
+            .putExtra(SystemNotifications.EXTRA_READER, "someone_else")
+        harness.bootApp(tap)
+        harness.await("current reader's notifications") { harness.visibleFragmentName() == "NotificationsFragment" }
+        assertTrue("no request to the previous reader's topic", site.requestPaths.none { it.startsWith("t/$TOPIC_ID") })
+    }
+
+    @Test
     fun summaryCountsSurvivingChildrenAcrossPages() {
         val shell = boot()
         controllerOf(shell).pause().stop()

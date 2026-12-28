@@ -2,6 +2,7 @@ package io.github.baba983.nativedo.notifications
 
 import android.net.Uri
 import io.github.baba983.nativedo.core.model.NotificationItem
+import io.github.baba983.nativedo.core.web.resolveSameOrigin
 import java.time.Instant
 import org.telegram.ui.Cells.DialogCell
 
@@ -18,18 +19,21 @@ import org.telegram.ui.Cells.DialogCell
 object DiscourseNotifications {
 
     /** Whether a tap has somewhere to go. */
-    fun hasDestination(item: NotificationItem): Boolean =
-        item.topicId > 0 || item.chatChannelId > 0 || sitePath(item, "") != null
+    fun hasDestination(item: NotificationItem): Boolean = sitePath(item, "") != null
 
-    /** Whether it opens in the native channel; a thread's messages are only on the site's page. */
-    fun opensChannel(item: NotificationItem): Boolean = item.chatChannelId > 0 && item.chatThreadId == 0L
+    fun destination(item: NotificationItem, reader: String, baseUrl: String): String? =
+        sitePath(item, reader)?.let { resolveSameOrigin(it, baseUrl)?.toString() }
 
     /**
-     * The site's own page for a notification about neither a topic nor a channel message, relative to
-     * its root, as the web's menu links it; null for one the web links nowhere a reader can go.
+     * The same target for a list row and a shade tap. Missing anchors mean the topic or channel.
      */
-    fun sitePath(item: NotificationItem, reader: String): String? = when {
-        item.chatThreadId > 0 -> "chat/c/-/${item.chatChannelId}/t/${item.chatThreadId}/${item.chatMessageId}"
+    private fun sitePath(item: NotificationItem, reader: String): String? = when {
+        item.topicId > 0 -> "t/${item.topicId}" + (item.postNumber?.takeIf { it > 0 }?.let { "/$it" } ?: "")
+        item.chatChannelId > 0 -> buildString {
+            append("chat/c/-/${item.chatChannelId}")
+            if (item.chatThreadId > 0) append("/t/${item.chatThreadId}")
+            if (item.chatMessageId > 0) append("/${item.chatMessageId}")
+        }
         item.type == 12 && item.badgeId > 0 ->
             "badges/${item.badgeId}/${item.badgeSlug.ifEmpty { "-" }}?username=$reader"
         item.type in FOLLOWS && item.actorUsername.isNotEmpty() -> "u/${item.actorUsername}"

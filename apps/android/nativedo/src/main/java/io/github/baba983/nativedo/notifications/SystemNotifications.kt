@@ -40,6 +40,8 @@ import org.telegram.messenger.FileLog
  */
 object SystemNotifications {
 
+    const val ACTION_OPEN = "io.github.baba983.nativedo.OPEN_NOTIFICATION"
+    const val EXTRA_READER = "notification_reader"
     private const val PREFS = "nativedo.system_notifications"
     private const val KEY_ENABLED = "enabled"
     private const val KEY_ASKED = "asked"
@@ -177,7 +179,7 @@ object SystemNotifications {
                 if (known >= 0) item.id > known else createdAt(item) >= leftAt
         }
         know(context, username, page)
-        show(context, news, page.items.filter { it.isRead }.map(::shadeId))
+        show(context, username, news, page.items.filter { it.isRead }.map(::shadeId))
     }
 
     private fun reader(context: Context): String? {
@@ -208,7 +210,7 @@ object SystemNotifications {
     }
 
     @Suppress("MissingPermission") // [isOn] was just asked, and a refused post is a no-op.
-    private fun show(context: Context, news: List<NotificationItem>, read: List<Int>) {
+    private fun show(context: Context, username: String, news: List<NotificationItem>, read: List<Int>) {
         val manager = NotificationManagerCompat.from(context)
         // The page may omit older items, and a swipe only changes the system's copy.
         val active = manager.activeNotifications.filter { it.tag == TAG }
@@ -234,14 +236,14 @@ object SystemNotifications {
             builder(context)
                 .setContentTitle(title)
                 .setGroupSummary(true)
-                .setContentIntent(open(context, null))
+                .setContentIntent(open(context, username, null))
                 .build(),
         )
         // Oldest first, so the newest ends on top.
-        news.asReversed().forEach { item -> manager.notify(TAG, shadeId(item), notification(context, item)) }
+        news.asReversed().forEach { item -> manager.notify(TAG, shadeId(item), notification(context, username, item)) }
     }
 
-    private fun notification(context: Context, item: NotificationItem): Notification {
+    private fun notification(context: Context, username: String, item: NotificationItem): Notification {
         val row = DiscourseNotifications.row(item)
         return builder(context)
             .setContentTitle(row.name)
@@ -249,7 +251,7 @@ object SystemNotifications {
             .setStyle(NotificationCompat.BigTextStyle().bigText(row.message))
             .setWhen(row.date * 1000L)
             .setShowWhen(true)
-            .setContentIntent(open(context, item))
+            .setContentIntent(open(context, username, item))
             .build()
     }
 
@@ -259,18 +261,16 @@ object SystemNotifications {
         .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
         .setAutoCancel(true)
 
-    /** The post it is about, by the app's own link, or the app when it is about none. */
-    private fun open(context: Context, item: NotificationItem?): PendingIntent {
+    /** Keep separate taps distinct even if neither item has a destination. */
+    private fun open(context: Context, username: String, item: NotificationItem?): PendingIntent {
         val intent = Intent(context, NativeDoActivity::class.java)
-        if (item != null && item.topicId > 0) {
-            intent.action = Intent.ACTION_VIEW
-            intent.data = Uri.parse("nativedo://topic/${item.topicId}/${item.postNumber ?: 1}")
-        } else {
-            intent.action = Intent.ACTION_MAIN
-            intent.addCategory(Intent.CATEGORY_LAUNCHER)
-        }
+        intent.action = ACTION_OPEN
+        intent.putExtra(EXTRA_READER, username)
+        intent.data = item?.let { DiscourseNotifications.destination(it, username, NativeDo.container(context).baseUrl) }
+            ?.let(Uri::parse)
         return PendingIntent.getActivity(
-            context, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            context, item?.let(::shadeId) ?: SUMMARY_ID, intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_CANCEL_CURRENT,
         )
     }
 }

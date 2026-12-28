@@ -223,13 +223,13 @@ internal class NotificationsActionsTest {
         harness.await("the list again") { rowCount() == rows.size }
         harness.layoutApp()
 
-        val opened = mutableListOf<String>()
         tapRow(6)
-        harness.idle()
-        org.robolectric.Shadows.shadowOf(harness.activity).let { shadow ->
-            generateSequence { shadow.nextStartedActivity }.mapNotNullTo(opened) { it.dataString }
+        harness.idleClock(800)
+        val layout = harness.topFragment()!!.parentLayout as org.telegram.ui.ActionBar.ActionBarLayout
+        harness.await("the badge's own page in the default browser sheet") {
+            val sheet = layout.getSheetFragment(false)?.lastSheet as? org.telegram.ui.ArticleViewer.Sheet
+            sheet?.articleViewer?.lastWebView?.url == site.url("badges/12/warm?username=baba")
         }
-        assertTrue("the badge's own page: $opened", opened.any { it.endsWith("/badges/12/warm?username=baba") })
     }
 
     @Test

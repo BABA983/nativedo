@@ -65,6 +65,8 @@ import io.github.baba983.nativedo.core.session.AppSessionState;
 import io.github.baba983.nativedo.core.session.SessionExpiredReason;
 import io.github.baba983.nativedo.core.session.SessionFreshness;
 import io.github.baba983.nativedo.hooks.NativeDoHooks;
+import io.github.baba983.nativedo.messagecenter.MessageCenterFragment;
+import io.github.baba983.nativedo.notifications.SystemNotifications;
 import io.github.baba983.nativedo.sessionui.SessionUi;
 import io.github.baba983.nativedo.settings.LinkOpenSettings;
 
@@ -153,6 +155,8 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
     private int pendingFloor;
     /** The address of another of the site's pages a VIEW link asked for (a category, a tag, a chat). */
     private String pendingLink;
+    /** A shade tap is bound to its recipient. A null link then means the notification list. */
+    private String pendingReader;
     /** What another app shared, until the reader says what to write with it. */
     private SharedContent pendingShare;
     /** The root tab a restored shell should open; 0 (the first tab) unless a recreation named one. */
@@ -565,31 +569,33 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
      * screen for by its address. Anything else is left alone.
      */
     private boolean readIntent(android.content.Intent intent) {
+        if (intent == null) return false;
         SharedContent shared = SharedContent.from(this, intent);
-        if (shared != null) {
-            pendingShare = shared;
-            return true;
-        }
-        if (intent == null || !android.content.Intent.ACTION_VIEW.equals(intent.getAction())) {
+        String reader = null;
+        String url = shared == null ? intent.getDataString() : null;
+        String baseUrl = NativeDo.container(this).getBaseUrl();
+        if (SystemNotifications.ACTION_OPEN.equals(intent.getAction())) {
+            reader = intent.getStringExtra(SystemNotifications.EXTRA_READER);
+            if (reader == null || reader.isEmpty()) return false;
+            if (url != null) {
+                okhttp3.HttpUrl resolved = io.github.baba983.nativedo.core.web.WebUrlUtilsKt.resolveSameOrigin(url, baseUrl);
+                if (resolved == null) return false;
+                url = resolved.toString();
+            }
+        } else if (shared == null && !Intent.ACTION_VIEW.equals(intent.getAction())) {
             return false;
         }
-        android.net.Uri data = intent.getData();
         io.github.baba983.nativedo.core.web.DiscourseTopicLink link =
-                io.github.baba983.nativedo.core.web.DiscourseLinks.topicLink(
-                        data == null ? null : data.toString(),
-                        NativeDo.container(this).getBaseUrl());
-        if (link == null || link.getTopicId() <= 0) {
-            String url = data == null ? null : data.toString();
-            if (SiteLinks.screenFor(url, NativeDo.container(this).getBaseUrl()) == null) {
-                return false;
-            }
-            pendingTopicId = 0;
-            pendingLink = url;
-            return true;
+                io.github.baba983.nativedo.core.web.DiscourseLinks.topicLink(url, baseUrl);
+        if (shared == null && reader == null && link == null && SiteLinks.screenFor(url, baseUrl) == null) {
+            return false;
         }
-        pendingLink = null;
-        pendingTopicId = link.getTopicId();
-        pendingFloor = link.getFloor();
+        // Only the latest valid request survives the gate, including its recipient.
+        pendingShare = shared;
+        pendingReader = reader;
+        pendingLink = link == null ? url : null;
+        pendingTopicId = link == null ? 0 : link.getTopicId();
+        pendingFloor = link == null ? 0 : link.getFloor();
         return true;
     }
 
@@ -1576,7 +1582,7 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
     }
 
     private boolean hasPendingLink() {
-        return pendingTopicId != 0 || pendingLink != null || pendingShare != null;
+        return pendingTopicId != 0 || pendingLink != null || pendingShare != null || pendingReader != null;
     }
 
     /** Asks what the shared content is for; the form it goes to keeps the draft it already holds. */
@@ -1596,6 +1602,19 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
     }
 
     private void openPendingTopic() {
+        if (pendingReader != null) {
+            AppContainer container = NativeDo.container(this);
+            AppSessionState state = container.getSessionCoordinator().getSessionState().getValue();
+            if (!(state instanceof AppSessionState.Authenticated)) return;
+            boolean matches = pendingReader.equals(((AppSessionState.Authenticated) state).getUsername());
+            pendingReader = null;
+            if (!matches || (pendingLink == null && pendingTopicId == 0)) {
+                pendingLink = null;
+                pendingTopicId = 0;
+                presentForCertain(MessageCenterFragment.create(MessageCenterFragment.PAGE_NOTIFICATIONS));
+                return;
+            }
+        }
         if (pendingShare != null) {
             SharedContent shared = pendingShare;
             pendingShare = null;
@@ -1603,10 +1622,13 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
             return;
         }
         if (pendingLink != null) {
-            BaseFragment screen = SiteLinks.screenFor(pendingLink, NativeDo.container(this).getBaseUrl());
+            String url = pendingLink;
             pendingLink = null;
+            BaseFragment screen = SiteLinks.screenFor(url, NativeDo.container(this).getBaseUrl());
             if (screen != null) {
                 presentForCertain(screen);
+            } else {
+                SiteLinks.openWebPage(this, url);
             }
             return;
         }
