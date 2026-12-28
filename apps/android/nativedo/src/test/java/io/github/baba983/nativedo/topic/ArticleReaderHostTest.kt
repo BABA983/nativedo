@@ -15,6 +15,7 @@ import android.widget.PopupMenu
 import android.widget.TextView
 import androidx.core.widget.NestedScrollView
 import io.github.baba983.nativedo.app.NativeDo
+import io.github.baba983.nativedo.feature.topic.data.TopicReadReporter
 import io.github.baba983.nativedo.harness.*
 import io.github.baba983.nativedo.harness.shadows.*
 import org.junit.After
@@ -100,6 +101,9 @@ internal class ArticleReaderHostTest {
         harness.idleClock(650)
         harness.layoutApp()
         assertTrue(harness.visibleFragment() is ArticleReader)
+        // Pausing the topic flushes its dwell time. Take local-only request baselines after that write.
+        val reporter = ReflectionHelpers.getField<TopicReadReporter>(owner, "reporter")
+        harness.await("topic dwell report") { reporter.hasSettled() }
     }
 
     private fun page() = views().filterIsInstance<NestedScrollView>().single { it.isShown }
@@ -676,6 +680,84 @@ internal class ArticleReaderHostTest {
         touchText(MotionEvent.ACTION_DOWN, "Related", 3)
         touchText(MotionEvent.ACTION_UP, "Related", 3)
         harness.await("native linked topic") { harness.visibleFragment() is TopicFragment && harness.visibleFragment() !== owner }
+        harness.assertNoTelegramSideEffects()
+    }
+
+    // Translating bars alone leaves blank space. Search and selection scroll the same
+    // viewport, and ActionBarLayout can start a swipe without consulting onBackPressed.
+    @Test fun readingScrollReclaimsBothRowsAndLocalModesOwnBack() {
+        val owner = topic("<h2>Opening</h2>" + "<p>${"A long reading sample. ".repeat(50)}</p>".repeat(6))
+        openReader(owner)
+        val reader = harness.topFragment() as ArticleReader
+        val requests = site.recordedRequests
+        val viewport = page()
+        val height = viewport.height
+        fun shown(label: String) = views().any { it.isShown && it.contentDescription == label }
+        fun move(dy: Int) {
+            val start = viewport.scrollY
+            viewport.scrollBy(0, dy)
+            harness.idleClock(250)
+            harness.layoutApp()
+            assertEquals(start + dy, viewport.scrollY)
+        }
+        fun checkBack(allowed: Boolean) {
+            val now = SystemClock.uptimeMillis()
+            val event = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, 1f, viewport.height / 2f, 0)
+            assertEquals(allowed, reader.isSwipeBackEnabled(event))
+            event.recycle()
+            assertEquals(allowed, reader.canBeginSlide())
+            assertEquals(allowed, reader.onBackPressed(false))
+        }
+        fun back() {
+            reader.getParentLayout().onBackPressed()
+            harness.idleClock(600)
+            harness.layoutApp()
+        }
+        move(dp(180f))
+        assertFalse(shown("目录") || shown("回复"))
+        assertEquals(height + dp(48f) + dp(50f), viewport.height)
+        checkBack(true)
+        harness.renderApp("reader-scroll-collapsed")
+        move(-dp(80f))
+        assertTrue(shown("目录") && shown("回复"))
+        assertEquals(height, viewport.height)
+        harness.renderApp("reader-scroll-restored")
+        tap("目录")
+        checkBack(false)
+        assertTrue(shown("回到开头") && !viewport.isShown)
+        back()
+        assertSame(viewport, page())
+        move(dp(120f))
+        val start = viewport.scrollY
+        reader.actionBar.createMenu().getItem(1).performClick()
+        harness.idleClock(500)
+        harness.layoutApp()
+        move(dp(120f))
+        checkBack(false)
+        assertTrue(shown("放大字号") && shown("下一个"))
+        assertFalse(shown("目录") || shown("回复"))
+        assertEquals(height, viewport.height)
+        harness.renderApp("reader-scroll-find")
+        back()
+        assertEquals(start.toFloat(), viewport.scrollY.toFloat(), 2f)
+        assertTrue(shown("目录") && shown("回复"))
+        move(-viewport.scrollY)
+        touchText(MotionEvent.ACTION_DOWN, "Opening", 2)
+        harness.idleClock(ViewConfiguration.getLongPressTimeout().toLong() + 100)
+        touchText(MotionEvent.ACTION_UP, "Opening", 2)
+        harness.idleClock(200)
+        harness.renderApp("reader-scroll-selection")
+        assertEquals(0, viewport.scrollY)
+        move(dp(40f))
+        checkBack(false)
+        assertTrue(selection().isInSelectionMode)
+        assertEquals(height, viewport.height)
+        back()
+        assertFalse(selection().isInSelectionMode)
+        checkBack(true)
+        assertEquals(requests, site.recordedRequests)
+        back()
+        assertSame(owner, harness.visibleFragment())
         harness.assertNoTelegramSideEffects()
     }
 

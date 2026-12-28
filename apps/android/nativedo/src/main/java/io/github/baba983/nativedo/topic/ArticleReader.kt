@@ -1,5 +1,6 @@
 package io.github.baba983.nativedo.topic
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.Intent
 import android.graphics.Canvas
@@ -203,6 +204,8 @@ class ArticleReader private constructor(
     private lateinit var prefs: android.content.SharedPreferences
     private var size = 18
     private var pending: Anchor? = null
+    private var jumping = false
+    private var toolMotion: ValueAnimator? = null
     private var beforeFind: Anchor? = null
     private var find: Find? = null
 
@@ -224,6 +227,35 @@ class ArticleReader private constructor(
         }
         val tools = LinearLayout(context)
         root.addView(tools, -1, dp(48f))
+        val footer = LinearLayout(context)
+        val threshold = dp(32f)
+        var travel = 0
+        var expanded = true
+        fun showTools(show: Boolean, animated: Boolean = true) {
+            travel = if (show) 0 else threshold
+            if (show == expanded && animated) return
+            expanded = show
+            toolMotion?.cancel()
+            toolMotion = null
+            val top = tools.layoutParams as LinearLayout.LayoutParams
+            val bottom = footer.layoutParams as LinearLayout.LayoutParams
+            // Keep buttons full size. Moving both margins on one clock gives their space to the page.
+            fun slide(hidden: Float) {
+                top.topMargin = -(top.height * hidden).roundToInt()
+                bottom.bottomMargin = -(bottom.height * hidden).roundToInt()
+                tools.visibility = if (hidden == 1f) View.INVISIBLE else View.VISIBLE
+                footer.visibility = tools.visibility
+                root.requestLayout()
+            }
+            val target = if (show) 0f else 1f
+            if (!animated || !RowsAdapter.animationsEnabled()) return slide(target)
+            toolMotion = ValueAnimator.ofFloat(-top.topMargin.toFloat() / top.height, target).apply {
+                duration = 180
+                interpolator = android.view.animation.DecelerateInterpolator()
+                addUpdateListener { slide(it.animatedValue as Float) }
+                start()
+            }
+        }
         article = PageView(context)
         scroll = object : NestedScrollView(context) {
             override fun dispatchTouchEvent(event: MotionEvent): Boolean {
@@ -239,7 +271,16 @@ class ArticleReader private constructor(
 
             override fun onScrollChanged(x: Int, y: Int, oldX: Int, oldY: Int) {
                 super.onScrollChanged(x, y, oldX, oldY)
-                if (y != oldY) article.selection.parentScrolled()
+                if (y == oldY) return
+                article.selection.parentScrolled()
+                if (positionKey == null || beforeFind != null || visibility != View.VISIBLE ||
+                    article.selection.isInSelectionMode || pending != null || isInLayout || (jumping && y != 0)) return
+                // ArticleViewer.checkScroll accumulates 56→24dp. Our two rows have
+                // full-size touch targets, so release their space only at the endpoint.
+                travel = (travel + y - oldY).coerceIn(0, threshold)
+                if (y == 0 || travel == 0) showTools(true)
+                else if (travel == threshold && expanded &&
+                    article.height > height + tools.height + footer.height + threshold) showTools(false)
             }
 
             override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
@@ -247,6 +288,8 @@ class ArticleReader private constructor(
                 if (beforeFind != null && (changed || pending != null)) find?.reflow()
                 pending?.let { scrollTo(0, article.offset(it)) }
                 pending = null
+                if (scrollY == 0 && beforeFind == null && !expanded &&
+                    !article.selection.isInSelectionMode) showTools(true, animated = false)
             }
         }
         article.selection.setScrollingParent(scroll)
@@ -303,7 +346,6 @@ class ArticleReader private constructor(
         tools.addView(sizeBar, LinearLayout.LayoutParams(0, -1, 2f))
         tools.addView(value, dp(28f), -1)
         tools.button("A+", "放大字号") { resize(size + 2); syncThumb() }
-        val footer = LinearLayout(context)
         for ((label, action) in actions) if (action != null) footer.button(label) {
             if (finishFragment(false)) action.run()
         }
@@ -323,6 +365,7 @@ class ArticleReader private constructor(
                     closeContents()
                     restoreSelection = article.suspendSelection()
                     beforeFind = pending ?: article.anchor()
+                    showTools(true, animated = false)
                     tools.getChildAt(0).visibility = View.GONE
                     footer.visibility = View.GONE
                     search.panel.visibility = View.VISIBLE
@@ -342,6 +385,9 @@ class ArticleReader private constructor(
                     tools.getChildAt(0).visibility = View.VISIBLE
                     footer.visibility = View.VISIBLE
                     search.panel.visibility = View.GONE
+                    // Both rows are 50dp. Without a viewport layout the pre-search anchor can
+                    // survive the swap and undo the reader's next scroll when selection lays out.
+                    scroll.requestLayout()
                     restoreSelection?.invoke()
                     restoreSelection = null
                 }
@@ -355,6 +401,10 @@ class ArticleReader private constructor(
         contents.visibility = View.GONE
         scroll.visibility = View.VISIBLE
     }
+
+    override fun canBeginSlide() = onBackPressed(false) && super.canBeginSlide()
+
+    override fun isSwipeBackEnabled(event: MotionEvent?) = canBeginSlide() && super.isSwipeBackEnabled(event)
 
     override fun onBackPressed(invoked: Boolean): Boolean {
         when {
@@ -519,6 +569,8 @@ class ArticleReader private constructor(
     }
 
     override fun onPause() {
+        if (toolMotion?.isRunning == true) toolMotion?.end()
+        toolMotion = null
         if (::article.isInitialized) article.selection.clear(true)
         if (positionKey != null && ::article.isInitialized) {
             val anchor = beforeFind ?: pending ?: article.anchor()
@@ -568,7 +620,10 @@ class ArticleReader private constructor(
     private fun openLink(target: String) {
         if (positionKey == null || isFinished || parentActivity == null) return
         fragments?.localName(target)?.let { name ->
-            if (beforeFind == null) article.jumpTo(name)
+            if (beforeFind == null) {
+                jumping = true
+                try { article.jumpTo(name) } finally { jumping = false }
+            }
             return
         }
         val screen = SiteLinks.screenFor(target, NativeDo.container(article.context).baseUrl)
