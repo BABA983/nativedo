@@ -1605,8 +1605,11 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
         if (pendingReader != null) {
             AppContainer container = NativeDo.container(this);
             AppSessionState state = container.getSessionCoordinator().getSessionState().getValue();
-            if (!(state instanceof AppSessionState.Authenticated)) return;
-            boolean matches = pendingReader.equals(((AppSessionState.Authenticated) state).getUsername());
+            // Offline reading can use a snapshot. Keep the notification pending until the site
+            // identifies the reader through a native check or the same-origin login page.
+            if (!(state instanceof AppSessionState.Authenticated reader)
+                    || reader.getFreshness() == SessionFreshness.Cached) return;
+            boolean matches = pendingReader.equals(reader.getUsername());
             pendingReader = null;
             if (!matches || (pendingLink == null && pendingTopicId == 0)) {
                 pendingLink = null;

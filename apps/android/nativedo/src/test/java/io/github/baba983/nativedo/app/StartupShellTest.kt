@@ -6,8 +6,10 @@ import android.view.View
 import android.view.ViewGroup
 import io.github.baba983.nativedo.core.di.AppContainer
 import io.github.baba983.nativedo.core.session.AppSessionState
+import io.github.baba983.nativedo.core.session.SessionFreshness
 import io.github.baba983.nativedo.core.session.SessionSnapshot
 import io.github.baba983.nativedo.core.session.SessionExpiredReason
+import io.github.baba983.nativedo.notifications.SystemNotifications
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
 import io.github.baba983.nativedo.harness.clickMenuItem
@@ -278,6 +280,41 @@ internal class StartupShellTest {
             (contentListOf(harness.activity)?.adapter?.itemCount ?: 0) > 0
         }
         assertEquals("the retry never left the real home", "TopicListFragment", harness.visibleFragmentName())
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun cachedReaderHoldsColdNotificationUntilVerified() = notificationAfterRecovery(true, "baba")
+
+    @Test
+    fun cachedReaderCannotOpenWarmNotificationForAnotherRecoveredAccount() = notificationAfterRecovery(false, "other")
+
+    private fun notificationAfterRecovery(cold: Boolean, recovered: String) {
+        site.serveResponse("session/current.json") { MockResponse().setResponseCode(503) }
+        site.serveResponse("") { MockResponse().setResponseCode(503) }
+        authenticate()
+        val tap = Intent(SystemNotifications.ACTION_OPEN, Uri.parse(site.url("t/1/3")))
+            .putExtra(SystemNotifications.EXTRA_READER, "baba")
+        val shell = if (cold) harness.bootApp(tap) else harness.bootApp()
+        fun freshness() = (container.sessionCoordinator.sessionState.value as? AppSessionState.Authenticated)?.freshness
+        harness.await("cached reader after failed verification") { freshness() == SessionFreshness.Cached }
+        if (!cold) controllerOf(shell).newIntent(tap)
+        harness.idleClock(700)
+        assertEquals("TopicListFragment", harness.visibleFragmentName())
+        assertTrue(site.requestPaths.none { it.startsWith("t/1") })
+
+        mockAuthenticatedSession(recovered)
+        runBlocking { container.sessionCoordinator.start() }
+        assertEquals(SessionFreshness.Verified, freshness())
+        if (recovered == "baba") {
+            harness.await("recipient's floor") { harness.visibleFragmentName() == "TopicFragment" }
+            assertEquals(1L, harness.topFragment()!!.arguments.getLong("topic_id"))
+            assertEquals(3, harness.topFragment()!!.arguments.getInt("floor"))
+            assertEquals(1, harness.fragmentStack().count { it.javaClass.simpleName == "TopicFragment" })
+        } else {
+            harness.await("new reader's inbox") { harness.visibleFragmentName() == "NotificationsFragment" }
+            assertTrue(site.requestPaths.none { it.startsWith("t/1") })
+        }
         harness.assertNoTelegramSideEffects()
     }
 
