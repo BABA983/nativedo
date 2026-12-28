@@ -1317,6 +1317,28 @@ internal class ChatChannelTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    @Test fun aPastPageUpdatesOverlappingContentWithoutReplacingUnchangedBubbles() {
+        serveJoinedChannel()
+        site.serveJsonFor("chat/api/channels/71/messages.json") { path ->
+            if (path.contains("direction=past")) {
+                // Use the same timestamps for the overlap: the fixture clock restarts each page.
+                window(8953, 50, false, false).replace("09:48:", "09:00:").replace("09:49:", "09:01:")
+                    .replace("消息 9001", "修改后的消息")
+            } else window(9001, 50, true, false)
+        }
+        val fragment = openChannel(71, "站点反馈")
+        harness.await("latest page") { fragment.messageCount() == 50 }
+        harness.idleClock(400)
+        val unchanged = fragment.bubbleForTest(1)
+        val old = fragment.bubbleForTest(0)
+        fragment.listViewForTest().scrollToPosition(0)
+        harness.await("past page") { harness.layoutApp(); fragment.messageCount() == 98 }
+        assertEquals("修改后的消息", fragment.chatMessageForTest(48).message)
+        assertTrue(old !== fragment.bubbleForTest(48))
+        assertSame(unchanged, fragment.bubbleForTest(49))
+        assertSame(unchanged, cellOf(fragment, 9002)?.messageObject)
+    }
+
     @Test fun unreadInsideLatestWindow() = unreadBoundary(49)
     @Test fun unreadAtPageSeam() = unreadBoundary(50)
     @Test fun unreadOneBeforePageSeam() = unreadBoundary(51)

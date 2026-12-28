@@ -1329,31 +1329,30 @@ public class ChatChannelFragment extends BaseFragment {
         }
         boolean wasEmpty = chatMessages.isEmpty();
         boolean wasAtBottom = isAtBottom();
+        // Outbox reconciliation can move or remove local rows. Reuse by the unchanged model,
+        // never by position or by id alone (an overlapping page may contain an edit).
+        Map<ChatMessage, Integer> retained = new java.util.IdentityHashMap<>();
         if (replace) {
             chatMessages.clear();
-            bubbles.clear();
-            bodies.clear();
+            users.clear();
             seenIds.clear();
-        }
-        int added = 0;
-        if (replace || newer) {
-            for (ChatMessage message : page.getMessages()) {
-                if (seenIds.add(message.getId())) {
-                    chatMessages.add(message);
-                    added++;
-                }
-            }
         } else {
-            // An older window: prepend in order, one message at a time.
-            List<ChatMessage> older = new ArrayList<>();
-            for (ChatMessage message : page.getMessages()) {
-                if (seenIds.add(message.getId())) {
-                    older.add(message);
+            for (int i = 0; i < chatMessages.size(); i++) {
+                retained.put(chatMessages.get(i), i);
+            }
+        }
+        List<ChatMessage> added = new ArrayList<>();
+        for (ChatMessage message : page.getMessages()) {
+            if (seenIds.add(message.getId())) {
+                added.add(message);
+            } else {
+                int index = indexOfMessage(message.getId());
+                if (index >= 0 && !message.equals(chatMessages.get(index))) {
+                    chatMessages.set(index, message);
                 }
             }
-            chatMessages.addAll(0, older);
-            added = older.size();
         }
+        chatMessages.addAll(newer ? chatMessages.size() : 0, added);
         // A page only speaks for its own direction: the site leaves the other flag unset on a
         // paginated read, so a past page must not end a window's detachment from the live tail.
         if (replace || !newer) canLoadMorePast = page.getCanLoadMorePast();
@@ -1364,11 +1363,11 @@ public class ChatChannelFragment extends BaseFragment {
         }
         if (openingLastRead != null) decideUnreadDivider();
         placeOutgoing();
-        rebuildBubbles();
+        rebuildBubbles(retained);
         notifyRowsChanged();
         // scrollToPositionWithOffset positions the decorated row. Preserve the message itself,
         // even when the newly loaded page first establishes a divider above that very message.
-        boolean restoreAnchor = added > 0;
+        boolean restoreAnchor = true;
         if (replace) {
             startLiveUpdates();
             // A window that replaces the view keeps the reader's place unless they were already at
@@ -1414,23 +1413,24 @@ public class ChatChannelFragment extends BaseFragment {
     // Bubbles
     // ---------------------------------------------------------------------------------------------
 
-    /** Builds one bubble per message, in the order the site sent them. */
-    private void rebuildBubbles() {
-        bubbles.clear();
-        bodies.clear();
-        users.clear();
+    /** Keep body and bubble together, including any media already bound to the bubble. */
+    private void rebuildBubbles(Map<ChatMessage, Integer> retained) {
+        List<MessageObject> nextBubbles = new ArrayList<>(chatMessages.size());
+        List<PreparedPostBody> nextBodies = new ArrayList<>(chatMessages.size());
         for (ChatMessage message : chatMessages) {
-            PreparedPostBody body = prepareBody(message);
-            bodies.add(body);
-            bubbles.add(buildBubble(message, body));
+            Integer old = retained.get(message);
+            PreparedPostBody body = old == null ? prepareBody(message) : bodies.get(old);
+            nextBodies.add(body);
+            nextBubbles.add(old == null ? buildBubble(message, body) : bubbles.get(old));
         }
-        for (TLRPC.User user : users.values()) {
-            getMessagesController().putUser(user, true);
-        }
+        bubbles.clear();
+        bubbles.addAll(nextBubbles);
+        bodies.clear();
+        bodies.addAll(nextBodies);
         bindReplyTarget();
         // The pictures a message names are fetched after the rows exist, each reported as it lands.
         for (int index = 0; index < bodies.size(); index++) {
-            fetchMessageMedia(index);
+            if (!retained.containsKey(chatMessages.get(index))) fetchMessageMedia(index);
         }
     }
 
@@ -3125,6 +3125,7 @@ public class ChatChannelFragment extends BaseFragment {
         bodies.set(index, body);
         target.messageOwner.rich_message = rebuilt.messageOwner.rich_message;
         target.generateLayout(null);
+        fetchMessageMedia(index);
         for (TLRPC.User user : users.values()) {
             getMessagesController().putUser(user, true);
         }
@@ -3143,6 +3144,7 @@ public class ChatChannelFragment extends BaseFragment {
         PreparedPostBody body = prepareBody(message);
         bodies.add(body);
         bubbles.add(buildBubble(message, body));
+        fetchMessageMedia(bodies.size() - 1);
         for (TLRPC.User user : users.values()) {
             getMessagesController().putUser(user, true);
         }
