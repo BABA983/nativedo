@@ -324,8 +324,8 @@ public class MessageCenterFragment extends ViewPagerActivity implements NativeDo
     @Override
     public void onParentScrollToTop() {
         BaseFragment child = getCurrentVisibleFragment();
-        if (child instanceof NativeDoMainTabsActivity.TabPage) {
-            ((NativeDoMainTabsActivity.TabPage) child).onParentScrollToTop();
+        if (child instanceof MessageCenterChild page) {
+            page.onParentScrollToTop();
         }
     }
 

@@ -22,6 +22,9 @@ import java.util.function.ToLongFunction;
  */
 public interface MessageCenterChild {
 
+    /** Both the active capsule and the main messages tab target the list currently on screen. */
+    void onParentScrollToTop();
+
     /** Shows this page's own title-bar options, anchored at [anchor]. */
     void showMessageCenterOptions(View anchor);
 

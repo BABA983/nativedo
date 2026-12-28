@@ -116,9 +116,12 @@ internal class MessageCenterTest {
         harness.layoutApp()
         val center = messageCenter()
 
-        val actionBars = views(center.fragmentView!!).filterIsInstance<ActionBar>()
-        assertEquals("exactly one title bar under the center", 1, actionBars.size)
-        assertEquals("and it is the center's 消息", "消息", actionBars[0].title.toString())
+        // Notifications also hosts its own bottom action mode, hidden until the first selection.
+        val childBar = center.currentVisibleFragment!!.actionBar
+        assertEquals(View.GONE, childBar.visibility)
+        val titleBar = views(center.fragmentView).filterIsInstance<ActionBar>().single { it.isShown }
+        assertTrue(titleBar === center.actionBar)
+        assertEquals("消息", titleBar.title.toString())
 
         val strip = stripOf(center)
         assertEquals("upstream's capsule strip, not a second kind", ScrollSlidingTextTabStrip::class.java, strip.javaClass)
@@ -325,7 +328,7 @@ internal class MessageCenterTest {
         val center = messageCenter()
         val band = stripOf(center).parent as View
         val pager = views(center.fragmentView).filterIsInstance<ViewPagerFixed>().single()
-        val actionBar = views(center.fragmentView).filterIsInstance<ActionBar>().single()
+        val actionBar = center.actionBar
 
         // The page area begins where the bar ends, so it includes the band the capsule floats in.
         // The failure: the pager laid out below the band, which no row can be drawn under.
@@ -342,6 +345,7 @@ internal class MessageCenterTest {
         val bandTop = locationOf(band)[1]
         val bandBottom = bandTop + band.height
 
+        var notificationAnchor = 0
         for (page in 0 until 3) {
             val name = PAGE_NAMES[page]
             tapStripTab(center, page)
@@ -388,10 +392,44 @@ internal class MessageCenterTest {
             capture("message-center-scroll-$name-middle")
 
             repeat(3) { list.scrollBy(0, 100000); harness.layoutApp() }
-            harness.idleClock(100)
+            harness.idleClock(500)
             harness.layoutApp()
             capture("message-center-scroll-$name-bottom")
+            val compose = if (page == MessageCenterFragment.PAGE_MESSAGES) {
+                views(center.fragmentView).first { it.contentDescription == "写私信" }.also {
+                    assertFalse("the final date is unobstructed", it.isShown || it.isClickable)
+                }
+            } else null
+
+            for (outer in listOf(false, true)) {
+                list.scrollBy(0, dp(650))
+                harness.layoutApp()
+                assertTrue("$name is scrolled", list.canScrollVertically(-1))
+                if (outer) {
+                    tapMainTab(findTabs(shell.findViewById(android.R.id.content))!!, 1)
+                } else {
+                    tapStripTab(center, page)
+                }
+                harness.await("$name returns to its padded start (outer=$outer)") {
+                    harness.frame()
+                    harness.layoutApp()
+                    !list.canScrollVertically(-1) && list.findViewHolderForAdapterPosition(0)?.itemView?.top == list.paddingTop
+                }
+                assertTrue(list === listIn(center.currentVisibleFragment?.fragmentView))
+                if (compose != null) {
+                    harness.await("compose returns at the top") { compose.isShown && compose.isClickable }
+                }
+            }
+            if (page == MessageCenterFragment.PAGE_NOTIFICATIONS) {
+                list.scrollBy(0, dp(650))
+                harness.layoutApp()
+                notificationAnchor = firstVisible(center)
+                assertTrue(notificationAnchor > 0)
+            }
         }
+        tapStripTab(center, MessageCenterFragment.PAGE_NOTIFICATIONS)
+        harness.layoutApp()
+        assertEquals("other pages never reset notifications", notificationAnchor, firstVisible(center))
         harness.assertNoTelegramSideEffects()
     }
 

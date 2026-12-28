@@ -45,7 +45,6 @@ import java.util.Map;
 import java.util.Set;
 
 import io.github.baba983.nativedo.app.NativeDo;
-import io.github.baba983.nativedo.app.NativeDoMainTabsActivity;
 import io.github.baba983.nativedo.auth.LoginWebViewFragment;
 import io.github.baba983.nativedo.core.di.AppContainer;
 import io.github.baba983.nativedo.core.model.NotificationCursor;
@@ -81,8 +80,7 @@ import io.github.baba983.nativedo.topic.TopicFragment;
  * starts below the capsule and the rows after it scroll behind it. The list, the reads and the
  * session handling are the same either way.</p>
  */
-public class NotificationsFragment extends BaseFragment
-        implements NativeDoMainTabsActivity.TabPage, MessageCenterChild {
+public class NotificationsFragment extends BaseFragment implements MessageCenterChild {
 
     private static final int TYPE_NOTIFICATION = 0;
     private static final int TYPE_NOTE = 1;

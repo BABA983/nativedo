@@ -780,6 +780,13 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
         }
     }
 
+    @Override
+    public void onParentScrollToTop() {
+        if (listView != null && listView.canScrollVertically(-1)) {
+            listView.smoothScrollToPosition(0);
+        }
+    }
+
     /**
      * The message center's own bar menu, hung from the view its title bar hands over: the one action
      * this page keeps - read the channels again - reached from the center since the page draws no

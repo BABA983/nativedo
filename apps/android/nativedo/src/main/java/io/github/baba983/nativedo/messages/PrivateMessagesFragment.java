@@ -658,6 +658,14 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
         io.setTranslationY(-AndroidUtilities.dp(64));
     }
 
+    @Override
+    public void onParentScrollToTop() {
+        BoxPage page = pages[currentTab];
+        if (page != null && page.adapter != null) {
+            page.adapter.scrollToTop();
+        }
+    }
+
     /**
      * The message center's own bar menu, hung from the view its title bar hands over. The boxes are
      * the same entries the standalone overflow offers, so the center keeps the way to reach
@@ -768,6 +776,10 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
             pages[currentTab].adapter.stopAnimations();
         }
         currentTab = position;
+        if (composeButton != null) {
+            RecyclerListView list = pages[position].listView;
+            composeButton.setButtonVisible(list == null || !list.canScrollVertically(-1) || list.canScrollVertically(1), true);
+        }
         if (actionBar != null) {
             actionBar.setSubtitle(boxLabel(BOXES[position]));
         }
@@ -995,6 +1007,14 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
         list.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
             public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
+                if (composeButton != null && pages[currentTab] == page && recyclerView == page.listView) {
+                    // DialogsActivity hides compose on descent. A jump back to row zero can report dy == 0.
+                    if (!recyclerView.canScrollVertically(-1) || dy < -1) {
+                        composeButton.setButtonVisible(true, true);
+                    } else if (dy > 1 || !recyclerView.canScrollVertically(1)) {
+                        composeButton.setButtonVisible(false, true);
+                    }
+                }
                 recyclerView.post(() -> {
                     if (recyclerView == page.listView) loadNextPageIfNeeded(page);
                 });
@@ -1511,10 +1531,7 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
         /** A second tap on the tab in front of the reader: the box's list goes back to its top. */
         @Override
         public void onSamePageSelected() {
-            BoxPage page = pages[currentTab];
-            if (page != null && page.adapter != null) {
-                page.adapter.scrollToTop();
-            }
+            onParentScrollToTop();
         }
 
         @Override
