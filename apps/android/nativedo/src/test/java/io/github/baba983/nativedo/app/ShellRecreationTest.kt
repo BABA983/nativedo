@@ -52,11 +52,13 @@ import okhttp3.mockwebserver.MockResponse
  * The shell's instance state: what a recreation comes back to, and what the shell releases when it
  * is really destroyed.
  *
- * <p>Three failures pinned here, each invisible in a healthy single-shot run:</p>
+ * <p>Failures pinned here, each invisible in a healthy single-shot run:</p>
  * <ul>
  *   <li>a recreation builds a fresh empty stack - the confirmed failure - so the reader is dropped
  *       to a blank shell (or, in the buggy shape, to a root that never comes back at all); the tab
  *       they were on and the topic they had open must survive;</li>
+ *   <li>the restored tab becomes the back destination, so back exits from settings and reopens
+ *       settings from topics, or a predictive probe switches pages before commit;</li>
  *   <li>a recreation replays private content before the session has been revalidated, so a reader
  *       whose cookies expired sees the topic they were reading before the login gate;</li>
  *   <li>a destroyed shell leaks what its screens subscribed to, and tears down the shared viewers
@@ -145,6 +147,36 @@ internal class ShellRecreationTest {
             harness.visibleFragmentName() == "SettingsFragment"
         }
         harness.renderApp("recreation-restored-settings-tab")
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun backFromARestoredTabGoesToTopicsOnlyOnCommitThenLeavesTheShell() {
+        val shell = harness.bootApp()
+        harness.await("the topic list") { harness.visibleFragmentName() == "TopicListFragment" }
+        harness.layoutApp()
+        val tabs = findTabs(harness.activity.findViewById(android.R.id.content))
+            ?: throw AssertionError("no main tabs")
+        tapTab(tabs, 2)
+        harness.await("the settings page") { harness.visibleFragmentName() == "SettingsFragment" }
+
+        recreateShell(shell)
+        harness.await("the restored settings page") { harness.visibleFragmentName() == "SettingsFragment" }
+        harness.layoutApp()
+        val restored = harness.activity as NativeDoActivity
+        val host = harness.topFragment() as NativeDoMainTabsActivity
+        assertFalse("the tab host owns this back", host.onBackPressed(false))
+        harness.idleClock(1_000)
+        assertEquals("a probe must not switch tabs", "SettingsFragment", harness.visibleFragmentName())
+
+        restored.onBackPressed()
+        harness.idleClock(1_000)
+        assertFalse("the first commit stays in the shell", restored.isFinishing)
+        assertEquals("TopicListFragment", harness.visibleFragmentName())
+        assertTrue("topics passes back to the shell", host.onBackPressed(false))
+        restored.onBackPressed()
+        harness.idleClock(1_000)
+        assertTrue("back at home finishes instead of reopening settings", restored.isFinishing)
         harness.assertNoTelegramSideEffects()
     }
 
