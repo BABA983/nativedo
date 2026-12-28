@@ -103,7 +103,19 @@ public class StorageFragment extends BaseFragment {
         });
         simpleActionBar.setBackground(null);
 
-        chart = new CacheChart(context, CHART_COLORS.length, CHART_COLORS, CacheChart.TYPE_CACHE, CHART_PARTICLES);
+        chart = new CacheChart(context, CHART_COLORS.length, CHART_COLORS, CacheChart.TYPE_CACHE, CHART_PARTICLES) {
+            @Override
+            protected void onSectionDown(int index, boolean down) {
+                if (down && !measuring && !clearing && index >= 0 && index < GROUPS.length) {
+                    listView.highlightRow(() -> listView.findPositionByItemId(GROUPS[index]), 0);
+                } else {
+                    listView.removeHighlightRow();
+                }
+            }
+        };
+        // As in DataUsage2Activity, let the list intercept scrolls. Disallowing interception
+        // makes RecyclerListView clear the selector immediately after onSectionDown.
+        chart.setInterceptTouch(false);
         chart.setTag(RecyclerListView.TAG_NOT_SECTION);
         listView = new UniversalRecyclerView(this,
                 (items, adapter) -> fillItems(items),
@@ -303,7 +315,16 @@ public class StorageFragment extends BaseFragment {
     private void clear(int confirmed) {
         clearing = true;
         notifyRowsChanged();
+        AlertDialog progress = new AlertDialog(getParentActivity(), AlertDialog.ALERT_TYPE_SPINNER);
+        progress.setCancelDialog(false);
+        progress.setCancelable(false);
+        Runnable showProgress = () -> {
+            if (!isFinished && !isPaused && clearing) showDialog(progress);
+        };
+        AndroidUtilities.runOnUIThread(showProgress, 150);
         StorageLoader.INSTANCE.clear(confirmed, freed -> {
+            AndroidUtilities.cancelRunOnUIThread(showProgress);
+            if (getVisibleDialog() == progress) dismissCurrentDialog();
             if (isFinished) return kotlin.Unit.INSTANCE;
             clearing = false;
             loadSizes();

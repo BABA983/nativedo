@@ -223,6 +223,32 @@ internal class StorageTest {
             assertEquals(amount, clear().textValue.toString())
             harness.idleClock(500)
             harness.renderApp("storage-documents-selected")
+            val chart = viewsUnder(list).filterIsInstance<org.telegram.ui.Components.CacheChart>().single()
+            fun touch(action: Int, radius: Float) {
+                val event = android.view.MotionEvent.obtain(0, 0, action, chart.width / 2f,
+                    chart.height / 2f + AndroidUtilities.dp(radius), 0)
+                chart.dispatchTouchEvent(event)
+                event.recycle()
+            }
+            touch(android.view.MotionEvent.ACTION_DOWN, 81f)
+            val docsRow = list.findViewHolderForAdapterPosition((0 until adapter.itemCount).single {
+                adapter.getItem(it).id == StorageLoader.DOCUMENTS
+            })!!.itemView
+            harness.drawApp() // CacheChart starts the selection animation on its first draw.
+            harness.idleClock(200)
+            harness.renderApp("storage-documents-pressed")
+            assertTrue(list.selectorRect.centerY() in docsRow.top..docsRow.bottom)
+            assertTrue(android.R.attr.state_pressed in list.selectorDrawable.state)
+            touch(android.view.MotionEvent.ACTION_MOVE, 0f)
+            assertFalse(android.R.attr.state_pressed in list.selectorDrawable.state)
+            touch(android.view.MotionEvent.ACTION_MOVE, 81f)
+            assertTrue(android.R.attr.state_pressed in list.selectorDrawable.state)
+            touch(android.view.MotionEvent.ACTION_CANCEL, 81f)
+            assertFalse(android.R.attr.state_pressed in list.selectorDrawable.state)
+            touch(android.view.MotionEvent.ACTION_DOWN, 81f)
+            touch(android.view.MotionEvent.ACTION_UP, 81f)
+            assertFalse(android.R.attr.state_pressed in list.selectorDrawable.state)
+            assertEquals(amount, clear().textValue.toString())
             clickNamedRow("清理缓存")
             val dialog = ShadowDialog.getLatestDialog() as AlertDialog
             val message = textsOf(dialog.window!!.decorView).single { "将清理" in it }
