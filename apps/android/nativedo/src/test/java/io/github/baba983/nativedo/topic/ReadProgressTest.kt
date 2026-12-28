@@ -1,8 +1,15 @@
 package io.github.baba983.nativedo.topic
 
+import android.os.SystemClock
+import android.view.MotionEvent
+import android.view.ViewConfiguration
+import android.view.View
+import android.view.ViewGroup
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import io.github.baba983.nativedo.app.NativeDo
+import io.github.baba983.nativedo.feature.topic.data.TopicReadMarks
+import io.github.baba983.nativedo.feature.topic.data.TopicReadPositionKey
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
 import io.github.baba983.nativedo.harness.contentListOf
@@ -79,6 +86,136 @@ internal class ReadProgressTest {
     fun tearDown() {
         NativeDo.setContainerFactory { context -> site.authenticatedContainer(context) }
         site.stop()
+    }
+
+    // Both lists remain visible while previewing. Scope the lookup to the card, not the feed.
+    private fun previewList(view: View): PostListView? = when (view) {
+        is PostListView -> view
+        is ViewGroup -> (0 until view.childCount).firstNotNullOfOrNull { previewList(view.getChildAt(it)) }
+        else -> null
+    }
+
+    private fun holdAvatar(slide: Boolean = false): TopicFragment {
+        harness.layoutApp()
+        val list = contentListOf(harness.activity)!!
+        val cell = list.findViewHolderForAdapterPosition(0)!!.itemView
+        val down = SystemClock.uptimeMillis()
+        val y = cell.y + cell.height / 2f
+        fun send(action: Int, offset: Int = 0) {
+            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
+                org.telegram.messenger.AndroidUtilities.dp(30f).toFloat(), y - org.telegram.messenger.AndroidUtilities.dp(offset.toFloat()), 0)
+            list.dispatchTouchEvent(event)
+            event.recycle()
+        }
+        send(MotionEvent.ACTION_DOWN)
+        harness.idleClock(ViewConfiguration.getTapTimeout() + ViewConfiguration.getLongPressTimeout() + 300L)
+        val topic = harness.topFragment() as TopicFragment
+        assertTrue("the preview opens before release", topic.isInPreviewMode)
+        harness.await("preview posts") {
+            harness.layoutApp()
+            val posts = previewList(topic.fragmentView) ?: return@await false
+            (0 until posts.childCount).any { posts.getChildAt(it) is ChatMessageCell }
+        }
+        if (slide) {
+            harness.renderApp("preview-landscape")
+            send(MotionEvent.ACTION_MOVE, 15)
+            harness.frame()
+            send(MotionEvent.ACTION_MOVE, 100)
+        }
+        send(MotionEvent.ACTION_UP, if (slide) 100 else 0)
+        return topic
+    }
+
+    @Test
+    @Config(qualifiers = "w914dp-h411dp-land-xxhdpi")
+    fun avatarPreviewInLandscapeDismissesOnReleaseUnlessDraggedUp() {
+        site.serveJson("latest.json", latestFeedWithUnread(3, 3))
+        site.serveJson("t/$TOPIC_ID.json", topicJson(1, 3, 0))
+        site.serveJson("topics/timings", "{}")
+        harness.bootApp()
+        harness.await("feed") { rowCount() == 1 }
+        holdAvatar()
+        harness.await("release closes passive preview") { topicList() != null }
+        harness.idleClock(500)
+        assertTrue("release is not a read", "topics/timings" !in site.requestPaths)
+        val topic = holdAvatar(slide = true)
+        harness.idleClock(500)
+        assertTrue(harness.topFragment() === topic && !topic.isInPreviewMode)
+        harness.await("expanded posts") { drawnFloors().isNotEmpty() }
+        harness.renderApp("preview-landscape-expanded")
+        awaitWithClock("reading after upward drag") { reportedFloors() > 0 }
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun avatarPreviewDoesNotCatchUpOrCountDwellUntilTheCardIsOpened() {
+        site.serveJson("latest.json", latestFeedWithUnread(3, 3))
+        site.serveJson("t/$TOPIC_ID.json", topicJson(1, 3, 0))
+        site.serveJson("topics/timings", "{}")
+        val shell = harness.bootApp()
+        harness.await("feed") { rowCount() == 1 }
+        val store = NativeDo.container(shell).topicReadPositionStore
+        val key = TopicReadPositionKey(site.baseUrl, "baba", TOPIC_ID)
+        store.save(key, 1)
+        fun preview(): TopicFragment {
+            harness.renderApp("preview-feed")
+            val topic = holdAvatar()
+            harness.idleClock(6_000)
+            harness.renderApp("preview-topic")
+            assertTrue(topic.isInPreviewMode)
+            assertEquals(1, store.load(key))
+            assertTrue(site.requestPaths.none { it == "topics/timings" })
+            return topic
+        }
+        val first = preview()
+        val layout = first.parentLayout.view
+        fun tap(last: Int, x: Float, y: Float) {
+            val down = SystemClock.uptimeMillis()
+            for (action in listOf(MotionEvent.ACTION_DOWN, last)) {
+                val event = MotionEvent.obtain(down, down, action, x, y, 0)
+                layout.dispatchTouchEvent(event)
+                event.recycle()
+            }
+        }
+        val down = SystemClock.uptimeMillis()
+        val x = first.fragmentView.width / 2f
+        val y = first.fragmentView.height / 2f
+        for ((step, action) in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE,
+            MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP).withIndex()) {
+            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y - step * y / 5, 0)
+            layout.dispatchTouchEvent(event)
+            event.recycle()
+            harness.frame()
+        }
+        harness.idleClock(500)
+        assertTrue(first.isInPreviewMode)
+        assertTrue(previewList(first.fragmentView)!!.canScrollVertically(-1))
+        assertEquals(1, store.load(key))
+        tap(MotionEvent.ACTION_UP, layout.width * .90f, layout.height * .88f)
+        harness.await("back to the unread feed") { topicList() != null }
+        harness.idleClock(500)
+        assertEquals(3, rowUnread(0))
+        assertTrue(!TopicReadMarks.isReadInFull(TOPIC_ID))
+        val menu = preview().previewMenu
+        assertTrue(menu.getItemAt(2).performClick()) // Copy link, without opening the topic.
+        harness.await("menu action dismisses preview") { topicList() != null }
+        harness.idleClock(500)
+        assertEquals(3, rowUnread(0))
+        val topic = preview()
+        val card = topic.fragmentView
+        val promotedMenu = topic.previewMenu
+        tap(MotionEvent.ACTION_CANCEL, card.width / 2f, card.height / 2f)
+        assertTrue(topic.isInPreviewMode)
+        tap(MotionEvent.ACTION_UP, card.width / 2f, card.height / 2f)
+        harness.idleClock(500)
+        harness.renderApp("preview-expanded")
+        assertTrue(harness.topFragment() === topic && !topic.isInPreviewMode)
+        assertTrue(promotedMenu.parent == null)
+        assertEquals(3, site.requestPaths.count { it == "t/$TOPIC_ID.json" })
+        awaitWithClock("reading after expansion") { reportedFloors() > 1 }
+        assertTrue(store.load(key) > 1)
+        assertTrue(site.requestBodiesFor("topics/timings").sumOf { fieldsOf(it).getValue("topic_time").toLong() } < 6_000)
+        harness.assertNoTelegramSideEffects()
     }
 
     @Test

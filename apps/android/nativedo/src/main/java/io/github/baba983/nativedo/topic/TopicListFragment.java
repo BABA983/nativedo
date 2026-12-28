@@ -29,6 +29,7 @@ import org.telegram.messenger.FileLog;
 import org.telegram.messenger.SharedConfig;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.AlertDialog;
+import org.telegram.ui.ActionBar.ActionBarPopupWindow.ActionBarPopupWindowLayout;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
@@ -981,12 +982,45 @@ public class TopicListFragment extends BaseFragment
                 presentTopic(page.feed.topics.get(position));
             }
         });
-        page.listView.setOnItemLongClickListener((view, position) -> {
-            if (page.feed == null || position < 0 || position >= page.feed.topics.size()) {
-                return false;
+        page.listView.setOnItemLongClickListener(new RecyclerListView.OnItemLongClickListenerExtended() {
+            private boolean passivePreview;
+
+            @Override
+            public boolean onItemClick(View view, int position, float x, float y) {
+                passivePreview = false;
+                if (getParentActivity() == null || container == null || getParentLayout() == null
+                        || getParentLayout().isInPreviewMode() || page.feed == null
+                        || position < 0 || position >= page.feed.topics.size()) {
+                    return false;
+                }
+                TopicSummary topic = page.feed.topics.get(position);
+                // RecyclerListView.longClickItem sends (0, 0) for an accessibility row action.
+                if ((x != 0 || y != 0) && view instanceof DialogCell cell && cell.isPointInsideAvatar(x, y)
+                        && !AndroidUtilities.isTablet() && (tabsView == null || !tabsView.isEditing())) {
+                    TopicFragment preview = TopicFragment.forTopic(topic);
+                    if (AndroidUtilities.displaySize.x > AndroidUtilities.displaySize.y) {
+                        passivePreview = presentFragmentAsPreview(preview);
+                        return passivePreview;
+                    }
+                    var options = topicOptions(cell, topic, false, true).setOnDismiss(preview::finishPreviewFragment);
+                    getParentLayout().setHighlightActionButtons(true);
+                    preview.previewMenu = (ActionBarPopupWindowLayout) options.getLayout();
+                    return presentFragmentAsPreviewWithMenu(preview, preview.previewMenu);
+                }
+                topicOptions(view, topic, false, false).show();
+                return true;
             }
-            showTopicOptions(view, page.feed.topics.get(position), false);
-            return true;
+
+            @Override
+            public void onMove(float dx, float dy) {
+                if (passivePreview && getParentLayout() != null) movePreviewFragment(dy);
+            }
+
+            @Override
+            public void onLongClickRelease() {
+                if (passivePreview) finishPreviewFragment();
+                passivePreview = false;
+            }
         });
         // DialogsActivity's own scroller (4066), which the snap rides the list with.
         page.scroller = new RecyclerListViewScroller(page.listView);
@@ -3361,7 +3395,7 @@ public class TopicListFragment extends BaseFragment
         @Override
         public void showLinkOptions(View row, TopicSummary topic) {
             AndroidUtilities.hideKeyboard(row);
-            showTopicOptions(row, topic, true);
+            if (getParentActivity() != null && container != null) topicOptions(row, topic, true, false).show();
         }
 
         @Override
@@ -3505,14 +3539,11 @@ public class TopicListFragment extends BaseFragment
      * the actions a topic row can take without opening it. A row does not know the reader's
      * bookmark or level, so the menu offers to add the bookmark and toggles only the mute it shows.
      */
-    private void showTopicOptions(View cell, TopicSummary topic, boolean fromSearch) {
-        if (getParentActivity() == null || container == null) {
-            return;
-        }
+    private org.telegram.ui.Components.ItemOptions topicOptions(View cell, TopicSummary topic, boolean fromSearch, boolean preview) {
         Integer number = topic.getTargetPostNumber();
         String url = fromSearch && number != null && number > 0
                 ? container.getBaseUrl() + "t/" + topic.getId() + "/" + number : topicUrl(topic);
-        var options = org.telegram.ui.Components.ItemOptions.makeOptions(this, cell)
+        var options = org.telegram.ui.Components.ItemOptions.makeOptions(this, cell, false, false, preview)
                 .setScrimViewBackground(cell.getParent() instanceof RecyclerListView
                         ? ((RecyclerListView) cell.getParent()).getClipBackground(cell) : null);
         if (!fromSearch) {
@@ -3521,14 +3552,13 @@ public class TopicListFragment extends BaseFragment
                     .add(topic.isMuted() ? org.telegram.messenger.R.drawable.msg_unmute : org.telegram.messenger.R.drawable.msg_mute,
                             topic.isMuted() ? "取消静音" : "静音话题", () -> muteTopic(topic.getId(), !topic.isMuted(), identity));
         }
-        options.add(org.telegram.messenger.R.drawable.msg_link, "复制链接", () -> {
+        return options.add(org.telegram.messenger.R.drawable.msg_link, "复制链接", () -> {
                     if (AndroidUtilities.addToClipboard(url)) {
                         org.telegram.ui.Components.BulletinFactory.of(this).createCopyLinkBulletin().show();
                     }
                 })
                 .add(org.telegram.messenger.R.drawable.msg_share, "分享", () -> shareUrl(url))
-                .setMinWidth(190)
-                .show();
+                .setMinWidth(190);
     }
 
     private String topicUrl(TopicSummary topic) {

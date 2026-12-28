@@ -627,6 +627,7 @@ public class TopicFragment extends BaseFragment
      * its failure recovery live there.
      */
     private final TopicReadingWindow reading = new TopicReadingWindow();
+    org.telegram.ui.ActionBar.ActionBarPopupWindow.ActionBarPopupWindowLayout previewMenu;
     /** The reader's place in this topic, and the report of it the site asks for. */
     private TopicReadReporter reporter;
     /** What is shown instead of the list when the topic could not be read at all. */
@@ -841,7 +842,7 @@ public class TopicFragment extends BaseFragment
         actionBar.setAddToContainer(false);
         actionBar.setCastShadows(false);
         actionBar.setBackground(null);
-        actionBar.setBackButtonDrawable(new org.telegram.ui.ActionBar.BackDrawable(false));
+        if (!inPreviewMode) actionBar.setBackButtonDrawable(new org.telegram.ui.ActionBar.BackDrawable(false));
         actionBar.setActionBarMenuOnItemClick(new org.telegram.ui.ActionBar.ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
@@ -972,8 +973,28 @@ public class TopicFragment extends BaseFragment
 
         sharedResources = new org.telegram.messenger.ChatMessageSharedResources(context);
         SizeNotifierFrameLayout contentView = new SizeNotifierFrameLayout(context) {
+            private float previewX, previewY;
+            private boolean previewTap;
+
             @Override
             public boolean dispatchTouchEvent(MotionEvent ev) {
+                // ChatActivity:18654. A tap promotes this page; never pass it to a post or the composer.
+                if (inPreviewMode) {
+                    // Scroll the list itself without dispatching clicks, reactions or holds to its cells.
+                    listView.onTouchEvent(ev);
+                    if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                        previewX = ev.getX();
+                        previewY = ev.getY();
+                        previewTap = inMenuMode;
+                    } else if (ev.getActionMasked() == MotionEvent.ACTION_CANCEL || ev.getPointerCount() > 1
+                            || Math.hypot(ev.getX() - previewX, ev.getY() - previewY) >= AndroidUtilities.dp(6)) {
+                        previewTap = false;
+                    } else if (ev.getActionMasked() == MotionEvent.ACTION_UP && previewTap
+                            && ev.getEventTime() - ev.getDownTime() <= android.view.ViewConfiguration.getTapTimeout()) {
+                        performClick();
+                    }
+                    return true;
+                }
                 // ChatActivity's own dispatch does this: a tap away from the selection's handles
                 // ends the selection and must not also reach what it landed on.
                 if (textSelectionHelper != null && textSelectionHelper.isInSelectionMode()) {
@@ -1076,7 +1097,7 @@ public class TopicFragment extends BaseFragment
         listView.setAdapter(new PostAdapter());
         floorScroll = new org.telegram.ui.Components.RecyclerAnimationScrollHelper(listView, layoutManager);
         // One leftward drag on a post is the menu's 回复: the composer opens on that floor.
-        listView.setSwipeReplyListener(editFloor < 0 ? this::onSwipeReply : null);
+        listView.setSwipeReplyListener(!inPreviewMode && editFloor < 0 ? this::onSwipeReply : null);
         // Upstream's cell only arms its own long press when the touch landed on something it calls
         // pressable, which a rich message's text is not, so the row asks for the menu itself. Same
         // floor, same menu as a long press would open, anchored on the row that was pressed.
@@ -1318,6 +1339,7 @@ public class TopicFragment extends BaseFragment
         // enter view is added to that island - not to the screen - which is the whole difference
         // between the full-width strip this screen used to draw and the chat's floating capsule.
         inputViews = new org.telegram.ui.Components.chat.ChatInputViewsContainer(context);
+        if (inPreviewMode) inputViews.setVisibility(View.GONE);
         inputViews.setClipChildren(false);
         inputInsets = new org.telegram.ui.Components.inset.WindowInsetsStateHolder(() -> {
             if (inputViews != null) {
@@ -1424,6 +1446,10 @@ public class TopicFragment extends BaseFragment
         avatarContainer.setGlassMode();
         avatarContainer.setClipChildren(false);
         avatarContainer.setActionBar(actionBar);
+        if (inPreviewMode) {
+            avatarContainer.setOccupyStatusBar(false);
+            actionBar.createMenu().setVisibility(View.GONE);
+        }
         avatarContainer.getTitleTextView().setScrollNonFitText(true);
         // A tap on the capsule is the reader asking for the author, the same as a tap on a post's
         // avatar or name (ChatActivity opens the profile from its own listener the same way).
@@ -1435,7 +1461,7 @@ public class TopicFragment extends BaseFragment
         actionBar.addView(avatarContainer, 0, org.telegram.ui.Components.LayoutHelper.createFrame(
                 org.telegram.ui.Components.LayoutHelper.WRAP_CONTENT,
                 org.telegram.ui.Components.LayoutHelper.MATCH_PARENT,
-                Gravity.TOP | Gravity.LEFT, 52, 0, 52, 0));
+                Gravity.TOP | Gravity.LEFT, inPreviewMode ? 0 : 52, 0, 52, 0));
         actionBar.createMenu().bringToFront();
         actionBar.setupGlass(
                 glassHost.getFactory(),
@@ -1510,6 +1536,18 @@ public class TopicFragment extends BaseFragment
         listView.setTextSelectionHelper(textSelectionHelper);
 
         fragmentView = contentView;
+        if (inPreviewMode) {
+            listView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            if (inMenuMode) {
+                contentView.setContentDescription("打开话题：" + title);
+                contentView.setOnClickListener(v -> {
+                    if (inPreviewMode && parentLayout != null && parentLayout.getLastFragment() == this
+                            && !parentLayout.checkTransitionAnimation() && !isRemovingFromStack()) {
+                        parentLayout.expandPreviewFragment();
+                    }
+                });
+            }
+        }
         androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(contentView, this::onInsetsInternal);
         // The capsules' glass and the capsule's own colours follow the day/night switch, the way
         // the topic list's strip is told.
@@ -1530,7 +1568,7 @@ public class TopicFragment extends BaseFragment
         // Whatever the reader left in this field last time is theirs again; the restore runs after
         // the composer exists and before any change can be saved back over it, and for a thread it
         // is the thread's own field (scoped by the root floor), never the topic's.
-        loadDraft();
+        if (!inPreviewMode) loadDraft();
         if (threadMode) {
             // A target the stored thread draft actually named is shown again, so an explicit
             // restored reply is honoured. With nothing stored this is a no-op: a discussion page
@@ -1539,6 +1577,42 @@ public class TopicFragment extends BaseFragment
             applyReplyTarget();
         }
         return fragmentView;
+    }
+
+    @Override
+    public void setInPreviewMode(boolean value) {
+        boolean expanding = inPreviewMode && !value;
+        super.setInPreviewMode(value);
+        if (!expanding || fragmentView == null) return;
+
+        if (previewMenu != null) {
+            // ActionBarLayout removes the menu on dismissal but keeps it under a promoted page.
+            clearPreviewDismissal();
+            AndroidUtilities.removeFromParent(previewMenu);
+            previewMenu = null;
+            fragmentView.setOnClickListener(null);
+            fragmentView.setClickable(false);
+            fragmentView.setContentDescription(null);
+        }
+        listView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        listView.setSwipeReplyListener(this::onSwipeReply);
+        actionBar.setBackButtonDrawable(new org.telegram.ui.ActionBar.BackDrawable(false));
+        actionBar.createMenu().setVisibility(View.VISIBLE);
+        avatarContainer.setOccupyStatusBar(true);
+        avatarContainer.setLayoutParams(LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.MATCH_PARENT,
+                Gravity.TOP | Gravity.LEFT, 52, 0, 52, 0));
+        inputViews.setVisibility(View.VISIBLE);
+        loadDraft();
+        updateListPadding();
+        // ActionBarLayout promotes the existing fragment without a second onResume.
+        reporter = DiscourseLoader.INSTANCE.readReporter(container, topicId);
+        if (topicDetail != null) {
+            reporter.start(topicDetail);
+            followNewReplies(topicDetail);
+        }
+        reporter.setForeground(!isPaused());
+        listView.post(this::reportViewport);
+        startReplyPresence();
     }
 
     /**
@@ -1849,7 +1923,7 @@ public class TopicFragment extends BaseFragment
         if (fadeView == null) {
             return;
         }
-        if (topicSearch != null) {
+        if (topicSearch != null || inPreviewMode) {
             fadeView.setFadeZoneBottom(listView.getPaddingBottom());
             return;
         }
@@ -1891,6 +1965,10 @@ public class TopicFragment extends BaseFragment
     /** Writes the list's paddings from what the bar and the composer need, together. */
     private void applyListPadding() {
         if (listView == null) {
+            return;
+        }
+        if (inPreviewMode) {
+            listView.setPadding(0, listPaddingTop, 0, AndroidUtilities.dp(4));
             return;
         }
         if (topicSearch != null) {
@@ -2054,7 +2132,9 @@ public class TopicFragment extends BaseFragment
             setCapsuleSubtitle(category == null ? null : category.getName(),
                     getArguments().getInt(ARG_REPLY_COUNT));
         }
-        reporter = DiscourseLoader.INSTANCE.readReporter(container, topicId);
+        // start() can immediately catch the site up to a locally saved floor. A preview only reads it.
+        final TopicReadReporter positionReader = DiscourseLoader.INSTANCE.readReporter(container, topicId);
+        reporter = inPreviewMode ? null : positionReader;
         int floor = getArguments() == null ? 0 : getArguments().getInt(ARG_FLOOR, 0);
         if (floor > 0) {
             // An explicit floor - a feed row, a search hit - is where the reader was sent.
@@ -2075,7 +2155,7 @@ public class TopicFragment extends BaseFragment
                 return kotlin.Unit.INSTANCE;
             }
             noteServedFromCache(detail.getFromCache());
-            int position = reporter.start(detail);
+            int position = inPreviewMode ? positionReader.openingFloor(detail) : reporter.start(detail);
             // The head answer's header is bound even when its posts are not: a resumed read loads
             // a window next, and an answer that leaves details out must not leave the capsule
             // without the author an earlier answer named.
@@ -2483,7 +2563,7 @@ public class TopicFragment extends BaseFragment
      * than count already-read posts or invent a floor-to-id mapping.</p>
      */
     private void updateTopicPageDown() {
-        if (topicSearch != null || threadMode || threadPageDown == null) {
+        if (inPreviewMode || topicSearch != null || threadMode || threadPageDown == null) {
             return;
         }
         int count = 0;
@@ -2791,7 +2871,7 @@ public class TopicFragment extends BaseFragment
      * affordances, so neither shows it.
      */
     private void updateTopicPageUp() {
-        if (threadPageUp == null) {
+        if (inPreviewMode || threadPageUp == null) {
             return;
         }
         if (topicSearch != null || threadMode || listView == null) {
@@ -3091,7 +3171,7 @@ public class TopicFragment extends BaseFragment
         if (reporter != null) {
             reporter.start(detail);
         }
-        followNewReplies(detail);
+        if (!inPreviewMode) followNewReplies(detail);
         takeArrivedReplies(detail.getHighestPostNumber());
         picks.clear();
         bind(detail);
@@ -3215,7 +3295,7 @@ public class TopicFragment extends BaseFragment
      * away. A topic the site suggested nothing for keeps it away too.
      */
     private boolean canPullNextTopic() {
-        if (nextTopicCandidate == null || listView == null) {
+        if (inPreviewMode || nextTopicCandidate == null || listView == null) {
             return false;
         }
         if (threadMode || topicSearch != null || showingCachedContent || reading.isOnlyOp()) {
@@ -4022,6 +4102,13 @@ public class TopicFragment extends BaseFragment
     @Override
     public void onResume() {
         super.onResume();
+        if (previewMenu != null && previewMenu.getParent() instanceof View host) {
+            // Consume taps in the gap beside the menu before they reach the live feed underneath.
+            host.setOnTouchListener((v, event) -> {
+                if (event.getActionMasked() == MotionEvent.ACTION_UP) finishPreviewFragment();
+                return true;
+            });
+        }
         if (reporter != null && topicSearch == null) {
             reporter.setForeground(true);
         }
@@ -4095,7 +4182,7 @@ public class TopicFragment extends BaseFragment
         }
         startTitleGradient();
         if (attachSheet != null) attachSheet.onResume();
-        startReplyPresence();
+        if (!inPreviewMode) startReplyPresence();
     }
 
     @Override
@@ -4145,8 +4232,15 @@ public class TopicFragment extends BaseFragment
         return dialog != attachSheet && super.dismissDialogOnPause(dialog);
     }
 
+    private void clearPreviewDismissal() {
+        if (previewMenu != null && fragmentView != null && fragmentView.getParent() instanceof View host) {
+            host.setOnTouchListener(null);
+        }
+    }
+
     @Override
     public void onPause() {
+        clearPreviewDismissal();
         if (messageMenu != null) messageMenu.dismiss();
         postCellDelegate.cancelLoading();
         super.onPause();
@@ -6493,7 +6587,7 @@ public class TopicFragment extends BaseFragment
      * the one that was just read.
      */
     private void saveDraft() {
-        if (container == null || composer == null || restoringDraft) {
+        if (inPreviewMode || container == null || composer == null || restoringDraft) {
             return;
         }
         if (editFloor >= 0) {

@@ -102,6 +102,11 @@ class TopicReadReporter(
     /** Foreground time since the last report. */
     private var topicMillis = 0L
 
+    /** A preview can locate the reader without starting a visit or catching the server up. */
+    fun openingFloor(detail: TopicDetail): Int =
+        maxOf(detail.lastReadPostNumber, key?.let(store::load) ?: 0)
+            .coerceAtMost(maxOf(highestFloor, detail.highestPostNumber).takeIf { it > 0 } ?: Int.MAX_VALUE)
+
     /**
      * Takes the site's own answer as the starting point, and returns the floor the topic opens at.
      *
@@ -116,8 +121,7 @@ class TopicReadReporter(
         if (!started) {
             started = true
             reportedFloor = detail.lastReadPostNumber.coerceAtLeast(0)
-            reachedFloor = maxOf(reportedFloor, key?.let(store::load) ?: 0)
-                .coerceAtMost(highestFloor.takeIf { it > 0 } ?: Int.MAX_VALUE)
+            reachedFloor = openingFloor(detail)
             if (reachedFloor > reportedFloor) {
                 schedule(0L)
             }

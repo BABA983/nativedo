@@ -1680,6 +1680,7 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
         // topic does not hide it; the fragment's own saved args are given to it the way upstream does.
         for (int index = stack.size() - 1; index >= 0; index--) {
             BaseFragment fragment = stack.get(index);
+            if (fragment.isInPreviewMode()) continue;
             if (fragment instanceof io.github.baba983.nativedo.topic.TopicFragment) {
                 Bundle args = fragment.getArguments();
                 if (args != null) {
