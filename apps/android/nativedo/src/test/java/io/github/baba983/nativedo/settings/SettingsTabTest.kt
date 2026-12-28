@@ -466,6 +466,24 @@ internal class SettingsTabTest {
         harness.renderApp("settings")
         harness.assertNoTelegramSideEffects()
 
+        val settingsList = checkNotNull(contentListOf(shell))
+        settingsList.scrollBy(0, settingsList.height * 5)
+        harness.idleClock(500)
+        harness.renderApp("settings-end")
+        assertFalse(settingsList.canScrollVertically(1))
+        val footer = settingsList.findViewHolderForAdapterPosition(settingsList.adapter!!.itemCount - 1)!!.itemView
+        val tabs = viewsUnder(shell.findViewById(android.R.id.content)).filterIsInstance<MainTabsLayout>().single()
+        val tabBounds = android.graphics.Rect()
+        assertTrue(tabs.getGlobalVisibleRect(tabBounds))
+        val update = (0 until settingsList.childCount).map { settingsList.getChildAt(it) }
+            .single { "检查更新" in textsOf(it) }
+        for (row in listOf(footer, update)) {
+            val bounds = android.graphics.Rect()
+            assertTrue(row.getGlobalVisibleRect(bounds))
+            assertEquals(row.height, bounds.height())
+            assertTrue("$bounds overlaps $tabBounds", bounds.bottom <= tabBounds.top)
+        }
+
         clickNamedRow("主题")
         harness.await("the appearance page") { currentFragmentName(shell) == "AppearanceFragment" }
         harness.layoutApp()
