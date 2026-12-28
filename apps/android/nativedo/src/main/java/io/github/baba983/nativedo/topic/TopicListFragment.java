@@ -271,6 +271,7 @@ public class TopicListFragment extends BaseFragment
     }
 
     private FragmentFloatingButton startTopicButton;
+    private boolean startTopicHiddenByScroll;
     private org.telegram.ui.ActionBar.ActionBarMenuItem tagItem;
     /** Upstream's overflow item: the three-dot menu this screen's actions live in. */
     private org.telegram.ui.ActionBar.ActionBarMenuItem optionsItem;
@@ -334,7 +335,7 @@ public class TopicListFragment extends BaseFragment
     private io.github.baba983.nativedo.search.SearchPanel searchPanel;
     /** Whether the search is open; it is what the list and the shell's strip stand aside for. */
     private boolean searching;
-    /** 0 at the list, 1 in the search: drives the strip, the field's glass and the floating button. */
+    /** 0 at the list, 1 in the search: drives the list, results and title transition. */
     private float searchAnimationProgress;
     private android.animation.AnimatorSet searchAnimator;
     /** Whether the site answered any categories, so the strip has tabs to show. */
@@ -800,7 +801,7 @@ public class TopicListFragment extends BaseFragment
         lastSessionState = container.getSessionCoordinator().getSessionState().getValue();
         sessionReady = lastSessionState instanceof AppSessionState.Authenticated;
         observeSession();
-        updateHomeEntrances();
+        updateStartTopicVisibility(false);
         if (lastSessionState instanceof AppSessionState.Authenticated) {
             loadCurrentFeedAndExtras();
             if (arguments != null && arguments.containsKey("selectedQuery")) {
@@ -1055,7 +1056,8 @@ public class TopicListFragment extends BaseFragment
                         goingDown = firstVisiblePosition > prevPosition;
                     }
                     if (changed && scrollUpdated && (goingDown || scrollingManually)) {
-                        startTopicButton.setButtonVisible(sessionReady && !goingDown, true);
+                        startTopicHiddenByScroll = goingDown;
+                        updateStartTopicVisibility(true);
                     }
                     prevPosition = firstVisiblePosition;
                     prevTop = firstViewTop;
@@ -2918,7 +2920,8 @@ public class TopicListFragment extends BaseFragment
         final boolean wasAuthenticated = lastSessionState instanceof AppSessionState.Authenticated;
         lastSessionState = state;
         sessionReady = state instanceof AppSessionState.Authenticated;
-        updateHomeEntrances();
+        if (identityChanged) startTopicHiddenByScroll = false;
+        updateStartTopicVisibility(false);
         if (identityChanged) {
             resetTags();
             // Keep an incoming link through the initial session gate, not a previous reader's filter.
@@ -2958,10 +2961,10 @@ public class TopicListFragment extends BaseFragment
         updatePageState(currentPage());
     }
 
-    /** While the identity is unconfirmed the compose button is withheld; the reads are not sent. */
-    private void updateHomeEntrances() {
+    /** DialogsActivity:8874. The button's animator owns its clickability as well as its appearance. */
+    private void updateStartTopicVisibility(boolean animated) {
         if (startTopicButton != null) {
-            startTopicButton.setButtonVisible(sessionReady, false);
+            startTopicButton.setButtonVisible(sessionReady && !searching && !startTopicHiddenByScroll, animated);
         }
     }
 
@@ -3193,6 +3196,7 @@ public class TopicListFragment extends BaseFragment
             return;
         }
         searching = show;
+        updateStartTopicVisibility(true);
         // DialogsActivity.showSearch (7464): the search's own 350 ms factor runs beside the
         // 200/180 ms animation of the two sides; the field's slot, the strip, the bar's items and
         // the search capsule all read it.
@@ -3222,7 +3226,7 @@ public class TopicListFragment extends BaseFragment
             actionBar.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
             actionBar.invalidate();
             searchPanel.setFilters("");
-            searchPanel.clear();
+            searchPanel.reset();
             if (sessionReady) {
                 searchPanel.loadRecent();
             }
@@ -3328,7 +3332,6 @@ public class TopicListFragment extends BaseFragment
      */
     private void setSearchAnimationProgress(float progress) {
         searchAnimationProgress = progress;
-        FragmentFloatingButton.setAnimatedVisibility(startTopicButton, 1f - progress);
         updateTitlesContainerVisibility();
         // The field's own alpha and the bar's search icon follow the search the same way they
         // follow the list (checkUi_searchFieldVisibility, 14036-14056), and the strip's own

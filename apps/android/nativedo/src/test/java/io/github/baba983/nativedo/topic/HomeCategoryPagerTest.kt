@@ -95,6 +95,46 @@ internal class HomeCategoryPagerTest {
     }
 
     @Test
+    fun closingSearchDoesNotResurrectTheScrollHiddenComposeButtonUntilAnUpwardScroll() {
+        site.serveJson("u/recent-searches.json", """{"success":"OK","recent_searches":[]}""")
+        harness.bootApp()
+        harness.await("feed") { rowCount() == 30 }
+        harness.layoutApp()
+        val list = shownList()!!
+        val compose = fragmentField("startTopicButton") as org.telegram.ui.Components.FragmentFloatingButton
+        assertTrue(compose.isShown && compose.isClickable)
+        repeat(2) { list.scrollBy(0, AndroidUtilities.dp(300f)) }
+        harness.drawApp()
+        harness.idleClock(500)
+        val search = fragment().actionBar.createMenu().getItem(TopicListFragment.SEARCH_ITEM)
+        assertTrue(search.isShown && !compose.isShown && !compose.isClickable)
+        search.performClick()
+        harness.idleClock(500)
+        harness.renderApp("search-from-scrolled-feed")
+        assertTrue((fragmentField("searchContainer") as View).isShown)
+        assertFalse(compose.isShown || compose.isClickable)
+        assertFalse(fragment().onBackPressed(true))
+        harness.idleClock(500)
+        harness.renderApp("search-closed-scrolled-feed")
+        assertFalse(compose.buttonVisible || compose.isShown || compose.isClickable)
+
+        val down = android.os.SystemClock.uptimeMillis()
+        fun touch(action: Int, time: Long, y: Float) {
+            val event = MotionEvent.obtain(down, down + time, action, list.width / 2f, list.height * y, 0)
+            list.dispatchTouchEvent(event)
+            event.recycle()
+        }
+        touch(MotionEvent.ACTION_DOWN, 0, .35f)
+        touch(MotionEvent.ACTION_MOVE, 16, .5f)
+        touch(MotionEvent.ACTION_MOVE, 32, .65f)
+        touch(MotionEvent.ACTION_CANCEL, 48, .65f)
+        harness.idleClock(500)
+        harness.renderApp("search-feed-compose-restored")
+        assertTrue(compose.buttonVisible && compose.isShown && compose.isClickable)
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
     fun firstEntryKeepsTheAllFolderVisibleWhileCategoriesArePending() {
         val release = java.util.concurrent.CountDownLatch(1)
         site.serveJsonFor("categories.json") {

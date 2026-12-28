@@ -128,6 +128,7 @@ public class SearchPanel extends FrameLayout {
     private final Theme.ResourcesProvider resourcesProvider;
     private final Delegate delegate;
     private final ViewPagerFixed pager;
+    private final ViewPagerFixed.TabsView tabsView;
     private final SearchTabsAndFiltersLayout tabsContainer;
     /**
      * The bar's occupied height and the navigation bar's, so the capsule sits under the bar and the
@@ -216,7 +217,7 @@ public class SearchPanel extends FrameLayout {
         background.setRadius(AndroidUtilities.dp(18));
         background.setPadding(AndroidUtilities.dp(6.666f));
         tabsContainer.setBlurredBackground(background);
-        ViewPagerFixed.TabsView tabsView = pager.createTabsView(
+        tabsView = pager.createTabsView(
                 false, ViewPagerFixed.SELECTOR_TYPE_BUBBLE_STYLE);
         tabsContainer.addView(tabsView, LayoutHelper.createFrame(
                 LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.FILL));
@@ -390,6 +391,16 @@ public class SearchPanel extends FrameLayout {
             }
             return kotlin.Unit.INSTANCE;
         });
+    }
+
+    /** DialogsActivity:7550 and SearchViewPager:1233 reset on entry, not while the old page fades out. */
+    public void reset() {
+        clear();
+        pager.setPosition(PAGE_TOPICS);
+        tabsView.selectTabWithId(PAGE_TOPICS, 1f);
+        for (Page page : pages) {
+            ((LinearLayoutManager) page.listView.getLayoutManager()).scrollToPositionWithOffset(0, 0);
+        }
     }
 
     /** The search is closing: drop what is pending and put the pages back to their idle state. */

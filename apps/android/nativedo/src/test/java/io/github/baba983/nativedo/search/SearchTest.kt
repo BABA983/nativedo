@@ -45,8 +45,10 @@ import org.telegram.ui.ActionBar.AlertDialog
 import org.telegram.ui.Cells.ChatMessageCell
 import org.telegram.ui.Cells.GraySectionCell
 import org.telegram.ui.Components.FlickerLoadingView
+import org.telegram.ui.Components.FragmentFloatingButton
 import org.telegram.ui.Components.FragmentSearchField
 import org.telegram.ui.Components.RecyclerListView
+import org.telegram.ui.Components.ViewPagerFixed
 import okhttp3.mockwebserver.MockResponse
 
 /**
@@ -356,6 +358,44 @@ internal class SearchTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    @Test
+    fun reopeningSearchReturnsThePillAndPageToTopicsAndResetsScrolledTags() {
+        val tags = JSONArray()
+        for (id in 1..40) {
+            val name = "docker-$id"
+            tags.put(JSONObject().put("id", id).put("name", name).put("slug", name).put("count", id))
+        }
+        site.serveJson("tags.json", JSONObject().put("tags", tags).toString())
+        site.serveJson("u/recent-searches.json", """{"success":"OK","recent_searches":["旧的搜索"]}""")
+        harness.bootApp()
+        harness.await("feed") { rowCount() == 2 }
+        openSearch()
+        type("docker")
+        selectPage(SearchPanel.PAGE_TAGS)
+        val panel = searchPanel()!!
+        val tabs = walk(panel) { it is ViewPagerFixed.TabsView } as ViewPagerFixed.TabsView
+        val list = panel.pageList(SearchPanel.PAGE_TAGS)
+        harness.await("tag hits") { list.isShown && list.adapter!!.itemCount == 40 }
+        harness.layoutApp()
+        list.scrollBy(0, AndroidUtilities.dp(600f))
+        harness.renderApp("search-before-close-tags")
+        assertEquals(SearchPanel.PAGE_TAGS, tabs.currentTabId)
+        assertTrue((list.layoutManager as LinearLayoutManager).findFirstVisibleItemPosition() > 0)
+
+        assertTrue(!harness.topFragment()!!.onBackPressed(true))
+        harness.idleClock(500)
+        openSearch()
+        val topics = panel.pageList(SearchPanel.PAGE_TOPICS)
+        harness.await("recent search and its header") { topics.adapter!!.itemCount == 2 }
+        harness.renderApp("search-reopened-topics")
+        assertEquals("", searchField()!!.editText.text.toString())
+        assertEquals(SearchPanel.PAGE_TOPICS, tabs.currentTabId)
+        assertTrue("the selected pill matches the displayed results", topics.isShown && !list.isShown)
+        selectPage(SearchPanel.PAGE_TAGS)
+        assertEquals(list.paddingTop, list.findViewHolderForAdapterPosition(0)!!.itemView.top)
+        harness.assertNoTelegramSideEffects()
+    }
+
     /**
      * The field's own slot. DialogsActivity's search takes the bar over: the field travels up by
      * its own height while the bar's title fades out, and closing sends it back down where the
@@ -371,6 +411,8 @@ internal class SearchTest {
         val field = searchField() ?: throw AssertionError("no search field")
         val bar = actionBar() ?: throw AssertionError("no action bar")
         val titles = bar.titlesContainer ?: throw AssertionError("the bar has no titles container")
+        val compose = shownDescription("发新帖") as FragmentFloatingButton
+        assertTrue(compose.buttonVisible && compose.isClickable)
 
         // At rest the field hangs below the bar's lower edge, over the list's first row.
         assertTrue(
@@ -403,6 +445,7 @@ internal class SearchTest {
         assertTrue("the field was seen between its rest slot and the bar", onTheWayUp)
         harness.idleClock(400)
         harness.renderApp("search-field-open")
+        assertTrue(!compose.buttonVisible && !compose.isShown && !compose.isClickable)
 
         // Open: the field's own lower edge is at the bar's lower edge - it is in the bar.
         assertTrue(
@@ -441,6 +484,7 @@ internal class SearchTest {
         assertTrue("the field was seen between the bar and its rest slot", onTheWayDown)
         harness.idleClock(400)
         harness.renderApp("search-field-closed")
+        assertTrue(compose.buttonVisible && compose.isShown && compose.isClickable)
         assertTrue(
             "closing puts the field back below the bar",
             field.top + field.translationY + field.height >
