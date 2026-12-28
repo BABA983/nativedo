@@ -88,10 +88,11 @@ import org.telegram.ui.Components.inset.WindowInsetsProvider
  * the in-app IME height. It implements [InAppKeyboardInsetView] so the host can pad the panel by the
  * real navigation-bar inset.</p>
  */
-class DiscourseGifPicker @JvmOverloads constructor(
+class DiscourseGifPicker(
     context: Context,
     private val container: AppContainer,
-    private val resourcesProvider: Theme.ResourcesProvider? = null,
+    private val resourcesProvider: Theme.ResourcesProvider?,
+    private val panelHeightPx: () -> Int,
 ) : FrameLayout(context), InAppKeyboardInsetView {
 
     /** Told after a GIF's Markdown has been inserted, so the owner can return focus to the field. */
@@ -339,7 +340,7 @@ class DiscourseGifPicker @JvmOverloads constructor(
             return
         }
         expandedHeightPx = expanded
-        insetsController?.requestInAppKeyboardHeightIncludeNavbar(expanded)
+        insetsController?.requestInAppKeyboardHeight(expanded)
     }
 
     private fun collapseToPanel() {
@@ -349,7 +350,7 @@ class DiscourseGifPicker @JvmOverloads constructor(
         }
         expandedHeightPx = 0
         if (isOpen()) {
-            insetsController?.requestInAppKeyboardHeightIncludeNavbar(panelHeightPx())
+            insetsController?.requestInAppKeyboardHeight(panelHeightPx())
         }
     }
 
@@ -373,7 +374,7 @@ class DiscourseGifPicker @JvmOverloads constructor(
         updateBottomPadding()
         visibility = VISIBLE
         composerField?.let { AndroidUtilities.hideKeyboard(it) }
-        insetsController?.requestInAppKeyboardHeightIncludeNavbar(panelHeightPx())
+        insetsController?.requestInAppKeyboardHeight(panelHeightPx())
         resetSearchField()
         loadCategories(force = false)
     }
@@ -382,7 +383,7 @@ class DiscourseGifPicker @JvmOverloads constructor(
      * Closes the panel. An in-flight answer is ignored: it must not paint a closed panel or a panel
      * reopened for a different reader.
      */
-    fun dismiss() {
+    fun dismiss(waitForKeyboard: Boolean = false) {
         if (destroyed) {
             return
         }
@@ -393,7 +394,7 @@ class DiscourseGifPicker @JvmOverloads constructor(
         visibility = GONE
         empty.isClickable = false
         search.getSearchEditText()?.clearFocus()
-        insetsController?.resetInAppKeyboardHeight(false)
+        insetsController?.resetInAppKeyboardHeight(waitForKeyboard)
         adapter.items.clear()
         adapter.notifyDataSetChanged()
         resetPaging()
@@ -898,16 +899,10 @@ class DiscourseGifPicker @JvmOverloads constructor(
         }
     }
 
-    private fun panelHeightPx(): Int {
-        val screen = resources.displayMetrics.heightPixels
-        return minOf(AndroidUtilities.dp(PANEL_HEIGHT_DP.toFloat()), (screen * 0.5f).toInt())
-    }
-
     private companion object {
         const val COLUMNS = 2
         const val CELL_HEIGHT_DP = 118
         const val HEADER_HEIGHT_DP = 50
-        const val PANEL_HEIGHT_DP = 300
         const val SEARCH_DEBOUNCE_MS = 450L
         const val MIN_QUERY_LENGTH = 2
 

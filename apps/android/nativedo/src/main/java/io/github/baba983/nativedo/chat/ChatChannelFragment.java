@@ -209,7 +209,6 @@ public class ChatChannelFragment extends BaseFragment {
     private int navigationBarHeight;
     /** The list is moving with the composer, not under the reader's finger. */
     private boolean followingComposer;
-    private int composerHeight;
 
     /** The site's own emoji / @mention tools over the composer; null until the screen is built. */
     private DiscourseComposerTools composerTools;
@@ -608,9 +607,6 @@ public class ChatChannelFragment extends BaseFragment {
                 inputViews.checkInsets();
                 applyListPadding();
             }
-            if (composerTools != null) {
-                composerTools.updatePosition(0);
-            }
         });
         inputViews.setWindowInsetsProvider(inputInsets);
         if (getParentActivity() instanceof NativeDoActivity) {
@@ -667,7 +663,7 @@ public class ChatChannelFragment extends BaseFragment {
                 LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT,
                 Gravity.BOTTOM, 0, 0, 0, 0));
         refreshAttachments();
-        io.github.baba983.nativedo.topic.ComposerPreview.install(this, composer, inputViews, attachmentStrip, () -> null);
+        composerTools.installPreview(attachmentStrip, () -> null, this::applyListPadding);
 
         // The composer is offered only once the channel says the reader may write; it is hidden
         // until then rather than showing a field whose send the site would refuse.
@@ -717,12 +713,7 @@ public class ChatChannelFragment extends BaseFragment {
         org.telegram.ui.Components.Bulletin.addDelegate(this, new org.telegram.ui.Components.Bulletin.Delegate() {
             @Override
             public int getBottomOffset(int tag) {
-                int island = inputViews != null && inputViews.getInputBubbleHeight() > 0
-                        ? Math.round(inputViews.getInputBubbleHeight())
-                        : AndroidUtilities.dp(44);
-                int inset = inputInsets == null ? navigationBarHeight
-                        : Math.round(inputInsets.getAnimatedMaxBottomInset());
-                return island + AndroidUtilities.dp(org.telegram.ui.Components.chat.ChatInputViewsContainer.INPUT_BUBBLE_BOTTOM + 7) + inset;
+                return bottomInputHeight();
             }
 
             @Override
@@ -777,11 +768,7 @@ public class ChatChannelFragment extends BaseFragment {
             protected void onChangedIslandTotalHeight(float height) {
                 if (inputViews != null) {
                     inputViews.setInputBubbleHeight(Math.max(height, AndroidUtilities.dp(44)));
-                    composerHeight = (int) Math.max(height, AndroidUtilities.dp(44));
                     applyListPadding();
-                }
-                if (composerTools != null) {
-                    composerTools.updatePosition(0);
                 }
             }
         };
@@ -809,34 +796,12 @@ public class ChatChannelFragment extends BaseFragment {
             updateComposerActions();
             if (inputViews != null) {
                 inputViews.setInputBubbleHeight(Math.max(view.getIslandTotalHeight(false), AndroidUtilities.dp(44)));
-                composerHeight = (int) Math.max(view.getIslandTotalHeight(false), AndroidUtilities.dp(44));
                 inputViews.checkInsets();
                 applyListPadding();
-            }
-            if (composerTools != null) {
-                composerTools.updatePosition(0);
             }
         });
         composer = view;
         return view;
-    }
-
-    private void positionAttachmentStrip() {
-        if (attachmentStrip == null
-                || !(attachmentStrip.getLayoutParams() instanceof android.widget.FrameLayout.LayoutParams)) {
-            return;
-        }
-        android.widget.FrameLayout.LayoutParams params =
-                (android.widget.FrameLayout.LayoutParams) attachmentStrip.getLayoutParams();
-        boolean composerShown = inputViews != null && inputViews.getVisibility() == View.VISIBLE;
-        int bottom = (composerShown ? composerHeight : 0) + bottomInset();
-        if (composerShown && inputViews.getHeight() > 0) {
-            bottom = Math.round(contentView.getHeight() - inputViews.getY() - inputViews.getInputBubbleTop());
-        }
-        if (params.bottomMargin != bottom) {
-            params.bottomMargin = bottom;
-            attachmentStrip.setLayoutParams(params);
-        }
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -1872,9 +1837,7 @@ public class ChatChannelFragment extends BaseFragment {
         if (pendingButtons == null) {
             return;
         }
-        boolean composerShown = inputViews != null && inputViews.getVisibility() == View.VISIBLE;
-        int bottom = (composerShown ? composerHeight + AndroidUtilities.dp(8) : AndroidUtilities.dp(8))
-                + bottomInset();
+        int bottom = bottomInputHeight();
         ViewGroup.LayoutParams params = pendingButtons.getLayoutParams();
         if (params instanceof android.widget.FrameLayout.LayoutParams) {
             android.widget.FrameLayout.LayoutParams frame = (android.widget.FrameLayout.LayoutParams) params;
@@ -2700,7 +2663,6 @@ public class ChatChannelFragment extends BaseFragment {
         // when the text is empty; that press is the only write.
         composer.setForceShowSendButton(!stagedAttachments.isEmpty(), false);
         composer.checkSendButton(false);
-        positionAttachmentStrip();
     }
 
     private void onSwipeReply(ChatMessageCell cell) {
@@ -3333,11 +3295,6 @@ public class ChatChannelFragment extends BaseFragment {
         if (listView == null) {
             return;
         }
-        boolean composerShown = inputViews != null && inputViews.getVisibility() == View.VISIBLE;
-        int bottom = composerShown ? composerHeight + AndroidUtilities.dp(8) : 0;
-        if (attachmentStrip != null && attachmentStrip.getVisibility() == View.VISIBLE) {
-            bottom += Math.max(attachmentStrip.getMeasuredHeight(), AndroidUtilities.dp(64));
-        }
         // The header floats over the list, so the first message starts below it: the bar's own
         // measured height (the status bar is already in it) plus the 4dp upstream's lists keep.
         // The player strip hangs under it while audio plays.
@@ -3347,7 +3304,7 @@ public class ChatChannelFragment extends BaseFragment {
             header += audioBar.occupiedHeight();
         }
         int top = AndroidUtilities.dp(4) + header;
-        padListBottom(top, bottom + bottomInset() + AndroidUtilities.dp(4));
+        padListBottom(top, composerTools == null ? bottomInset() : composerTools.updatePosition());
         if (fadeView != null) {
             fadeView.setFadeZoneTop(header + AndroidUtilities.dp(7 - 6));
             fadeView.setFadeZoneBottom(listView.getPaddingBottom());
@@ -3358,7 +3315,6 @@ public class ChatChannelFragment extends BaseFragment {
             floatingDateView.setTranslationY(header);
         }
         placePending();
-        positionAttachmentStrip();
     }
 
     /** What takes the bottom of the screen under the composer: the keyboard, or the navigation bar. */
@@ -3489,7 +3445,7 @@ public class ChatChannelFragment extends BaseFragment {
 
     /** What the message menu must stay above: the composer island and what it rides on. */
     private int bottomInputHeight() {
-        return (isComposerShown() ? composerHeight : 0) + bottomInset();
+        return listView == null ? bottomInset() : listView.getPaddingBottom();
     }
 
     SessionUiState stateForTest() {

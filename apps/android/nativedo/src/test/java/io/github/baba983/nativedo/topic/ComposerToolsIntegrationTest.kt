@@ -54,9 +54,8 @@ internal class ComposerToolsIntegrationTest {
     fun setUp() {
         site.start()
         site.serveFixture("categories.json", "categories.json")
-        site.serveTopic(TOPIC_ID) { post ->
+        site.serveSinglePost(TOPIC_ID) { post ->
             post.put("cooked", "<p>A native composer over a Discourse post.</p>")
-            post.put("post_number", 1)
         }
         site.serveJson("u/search/users", harness.fixture("mention-users.json"))
         site.serveJson("emojis.json", """{"custom":[{"name":"site_wave","url":"${site.url("emoji/site-wave.png")}"}]}""")
@@ -166,6 +165,70 @@ internal class ComposerToolsIntegrationTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    @Test fun switchingFromDifferentKeyboardsKeepsTheDraftAtTheSameHeight() {
+        val fragment = open(false)
+        val composer = composer(fragment)
+        val input = descendants(fragment.fragmentView).filterIsInstance<ChatInputViewsContainer>().single()
+        composer.setFieldText("保留草稿")
+        fun keyboard(height: Int) {
+            val insets = WindowInsetsCompat.Builder()
+                .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, height))
+                .build()
+            ViewCompat.dispatchApplyWindowInsets(fragment.fragmentView, insets)
+            harness.idleClock(500)
+            harness.drawApp()
+        }
+        for (height in listOf(247f, 319f)) {
+            keyboard(AndroidUtilities.dp(height))
+            val top = input.inputBubbleTop
+            composer.emojiButton.performClick()
+            keyboard(0)
+            assertTrue(input.inAppKeyboardBubbleContainer.isShown)
+            assertEquals(top, input.inputBubbleTop, 1f)
+            if (height == 247f) {
+                val strip = descendants(fragment.fragmentView).single { it.contentDescription == "添加图片或附件" }
+                strip.performClick()
+                harness.idleClock(500)
+                val sheet = org.robolectric.shadows.ShadowDialog.getLatestDialog() as DiscourseAttachSheet
+                assertTrue(sheet.isShowing)
+                sheet.onBackPressed()
+                harness.idleClock(500)
+                assertTrue(sheet.isDismissed)
+                assertTrue(input.inAppKeyboardBubbleContainer.isShown)
+                assertEquals("保留草稿", composer.editField!!.text.toString())
+            }
+            composer.emojiButton.performClick()
+            harness.idleClock(150)
+            assertEquals("no jump before the keyboard takes over", top, input.inputBubbleTop, 1f)
+            keyboard(AndroidUtilities.dp(height))
+            assertEquals(top, input.inputBubbleTop, 1f)
+            keyboard(0)
+            harness.idleClock(500)
+            assertEquals("保留草稿", composer.editField!!.text.toString())
+        }
+    }
+
+    @Test @Config(qualifiers = "w320dp-h570dp-xhdpi")
+    fun narrowFormCanScrollItsLastFieldAboveThePreview() {
+        val fragment = open(true)
+        composer(fragment).setFieldText("第一行\n第二行\n第三行\n第四行\n第五行")
+        harness.drawApp()
+        ViewCompat.dispatchApplyWindowInsets(fragment.fragmentView, WindowInsetsCompat.Builder()
+            .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, AndroidUtilities.dp(230f))).build())
+        harness.idleClock(500)
+        harness.drawApp()
+        val views = descendants(fragment.fragmentView)
+        val tags = views.filterIsInstance<org.telegram.ui.Cells.TextSettingsCell>().last()
+        val preview = views.single { it.contentDescription == "Markdown 预览" }
+        tags.requestRectangleOnScreen(android.graphics.Rect(0, 0, tags.width, tags.height), true)
+        harness.renderApp("input-form-scroll")
+        fun top(v: View) = IntArray(2).also(v::getLocationInWindow)[1]
+        assertTrue(top(tags) + tags.height <= top(preview))
+        val visible = android.graphics.Rect()
+        assertTrue(tags.getGlobalVisibleRect(visible))
+        assertEquals(tags.height, visible.height())
+    }
+
     private fun checkEmoji(newTopic: Boolean) {
         val fragment = open(newTopic)
         val composer = composer(fragment)
@@ -186,6 +249,26 @@ internal class ComposerToolsIntegrationTest {
             harness.layoutApp(); descendants(grid).any { it.contentDescription == ":site_wave:" }
         }
         val tile = descendants(grid).first { it.contentDescription == ":site_wave:" }
+        if (!newTopic) {
+            val down = android.os.SystemClock.uptimeMillis()
+            fun touch(action: Int) {
+                val event = android.view.MotionEvent.obtain(down, android.os.SystemClock.uptimeMillis(), action,
+                    tile.x + tile.width / 2f, tile.y + tile.height / 2f, 0)
+                grid.dispatchTouchEvent(event)
+                event.recycle()
+            }
+            touch(android.view.MotionEvent.ACTION_DOWN)
+            harness.idleClock(750)
+            touch(android.view.MotionEvent.ACTION_UP)
+            harness.idleClock(400)
+            val sheet = org.robolectric.shadows.ShadowDialog.getLatestDialog() as org.telegram.ui.ActionBar.BottomSheet
+            assertTrue(sheet.isShowing)
+            harness.renderComposite(".amp/in/artifacts/nativedo/input-emoji-long.png")
+            sheet.dismiss()
+            harness.idleClock(500)
+            assertTrue(picker.isOpen())
+            assertEquals("before selected after", field.text.toString())
+        }
         grid.onItemClickListener.onItemClick(tile, grid.getChildAdapterPosition(tile))
         assertEquals("before :site_wave: after", field.text.toString())
         retain("${label(newTopic)}-emoji")

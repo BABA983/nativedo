@@ -111,6 +111,7 @@ public class SiteTextSelection extends TextSelectionHelper.ChatListTextSelection
         if (prefs.getBoolean("selection_hint_shown", false)) return;
         for (int i = host.getChildCount() - 1; i >= 0; i--) {
             if (!(host.getChildAt(i) instanceof MenuDimLayer layer) || !layer.isAttachedToWindow()) continue;
+            if (!layer.getHasHintSpace()) return;
             TextSelectionHint hint = new TextSelectionHint(host.getContext(), owner.getResourceProvider());
             layer.setSelectionHint(hint);
             host.addView(hint, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, 56, Gravity.BOTTOM | Gravity.LEFT,

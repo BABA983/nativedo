@@ -1344,9 +1344,7 @@ public class TopicFragment extends BaseFragment
         inputInsets = new org.telegram.ui.Components.inset.WindowInsetsStateHolder(() -> {
             if (inputViews != null) {
                 inputViews.checkInsets();
-                placeAttachStrip();
                 applyListPadding();
-                checkUi_BlurHeight();
             }
         });
         inputViews.setWindowInsetsProvider(inputInsets);
@@ -1479,7 +1477,6 @@ public class TopicFragment extends BaseFragment
         contentView.addOnLayoutChangeListener((view, left, top, right, bottom,
                 oldLeft, oldTop, oldRight, oldBottom) -> checkUi_topFade());
         checkUi_topFade();
-        checkUi_BlurHeight();
 
         // Upstream's selection, wired the way ChatActivity wires it: the overlay is a child of the
         // content view, the message list is its parent (that is where a handle's coordinates are
@@ -1643,9 +1640,7 @@ public class TopicFragment extends BaseFragment
             protected void onChangedIslandTotalHeight(float height) {
                 if (inputViews != null) {
                     inputViews.setInputBubbleHeight(Math.max(height, AndroidUtilities.dp(44)));
-                    placeAttachStrip();
                     applyListPadding();
-                    checkUi_BlurHeight();
                 }
             }
         };
@@ -1681,10 +1676,8 @@ public class TopicFragment extends BaseFragment
             if (inputViews != null) {
                 inputViews.setInputBubbleHeight(Math.max(view.getIslandTotalHeight(false), AndroidUtilities.dp(44)));
                 inputViews.checkInsets();
-                placeAttachStrip();
                 applyListPadding();
             }
-            checkUi_BlurHeight();
         });
         composer = view;
         return view;
@@ -1710,8 +1703,7 @@ public class TopicFragment extends BaseFragment
         icon.setColorFilter(new android.graphics.PorterDuffColorFilter(
                 org.telegram.ui.ActionBar.Theme.getColor(org.telegram.ui.ActionBar.Theme.key_chat_messagePanelIcons),
                 android.graphics.PorterDuff.Mode.MULTIPLY));
-        strip.addView(icon, org.telegram.ui.Components.LayoutHelper.createLinear(
-                AndroidUtilities.dp(24), AndroidUtilities.dp(24)));
+        strip.addView(icon, org.telegram.ui.Components.LayoutHelper.createLinear(24, 24));
 
         attachStripLabel = new android.widget.TextView(context);
         attachStripLabel.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 14);
@@ -1828,30 +1820,6 @@ public class TopicFragment extends BaseFragment
         if (attachSheet != null) attachSheet.openArticle();
     }
 
-    /**
-     * The strip follows the island's animated height, not the enter view's last layout height.
-     */
-    private void placeAttachStrip() {
-        if (attachStrip == null || inputViews == null) {
-            return;
-        }
-        if (composerTools != null) {
-            composerTools.updatePosition(attachStrip.getVisibility() == View.VISIBLE
-                    ? AndroidUtilities.dp(STRIP_HEIGHT_DP + ComposerPreview.HEIGHT_DP + 4) : 0);
-        }
-        placeThreadStatus();
-        int composerHeight = Math.round(inputViews.getInputBubbleHeight()) + AndroidUtilities.dp(16)
-                + (inputInsets == null ? 0 : Math.round(inputInsets.getAnimatedMaxBottomInset()));
-        ViewGroup.LayoutParams params = attachStrip.getLayoutParams();
-        if (params instanceof android.widget.FrameLayout.LayoutParams) {
-            android.widget.FrameLayout.LayoutParams frame = (android.widget.FrameLayout.LayoutParams) params;
-            if (frame.bottomMargin != composerHeight) {
-                frame.bottomMargin = composerHeight;
-                attachStrip.setLayoutParams(frame);
-            }
-        }
-    }
-
     /** Shows the strip only while the field has something in it; see [createAttachStrip]. */
     private void updateAttachStrip() {
         if (attachStrip == null || composer == null) {
@@ -1864,7 +1832,6 @@ public class TopicFragment extends BaseFragment
             // The strip is an overlay on the list, so the list keeps its last post clear of it too
             // - and keeps the floating bar's own padding above it.
             applyListPadding();
-            placeAttachStrip();
         }
     }
 
@@ -1884,7 +1851,6 @@ public class TopicFragment extends BaseFragment
         // The pill rests just under the edge its list starts at, so a padding change moves it too.
         updateFloatingDate();
         checkUi_topFade();
-        checkUi_BlurHeight();
     }
 
     private int audioBarHeight() {
@@ -1912,54 +1878,8 @@ public class TopicFragment extends BaseFragment
         fadeView.setFadeZoneTop((int) fadeHeight);
     }
 
-    /**
-     * ChatActivity.checkUi_BlurHeight (46406-46411): the bottom zone, the composer plus the dp(7)
-     * above its top edge and the dp(9) below it. Upstream adds the animation's bottom inset
-     * because its content view is full screen; here the frame ends where the composer does (the
-     * window resizes for the keyboard, and the composer carries the navigation bar's own space),
-     * so the composer's measured height is that whole bottom band.
-     */
-    private void checkUi_BlurHeight() {
-        if (fadeView == null) {
-            return;
-        }
-        if (topicSearch != null || inPreviewMode) {
-            fadeView.setFadeZoneBottom(listView.getPaddingBottom());
-            return;
-        }
-        // The zone covers the whole input, capsule included: the enter view's own measured height
-        // (it grows with a second line or the emoji panel) rather than a fixed strip, so the band
-        // always sits under whatever the input became.
-        int composerHeight;
-        if (composer != null && composer.getMeasuredHeight() > 0) {
-            composerHeight = composer.getMeasuredHeight();
-        } else if (inputViews != null && inputViews.getInputBubbleHeight() > 0) {
-            composerHeight = Math.round(inputViews.getInputBubbleHeight());
-        } else {
-            composerHeight = AndroidUtilities.dp(44) + bottomInset;
-        }
-        fadeView.setFadeZoneBottom(composerHeight + AndroidUtilities.dp(16)
-                + (inputInsets == null ? 0 : Math.round(inputInsets.getAnimatedMaxBottomInset())));
-    }
-
-    /**
-     * The band a screen-bottom hint sits above: the composer's own measured height plus the
-     * floating island's bottom offset and the keyboard, the row {@link #applyListPadding} clears for
-     * the list. ChatActivity's Bulletin delegate returns the same band (ChatActivity.java:29789).
-     */
     private int bottomInputHeight() {
-        int composerHeight;
-        if (composer != null && composer.getMeasuredHeight() > 0) {
-            composerHeight = composer.getMeasuredHeight();
-        } else if (inputViews != null && inputViews.getInputBubbleHeight() > 0) {
-            composerHeight = Math.round(inputViews.getInputBubbleHeight());
-        } else {
-            composerHeight = AndroidUtilities.dp(44) + bottomInset;
-        }
-        return composerHeight
-                + AndroidUtilities.dp(org.telegram.ui.Components.chat.ChatInputViewsContainer.INPUT_BUBBLE_BOTTOM)
-                + (inputInsets == null ? 0 : Math.round(inputInsets.getAnimatedMaxBottomInset()))
-                + AndroidUtilities.dp(7);
+        return listView == null ? bottomInset : listView.getPaddingBottom();
     }
 
     /** Writes the list's paddings from what the bar and the composer need, together. */
@@ -1969,35 +1889,17 @@ public class TopicFragment extends BaseFragment
         }
         if (inPreviewMode) {
             listView.setPadding(0, listPaddingTop, 0, AndroidUtilities.dp(4));
-            return;
-        }
-        if (topicSearch != null) {
+        } else if (topicSearch != null) {
             int bottom = inputInsets == null ? bottomInset
                     : Math.max(bottomInset, Math.round(inputInsets.getAnimatedMaxBottomInset()));
             listView.setPadding(0, listPaddingTop, 0, AndroidUtilities.dp(64) + bottom);
             topicSearch.updateInsets(listPaddingTop, bottom);
-            return;
-        }
-        // The list keeps the real input clear, not a guessed strip: the enter view's own measured
-        // height (it grows with a second line, the emoji panel, the keyboard) plus the floating
-        // island's bottom offset, so the last post scrolls just above the capsule.
-        int composerHeight;
-        if (composer != null && composer.getMeasuredHeight() > 0) {
-            composerHeight = composer.getMeasuredHeight();
-        } else if (inputViews != null && inputViews.getInputBubbleHeight() > 0) {
-            composerHeight = Math.round(inputViews.getInputBubbleHeight());
         } else {
-            composerHeight = AndroidUtilities.dp(44) + bottomInset;
+            listView.setPadding(0, listPaddingTop, 0, composerTools == null
+                    ? bottomInset : composerTools.updatePosition());
+            placeThreadStatus();
         }
-        int bottom = composerHeight
-                + AndroidUtilities.dp(org.telegram.ui.Components.chat.ChatInputViewsContainer.INPUT_BUBBLE_BOTTOM)
-                + (inputInsets == null ? 0 : Math.round(inputInsets.getAnimatedMaxBottomInset()));
-        if (attachStrip != null && attachStrip.getVisibility() == View.VISIBLE) {
-            bottom += AndroidUtilities.dp(STRIP_HEIGHT_DP + ComposerPreview.HEIGHT_DP);
-        }
-        // The page-down button and the empty note float over the composer's own band; neither takes
-        // a strip in the list's padding, so no full-width row is reserved for the affordance.
-        listView.setPadding(0, listPaddingTop, 0, bottom);
+        if (fadeView != null) fadeView.setFadeZoneBottom(listView.getPaddingBottom());
     }
 
     /**
@@ -2121,7 +2023,7 @@ public class TopicFragment extends BaseFragment
             composerTools = new DiscourseComposerTools(
                     this, container, composer, inputViews, inputInsets, glassHost, topicId,
                     composerDelegate);
-            ComposerPreview.install(this, composer, inputViews, attachStrip, () -> topicDetail);
+            composerTools.installPreview(attachStrip, () -> topicDetail, this::applyListPadding);
         }
         // The row that opened this screen already knew who wrote the topic: the capsule shows that
         // author, and the picture the row drew, before anything is read.
@@ -2234,7 +2136,7 @@ public class TopicFragment extends BaseFragment
             composerTools = new DiscourseComposerTools(
                     this, container, composer, inputViews, inputInsets, glassHost, topicId,
                     composerDelegate);
-            ComposerPreview.install(this, composer, inputViews, attachStrip, () -> topicDetail);
+            composerTools.installPreview(attachStrip, () -> topicDetail, this::applyListPadding);
         }
         retryAction = this::loadThread;
         if (threadSeedRoot != null) {
@@ -2522,8 +2424,6 @@ public class TopicFragment extends BaseFragment
             threadEmptyCell.setVisibility(showEmpty ? View.VISIBLE : View.GONE);
         }
         applyListPadding();
-        placeThreadStatus();
-        checkUi_BlurHeight();
     }
 
     /** The page-down button's description: what a tap does, by the state the page is in. */
@@ -3067,51 +2967,12 @@ public class TopicFragment extends BaseFragment
     }
 
     /**
-     * The band the affordance floats above: the real composer's measured top edge (the same edge
-     * upstream floats its page-down button on, ChatActivity.updatePagedownButtonsPosition), plus,
-     * before the first layout, the island's own height and gap as a stand-in, and the reply strip
-     * when it is open.
-     */
-    private int threadAffordanceBottom() {
-        View root = fragmentView;
-        int stripGap = attachStrip != null && attachStrip.getVisibility() == View.VISIBLE
-                ? AndroidUtilities.dp(STRIP_HEIGHT_DP + ComposerPreview.HEIGHT_DP + 4) : 0;
-        if (root != null && composer != null && root.getHeight() > 0 && composer.getHeight() > 0) {
-            // The measured top of the real composer, in the frame's own coordinates: that is what
-            // "above the input" means, and what upstream floats its page-down button on
-            // (ChatActivity.updatePagedownButtonsPosition). The window offsets cancel in the
-            // difference, and getLocationInWindow accounts for the island's own translation.
-            int[] rootAt = new int[2];
-            int[] composerAt = new int[2];
-            root.getLocationInWindow(rootAt);
-            composer.getLocationInWindow(composerAt);
-            int composerTop = composerAt[1] - rootAt[1];
-            if (composerTop > 0) {
-                return root.getHeight() - composerTop + stripGap;
-            }
-        }
-        // Before the first layout: the island's own height and gap stand in for the measured top.
-        int input;
-        if (inputViews != null && inputViews.getInputBubbleHeight() > 0) {
-            input = Math.round(inputViews.getInputBubbleHeight());
-        } else if (composer != null && composer.getMeasuredHeight() > 0) {
-            input = composer.getMeasuredHeight();
-        } else {
-            input = AndroidUtilities.dp(44) + bottomInset;
-        }
-        return input
-                + AndroidUtilities.dp(org.telegram.ui.Components.chat.ChatInputViewsContainer.INPUT_BUBBLE_BOTTOM)
-                + (inputInsets == null ? 0 : Math.round(inputInsets.getAnimatedMaxBottomInset()))
-                + stripGap;
-    }
-
-    /**
      * The page-down button floats above the real composer at the trailing edge (upstream's own
      * placement: a {@code Gravity.RIGHT | Gravity.BOTTOM} frame lifted by the input band), and the
      * empty note rides the same band, centred. Neither takes a row in the list.
      */
     private void placeThreadStatus() {
-        int bottom = threadAffordanceBottom();
+        int bottom = bottomInputHeight();
         pageDownBottom = bottom;
         // The button's own slide (its show animation) is measured from this resting offset, and the
         // up button's is one control plus its gap above it until the down arrow leaves; the factor
@@ -4120,8 +3981,7 @@ public class TopicFragment extends BaseFragment
                 new org.telegram.ui.Components.Bulletin.Delegate() {
                     @Override
                     public int getBottomOffset(int tag) {
-                        return bottomInputHeight() + (attachStrip != null && attachStrip.getVisibility() == View.VISIBLE
-                                ? AndroidUtilities.dp(STRIP_HEIGHT_DP + ComposerPreview.HEIGHT_DP) : 0);
+                        return bottomInputHeight();
                     }
 
                     @Override

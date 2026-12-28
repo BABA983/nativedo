@@ -100,10 +100,11 @@ import org.telegram.ui.recyclerview.LinearSmoothScrollerCustom
  * pause/destroy lifecycle to [destroy]. The field to write into is given with [setInsertionTarget];
  * [setOnEmojiSelected] observes every selection as well.</p>
  */
-class DiscourseEmojiPicker @JvmOverloads constructor(
+class DiscourseEmojiPicker(
     context: Context,
     private val container: AppContainer,
-    private val resourcesProvider: Theme.ResourcesProvider? = null,
+    private val resourcesProvider: Theme.ResourcesProvider?,
+    private val panelHeightPx: () -> Int,
 ) : FrameLayout(context), InAppKeyboardInsetView {
 
     /** Told about every selected emoji, by the site's own name (without the colons). */
@@ -445,7 +446,7 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
             return
         }
         expandedHeightPx = expanded
-        insetsController?.requestInAppKeyboardHeightIncludeNavbar(expanded)
+        insetsController?.requestInAppKeyboardHeight(expanded)
     }
 
     /** Returns the panel to its own height, e.g. when the search field loses focus. */
@@ -456,7 +457,7 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
         }
         expandedHeightPx = 0
         if (isOpen()) {
-            insetsController?.requestInAppKeyboardHeightIncludeNavbar(panelHeightPx())
+            insetsController?.requestInAppKeyboardHeight(panelHeightPx())
         }
     }
 
@@ -482,7 +483,7 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
         updateBottomPadding()
         visibility = VISIBLE
         insertionTarget?.let { AndroidUtilities.hideKeyboard(it) }
-        insetsController?.requestInAppKeyboardHeightIncludeNavbar(panelHeightPx())
+        insetsController?.requestInAppKeyboardHeight(panelHeightPx())
         loadCatalog(force = false)
     }
 
@@ -491,12 +492,9 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
      * to finish (it warms the store) but its answer is ignored, so a late response cannot change a
      * closed panel.
      *
-     * <p>The in-app keyboard height is released at once ([resetInAppKeyboardHeight] with
-     * `waitKeyboardOpen = false`): a dismiss - back, or a tap outside - is the panel going away on
-     * its own, not the system keyboard replacing it, so nothing here waits for the IME before the
-     * host drops back down.</p>
+     * Back releases the height immediately. A switch to typing holds it until the IME takes over.
      */
-    fun dismiss() {
+    fun dismiss(waitForKeyboard: Boolean = false) {
         if (destroyed) {
             return
         }
@@ -514,7 +512,7 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
         // Drop the search field's focus so the system IME is told to close: a dismiss - back, or a
         // tap outside - is the panel going away, not the keyboard replacing it.
         search.getSearchEditText()?.clearFocus()
-        insetsController?.resetInAppKeyboardHeight(false)
+        insetsController?.resetInAppKeyboardHeight(waitForKeyboard)
         onDismissListener?.run()
     }
 
@@ -970,11 +968,6 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
     /** The fetched file for [url], or null while it is not here yet (the tile shows its name). */
     private fun readyFileFor(url: String): File? = readyFiles[url]
 
-    private fun panelHeightPx(): Int {
-        val screen = resources.displayMetrics.heightPixels
-        return minOf(AndroidUtilities.dp(PANEL_HEIGHT_DP.toFloat()), (screen * 0.5f).toInt())
-    }
-
     // ------------------------------------------------------------------ the grid
 
     private inner class EmojiCell(context: Context) : FrameLayout(context) {
@@ -1122,7 +1115,6 @@ class DiscourseEmojiPicker @JvmOverloads constructor(
         const val CELL_HEIGHT_DP = 48
         const val HEADER_HEIGHT_DP = 50
         const val TABS_HEIGHT_DP = 36
-        const val PANEL_HEIGHT_DP = 300
         const val CATEGORY_ICON_DP = 22
 
         /** The character a category tab's icon span replaces; it is never drawn. */

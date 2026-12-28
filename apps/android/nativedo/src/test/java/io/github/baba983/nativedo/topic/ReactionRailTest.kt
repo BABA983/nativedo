@@ -494,6 +494,61 @@ internal class ReactionRailTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    @Test
+    @Config(qualifiers = "w320dp-h740dp-xhdpi")
+    fun longMenuScrollsAboveTheDraftEvenWhenTheKeyboardGrows() {
+        harness.bootApp()
+        harness.await("topics") { rowCount() == 2 }
+        val topic = TopicFragment.forTopic(TOPIC_ID, "菜单")
+        harness.present(topic)
+        harness.await("post") { rowCount() == 1 }
+        fun descendants(view: View): List<View> = listOf(view) +
+            if (view is ViewGroup) view.children().flatMap(::descendants) else emptyList()
+        val views = descendants(topic.fragmentView)
+        val composer = views.filterIsInstance<org.telegram.ui.Components.ChatActivityEnterView>().single()
+        val draft = "第一行\n第二行\nhttps://example.org/path"
+        composer.setFieldText(draft)
+        fun keyboard(dp: Float) {
+            androidx.core.view.ViewCompat.dispatchApplyWindowInsets(topic.fragmentView,
+                androidx.core.view.WindowInsetsCompat.Builder().setInsets(androidx.core.view.WindowInsetsCompat.Type.ime(),
+                    androidx.core.graphics.Insets.of(0, 0, 0, AndroidUtilities.dp(dp))).build())
+            harness.idleClock(500)
+            harness.drawApp()
+        }
+        keyboard(210f)
+        val cell = laidOutCells().first()
+        cell.delegate.didLongPress(cell, cell.width / 2f, cell.height / 2f)
+        harness.idleClock(500)
+        val root = popupRoot(harness.activity)!!
+        val preview = views.single { it.contentDescription == "Markdown 预览" }
+        for (height in listOf(210f, 286f)) {
+            keyboard(height)
+            layoutPopup(root)
+            val y = popupWindowXY(harness.activity)!![1]
+            val top = IntArray(2).also(preview::getLocationInWindow)[1]
+            harness.renderComposite(".amp/in/artifacts/nativedo/input-menu-$height.png")
+            assertTrue("menu ends at ${y + root.height}, preview starts at $top", y + root.height <= top)
+            assertFalse(descendants(topic.fragmentView).any { it is org.telegram.ui.Components.TextSelectionHint && it.isShown })
+        }
+        val last = latestItemOptionsMenu(harness.activity).last()
+        last.requestRectangleOnScreen(android.graphics.Rect(0, 0, last.width, last.height), true)
+        harness.idleClock(300)
+        val bounds = android.graphics.Rect()
+        assertTrue(last.getGlobalVisibleRect(bounds))
+        assertEquals(last.height, bounds.height())
+        harness.renderComposite(".amp/in/artifacts/nativedo/input-menu-last.png")
+        val down = android.os.SystemClock.uptimeMillis()
+        for (action in listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP)) {
+            val event = android.view.MotionEvent.obtain(down, android.os.SystemClock.uptimeMillis(), action,
+                bounds.exactCenterX(), bounds.exactCenterY(), 0)
+            root.dispatchTouchEvent(event)
+            event.recycle()
+        }
+        harness.idleClock(500)
+        assertNull(popupRoot(harness.activity))
+        assertEquals(draft, composer.editField!!.text.toString())
+    }
+
     /**
      * The menu is anchored on the point inside the bubble that was pressed, not on the bubble's own
      * corner. The failure this pins: a menu dropped below (or above) the whole cell at a fixed edge,

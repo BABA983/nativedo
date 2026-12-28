@@ -74,9 +74,8 @@ internal class ComposerCapsuleTest {
     @Before
     fun setUp() {
         site.start()
-        site.serveTopic(TOPIC_ID) { post ->
+        site.serveSinglePost(TOPIC_ID) { post ->
             post.put("cooked", "<p>Hello from a linux.do post.</p>")
-            post.put("post_number", 1)
         }
         NativeDo.setContainerFactory { context -> site.authenticatedContainer(context) }
     }
@@ -84,6 +83,38 @@ internal class ComposerCapsuleTest {
     @After
     fun tearDown() {
         site.stop()
+    }
+
+    @Test @Config(qualifiers = "w320dp-h740dp-mdpi")
+    fun paperclipAtOneX() = checkStrip()
+
+    @Test @Config(qualifiers = "w320dp-h740dp-xhdpi")
+    fun paperclipAtTwoX() = checkStrip()
+
+    @Test @Config(qualifiers = "w320dp-h740dp-xxhdpi")
+    fun paperclipAtThreeX() = checkStrip()
+
+    private fun checkStrip() {
+        harness.bootApp()
+        harness.await("topics") { rowCount() == 2 }
+        harness.present(TopicFragment.forTopic(TOPIC_ID, "附件"))
+        harness.await("topic") { rowCount() == 1 }
+        composer()!!.setFieldText("第一行\nhttps://example.org/long-link")
+        harness.drawApp()
+        harness.idleClock(500)
+        harness.drawApp()
+        harness.renderApp("input-strip-${AndroidUtilities.density}")
+        val rich = viewTree().filterIsInstance<android.widget.TextView>().single { it.text == "富文本" }
+        val strip = rich.parent as ViewGroup
+        val clip = strip.getChildAt(0)
+        assertEquals(AndroidUtilities.dp(24f), clip.width)
+        assertEquals(AndroidUtilities.dp(24f), clip.height)
+        assertTrue(rich.isClickable && rich.right <= strip.width && rich.width > 0)
+        val preview = viewTree().single { it.contentDescription == "Markdown 预览" }
+        fun top(view: View) = IntArray(2).also(view::getLocationInWindow)[1]
+        assertTrue(top(preview) + preview.height <= top(strip))
+        val list = contentListOf(harness.activity)!!
+        assertTrue(top(list) + list.height - list.paddingBottom <= top(preview))
     }
 
     @Test

@@ -1115,12 +1115,18 @@ internal class DiscourseEmojiPickerTest {
     @Test
     fun aCatalogAnswerArrivingAfterCloseWarmsTheStoreButNotThePanel() {
         val screen = openScreen()
-        site.serveJson("emojis.json", catalog("smileys" to listOf("smile" to imageUrl("smile"))))
-
-        // The request is in flight and the panel is closed before any answer can be delivered: the
-        // test thread never drains the main looper in between, so the continuation cannot have run.
-        openPicker(screen)
-        screen.picker.dismiss()
+        val release = CountDownLatch(1)
+        site.serveJsonFor("emojis.json") {
+            check(release.await(10, TimeUnit.SECONDS))
+            catalog("smileys" to listOf("smile" to imageUrl("smile")))
+        }
+        try {
+            openPicker(screen)
+            harness.await("catalog in flight") { "emojis.json" in site.requestPaths }
+            screen.picker.dismiss()
+        } finally {
+            release.countDown()
+        }
 
         harness.await("the dropped answer to still warm the store") {
             screen.container.emojiCatalogStore.groups.value.isNotEmpty()

@@ -83,7 +83,7 @@ public class NewTopicFragment extends BaseFragment {
     private org.telegram.ui.Components.inset.WindowInsetsStateHolder inputInsets;
     private io.github.baba983.nativedo.app.GlassPanelHost glassHost;
     private DiscourseComposerTools composerTools;
-    private int bottomInset;
+    private android.widget.ScrollView formScroll;
     private final List<CategorySummary> categories = new ArrayList<>();
     /** The category the topic goes to. Nothing is posted without one, so it starts empty. */
     private CategorySummary category;
@@ -261,21 +261,20 @@ public class NewTopicFragment extends BaseFragment {
                     LayoutHelper.MATCH_PARENT, CATEGORY_ROW_HEIGHT_DP));
             showTags();
         }
-        contentView.addView(form, LayoutHelper.createFrame(
-                LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP));
+        formScroll = new android.widget.ScrollView(context);
+        formScroll.addView(form, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        contentView.addView(formScroll, LayoutHelper.createFrameMatchParent());
 
         if (editing == null) {
             // The body rides in upstream's floating composer island (ChatActivity.createView:4587-4599),
             // the same capsule the reply box uses, instead of a strip pinned across the screen.
-            glassHost = new io.github.baba983.nativedo.app.GlassPanelHost(form, contentView);
+            glassHost = new io.github.baba983.nativedo.app.GlassPanelHost(formScroll, contentView);
             inputViews = new org.telegram.ui.Components.chat.ChatInputViewsContainer(context);
             inputViews.setClipChildren(false);
             inputInsets = new org.telegram.ui.Components.inset.WindowInsetsStateHolder(() -> {
                 if (inputViews != null) {
                     inputViews.checkInsets();
-                    if (composerTools != null) {
-                        composerTools.updatePosition(0);
-                    }
+                    placeForm();
                 }
             });
             inputViews.setWindowInsetsProvider(inputInsets);
@@ -298,7 +297,7 @@ public class NewTopicFragment extends BaseFragment {
 
             composerTools = new DiscourseComposerTools(
                     this, container, composer, inputViews, inputInsets, glassHost, null, composerDelegate);
-            ComposerPreview.install(this, composer, inputViews, null, () -> null);
+            composerTools.installPreview(null, () -> null, this::placeForm);
         }
         fragmentView = contentView;
         androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(contentView, this::onInsetsInternal);
@@ -484,9 +483,7 @@ public class NewTopicFragment extends BaseFragment {
             protected void onChangedIslandTotalHeight(float height) {
                 if (inputViews != null) {
                     inputViews.setInputBubbleHeight(Math.max(height, AndroidUtilities.dp(44)));
-                    if (composerTools != null) {
-                        composerTools.updatePosition(0);
-                    }
+                    placeForm();
                 }
             }
         };
@@ -507,13 +504,21 @@ public class NewTopicFragment extends BaseFragment {
             if (inputViews != null) {
                 inputViews.setInputBubbleHeight(Math.max(view.getIslandTotalHeight(false), AndroidUtilities.dp(44)));
                 inputViews.checkInsets();
-                if (composerTools != null) {
-                    composerTools.updatePosition(0);
-                }
+                placeForm();
             }
         });
         composer = view;
         return view;
+    }
+
+    private void placeForm() {
+        if (composerTools == null) return;
+        int bottom = composerTools.updatePosition();
+        android.widget.FrameLayout.LayoutParams params = (android.widget.FrameLayout.LayoutParams) formScroll.getLayoutParams();
+        if (params.bottomMargin != bottom) {
+            params.bottomMargin = bottom;
+            formScroll.setLayoutParams(params);
+        }
     }
 
     /**
@@ -1139,6 +1144,7 @@ public class NewTopicFragment extends BaseFragment {
             uploadProgress = null;
         }
         inputViews = null;
+        formScroll = null;
         super.onFragmentDestroy();
         if (afterClose != null) {
             afterClose.run();
@@ -1175,7 +1181,6 @@ public class NewTopicFragment extends BaseFragment {
     @Override
     public void onInsets(int left, int top, int right, int bottom) {
         super.onInsets(left, top, right, bottom);
-        bottomInset = bottom;
         if (inputViews != null) {
             inputViews.checkInsets();
         }

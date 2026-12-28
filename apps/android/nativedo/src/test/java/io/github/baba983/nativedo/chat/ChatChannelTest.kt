@@ -1076,6 +1076,7 @@ internal class ChatChannelTest {
      * a channel they are reading.
      */
     @Test
+    @Config(qualifiers = "w320dp-h780dp-xhdpi")
     fun anIncomingMessageDoesNotPullAHistoryReaderToTheNewest() {
         serveJoinedChannel()
         site.serveJson("chat/api/channels/71/messages.json", messagesFixture(25))
@@ -1114,6 +1115,52 @@ internal class ChatChannelTest {
         harness.idleClock(200)
         harness.layoutApp()
         harness.renderApp("chat-history-arrival-pending")
+        val draft = "第一行\n[很长的链接标题重复很多次直到需要省略文字](https://example.org/path)"
+        fragment.setComposerTextForTest(draft)
+        harness.drawApp()
+        showKeyboard(fragment, 245)
+        val preview = descendants(fragment.fragmentView).single { it.contentDescription == "Markdown 预览" }
+        val button = pageDownButton(fragment)
+        fun checkBoundary() {
+            harness.drawApp()
+            val list = fragment.listViewForTest()
+            assertTrue("counter ends at ${yOnScreen(button) + button.height}, preview at ${yOnScreen(preview)}",
+                yOnScreen(button) + button.height <= yOnScreen(preview))
+            assertTrue(yOnScreen(list) + list.height - list.paddingBottom <= yOnScreen(preview))
+        }
+        harness.renderApp("input-channel-link")
+        checkBoundary()
+        site.serveJson("uploads.json", """{"id":5211,"url":"https://linux.do/uploads/chat/test.txt","original_filename":"test.txt","extension":"txt","short_url":"upload://test.txt"}""")
+        val uri = android.net.Uri.parse("content://io.github.baba983.nativedo.test/test.txt")
+        org.robolectric.Shadows.shadowOf(harness.activity.contentResolver).registerInputStream(uri, byteArrayOf(1).inputStream())
+        fragment.attachMediaUri(uri, null)
+        harness.await("staged file") { fragment.isAttachmentStripShownForTest() }
+        harness.idleClock(500)
+        harness.renderApp("input-channel-file")
+        checkBoundary()
+        assertTrue(yOnScreen(preview) + preview.height <= yOnScreen(fragment.attachmentStripForTest()))
+        fun press(view: View, holdMs: Long) {
+            val bounds = android.graphics.Rect()
+            assertTrue(view.getGlobalVisibleRect(bounds))
+            val down = android.os.SystemClock.uptimeMillis()
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val event = MotionEvent.obtain(down, android.os.SystemClock.uptimeMillis(), action,
+                    bounds.exactCenterX(), bounds.exactCenterY(), 0)
+                harness.activity.dispatchTouchEvent(event)
+                event.recycle()
+                if (action == MotionEvent.ACTION_DOWN) harness.idleClock(holdMs)
+            }
+        }
+        press(button, 30)
+        harness.idleClock(600)
+        harness.drawApp()
+        assertFalse(fragment.isPendingShownForTest())
+        assertTrue(bottomOf(fragment, 25) <= yOnScreen(preview))
+        harness.renderApp("input-channel-tail")
+        press(cellOf(fragment, fragment.chatMessageForTest(25)!!.id)!!, 750)
+        harness.idleClock(500)
+        assertTrue("回复" in menuItemLabels(latestItemOptionsMenu(harness.activity)))
+        assertEquals(draft, fragment.composerTextForTest())
         harness.assertNoTelegramSideEffects()
     }
 

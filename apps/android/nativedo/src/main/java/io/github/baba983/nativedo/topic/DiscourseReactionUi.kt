@@ -404,21 +404,35 @@ object DiscourseReactionUi {
 
         // popupY = the press point, shifted up when the menu is taller than the reserve, then clamped
         // between the list's top and the reserve above the composer (ChatActivity.java:32386-32413).
-        val reserve = maxOf(AndroidUtilities.dp(48f), bottomInsetPx)
-        val height = measuredHeight + reserve
         val minY = contentTop + (list?.top ?: 0) + AndroidUtilities.dp(24f)
-        val maxY = contentTop + contentHeight - height - AndroidUtilities.dp(8f)
-        var y = loc[1] + pressY.toInt()
-        if (height - backgroundPaddings.top - backgroundPaddings.bottom > AndroidUtilities.dp(240f)) {
-            y += AndroidUtilities.dp(240f) - height
+        var y = 0
+        var limit = Int.MIN_VALUE
+        var popupIme = 0
+        fun fit() {
+            if (controller.dismissed) return
+            val reserve = maxOf(AndroidUtilities.dp(48f), list?.paddingBottom ?: bottomInsetPx, popupIme)
+            val bottom = contentTop + (fragmentView?.height?.takeIf { it > 0 } ?: contentHeight) - reserve - AndroidUtilities.dp(8f)
+            if (limit == bottom) return
+            limit = bottom
+            val height = measuredHeight + reserve
+            val shift = if (height - backgroundPaddings.top - backgroundPaddings.bottom > AndroidUtilities.dp(240f)) {
+                AndroidUtilities.dp(240f) - height
+            } else 0
+            y = (loc[1] + pressY.toInt() + shift).coerceAtMost(bottom - measuredHeight).coerceAtLeast(minY)
+            // Only the menu may scroll. The reserved band must not be added back into its cap.
+            scrimContainer.setMaxHeight((bottom - y).coerceAtLeast(1))
+            if (popup.isShowing) {
+                controller.dim?.removeSelectionHint()
+                scrimContainer.requestLayout()
+                popup.update(x, y, -1, -1)
+            }
         }
-        y = org.telegram.messenger.Utilities.clamp(y, maxY, minY)
-        // The menu is capped to the space below its own top, so it never runs off the composer
-        // (ChatActivity.java:32411).
-        scrimContainer.setMaxHeight(maxY + height - y)
+        fit()
+        val refit = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fit() }
 
         // Don't change the page or install listeners until the window was accepted.
         popup.setOnDismissListener {
+            fragmentView?.removeOnLayoutChangeListener(refit)
             fragmentView?.removeOnAttachStateChangeListener(controller)
             controller.popup = null
         }
@@ -429,12 +443,23 @@ object DiscourseReactionUi {
             return controller
         }
         fragmentView?.addOnAttachStateChangeListener(controller)
+        fragmentView?.addOnLayoutChangeListener(refit)
+        // ChatActivity.keepScrimPopupAboveKeyboard: another window can make the popup an IME target.
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            scrimContainer.rootView.setOnApplyWindowInsetsListener { view, insets ->
+                popupIme = insets.getInsets(android.view.WindowInsets.Type.ime()).bottom
+                view.post { fit() }
+                view.onApplyWindowInsets(insets)
+            }
+            scrimContainer.rootView.requestApplyInsets()
+        }
         AndroidUtilities.runOnUIThread(focusFirst, 420)
         // The dim, drawn by the screen with the pressed post redrawn above it, rather than the
         // popup window's own dim - which would darken the very message the reader pressed.
         if (fragmentView is ViewGroup) {
             list?.stopScroll()
             val layer = MenuDimLayer(activity, scrim, bottomInsetPx, controller)
+            layer.hasHintSpace = limit - y - measuredHeight >= AndroidUtilities.dp(64f)
             controller.dim = layer
             fragmentView.addView(
                 layer,
@@ -524,6 +549,7 @@ internal class MenuDimLayer(
     private val list = pressed.ancestorRecycler()
     private val previousImportance = list?.importantForAccessibility ?: IMPORTANT_FOR_ACCESSIBILITY_AUTO
     private var fade: ObjectAnimator? = null
+    var hasHintSpace = false
     var selectionHint: TextSelectionHint? = null
     private val scrollDismiss = object : RecyclerView.OnScrollListener() {
         override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
@@ -541,12 +567,16 @@ internal class MenuDimLayer(
         fadeTo(1f)
     }
 
-    fun close(animated: Boolean) {
+    fun removeSelectionHint() {
         selectionHint?.let {
             it.hide()
             (it.parent as? ViewGroup)?.removeView(it)
             selectionHint = null
         }
+    }
+
+    fun close(animated: Boolean) {
+        removeSelectionHint()
         list?.removeOnScrollListener(scrollDismiss)
         list?.importantForAccessibility = previousImportance
         isClickable = false
@@ -594,7 +624,7 @@ internal class MenuDimLayer(
                 list.getLocationInWindow(listLoc)
                 clipTop = (listLoc[1] - selfLoc[1] + list.paddingTop - AndroidUtilities.dp(4f)).toFloat()
             }
-            canvas.clipRect(0f, clipTop.coerceAtLeast(0f), width.toFloat(), (height - bottomInsetPx).toFloat())
+            canvas.clipRect(0f, clipTop.coerceAtLeast(0f), width.toFloat(), (height - (list?.paddingBottom ?: bottomInsetPx)).toFloat())
             canvas.translate(
                 (pressedLoc[0] - selfLoc[0]).toFloat(),
                 (pressedLoc[1] - selfLoc[1]).toFloat(),
