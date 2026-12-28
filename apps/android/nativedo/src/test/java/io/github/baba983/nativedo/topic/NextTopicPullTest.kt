@@ -346,6 +346,7 @@ internal class NextTopicPullTest {
         io.github.baba983.nativedo.harness.clickMenuItem(latestItemOptionsMenu(harness.activity), "选择")
         harness.idleClock(400)
         assertTrue(fragment.actionBar.isActionModeShowed)
+        assertTrue(!fragment.canBeginSlide() && !fragment.isSwipeBackEnabled(null))
         dragUp(1400f, MotionEvent.ACTION_UP)
         harness.idleClock(700)
         assertEquals(TOPIC_ID, topicIdOnTop())
@@ -353,6 +354,7 @@ internal class NextTopicPullTest {
         back()
         assertEquals(TOPIC_ID, topicIdOnTop())
         assertTrue(!fragment.actionBar.isActionModeShowed)
+        assertTrue(fragment.canBeginSlide() && fragment.isSwipeBackEnabled(null))
     }
 
     @Test
@@ -385,6 +387,7 @@ internal class NextTopicPullTest {
         settleAtTheEnd()
         openTopicSearch()
         assertTrue("the in-topic search is open", searchFieldShown())
+        assertTrue(!fragment.canBeginSlide() && !fragment.isSwipeBackEnabled(null))
 
         val peak = dragUp(fingerPx = 1400f, release = MotionEvent.ACTION_UP)
         println("next-topic: search peak $peak")

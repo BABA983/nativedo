@@ -4187,7 +4187,12 @@ public class TopicFragment extends BaseFragment
 
     @Override
     public boolean canBeginSlide() {
-        return super.canBeginSlide() && (composerTools == null || composerTools.canBeginSlide());
+        return super.canBeginSlide() && onBackPressed(false) && (composerTools == null || composerTools.canBeginSlide());
+    }
+
+    @Override
+    public boolean isSwipeBackEnabled(MotionEvent event) {
+        return super.isSwipeBackEnabled(event) && canBeginSlide();
     }
 
     /**

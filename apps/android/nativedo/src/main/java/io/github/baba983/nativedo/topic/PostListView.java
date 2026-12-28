@@ -14,6 +14,7 @@ import android.view.MotionEvent;
 import android.view.View;
 
 import androidx.core.graphics.ColorUtils;
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat;
 import androidx.dynamicanimation.animation.FloatValueHolder;
 import androidx.dynamicanimation.animation.SpringAnimation;
 import androidx.dynamicanimation.animation.SpringForce;
@@ -97,6 +98,7 @@ public class PostListView extends RecyclerListView {
 
     /** Null leaves message selection; otherwise taps toggle messages and never reach a cell. */
     public void setPickListener(java.util.function.Consumer<ChatMessageCell> listener) {
+        if (listener != null) cancelSlidingView();
         pickListener = listener;
     }
 
@@ -200,6 +202,23 @@ public class PostListView extends RecyclerListView {
 
         EndOfListPullLayoutManager(Context context) {
             super(context, 1000, androidx.recyclerview.widget.LinearLayoutManager.VERTICAL, false);
+        }
+
+        // RecyclerView's delegate populates the node *after* the view. Its 1000 internal spans
+        // represent one column, not a table in which every message is a full-width heading.
+        @Override
+        public int getColumnCountForAccessibility(RecyclerView.Recycler recycler, RecyclerView.State state) {
+            return 1;
+        }
+
+        @Override
+        public void onInitializeAccessibilityNodeInfoForItem(RecyclerView.Recycler recycler,
+                RecyclerView.State state, View host, AccessibilityNodeInfoCompat info) {
+            int row = getPosition(host);
+            if (row != RecyclerView.NO_POSITION) {
+                info.setCollectionItemInfo(AccessibilityNodeInfoCompat.CollectionItemInfoCompat.obtain(
+                        row, 1, 0, 1, false, host.isSelected()));
+            }
         }
 
         @Override
@@ -344,6 +363,8 @@ public class PostListView extends RecyclerListView {
         // highlight state the chat suppresses; nested scrolling stays off (no nested parent here).
         setInstantClick(true);
         setDisableHighlightState(true);
+        // Keep RecyclerView's item delegate instead of RecyclerListView's generic click delegate.
+        setAccessibilityEnabled(false);
         setNestedScrollingEnabled(false);
         outlineActionBackgroundPaint.setStyle(Paint.Style.STROKE);
         outlineActionBackgroundPaint.setStrokeCap(Paint.Cap.ROUND);
@@ -379,7 +400,10 @@ public class PostListView extends RecyclerListView {
         if (slidingView != null) {
             slidingViewSetOffset(0);
             slidingView = null;
+            invalidate();
         }
+        if (startedTrackingSlidingView) setCanScrollVertically(true);
+        wasTrackingVibrate = false;
         maybeStartTrackingSlidingView = false;
         startedTrackingSlidingView = false;
     }
@@ -426,18 +450,18 @@ public class PostListView extends RecyclerListView {
 
     /** The touch half of upstream's swipe: ChatActivity's chat list `processTouchEvent`. */
     private void processTouchEvent(MotionEvent e) {
-        if (e != null && e.getAction() == MotionEvent.ACTION_DOWN && !startedTrackingSlidingView && !maybeStartTrackingSlidingView && slidingView == null) {
+        if (e != null && e.getAction() == MotionEvent.ACTION_DOWN && !startedTrackingSlidingView && !maybeStartTrackingSlidingView) {
+            // A new touch can land while the previous swipe is still springing back.
+            if (slidingView != null) cancelSlidingView();
             if (swipeReplyListener == null) return;
             View view = getPressedChildView();
             if (view instanceof ChatMessageCell) {
-                if (slidingView != null) {
-                    slidingViewSetOffset(0);
-                }
                 slidingView = view;
                 MessageObject message = getSlidingMessageObject();
                 if (
                     hasTextSelection() ||
                     message == null ||
+                    message.getId() < 0 ||
                     message.isEphemeral() && message.isOut()
                 ) {
                     slidingViewSetOffset(0);
@@ -481,8 +505,13 @@ public class PostListView extends RecyclerListView {
                 }
                 invalidate();
             }
-        } else if (slidingView != null && (e == null || e.getPointerId(0) == startedTrackingPointerId && (e.getAction() == MotionEvent.ACTION_CANCEL || e.getAction() == MotionEvent.ACTION_UP || e.getAction() == MotionEvent.ACTION_POINTER_UP))) {
-            if (e != null && e.getAction() != MotionEvent.ACTION_CANCEL && Math.abs(getSlidingNonAnimationTranslationX(false)) >= AndroidUtilities.dp(50)) {
+        } else if (slidingView != null && (startedTrackingSlidingView || maybeStartTrackingSlidingView)
+                && (e == null || e.getActionMasked() == MotionEvent.ACTION_CANCEL
+                || e.getActionMasked() == MotionEvent.ACTION_UP || e.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN)) {
+            if (startedTrackingSlidingView && e != null && e.getActionMasked() == MotionEvent.ACTION_UP
+                    && e.getPointerId(0) == startedTrackingPointerId
+                    && startedTrackingX - e.getX() >= AndroidUtilities.dp(50)
+                    && slidingViewGetOffsetX() <= -AndroidUtilities.dp(50)) {
                 if (swipeReplyListener != null && slidingView instanceof ChatMessageCell) {
                     swipeReplyListener.onSwipeReply((ChatMessageCell) slidingView);
                 }
@@ -494,6 +523,7 @@ public class PostListView extends RecyclerListView {
             lastTrackingAnimationTime = System.currentTimeMillis();
             trackAnimationProgress = 0.0f;
             invalidate();
+            wasTrackingVibrate = false;
             maybeStartTrackingSlidingView = false;
             startedTrackingSlidingView = false;
             setCanScrollVertically(true);
@@ -793,16 +823,9 @@ public class PostListView extends RecyclerListView {
         if (searchHighlighter != null && child instanceof ChatMessageCell) {
             searchHighlighter.accept((ChatMessageCell) child);
         }
-        // Only the bubble at the bottom of a floor's run carries the author's avatar: a chat draws it
-        // under a run of messages by one author, and a bubble the run pins to the one below it is
-        // not that last bubble.
-        boolean lastOfRun = child instanceof ChatMessageCell && !((ChatMessageCell) child).isPinnedBottom();
-        if (lastOfRun) {
-            ensureAvatar((ChatMessageCell) child);
-        }
         boolean result = super.drawChild(canvas, child, drawingTime);
-        if (lastOfRun) {
-            drawAvatar(canvas, (ChatMessageCell) child);
+        if (child instanceof ChatMessageCell cell && cell.getAvatarImage() != null) {
+            drawAvatar(canvas, cell);
         }
         // ChatActivity.drawChild: the selection checkbox sits in the list's gutter, not the cell.
         if (child instanceof ChatMessageCell cell && cell.isCheckBoxVisible()) {
@@ -870,22 +893,32 @@ public class PostListView extends RecyclerListView {
         return drawable;
     }
 
-    /**
-     * Upstream ChatActivity.drawChild's avatar placement, ported: the avatar hangs below the
-     * bubble's last line, clamped to the LIST's viewport bottom (measured height minus the
-     * bottom padding the composer and keyboard reserve), so as the run scrolls the last
-     * bubble's avatar rides up against the input bar and only settles onto its bubble once the
-     * bubble itself is fully in view. The previous clamp to the cell's own bottom kept the
-     * avatar glued inside its row, which is why this screen never showed the ride-up. The
-     * top clamp is upstream's too, against the previous row's top for a pinned-top run.
-     */
+    /** ChatActivity.drawChild, with adapter positions increasing downwards in both our lists. */
     private void drawAvatar(Canvas canvas, ChatMessageCell cell) {
         ImageReceiver avatar = cell.getAvatarImage();
-        if (avatar == null) {
+        int position = getChildAdapterPosition(cell);
+        // The last attached bubble takes over when the real tail scrolls off screen. Use the
+        // adapter's pins, not author identity: neighbouring floors can have the same author.
+        if (position == RecyclerView.NO_POSITION || cell.drawPinnedBottom()
+                && findViewHolderForAdapterPosition(position + 1) != null) {
+            avatar.setVisible(false, false);
             return;
         }
+        ensureAvatar(cell);
+        float tx = cell.getSlidingOffsetX() + cell.getCheckBoxTranslation();
         int top = childTop(cell);
-        int y = top + (int) cell.getPaddingTopAnimated() + cell.getLayoutHeight();
+        ChatMessageCell first = cell;
+        for (int i = 0; i < 20 && position > 0 && first.drawPinnedTop(); i++) {
+            ViewHolder previous = findViewHolderForAdapterPosition(--position);
+            if (previous == null || !(previous.itemView instanceof ChatMessageCell above)
+                    || !above.drawPinnedBottom()) break;
+            first = above;
+            top = childTop(first);
+            if (cell.isCheckBoxVisible() && tx == 0 && first.getCheckBoxTranslation() > 0) {
+                tx = first.getCheckBoxTranslation();
+            }
+        }
+        int y = (int) cell.getY() + (int) cell.getPaddingTopAnimated() + cell.getLayoutHeight();
         y += (int) cell.getTransitionParams().deltaBottom;
         int maxY = getMeasuredHeight() - getPaddingBottom();
         if (y > maxY) {
@@ -894,17 +927,25 @@ public class PostListView extends RecyclerListView {
         if (y - AndroidUtilities.dp(48) < top) {
             y = top + AndroidUtilities.dp(48);
         }
+        if (!cell.drawPinnedBottom()) {
+            y = Math.min(y, (int) (cell.getY() + cell.getMeasuredHeight() + cell.getDeltaBottom()));
+        }
         avatar.setImageY(y - AndroidUtilities.dp(44));
         avatar.setVisible(true, false);
-        avatar.setAlpha(1f);
         // Upstream's chat list fades a new avatar in, and the fade is the only thing that ever
         // raises the image's own alpha: without it the cell draws the author's initials forever,
         // because this list draws a settled avatar rather than running that animation.
         avatar.setCurrentAlpha(1f);
         // ChatActivity.drawChild: the avatar follows the swipe and the selection checkbox slide.
-        float tx = cell.getSlidingOffsetX() + cell.getCheckBoxTranslation();
         canvas.save();
         canvas.translate(tx, 0);
+        if (cell.shouldDrawAlphaLayer()) {
+            avatar.setAlpha(cell.getAlpha());
+            canvas.scale(cell.getScaleX(), cell.getScaleY(), cell.getX() + cell.getPivotX(),
+                    cell.getY() + (cell.getHeight() >> 1));
+        } else {
+            avatar.setAlpha(1f);
+        }
         avatar.draw(canvas);
         canvas.restore();
     }
