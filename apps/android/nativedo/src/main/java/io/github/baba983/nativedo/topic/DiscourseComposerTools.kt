@@ -145,11 +145,13 @@ class DiscourseComposerTools(
             val ime = inputInsets.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime()).bottom
             if (ime > AndroidUtilities.dp(50f)) keyboardHeights[inputViews.resources.configuration.orientation] = ime
         }
-        // The upstream bubble already includes the animated IME/navigation inset and reply panel.
+        // The field's touch bounds can extend above the glass. Both share the animated bottom.
         val gap = AndroidUtilities.dp(4f)
         val visible = inputViews.visibility == View.VISIBLE
-        var bottom = gap + Math.round(if (visible) inputViews.measuredHeight - inputViews.inputBubbleTop
-            else inputInsets.animatedMaxBottomInset)
+        var bottom = gap + Math.round(if (visible) {
+            val height = maxOf(inputViews.inputBubbleHeight, composer.measuredHeight.toFloat())
+            inputViews.measuredHeight - inputViews.inputBubbleBottom + height
+        } else inputInsets.animatedMaxBottomInset)
         strip?.takeIf { it.visibility == View.VISIBLE }?.let {
             it.translationY = -bottom.toFloat()
             bottom += it.measuredHeight + gap

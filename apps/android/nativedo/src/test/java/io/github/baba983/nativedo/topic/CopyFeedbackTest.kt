@@ -89,7 +89,10 @@ internal class CopyFeedbackTest {
     @Before
     fun setUp() {
         site.start()
-        site.serveCooked(707L, "<p>Hello <strong>world</strong></p><pre><code>one\n  two</code></pre>")
+        // A missing next page would replace the copy bulletin with a retry notice.
+        site.serveSinglePost(707L) { post ->
+            post.put("cooked", "<p>Hello <strong>world</strong></p><pre><code>one\n  two</code></pre>")
+        }
         site.serveFixture("u/baba.json", "user-profile.json")
         site.serveFixture("u/baba/summary.json", "user-summary.json")
         site.serveJson("user_actions.json", """{"user_actions":[]}""")
