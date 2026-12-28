@@ -8,7 +8,6 @@ import android.text.style.ReplacementSpan;
 import android.text.style.URLSpan;
 import android.view.Gravity;
 import android.view.Menu;
-import android.view.View;
 import android.widget.FrameLayout;
 
 import org.telegram.messenger.AndroidUtilities;
@@ -105,7 +104,7 @@ public class SiteTextSelection extends TextSelectionHelper.ChatListTextSelection
         }
     }
 
-    /** The menu's dim layer is detached on every exit, including scroll and outside taps. */
+    /** The menu owns the hint until dismissal begins, including scroll and outside taps. */
     public static void showMenuHint(BaseFragment owner, int bottomInset) {
         if (!(owner.getFragmentView() instanceof FrameLayout host)) return;
         SharedPreferences prefs = host.getContext().getSharedPreferences("nativedo_settings", 0);
@@ -113,14 +112,7 @@ public class SiteTextSelection extends TextSelectionHelper.ChatListTextSelection
         for (int i = host.getChildCount() - 1; i >= 0; i--) {
             if (!(host.getChildAt(i) instanceof MenuDimLayer layer) || !layer.isAttachedToWindow()) continue;
             TextSelectionHint hint = new TextSelectionHint(host.getContext(), owner.getResourceProvider());
-            layer.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
-                @Override public void onViewAttachedToWindow(View view) {}
-                @Override public void onViewDetachedFromWindow(View view) {
-                    view.removeOnAttachStateChangeListener(this);
-                    hint.hide();
-                    host.removeView(hint);
-                }
-            });
+            layer.setSelectionHint(hint);
             host.addView(hint, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, 56, Gravity.BOTTOM | Gravity.LEFT,
                     8, 0, 8, 8 + bottomInset / AndroidUtilities.density));
             hint.show();

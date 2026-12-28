@@ -426,31 +426,69 @@ internal class ReactionRailTest {
         harness.await("the topic to load") { rowCount() == 1 }
 
         val cell = laidOutCells().firstOrNull() ?: throw AssertionError("the topic drew no cell")
+        val list = listView()!!
+        list.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        val decor = harness.activity.window.decorView
         fun openMenu(): View {
             cell.delegate.didLongPress(cell, 0f, 0f)
             harness.idle()
+            assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS, list.importantForAccessibility)
             return popupRoot(harness.activity) ?: throw AssertionError("the menu did not open")
         }
 
         // Back closes it. The scrim container is the view upstream hangs that handling on.
         val first = openMenu()
+        val dim = findDimLayer(decor)!!
+        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO, dim.importantForAccessibility)
+        harness.frame(4)
+        assertTrue("the dim fades in", dim.alpha > 0f && dim.alpha < 1f)
+        harness.idleClock(450)
+        assertEquals(1f, dim.alpha, 0.001f)
+        assertTrue("the first ordinary row has focus", latestItemOptionsMenu(harness.activity).first().isFocused)
         val firstScrim = findRail(first)!!.parent as View
         firstScrim.dispatchKeyEvent(android.view.KeyEvent(
             android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_BACK))
+        harness.frame(4)
+        assertTrue("the dim fades out in place", dim.parent != null && dim.alpha > 0f && dim.alpha < 1f)
+        renderMenuComposite("menu-mid-close-light")
         harness.idleClock(700)
         assertNull("a back press closed the menu", popupRoot(harness.activity))
+        assertNull(dim.parent)
+        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_YES, list.importantForAccessibility)
 
-        // A tap outside the menu closes it too.
+        // Interrupt entry before the delayed focus.
         val second = openMenu()
+        val interrupted = findDimLayer(decor)!!
+        harness.frame(4)
+        val partial = interrupted.alpha
         val secondScrim = findRail(second)!!.parent as View
         secondScrim.dispatchTouchEvent(android.view.MotionEvent.obtain(
             0, 0, android.view.MotionEvent.ACTION_DOWN, -4000f, -4000f, 0))
+        assertEquals(partial, interrupted.alpha, 0.001f)
+        harness.frame(3)
+        assertTrue("an outside tap reverses the dim", interrupted.alpha > 0f && interrupted.alpha < partial)
+        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_YES, list.importantForAccessibility)
         harness.idleClock(700)
         assertNull("a tap outside closed the menu", popupRoot(harness.activity))
+        assertNull(interrupted.parent)
 
-        // Re-opening works after both, and destroying the fragment with it open takes it with it.
+        // Reopen while the previous menu is still closing.
+        val closing = openMenu()
+        harness.frame(4)
+        val oldDim = findDimLayer(decor)!!
+        oldDim.performClick()
+        harness.frame(3)
         openMenu()
+        assertNull("a replacement does not stack dim layers", oldDim.parent)
+        assertFalse("a replacement discards the closing popup", closing.isAttachedToWindow)
+        harness.idleClock(500)
+        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS, list.importantForAccessibility)
+        assertTrue(latestItemOptionsMenu(harness.activity).first().isFocused)
+        openMenu()
+        harness.frame(3)
         topic.onFragmentDestroy()
+        assertNull("destroy interrupts the dim immediately", findDimLayer(decor))
+        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_YES, list.importantForAccessibility)
         harness.idleClock(700)
         assertNull("destroying the fragment discarded its menu", popupRoot(harness.activity))
         harness.assertNoTelegramSideEffects()

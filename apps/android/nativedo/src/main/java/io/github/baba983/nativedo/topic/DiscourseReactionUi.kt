@@ -1,5 +1,8 @@
 package io.github.baba983.nativedo.topic
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ObjectAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
@@ -10,6 +13,8 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.FrameLayout
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -34,10 +39,12 @@ import org.telegram.ui.ActionBar.BottomSheet
 import org.telegram.ui.ActionBar.Theme
 import org.telegram.ui.Cells.UserCell
 import org.telegram.ui.Components.ChatScrimPopupContainerLayout
+import org.telegram.ui.Components.CubicBezierInterpolator
 import org.telegram.ui.Components.EmptyTextProgressView
 import org.telegram.ui.Components.LayoutHelper
 import org.telegram.ui.Components.ReactionsContainerLayout
 import org.telegram.ui.Components.RecyclerListView
+import org.telegram.ui.Components.TextSelectionHint
 
 /**
  * The post menu and the reactions it hosts, in upstream's own composition.
@@ -133,22 +140,21 @@ object DiscourseReactionUi {
     )
 
     /** The open menu; the fragment keeps it only so a departing screen can dismiss it. */
-    class Controller internal constructor(
-        private val popup: ActionBarPopupWindow?,
-        private val dim: MenuDimLayer?,
-    ) {
+    class Controller internal constructor() : View.OnAttachStateChangeListener {
+        internal var popup: ActionBarPopupWindow? = null
+        internal var dim: MenuDimLayer? = null
+
         @JvmField
         var dismissed = false
 
+        // Fragment pause, destruction or replacement must also interrupt a normal animated exit.
         fun dismiss() {
-            if (dismissed) {
-                return
-            }
-            dismissed = true
+            popup?.dismiss(false)
             dim?.detach()
-            val p = popup ?: return
-            runCatching { if (p.isShowing) p.dismiss(true) }
         }
+
+        override fun onViewAttachedToWindow(view: View) = Unit
+        override fun onViewDetachedFromWindow(view: View) = dismiss()
     }
 
     /**
@@ -181,10 +187,10 @@ object DiscourseReactionUi {
         pressY: Float = 0f,
         onPick: (String) -> Unit,
     ): Controller {
-        val activity = fragment.parentActivity ?: return Controller(null, null)
+        val controller = Controller()
+        val activity = fragment.parentActivity ?: return controller
+        if (!scrim.isAttachedToWindow || !AndroidUtilities.isActivityRunning(activity)) return controller
         val rp = fragment.resourceProvider
-        val popupHolder = arrayOfNulls<ActionBarPopupWindow>(1)
-        val dimHolder = arrayOfNulls<MenuDimLayer>(1)
 
         // The ordinary rows, in upstream's own popup layout.
         val popupLayout = ActionBarPopupWindow.ActionBarPopupWindowLayout(
@@ -226,8 +232,9 @@ object DiscourseReactionUi {
             )
             row.updateSelectorBackground(index == 0, index == rows.size - 1, AndroidUtilities.dp(12f))
             row.setOnClickListener({
+                if (controller.dismissed) return@setOnClickListener
+                controller.popup?.dismiss()
                 action.run.run()
-                dismissOpenMenu(popupHolder[0])
             })
             popupLayout.addView(
                 row,
@@ -239,7 +246,7 @@ object DiscourseReactionUi {
         val scrimContainer = object : ChatScrimPopupContainerLayout(activity) {
             override fun dispatchKeyEvent(event: KeyEvent): Boolean {
                 if (event.keyCode == KeyEvent.KEYCODE_BACK && event.repeatCount == 0) {
-                    dismissOpenMenu(popupHolder[0])
+                    controller.popup?.dismiss()
                 }
                 return super.dispatchKeyEvent(event)
             }
@@ -247,7 +254,7 @@ object DiscourseReactionUi {
             override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
                 val handled = super.dispatchTouchEvent(ev)
                 if (ev.action == MotionEvent.ACTION_DOWN && !handled) {
-                    dismissOpenMenu(popupHolder[0])
+                    controller.popup?.dismiss()
                 }
                 return handled
             }
@@ -305,16 +312,30 @@ object DiscourseReactionUi {
         )
         scrimContainer.setPopupWindowLayout(popupLayout)
 
+        val focusFirst = Runnable {
+            val first = popupLayout.getItemAt(0) ?: return@Runnable
+            if (controller.dismissed || !first.isAttachedToWindow) return@Runnable
+            first.isFocusableInTouchMode = true
+            first.requestFocus()
+            first.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
+            first.sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_FOCUSED)
+        }
         val popup = object : ActionBarPopupWindow(
             scrimContainer, LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT,
         ) {
             override fun dismiss(animated: Boolean) {
+                if (controller.dismissed) {
+                    if (!animated) super.dismiss(false)
+                    return
+                }
+                controller.dismissed = true
+                AndroidUtilities.cancelRunOnUIThread(focusFirst)
+                controller.dim?.close(animated)
                 super.dismiss(animated)
                 rail?.dismissParent(animated)
-                dimHolder[0]?.detach()
             }
         }
-        popupHolder[0] = popup
+        controller.popup = popup
         popup.setPauseNotifications(true)
         popup.setDismissAnimationDuration(220)
         popup.setOutsideTouchable(true)
@@ -396,10 +417,25 @@ object DiscourseReactionUi {
         // (ChatActivity.java:32411).
         scrimContainer.setMaxHeight(maxY + height - y)
 
+        // Don't change the page or install listeners until the window was accepted.
+        popup.setOnDismissListener {
+            fragmentView?.removeOnAttachStateChangeListener(controller)
+            controller.popup = null
+        }
+        try {
+            popup.showAtLocation(scrim, Gravity.LEFT or Gravity.TOP, x, y)
+        } catch (_: WindowManager.BadTokenException) {
+            controller.dismiss()
+            return controller
+        }
+        fragmentView?.addOnAttachStateChangeListener(controller)
+        AndroidUtilities.runOnUIThread(focusFirst, 420)
         // The dim, drawn by the screen with the pressed post redrawn above it, rather than the
         // popup window's own dim - which would darken the very message the reader pressed.
         if (fragmentView is ViewGroup) {
-            val layer = MenuDimLayer(activity, scrim, bottomInsetPx) { dismissOpenMenu(popup) }
+            list?.stopScroll()
+            val layer = MenuDimLayer(activity, scrim, bottomInsetPx, controller)
+            controller.dim = layer
             fragmentView.addView(
                 layer,
                 LayoutHelper.createFrame(
@@ -407,10 +443,8 @@ object DiscourseReactionUi {
                     Gravity.TOP or Gravity.LEFT,
                 ),
             )
-            dimHolder[0] = layer
+            layer.open()
         }
-
-        popup.showAtLocation(scrim, Gravity.LEFT or Gravity.TOP, x, y)
 
         if (rail != null && message != null && chat != null && post != null) {
             val r = rail
@@ -421,8 +455,8 @@ object DiscourseReactionUi {
             r.setTransitionProgress(0f)
             r.setDelegate { _, reaction, _, _ ->
                 val id = DiscourseReactions.idOf(reaction.emojicon.orEmpty())
-                if (id in allowed) {
-                    dismissOpenMenu(popup)
+                if (!controller.dismissed && id in allowed) {
+                    popup.dismiss()
                     onPick(id)
                 }
             }
@@ -432,7 +466,7 @@ object DiscourseReactionUi {
             // icons. A rail that has left its window is never touched.
             val icons = allowed.map { id -> PostReaction(id, 0, emojiCatalog[id]) }
             DiscourseLoader.cacheReactionEmoji(container, icons) {
-                if (!r.isAttachedToWindow) {
+                if (controller.dismissed || !r.isAttachedToWindow) {
                     return@cacheReactionEmoji Unit
                 }
                 r.setMessage(message, chat, false)
@@ -447,12 +481,7 @@ object DiscourseReactionUi {
                 r.reset()
             }
         }
-        return Controller(popup, dimHolder[0])
-    }
-
-    private fun dismissOpenMenu(popup: ActionBarPopupWindow?) {
-        val p = popup ?: return
-        runCatching { if (p.isShowing) p.dismiss(true) }
+        return controller
     }
 
     @JvmStatic
@@ -485,7 +514,7 @@ internal class MenuDimLayer(
     context: Context,
     private val pressed: View,
     private val bottomInsetPx: Int,
-    onDismiss: () -> Unit,
+    private val controller: DiscourseReactionUi.Controller,
 ) : View(context) {
 
     private val paint = Paint()
@@ -493,23 +522,60 @@ internal class MenuDimLayer(
     private val selfLoc = IntArray(2)
     private val listLoc = IntArray(2)
     private val list = pressed.ancestorRecycler()
+    private val previousImportance = list?.importantForAccessibility ?: IMPORTANT_FOR_ACCESSIBILITY_AUTO
+    private var fade: ObjectAnimator? = null
+    var selectionHint: TextSelectionHint? = null
     private val scrollDismiss = object : RecyclerView.OnScrollListener() {
         override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
-            onDismiss()
+            if (dx != 0 || dy != 0) controller.popup?.dismiss()
         }
     }
 
-    init {
-        setWillNotDraw(false)
-        isClickable = true
+    fun open() {
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         paint.color = Color.BLACK
-        setOnClickListener { onDismiss() }
+        setOnClickListener { controller.popup?.dismiss() }
+        list?.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         list?.addOnScrollListener(scrollDismiss)
+        alpha = 0f
+        fadeTo(1f)
     }
 
-    /** Takes the layer off the screen and stops following the list; the page is itself again. */
-    fun detach() {
+    fun close(animated: Boolean) {
+        selectionHint?.let {
+            it.hide()
+            (it.parent as? ViewGroup)?.removeView(it)
+            selectionHint = null
+        }
         list?.removeOnScrollListener(scrollDismiss)
+        list?.importantForAccessibility = previousImportance
+        isClickable = false
+        if (animated && alpha > 0f) fadeTo(0f) else detach()
+    }
+
+    // ChatActivity.dimBehindView: only the scrim fades here. The popup and rail animate themselves.
+    private fun fadeTo(target: Float) {
+        fade?.cancel()
+        if (!RowsAdapter.animationsEnabled()) {
+            alpha = target
+            if (target == 0f) detach()
+            return
+        }
+        fade = ObjectAnimator.ofFloat(this, ALPHA, alpha, target).apply {
+            duration = 320
+            interpolator = CubicBezierInterpolator.EASE_OUT_QUINT
+            if (target == 0f) addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) = detach()
+            })
+        }
+        fade?.start()
+    }
+
+    fun detach() {
+        fade?.removeAllListeners()
+        fade?.cancel()
+        fade = null
+        controller.dim = null
         (parent as? ViewGroup)?.removeView(this)
     }
 
