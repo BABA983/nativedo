@@ -59,9 +59,11 @@ import java.util.List;
 import io.github.baba983.nativedo.auth.LoginWebViewFragment;
 import io.github.baba983.nativedo.auth.SessionStarter;
 import io.github.baba983.nativedo.auth.device.BrowserAuthLoginController;
+import io.github.baba983.nativedo.chat.ChatChannelFragment;
 import io.github.baba983.nativedo.core.di.AppContainer;
 import io.github.baba983.nativedo.core.session.AppSessionState;
 import io.github.baba983.nativedo.core.session.SessionExpiredReason;
+import io.github.baba983.nativedo.core.session.SessionFreshness;
 import io.github.baba983.nativedo.hooks.NativeDoHooks;
 import io.github.baba983.nativedo.sessionui.SessionUi;
 import io.github.baba983.nativedo.settings.LinkOpenSettings;
@@ -155,6 +157,7 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
     private SharedContent pendingShare;
     /** The root tab a restored shell should open; 0 (the first tab) unless a recreation named one. */
     private int restoredTabPosition;
+    private Bundle restoredChannel;
 
     /**
      * Set once {@link #onDestroy} has run. The session gate's answer is a network round-trip, so it
@@ -181,8 +184,9 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
      */
     private static int activeInstanceCount;
 
-    /** Saved-instance keys: the root tab and the topic (with its floor) the reader had open. */
+    /** Saved-instance keys: the root tab and the nearest topic or channel. */
     private static final String STATE_TAB = "nativedo_tab";
+    private static final String STATE_CHANNEL = "nativedo_channel";
     private static final String STATE_TOPIC_ID = "nativedo_topic_id";
     private static final String STATE_TOPIC_FLOOR = "nativedo_topic_floor";
 
@@ -496,10 +500,9 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
             handleBrowserAuthRedirect(intent.getData(), false);
             return;
         }
-        if (!readIntent(intent) || !sessionAuthenticated) {
-            return;
-        }
-        openPendingTopic();
+        if (!readIntent(intent)) return;
+        restoredChannel = null;
+        if (sessionAuthenticated) openPendingTopic();
     }
 
     /**
@@ -1380,7 +1383,9 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
             return;
         }
         String stateName = state == null ? "null" : state.getClass().getSimpleName();
-        if (state instanceof AppSessionState.Authenticated) {
+        Bundle channel = restoredChannel;
+        restoredChannel = null;
+        if (state instanceof AppSessionState.Authenticated reader) {
             sessionAuthenticated = true;
             // The home loads itself from the session it observes; only the link this launch held
             // is opened here, once, over the root that is already up. The root is only
@@ -1394,6 +1399,12 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
                     && actionBarLayout.getFragmentStack().get(0) instanceof LoginWebViewFragment) {
                 FileLog.e("session gate: state=" + stateName + " login page is root, swapping to root");
                 showRootOrPendingTopic();
+            }
+            if (channel != null && reader.getFreshness() == SessionFreshness.Verified
+                    && reader.getUsername().equals(channel.getString("reader"))
+                    && NativeDo.container(this).getBaseUrl().equals(channel.getString("site"))
+                    && actionBarLayout != null && actionBarLayout.getLastFragment() instanceof NativeDoMainTabsActivity) {
+                presentForCertain(new ChatChannelFragment(channel));
             }
             openPendingTopic();
         } else if (state instanceof AppSessionState.Expired
@@ -1638,19 +1649,11 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
         return onTopFloor == wantedFloor;
     }
 
-    /**
-     * Reads the navigation a saved instance names, without presenting any of it: the selected root
-     * tab, and the topic - its id and floor - the reader had open. The fields are consumed after the
-     * session is revalidated (see {@link #onCreate}), so a recreation cannot put private content on
-     * the screen before the gate has answered.
-     *
-     * <p>The topic is rebuilt from its own arguments rather than from a serialized fragment: the
-     * shell supports the reader's navigation, not a generic fragment graph, and {@code TopicFragment}
-     * is the only pushed screen whose arguments fully describe it.</p>
-     */
+    /** Read navigation now; the session gate decides whether to present it. */
     private void restoreNavigation(Bundle state) {
         int tab = state.getInt(STATE_TAB, 0);
         restoredTabPosition = tab >= 0 ? tab : 0;
+        restoredChannel = state.getBundle(STATE_CHANNEL);
         long topicId = state.getLong(STATE_TOPIC_ID, 0);
         if (topicId > 0) {
             pendingTopicId = topicId;
@@ -1658,12 +1661,7 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
         }
     }
 
-    /**
-     * The shell's own instance state, in LaunchActivity's shape (8250-8300): the root tab, the topic
-     * the reader had open, and the last screen's own {@code saveSelfArgs}. What is restored is
-     * deliberately narrow - the reader's navigation, not the whole back stack - because only the root
-     * and a topic can be rebuilt faithfully without Telegram's account state.
-     */
+    /** Save navigation only, never a conversation's contents or an in-flight write. */
     @Override
     protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
@@ -1676,11 +1674,17 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
                 outState.putInt(STATE_TAB, ((NativeDoMainTabsActivity) fragment).getSelectedTabPosition());
             }
         }
-        // The topic the reader was in. The stack is searched from the top, so a screen pushed over a
-        // topic does not hide it; the fragment's own saved args are given to it the way upstream does.
+        // A channel opened from a topic wins over the topic underneath, and vice versa.
         for (int index = stack.size() - 1; index >= 0; index--) {
             BaseFragment fragment = stack.get(index);
             if (fragment.isInPreviewMode()) continue;
+            if (fragment instanceof ChatChannelFragment) {
+                Bundle channel = new Bundle();
+                fragment.saveSelfArgs(channel);
+                if (!channel.isEmpty()) outState.putBundle(STATE_CHANNEL, channel);
+                if (index == stack.size() - 1) return;
+                break;
+            }
             if (fragment instanceof io.github.baba983.nativedo.topic.TopicFragment) {
                 Bundle args = fragment.getArguments();
                 if (args != null) {

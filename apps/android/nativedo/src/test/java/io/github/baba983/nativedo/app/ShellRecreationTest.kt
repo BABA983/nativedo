@@ -8,6 +8,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.widget.FrameLayout
+import io.github.baba983.nativedo.chat.ChatChannelFragment
 import io.github.baba983.nativedo.core.di.AppContainer
 import io.github.baba983.nativedo.core.session.AppSessionState
 import io.github.baba983.nativedo.feature.topic.data.TopicReadPositionKey
@@ -178,6 +179,66 @@ internal class ShellRecreationTest {
         harness.idleClock(1_000)
         assertTrue("back at home finishes instead of reopening settings", restored.isFinishing)
         harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun aFreshSessionRestoresTheChannelInsteadOfTheTopicWithoutResending() {
+        site.serveFixture("chat/api/channels/71.json", "chat-channel.json")
+        site.serveFixture("chat/api/channels/71/messages.json", "chat-messages.json")
+        site.serveFixture("chat/api/channels/71/read.json", "chat-read.json")
+        val shell = harness.bootApp()
+        harness.await("feed") { harness.visibleFragmentName() == "TopicListFragment" }
+        harness.present(TopicFragment.forTopic(1L, "A topic"))
+        val channel = ChatChannelFragment.forChannel(71, "站点反馈")
+        harness.present(channel)
+        val messages = "chat/api/channels/71/messages.json"
+        harness.await("channel") { messages in site.requestPaths }
+        harness.idleClock(400)
+        val release = CountDownLatch(1)
+        site.serveFor("chat/71.json") {
+            release.await(10, java.util.concurrent.TimeUnit.SECONDS)
+            MockResponse().setResponseCode(422)
+        }
+        val composer = findView(channel.fragmentView, org.telegram.ui.Components.ChatActivityEnterView::class.java)!!
+        composer.setFieldText("只发送一次")
+        composer.sendMessage()
+        harness.await("send in flight") { "chat/71.json" in site.requestPaths }
+        val controller = controllerOf(shell)
+        controller.pause().stop()
+        controller.restart().start().resume()
+        harness.idleClock(300)
+        assertTrue(channel === harness.topFragment())
+        assertEquals(1, site.requestPaths.count { it == messages })
+        recreateShell(shell, freshContainer = true)
+        release.countDown()
+        harness.await("channel after rebuilding the session") {
+            harness.topFragment() is ChatChannelFragment && site.requestPaths.count { it == messages } == 2
+        }
+        assertEquals(2, site.requestPaths.count { it == "chat/api/channels/71.json" })
+        assertEquals(1, site.requestPaths.count { it == "chat/71.json" })
+        (harness.activity as NativeDoActivity).onBackPressed()
+        harness.await("back to tabs") { harness.topFragment() is NativeDoMainTabsActivity }
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun aDifferentVerifiedReaderNeverRequestsTheSavedChannel() {
+        site.serveFixture("chat/api/channels/71.json", "chat-channel.json")
+        site.serveFixture("chat/api/channels/71/messages.json", "chat-messages.json")
+        site.serveFixture("chat/api/channels/71/read.json", "chat-read.json")
+        val shell = harness.bootApp()
+        harness.await("feed") { harness.visibleFragmentName() == "TopicListFragment" }
+        harness.present(ChatChannelFragment.forChannel(71, "站点反馈"))
+        harness.await("first reader's channel") { "chat/api/channels/71/messages.json" in site.requestPaths }
+        site.serveJson("session/current.json", """{"current_user":{"id":8,"username":"alice"}}""")
+        recreateShell(shell, freshContainer = true)
+        harness.await("second reader verified") {
+            val state = NativeDo.container(harness.context).sessionCoordinator.sessionState.value
+            state is AppSessionState.Authenticated && state.username == "alice"
+        }
+        harness.idleClock(400)
+        assertTrue(harness.topFragment() is NativeDoMainTabsActivity)
+        assertEquals(1, site.requestPaths.count { it == "chat/api/channels/71.json" })
     }
 
     /**
@@ -491,11 +552,12 @@ internal class ShellRecreationTest {
      * built with {@code setup(bundle)}, which restores the state through {@code onCreate}; the frame
      * clock is held across the boot for the reason in [withFrameClockHeld].
      */
-    private fun recreateShell(shell: NativeDoActivity) {
+    private fun recreateShell(shell: NativeDoActivity, freshContainer: Boolean = false) {
         val controller = controllerOf(shell)
         val state = Bundle()
         controller.saveInstanceState(state)
         controller.pause().stop().destroy()
+        if (freshContainer) NativeDo.setContainerFactory { context -> site.authenticatedContainer(context) }
         val recreated = withFrameClockHeld {
             Robolectric.buildActivity(NativeDoActivity::class.java).setup(state)
         }
@@ -582,11 +644,13 @@ internal class ShellRecreationTest {
 
     // ------------------------------------------------------------------ shell traversal
 
-    private fun findTabs(view: View?): MainTabsLayout? {
-        if (view is MainTabsLayout) return view
+    private fun findTabs(view: View?) = findView(view, MainTabsLayout::class.java)
+
+    private fun <T : View> findView(view: View?, type: Class<T>): T? {
+        if (type.isInstance(view)) return type.cast(view)
         if (view is ViewGroup) {
             for (index in 0 until view.childCount) {
-                findTabs(view.getChildAt(index))?.let { return it }
+                findView(view.getChildAt(index), type)?.let { return it }
             }
         }
         return null

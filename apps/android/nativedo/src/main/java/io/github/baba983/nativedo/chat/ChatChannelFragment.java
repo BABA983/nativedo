@@ -121,6 +121,8 @@ public class ChatChannelFragment extends BaseFragment {
     private static final String ARG_CHANNEL_ID = "chat_channel_id";
     private static final String ARG_CHANNEL_TITLE = "chat_channel_title";
     private static final String ARG_MESSAGE_ID = "chat_message_id";
+    private static final String ARG_ANCHOR = "chat_anchor";
+    private static final String ARG_TOP = "chat_anchor_top";
 
     private static final int TYPE_MESSAGE = 0;
     private static final int TYPE_NOTE = 1;
@@ -842,7 +844,30 @@ public class ChatChannelFragment extends BaseFragment {
     // ---------------------------------------------------------------------------------------------
 
     @Override
+    public void saveSelfArgs(Bundle state) {
+        if (draftOwner == null || channel == null) return;
+        state.putLong(ARG_CHANNEL_ID, channelId);
+        state.putString("site", draftOwner.getBaseUrl());
+        state.putString("reader", draftOwner.getUsername());
+        saveAnchor(state);
+    }
+
+    private void saveAnchor(Bundle state) {
+        if (listView == null || (!canLoadMoreFuture && isAtBottom())) return;
+        LinearLayoutManager manager = (LinearLayoutManager) listView.getLayoutManager();
+        if (manager == null) return;
+        int position = manager.findFirstVisibleItemPosition();
+        View row = manager.findViewByPosition(position);
+        if (!(row instanceof ChatMessageCell cell)) return;
+        int index = bubbles.indexOf(cell.getMessageObject());
+        if (index < 0 || chatMessages.get(index).getId() <= 0) return;
+        state.putLong(ARG_ANCHOR, chatMessages.get(index).getId());
+        state.putInt(ARG_TOP, row.getTop() - listView.getPaddingTop());
+    }
+
+    @Override
     public void clearViews() {
+        saveAnchor(arguments);
         saveDraft();
         if (editingMessage != null && composer != null) {
             var field = composer.getEditField();
@@ -858,7 +883,7 @@ public class ChatChannelFragment extends BaseFragment {
         loadEpoch++;
         loading = loadingOlder = loadingNewer = joining = sending = false;
         sendingText = null;
-        channel = null;
+        clearWindow();
         if (attachSheet != null) {
             attachSheet.dismissForHostRecreation();
             attachSheet = null;
@@ -1063,27 +1088,33 @@ public class ChatChannelFragment extends BaseFragment {
         updateComposerVisibility();
     }
 
-    private void resetForReload() {
-        if (selection != null) selection.clear();
+    /** Never show the previous window while the channel permission check is in flight. */
+    private void clearWindow() {
         channel = null;
-        if (sending && editingMessage != null) setSendingEdit(false);
-        sending = false;
-        sendingText = null;
         chatMessages.clear();
         bubbles.clear();
         bodies.clear();
         users.clear();
         seenIds.clear();
+        creditAfterLayout = false;
+        landOnMessageId = null;
+        canLoadMorePast = false;
+        canLoadMoreFuture = false;
+    }
+
+    private void resetForReload() {
+        if (selection != null) selection.clear();
+        arguments.remove(ARG_ANCHOR);
+        arguments.remove(ARG_TOP);
+        clearWindow();
+        if (sending && editingMessage != null) setSendingEdit(false);
+        sendingText = null;
         firstUnreadId = 0;
         openingLastRead = null;
         creditedId = 0;
-        creditAfterLayout = false;
-        canLoadMorePast = false;
-        canLoadMoreFuture = false;
         loading = false;
         loadingOlder = false;
         loadingNewer = false;
-        landOnMessageId = null;
         returnToMessageId = null;
         sending = false;
         joining = false;
@@ -1104,7 +1135,11 @@ public class ChatChannelFragment extends BaseFragment {
             channel = loaded;
             applyChannelHeader();
             long opened = arguments == null ? 0L : arguments.getLong(ARG_MESSAGE_ID);
-            if (opened > 0) {
+            long anchor = arguments == null ? 0L : arguments.getLong(ARG_ANCHOR);
+            if (anchor > 0) {
+                landOnMessageId = anchor;
+                loadMessages(anchor, null, true);
+            } else if (opened > 0) {
                 arguments.remove(ARG_MESSAGE_ID);
                 jumpToMessage(opened);
             } else {
@@ -1379,7 +1414,13 @@ public class ChatChannelFragment extends BaseFragment {
             creditAfterLayout = land == null && follow;
             restoreAnchor = !follow && land == null;
             int unreadRow = wasEmpty && !landOnTarget ? unreadRow() : -1;
-            if (land != null) {
+            if (land != null && land == arguments.getLong(ARG_ANCHOR)) {
+                anchorMessageId = nearestLoaded(land);
+                anchorTop = arguments.getInt(ARG_TOP);
+                restoreAnchor = true;
+                arguments.remove(ARG_ANCHOR);
+                arguments.remove(ARG_TOP);
+            } else if (land != null) {
                 // A window read around a reply's original lands on it, never on the tail: nothing
                 // newer is credited as read by the jump.
                 scrollToMessage(nearestLoaded(land));

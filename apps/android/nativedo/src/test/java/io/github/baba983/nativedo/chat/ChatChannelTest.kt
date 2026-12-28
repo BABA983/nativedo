@@ -1339,6 +1339,38 @@ internal class ChatChannelTest {
         assertSame(unchanged, cellOf(fragment, 9002)?.messageObject)
     }
 
+    @Test
+    @Config(qualifiers = "sw800dp-w1280dp-h800dp-land-xhdpi")
+    fun wideChannelKeepsHistoryAndDraftAcrossPauseAndViewRebuild() {
+        serveJoinedChannel()
+        site.serveJsonFor("chat/api/channels/71/messages.json") { path ->
+            if (path.contains("target_message_id=9016")) window(8991, 50, true, true)
+            else window(9001, 50, false, false)
+        }
+        val fragment = openChannel(71, "站点反馈")
+        harness.await("latest page") { fragment.messageCount() == 50 }
+        harness.idleClock(400)
+        fragment.setComposerTextForTest("未发送")
+        val list = fragment.listViewForTest()
+        assertTrue(list.width >= AndroidUtilities.dp(800f))
+        (list.layoutManager as androidx.recyclerview.widget.LinearLayoutManager).scrollToPositionWithOffset(15, -17)
+        harness.layoutApp()
+        val top = cellOf(fragment, 9016)!!.top - list.paddingTop
+        fragment.onPause()
+        fragment.onResume()
+        harness.layoutApp()
+        assertEquals(top, cellOf(fragment, 9016)!!.top - list.paddingTop)
+        val layout = fragment.parentLayout
+        fragment.clearViews()
+        layout.showLastFragment()
+        harness.await("reloaded history") { fragment.chatMessageForTest(0)?.id == 8991L }
+        harness.idleClock(400)
+        harness.layoutApp()
+        assertEquals(top, cellOf(fragment, 9016)!!.top - fragment.listViewForTest().paddingTop)
+        assertEquals("未发送", fragment.composerTextForTest())
+        assertFalse("chat/71.json" in site.requestPaths)
+    }
+
     @Test fun unreadInsideLatestWindow() = unreadBoundary(49)
     @Test fun unreadAtPageSeam() = unreadBoundary(50)
     @Test fun unreadOneBeforePageSeam() = unreadBoundary(51)
