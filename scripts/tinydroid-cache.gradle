@@ -1,0 +1,4 @@
+// Keep downloaded task outputs out of normal builds, tests and release signing.
+settingsEvaluated { settings ->
+    settings.buildCache.local.directory = System.getenv('TINYDROID_BUILD_CACHE')
+}

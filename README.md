@@ -148,15 +148,23 @@ script restarts TinyDroid. The first build can take tens of minutes. Keep the `.
 for incremental builds. This path applies only to the ARM64 Debug preview, not release builds
 or the full test suite.
 
-To share native compilation across orbs, run [TinyDroid ARM64 Debug cache](.github/workflows/tinydroid-cache.yml)
-manually on `main` after a Telegram or toolchain update. The workflow publishes only C/C++
-compiler cache entries for 30 days. It does not build an APK or need signing credentials.
+To refresh shared caches, run [TinyDroid ARM64 Debug cache](.github/workflows/tinydroid-cache.yml)
+manually on `main` after a Telegram, dependency or toolchain update. A clean runner publishes
+ccache entries, Gradle task outputs and dependency files for 30 days. It stops before APK
+packaging and signing. Never upload a developer's Gradle home or project build directories.
 
-Before the first ARM64 CMake configuration, `scripts/tinydroid.sh run` uses `gh` to fetch
-the latest successful manual run's artifact and verifies its SHA-256 against GitHub. If
-the artifact is unavailable, expired or invalid, the build continues from source. Existing
-Ninja builds keep their local objects. With a restored cache, ccache checks compiler contents,
-flags, sources and headers; linking, Kotlin, Java and APK packaging still run locally.
+Orb setup tries both downloads in parallel with toolchain setup, without building the app.
+Before the first ARM64 CMake configuration, `scripts/tinydroid.sh run` retries missing caches.
+Each download uses `gh` and the latest successful manual `main` workflow in `BABA983/nativedo`.
+It checks GitHub's SHA-256 before installing selected entries atomically. Missing, expired or
+invalid downloads fall back to local work independently. Existing Ninja builds keep their objects.
+
+Gradle reads dependencies from a read-only cache and checks task inputs on every run. A new
+commit changes `BuildConfig`, so even a documentation commit can trigger app recompilation.
+Only TinyDroid Debug opts into these caches. To diagnose a suspect Gradle seed, run
+`TINYDROID_NO_GRADLE_CACHE=1 scripts/tinydroid.sh run` (local incremental outputs still apply).
+To replace a seed, move `~/.cache/nativedo/gradle-v1` aside with Gradle stopped and run
+`scripts/tinydroid.sh prefetch`. Linking, packaging and signing stay local.
 
 `scripts/tinydroid.sh start` starts only the runtime. To interact with it, launch
 `scripts/tinydroid.sh` without arguments from Amp Desktop. The service enables app networking

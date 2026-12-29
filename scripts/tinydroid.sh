@@ -24,26 +24,39 @@ case ${1:-desktop} in
     mv -T "$tmp/tinydroid-linux-x86_64" "$runtime"
     exit 0 ;;
   stop) exec amp orb service stop tinydroid ;;
-  run|seed-cache)
+  run|seed-cache|prefetch)
     if [[ $# == 1 ]]; then
       project="$root/apps/android/telegram"
       export CCACHE_DIR="$HOME/.cache/nativedo/ccache-4.14.4/arm64-debug"
       export CCACHE_COMPILERCHECK=content
       launcher="${CCACHE_DIR%/*}/ccache"
+      seed="$HOME/.cache/nativedo/gradle-v1"
+      export TINYDROID_BUILD_CACHE="$seed/tasks"
       if [[ $1 == seed-cache ]]; then
         "$root/scripts/tinydroid-cache.sh" prepare
-      elif ! compgen -G "$project/TMessagesProj/.cxx/Debug/*/arm64-v8a/build.ninja" >/dev/null; then
-        # CMake chooses launchers on first configure. Never invalidate a warm Ninja build.
+      elif [[ $1 == prefetch ]] || ! compgen -G "$project/TMessagesProj/.cxx/Debug/*/arm64-v8a/build.ninja" >/dev/null; then
+        "$root/scripts/tinydroid-cache.sh" gradle &
+        download=$!
         if ! "$root/scripts/tinydroid-cache.sh" restore; then
           echo 'No usable TinyDroid compiler cache; building locally.' >&2
         fi
+        if ! wait "$download"; then
+          echo 'No usable TinyDroid Gradle cache; resolving locally.' >&2
+        fi
       fi
+      [[ $1 != prefetch ]] || exit 0
       if [[ -x $launcher ]]; then
         export CMAKE_C_COMPILER_LAUNCHER="$launcher" CMAKE_CXX_COMPILER_LAUNCHER="$launcher"
       fi
       # abiFilter alone still compiles Telegram's native code for all three ABIs.
       gradle=("$project/gradlew" -p "$project" --no-daemon --console=plain
               -PabiFilter=arm64-v8a -Pandroid.injected.build.abi=arm64-v8a)
+      if [[ $1 == seed-cache || ( -d $seed/modules-2 && ${TINYDROID_NO_GRADLE_CACHE:-0} != 1 ) ]]; then
+        gradle+=(--build-cache -I "$root/scripts/tinydroid-cache.gradle")
+        if [[ $1 == run ]]; then
+          export GRADLE_RO_DEP_CACHE="$seed"
+        fi
+      fi
       jobs=0
       if [[ $1 == seed-cache ]]; then
         gradle+=(--max-workers=2 '-Dorg.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8')
@@ -63,6 +76,9 @@ case ${1:-desktop} in
         [[ ${#native[@]} == 1 && -f ${native[0]} ]] || { echo 'Expected one ARM64 CMake configuration' >&2; exit 1; }
         "$sdk/cmake/3.22.1/bin/ninja" -C "${native[0]%/*}" -j "$jobs" tmessages.49 twidget
         if [[ $1 == seed-cache ]]; then
+          # Warm the compilation and dex graphs without packaging or signing.
+          "${gradle[@]}" :nativedo:mergeExtDexDebug :nativedo:mergeLibDexDebug :nativedo:mergeProjectDexDebug \
+            :nativedo:mergeDebugJavaResource :nativedo:compressDebugAssets :nativedo:l8DexDesugarLibDebug
           exec "$launcher" --show-stats
         fi
       fi
@@ -81,7 +97,7 @@ case ${1:-desktop} in
     esac
     unzip -Z1 "$apk" | grep '^lib/arm64-v8a/.*\.so$' >/dev/null || { echo 'Expected ARM64 libraries' >&2; exit 1; } ;;
   start|desktop|screenshot) ;;
-  *) echo 'Usage: scripts/tinydroid.sh setup|start|run [apk]|screenshot|desktop|stop' >&2; exit 2 ;;
+  *) echo 'Usage: scripts/tinydroid.sh setup|prefetch|start|run [apk]|screenshot|desktop|stop' >&2; exit 2 ;;
 esac
 
 chrome=$(printf '%s\n' "$HOME"/.agent-browser/browsers/chrome-*/chrome | sort -V | tail -1)

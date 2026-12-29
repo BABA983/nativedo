@@ -30,11 +30,24 @@ jobs:
           sudo mv "$ANDROID_HOME" /home/user/Android/Sdk
           echo 'ANDROID_HOME=/home/user/Android/Sdk' >> "$GITHUB_ENV"
           echo 'ANDROID_SDK_ROOT=/home/user/Android/Sdk' >> "$GITHUB_ENV"
-      - name: Compile the pinned native sources without signing or assembling an APK
+      - name: Seed native and Gradle caches without signing or assembling an APK
         working-directory: /home/user/workspace/repo
+        env:
+          GRADLE_USER_HOME: ${{ runner.temp }}/tinydroid-gradle
         run: |
           scripts/telegram-deps.sh
           scripts/tinydroid.sh seed-cache
+          mv "$GRADLE_USER_HOME/caches/modules-2" ~/.cache/nativedo/gradle-v1/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tinydroid-gradle-v1
+          path: |
+            ~/.cache/nativedo/gradle-v1/tasks/[0-9a-f]*
+            ~/.cache/nativedo/gradle-v1/modules-2/files-2.1/**
+            ~/.cache/nativedo/gradle-v1/modules-2/metadata-*/**/*.bin
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
       - uses: actions/upload-artifact@v4
         with:
           name: tinydroid-arm64-debug-v1
