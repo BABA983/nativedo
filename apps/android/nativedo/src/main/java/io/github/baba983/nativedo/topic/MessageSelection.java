@@ -14,6 +14,7 @@ import org.telegram.ui.Cells.ChatMessageCell;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.NumberTextView;
+import org.telegram.ui.Components.RecyclerListView;
 
 import java.util.LinkedHashSet;
 import java.util.function.ToLongFunction;
@@ -48,9 +49,84 @@ public final class MessageSelection {
     }
 
     /** The views it works on: the list, and the header the action mode takes the place of. */
-    public void attach(PostListView list, View header) {
+    public void attach(PostListView list, View header, java.util.function.IntFunction<MessageObject> row,
+            java.util.function.Consumer<ChatMessageCell> quickReact) {
         this.list = list;
         this.header = header;
+        // RecyclerListView asks the cell first. Only an unclaimed press reaches these listeners.
+        list.setOnItemClickListener(new RecyclerListView.OnItemClickListenerExtended() {
+            private MessageObject tapped;
+
+            @Override
+            public boolean hasDoubleTap(View view, int position) {
+                if (!(view instanceof ChatMessageCell cell) || !canPress(cell)) return false;
+                if (list.getPressedChildView() == cell) tapped = cell.getMessageObject();
+                return tapped == cell.getMessageObject() && !tapped.isSendError();
+            }
+
+            @Override
+            public void onItemClick(View view, int position, float x, float y) {
+                if (!(view instanceof ChatMessageCell cell) || !canPress(cell)) return;
+                MessageObject message = cell.getMessageObject();
+                if (message.isSendError()) {
+                    // Failed sends have a row-wide retry menu, including the error icon outside the bubble.
+                    cell.post(() -> {
+                        if (canPress(cell) && cell.getMessageObject() == message && message.isSendError()) {
+                            cell.getDelegate().didLongPress(cell, x, y);
+                        }
+                    });
+                } else if (cell.isInsideBackground(x, y)) {
+                    cell.getDelegate().didLongPress(cell, x, y);
+                }
+            }
+
+            @Override
+            public void onDoubleTap(View view, int position, float x, float y) {
+                if (view instanceof ChatMessageCell cell && canPress(cell)
+                        && list.getPressedChildView() == cell) quickReact.accept(cell);
+            }
+        });
+        list.setOnItemLongClickListener((view, position, x, y) -> {
+            if (!(view instanceof ChatMessageCell cell) || !canPress(cell) || !cell.isInsideBackground(x, y)) return false;
+            MessageObject message = cell.getMessageObject();
+            if (message.isSendError()) {
+                cell.getDelegate().didLongPress(cell, x, y);
+                return true;
+            }
+            long anchor = idOf.applyAsLong(message);
+            if (anchor == 0) return false;
+            toggle(message);
+            list.startMultiselect(position, false, new RecyclerListView.onMultiSelectionChanged() {
+                @Override public boolean canSelect(int index) {
+                    // A post can span several consecutive bubbles. Only its edge nearest the
+                    // anchor changes the selection, including when the reader drags back.
+                    MessageObject target = row.apply(index);
+                    if (target == null || !isActive() || row.apply(position) != message) return false;
+                    long id = idOf.applyAsLong(target);
+                    MessageObject nearer = row.apply(index < position ? index + 1 : index - 1);
+                    return id != 0 && id != anchor && (nearer == null || idOf.applyAsLong(nearer) != id);
+                }
+
+                @Override public void onSelectionChanged(int index, boolean selected, float x, float y) {
+                    MessageObject target = row.apply(index);
+                    if (picked.contains(idOf.applyAsLong(target)) != selected) toggle(target);
+                }
+
+                @Override public int checkPosition(int index, boolean fromTop) { return index; }
+                @Override public boolean limitReached() { return false; }
+                @Override public void getPaddings(int[] paddings) {
+                    paddings[0] = list.getPaddingTop();
+                    paddings[1] = list.getPaddingBottom();
+                }
+                @Override public void scrollBy(int dy) { list.scrollBy(0, dy); }
+            });
+            return true;
+        });
+    }
+
+    private boolean canPress(ChatMessageCell cell) {
+        return !fragment.isFinished && !fragment.isInPreviewMode() && !isActive() && !list.selectingText()
+                && cell.getParent() == list && cell.getMessageObject() != null;
     }
 
     public boolean isActive() {

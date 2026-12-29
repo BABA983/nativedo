@@ -497,28 +497,6 @@ public class ChatChannelFragment extends BaseFragment {
         listView.setVerticalScrollBarEnabled(false);
         listView.setClipToPadding(false);
         listView.setAvatarSource(senderId -> users.get(senderId));
-        // ChatActivity's quick reaction; the site's default is the heart.
-        listView.setDoubleTapListener(cell -> {
-            int index = bubbles.indexOf(cell.getMessageObject());
-            if (picks.isActive() || index < 0 || isOwn(chatMessages.get(index))) return;
-            String reaction = io.github.baba983.nativedo.topic.DiscourseReactionUi.quickReaction(
-                    cell.getContext(), container, CHANNEL_QUICK_REACTIONS);
-            if (reaction == null) return;
-            cell.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
-            toggleReaction(cell.getMessageObject(), reaction);
-        });
-        listView.setTapListener(cell -> {
-            // After the tap is over, so its release cannot land in the menu.
-            if (cell.getMessageObject() != null && cell.getMessageObject().isSendError()) {
-                cell.post(() -> showFailedMenu(cell, 0, 0));
-            }
-        });
-        // Plain text doesn't arm ChatMessageCell's long press. The list handles that area.
-        listView.setOnItemLongClickListener((view, position) -> {
-            if (!(view instanceof ChatMessageCell cell)) return false;
-            cellDelegate.didLongPress(cell, 0, 0);
-            return true;
-        });
         listView.addOnLayoutChangeListener((view, l, t, r, b, oldL, oldT, oldR, oldB) -> {
             if (creditAfterLayout && view == listView && b - t > view.getPaddingTop() + view.getPaddingBottom()) {
                 creditAfterLayout = false;
@@ -684,7 +662,18 @@ public class ChatChannelFragment extends BaseFragment {
         // glass capsules for the back button and the overflow, floating over the conversation.
         avatarContainer = new org.telegram.ui.Components.ChatAvatarContainer(
                 context, this, false, resourceProvider);
-        picks.attach(listView, avatarContainer);
+        picks.attach(listView, avatarContainer, position -> {
+            int index = position - messageRowOffset();
+            return index < 0 || index >= bubbles.size() ? null : bubbles.get(index);
+        }, cell -> {
+            int index = bubbles.indexOf(cell.getMessageObject());
+            if (index < 0 || isOwn(chatMessages.get(index))) return;
+            String reaction = io.github.baba983.nativedo.topic.DiscourseReactionUi.quickReaction(
+                    cell.getContext(), container, CHANNEL_QUICK_REACTIONS);
+            if (reaction == null) return;
+            cell.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
+            toggleReaction(cell.getMessageObject(), reaction);
+        });
         avatarContainer.setGlassMode();
         avatarContainer.setClipChildren(false);
         avatarContainer.setActionBar(actionBar);

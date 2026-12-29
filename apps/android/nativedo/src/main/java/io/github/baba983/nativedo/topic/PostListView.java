@@ -59,8 +59,6 @@ public class PostListView extends RecyclerListView {
     private TextSelectionHelper.ChatListTextSelectionHelper textSelectionHelper;
     private SwipeReplyListener swipeReplyListener;
     private java.util.function.Consumer<ChatMessageCell> searchHighlighter;
-    private java.util.function.Consumer<ChatMessageCell> doubleTapListener;
-    private java.util.function.Consumer<ChatMessageCell> tapListener;
     /** While set, a tap picks a message instead of reaching the cell (ChatActivity's action mode). */
     private java.util.function.Consumer<ChatMessageCell> pickListener;
     private final android.view.GestureDetector gestures = new android.view.GestureDetector(getContext(),
@@ -69,31 +67,13 @@ public class PostListView extends RecyclerListView {
                 public boolean onSingleTapUp(MotionEvent e) {
                     if (pickListener != null && findChildViewUnder(e.getX(), e.getY()) instanceof ChatMessageCell cell) {
                         pickListener.accept(cell);
-                    } else if (tapListener != null && !hasTextSelection()
-                            && findChildViewUnder(e.getX(), e.getY()) instanceof ChatMessageCell cell) {
-                        tapListener.accept(cell);
-                    }
-                    return false;
-                }
-
-                @Override
-                public boolean onDoubleTap(MotionEvent e) {
-                    if (pickListener == null && doubleTapListener != null && !hasTextSelection()
-                            && findChildViewUnder(e.getX(), e.getY()) instanceof ChatMessageCell cell) {
-                        doubleTapListener.accept(cell);
                     }
                     return false;
                 }
             });
 
-    /** ChatActivity's double-tap quick reaction; the screen decides what that reaction is. */
-    public void setDoubleTapListener(java.util.function.Consumer<ChatMessageCell> listener) {
-        doubleTapListener = listener;
-    }
-
-    /** Hears every tap on a row, beside whatever the cell itself does with it. */
-    public void setTapListener(java.util.function.Consumer<ChatMessageCell> listener) {
-        tapListener = listener;
+    boolean selectingText() {
+        return textSelectionHelper != null && (textSelectionHelper.isTryingSelect() || hasTextSelection());
     }
 
     /** Null leaves message selection; otherwise taps toggle messages and never reach a cell. */
@@ -282,8 +262,11 @@ public class PostListView extends RecyclerListView {
                 || e.getActionMasked() == MotionEvent.ACTION_CANCEL)) {
             onPullingDownGestureEnd(e.getActionMasked() == MotionEvent.ACTION_UP);
         }
-        if (e != null && (doubleTapListener != null || pickListener != null || tapListener != null)) gestures.onTouchEvent(e);
-        return super.dispatchTouchEvent(e);
+        // Let the row finish while selection is still active, even when this tap clears the last tick.
+        boolean picking = pickListener != null && !isMultiselect();
+        boolean handled = super.dispatchTouchEvent(e);
+        if (picking) gestures.onTouchEvent(e);
+        return handled;
     }
 
     /**

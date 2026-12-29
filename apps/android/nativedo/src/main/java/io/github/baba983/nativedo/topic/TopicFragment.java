@@ -1098,18 +1098,6 @@ public class TopicFragment extends BaseFragment
         floorScroll = new org.telegram.ui.Components.RecyclerAnimationScrollHelper(listView, layoutManager);
         // One leftward drag on a post is the menu's 回复: the composer opens on that floor.
         listView.setSwipeReplyListener(!inPreviewMode && editFloor < 0 ? this::onSwipeReply : null);
-        // Upstream's cell only arms its own long press when the touch landed on something it calls
-        // pressable, which a rich message's text is not, so the row asks for the menu itself. Same
-        // floor, same menu as a long press would open, anchored on the row that was pressed.
-        listView.setOnItemLongClickListener((view, position) -> {
-            if (position < 0 || position >= bubbleFloors.size() || isDividerRow(position)
-                    || isServiceRow(bubbles.get(position))) {
-                return false;
-            }
-            showMessageMenu(view, bubbleFloors.get(position));
-            return true;
-        });
-        listView.setDoubleTapListener(this::quickReact);
         listView.setVerticalScrollBarEnabled(false);
         listView.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
@@ -1440,7 +1428,9 @@ public class TopicFragment extends BaseFragment
         // is the content the capsules' blur source records.
         avatarContainer = new org.telegram.ui.Components.ChatAvatarContainer(
                 context, this, false, resourceProvider);
-        picks.attach(listView, avatarContainer);
+        picks.attach(listView, avatarContainer, position ->
+                position < 0 || position >= bubbles.size() || isDividerRow(position) ? null : bubbles.get(position),
+                this::quickReact);
         avatarContainer.setGlassMode();
         avatarContainer.setClipChildren(false);
         avatarContainer.setActionBar(actionBar);

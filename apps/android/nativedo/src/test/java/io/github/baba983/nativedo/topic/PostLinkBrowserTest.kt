@@ -209,7 +209,17 @@ internal class PostLinkBrowserTest {
         // make Browser.openUrl take the "external app" branch this device does not have; strict
         // checking is what a real device does when nothing can handle the link.
         strictActivityResolution()
-        cell.delegate.didPressUrl(cell, URLSpan(LINK), false)
+        harness.drawApp()
+        val block = cell.messageObject.richLayout.textBlocks.first { it.text.contains("the linked page") }
+        val list = cell.parent as PostListView
+        val x = cell.x + cell.textX + block.x + block.layout.getPrimaryHorizontal(block.text.indexOf("linked"))
+        val y = cell.y + cell.textY + block.y + block.layout.getLineBottom(0) / 2f
+        val down = android.os.SystemClock.uptimeMillis()
+        for (action in listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP)) {
+            val event = android.view.MotionEvent.obtain(down, android.os.SystemClock.uptimeMillis(), action, x, y, 0)
+            list.dispatchTouchEvent(event)
+            event.recycle()
+        }
         harness.idleClock(200)
 
         // Upstream opens the browser on its layout's own sheet fragment, not on the screen behind

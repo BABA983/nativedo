@@ -1142,10 +1142,13 @@ internal class ChatChannelTest {
         fun press(view: View, holdMs: Long) {
             val bounds = android.graphics.Rect()
             assertTrue(view.getGlobalVisibleRect(bounds))
+            val x = if (view is org.telegram.ui.Cells.ChatMessageCell) {
+                bounds.left + (view.backgroundDrawableLeft + view.backgroundDrawableRight) / 2f
+            } else bounds.exactCenterX()
             val down = android.os.SystemClock.uptimeMillis()
             for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
                 val event = MotionEvent.obtain(down, android.os.SystemClock.uptimeMillis(), action,
-                    bounds.exactCenterX(), bounds.exactCenterY(), 0)
+                    x, bounds.exactCenterY(), 0)
                 harness.activity.dispatchTouchEvent(event)
                 event.recycle()
                 if (action == MotionEvent.ACTION_DOWN) harness.idleClock(holdMs)
@@ -1157,9 +1160,19 @@ internal class ChatChannelTest {
         assertFalse(fragment.isPendingShownForTest())
         assertTrue(bottomOf(fragment, 25) <= yOnScreen(preview))
         harness.renderApp("input-channel-tail")
-        press(cellOf(fragment, fragment.chatMessageForTest(25)!!.id)!!, 750)
+        val tail = cellOf(fragment, fragment.chatMessageForTest(25)!!.id)!!
+        press(tail, 750)
         harness.idleClock(500)
+        assertTrue(fragment.actionBar.isActionModeShowed)
+        repeat(2) { harness.drawApp(); harness.frame() }
+        harness.renderApp("channel-hold")
+        assertFalse(fragment.onBackPressed(true))
+        harness.idleClock(500)
+        repeat(2) { harness.drawApp(); harness.frame() }
+        press(tail, 30)
+        harness.idleClock(700)
         assertTrue("回复" in menuItemLabels(latestItemOptionsMenu(harness.activity)))
+        harness.renderComposite(".amp/in/artifacts/nativedo/channel-tap.png")
         assertEquals(draft, fragment.composerTextForTest())
         harness.assertNoTelegramSideEffects()
     }

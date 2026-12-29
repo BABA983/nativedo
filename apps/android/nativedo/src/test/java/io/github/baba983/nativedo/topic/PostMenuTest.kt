@@ -147,17 +147,25 @@ internal class PostMenuTest {
         harness.drawApp()
         fun cell(id: Int) = laidOutCells().first { it.messageObject?.messageOwner?.id == id }
 
-        cell(503).delegate.didLongPress(cell(503), 0f, 0f)
-        clickMenuItem(latestItemOptionsMenu(harness.activity), "选择")
-        harness.idleClock(400)
-        assertTrue("the bar shows the count", topic.actionBar.isActionModeShowed)
-        val list = cell(501).parent as android.view.View
-        val at = cell(501)
-        for (action in listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP)) {
-            val event = android.view.MotionEvent.obtain(0, 0, action, at.left + at.width / 2f, at.top + at.height / 2f, 0)
+        val list = cell(501).parent as PostListView
+        var down = 0L
+        fun touch(id: Int, action: Int) {
+            val at = cell(id)
+            val now = android.os.SystemClock.uptimeMillis()
+            if (action == android.view.MotionEvent.ACTION_DOWN) down = now
+            val event = android.view.MotionEvent.obtain(down, now, action,
+                (at.backgroundDrawableLeft + at.backgroundDrawableRight) / 2f, at.y + at.height / 2f, 0)
             list.dispatchTouchEvent(event)
             event.recycle()
         }
+        touch(503, android.view.MotionEvent.ACTION_DOWN)
+        harness.idleClock(800)
+        assertTrue("hold selects before release", topic.actionBar.isActionModeShowed)
+        touch(503, android.view.MotionEvent.ACTION_UP)
+        harness.idleClock(400)
+        assertTrue("the bar shows the count", topic.actionBar.isActionModeShowed)
+        touch(501, android.view.MotionEvent.ACTION_DOWN)
+        touch(501, android.view.MotionEvent.ACTION_UP)
         harness.idleClock(600); harness.drawApp(); harness.idleClock(200); harness.drawApp()
         assertEquals("a tap picks the second one", listOf(true, false, true),
             listOf(501, 502, 503).map {
@@ -172,11 +180,25 @@ internal class PostMenuTest {
             clipboard.primaryClip?.getItemAt(0)?.text?.toString())
         assertTrue("the copy ends it", !topic.actionBar.isActionModeShowed)
 
-        cell(502).delegate.didLongPress(cell(502), 0f, 0f)
+        harness.idleClock(400)
+        touch(502, android.view.MotionEvent.ACTION_DOWN)
+        touch(502, android.view.MotionEvent.ACTION_UP)
+        harness.idleClock(700)
+        harness.renderComposite(".amp/in/artifacts/nativedo/topic-tap.png")
         clickMenuItem(latestItemOptionsMenu(harness.activity), "选择")
         harness.idle()
         assertTrue("Back is the selection's first", !topic.onBackPressed(true))
         assertTrue(!topic.actionBar.isActionModeShowed)
+        harness.idleClock(500)
+        touch(503, android.view.MotionEvent.ACTION_DOWN)
+        harness.idleClock(800)
+        touch(503, android.view.MotionEvent.ACTION_MOVE)
+        touch(501, android.view.MotionEvent.ACTION_MOVE)
+        touch(502, android.view.MotionEvent.ACTION_MOVE)
+        touch(502, android.view.MotionEvent.ACTION_UP)
+        topic.actionBar.actionBarMenuOnItemClick.onItemClick(MessageSelection.MENU_ITEM_COPY)
+        assertEquals("drag back releases only the first post", "user2:\n第 2 楼说的话\n\nuser3:\n第 3 楼说的话",
+            clipboard.primaryClip?.getItemAt(0)?.text?.toString())
         harness.assertNoTelegramSideEffects()
     }
 
