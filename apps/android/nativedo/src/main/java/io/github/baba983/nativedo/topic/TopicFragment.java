@@ -398,7 +398,7 @@ public class TopicFragment extends BaseFragment
      * Nothing here invents one, reorders the site's list or claims an unread.
      */
     private io.github.baba983.nativedo.core.model.TopicSummary nextTopicCandidate;
-    /** Set the moment a release asks for the candidate, so no late callback asks twice. */
+    /** Prevent a second release from replacing the screen again during navigation. */
     private boolean nextTopicNavigationStarted;
     /** The topic's original poster, as the synthetic user the rows also draw. */
     private TLRPC.User topicAuthor;
@@ -2859,7 +2859,7 @@ public class TopicFragment extends BaseFragment
         }
         topicDetail = detail;
         if (getParentActivity() != null) DiscourseReactionPicker.remember(getParentActivity(), container, detail.getValidReactions());
-        nextTopicNavigationStarted = false;
+        cancelNextTopicPull();
         bindNextTopicCandidate(detail.getSuggestedTopics(), detail.getId());
         topicBookmarked = detail.getBookmarked();
         updateBookmarkMenuItem();
@@ -3011,7 +3011,7 @@ public class TopicFragment extends BaseFragment
      * away. A topic the site suggested nothing for keeps it away too.
      */
     private boolean canPullNextTopic() {
-        if (inPreviewMode || nextTopicCandidate == null || listView == null) {
+        if (isPaused() || isFinished || inPreviewMode || nextTopicCandidate == null || listView == null) {
             return false;
         }
         if (threadMode || topicSearch != null || showingCachedContent || reading.isOnlyOp()) {
@@ -3051,49 +3051,33 @@ public class TopicFragment extends BaseFragment
      * settles all decline instead of navigating.
      */
     private void openNextTopicFromPull() {
-        if (nextTopicNavigationStarted) {
+        if (nextTopicNavigationStarted || !canPullNextTopic()) {
             return;
         }
         final io.github.baba983.nativedo.core.model.TopicSummary candidate = nextTopicCandidate;
-        if (candidate == null || !canPullNextTopic()) {
-            if (listView != null) {
-                listView.cancelNextTopicPull();
-            }
-            return;
-        }
-        nextTopicNavigationStarted = true;
         final int generation = reading.getGeneration();
-        Runnable navigate = () -> {
-            // The screen left, or another window replaced this one, while the card settled: the
-            // release belongs to a screen nobody is looking at.
-            if (!reading.isCurrent(generation) || listView == null) {
+        final PostListView source = listView;
+        source.pullDrawable().finishRelease(() -> {
+            source.cancelNextTopicPull();
+            if (source != listView || !reading.isCurrent(generation) || candidate != nextTopicCandidate
+                    || !isLastFragment() || !canPullNextTopic()) {
                 return;
             }
-            if (!canPullNextTopic()) {
-                nextTopicNavigationStarted = false;
-                listView.cancelNextTopicPull();
-                return;
+            nextTopicNavigationStarted = true;
+            TopicFragment next = TopicFragment.forTopic(candidate);
+            if (getParentActivity() instanceof NativeDoActivity) {
+                ((NativeDoActivity) getParentActivity()).replace(next);
+            } else {
+                presentFragment(next);
             }
-            openNextTopic(candidate);
-        };
-        if (listView != null && listView.pullDrawable().animationIsRunning()) {
-            listView.pullDrawable().runOnAnimationFinish(navigate);
-        } else {
-            navigate.run();
-        }
+        });
     }
 
-    private void openNextTopic(io.github.baba983.nativedo.core.model.TopicSummary candidate) {
+    private void cancelNextTopicPull() {
+        nextTopicNavigationStarted = false;
         if (listView != null) {
+            listView.pullDrawable().reset();
             listView.cancelNextTopicPull();
-        }
-        TopicFragment next = TopicFragment.forTopic(candidate);
-        if (getParentActivity() instanceof NativeDoActivity) {
-            // Replace, so continuous reading does not stack a screen per topic; Back returns to the
-            // list the reader came from.
-            ((NativeDoActivity) getParentActivity()).replace(next);
-        } else {
-            presentFragment(next);
         }
     }
 
@@ -3961,6 +3945,7 @@ public class TopicFragment extends BaseFragment
 
     @Override
     public void onPause() {
+        cancelNextTopicPull();
         clearPreviewDismissal();
         if (messageMenu != null) messageMenu.dismiss();
         postCellDelegate.cancelLoading();
@@ -4013,6 +3998,8 @@ public class TopicFragment extends BaseFragment
     }
 
     private void releaseTopicViews(boolean leaving) {
+        cancelNextTopicPull();
+        if (listView != null) listView.setNextTopicPullHost(null);
         if (uploadProgress != null) uploadProgress.cancel();
         postCellDelegate.cancelLoading();
         if (inputInsets != null) {

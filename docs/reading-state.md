@@ -266,12 +266,12 @@ drive both.
 
 When the reader has the whole real stream loaded and the list is at its end, one
 more upward drag reveals the site's own suggestion for what to read next and
-opens it on release. The card is an adapted port of Telegram's channel
-pull ([ChatPullingDownDrawable][pull]): the 110dp threshold, the 0.65→0.45→0.05
-damping, the arrow→check reveal and the release/bounce animation are upstream's;
-the Telegram account, dialog/topic lookups, folder/forum branches and unread
-counter are not, and the candidate is a Discourse topic instead of a chat.
-Under the threshold, and on `ACTION_CANCEL`, the pull only rebounds.
+opens it on release. The [suggestion card][pull] keeps Telegram's 110dp threshold
+and 0.65→0.45→0.05 damping. It combines Telegram's service background, animated
+text and crossfading icons without the dialog lookups in `ChatPullingDownDrawable`.
+Under the threshold and on `ACTION_CANCEL`, the pull only rebounds. A tap during
+that rebound cannot open the suggestion. Pausing or rebuilding the screen cancels
+a pending release, even if the same topic resumes before the animation ends.
 
 The candidate is the first valid entry of the topic read's own ranked
 `suggested_topics` that is not the current topic ([endpoint][t-endpoint]); the

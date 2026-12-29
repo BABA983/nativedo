@@ -209,7 +209,11 @@ internal class NextTopicPullTest {
             y = startY - 60f * i
             list.dispatchTouchEvent(MotionEvent.obtain(downTime, time, MotionEvent.ACTION_MOVE, x, y, 0))
             peak = maxOf(peak, pullingOffset())
+            if (i == 9) writeVisual("next-topic-swipe")
         }
+        writeVisual("next-topic-pull-card")
+        harness.idleClock(300)
+        writeVisual("next-topic-release")
         val peakAtTop = pullingOffset()
         println("next-topic: reverse peak $peakAtTop")
         assertTrue("the pull grew past the threshold before the reverse (peak=$peak)", peak > PULL_THRESHOLD_PX)
@@ -427,6 +431,32 @@ internal class NextTopicPullTest {
     }
 
     @Test
+    fun pausingDuringReleaseCancelsNavigationAndAllowsAFreshPull() {
+        serveWholeTopicWithSuggestions()
+        serveNextTopic()
+        val fragment = openTopic()
+        awaitWholeStream(fragment)
+        settleAtTheEnd()
+        val list = postList()
+        fun anchor() = list.getChildAt(list.childCount - 1).let { list.getChildAdapterPosition(it) to it.top }
+        val before = anchor()
+
+        assertTrue(dragUp(1400f, MotionEvent.ACTION_UP) > PULL_THRESHOLD_PX)
+        fragment.onPause()
+        fragment.onResume()
+        harness.idleClock(700)
+        assertEquals(TOPIC_ID, topicIdOnTop())
+        assertTrue(site.requestPaths.none { it == "t/$NEXT_TOPIC_ID.json" })
+        assertEquals(0f, pullingOffset(), 0.5f)
+        assertEquals(before, anchor())
+
+        assertTrue(dragUp(1400f, MotionEvent.ACTION_UP) > PULL_THRESHOLD_PX)
+        harness.idleClock(700)
+        harness.await("fresh release opens the suggestion") { topicIdOnTop() == NEXT_TOPIC_ID }
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
     fun aSecondReleaseWhileTheFirstIsOpeningOpensOnlyOneTopic() {
         serveWholeTopicWithSuggestions()
         serveNextTopic()
@@ -448,7 +478,6 @@ internal class NextTopicPullTest {
             )
         }
         assertTrue("the pull is past the threshold", pullingOffset() > PULL_THRESHOLD_PX)
-        writeVisual("next-topic-pull-card")
         list.dispatchTouchEvent(MotionEvent.obtain(downTime, time + 16, MotionEvent.ACTION_UP, x, startY - 1440f, 0))
         // A second let-go before the first has opened anything must not open a second screen.
         list.dispatchTouchEvent(MotionEvent.obtain(downTime, time + 32, MotionEvent.ACTION_UP, x, startY - 1440f, 0))
