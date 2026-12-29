@@ -726,6 +726,7 @@ public class ProfileActionsView extends View {
                 out.add(getOrCreate(KEY_STOP));
                 break;
         }
+        io.github.baba983.nativedo.hooks.NativeDoHooks.bindProfileActions(this, out, this::find, this::getOrCreate, Action::new, (a, k) -> a.key = k, Action::setText, Action::updateDrawable, a -> a.isLoading = true);
 
         AndroidUtilities.runOnUIThread(() -> {
             int oldCount = activeCount;

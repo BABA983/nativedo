@@ -1813,6 +1813,54 @@ public final class NativeDoHooks {
         return factory == null ? upstream : factory;
     }
 
+    /** A host may supply its own ordered buttons. Telegram still owns each private Action. */
+    public interface ProfileActionsHost {
+        java.util.Collection<ProfileButton> profileButtons();
+    }
+
+    public static final class ProfileButton {
+        private final int key, filled, outline;
+        private final CharSequence title;
+        private Runnable startLoading;
+
+        /** A null title selects the upstream button with its own changing label and icons. */
+        public ProfileButton(int key, CharSequence title, int filled, int outline) {
+            this.key = key;
+            this.title = title;
+            this.filled = filled;
+            this.outline = outline;
+        }
+
+        public void startLoading() {
+            startLoading.run();
+        }
+    }
+
+    public static <A> void bindProfileActions(org.telegram.ui.Components.ProfileActionsView view,
+            java.util.List<A> out, java.util.function.IntFunction<A> find,
+            java.util.function.IntFunction<A> getOrCreate, java.util.function.Supplier<A> create,
+            java.util.function.ObjIntConsumer<A> setKey, java.util.function.BiConsumer<A, CharSequence> setText,
+            org.telegram.messenger.Utilities.Callback4<A, Integer, Integer, Integer> setIcons,
+            java.util.function.Consumer<A> startLoading) {
+        if (!(view instanceof ProfileActionsHost)) return;
+        for (ProfileButton button : ((ProfileActionsHost) view).profileButtons()) {
+            A action = find.apply(button.key);
+            if (action == null) {
+                if (button.title == null) {
+                    action = getOrCreate.apply(button.key);
+                } else {
+                    action = create.get();
+                    setKey.accept(action, button.key);
+                    setText.accept(action, button.title);
+                    setIcons.run(action, 0, button.filled, button.outline);
+                }
+            }
+            out.add(action);
+            A bound = action;
+            button.startLoading = () -> startLoading.accept(bound);
+        }
+    }
+
     private NativeDoHooks() {
     }
 }
