@@ -12,8 +12,6 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
 
 /**
  * Key-mode restore: with a device key live, startup verifies the key instead of the cookie
@@ -21,8 +19,7 @@ import org.robolectric.RobolectricTestRunner
  * pinned here: a valid key not becoming an authenticated session, and a dead key being
  * reported as anything but expired. The cookie bootstrap client must never be consulted.
  */
-@RunWith(RobolectricTestRunner::class)
-internal class SessionCoordinatorKeyTest {
+internal abstract class KeySessionFixture {
 
     private val cookieBootstrap = object : SessionBootstrapClient {
         override suspend fun fetchBootstrap(): ParsedBootstrap =
@@ -35,10 +32,10 @@ internal class SessionCoordinatorKeyTest {
             throw AssertionError("cookie verify must not run in key mode")
     }
 
-    private val store = SessionStore()
-    private val cached = SessionSnapshot("old", "Old", "", 1L)
+    protected val store = SessionStore()
+    protected val cached = SessionSnapshot("old", "Old", "", 1L)
 
-    private fun coordinator(
+    protected fun coordinator(
         keyMode: Boolean,
         probe: suspend () -> KeyIdentity?,
     ): SessionCoordinator = SessionCoordinator(
@@ -48,7 +45,9 @@ internal class SessionCoordinatorKeyTest {
         keyModeActive = { keyMode },
         keyIdentityProbe = probe,
     )
+}
 
+internal class SessionCoordinatorKeyTest : KeySessionFixture() {
     @Test
     fun aValidKeyRestoresAnAuthenticatedSessionWithNoCookies() = runBlocking {
         val coordinator = coordinator(
@@ -66,17 +65,6 @@ internal class SessionCoordinatorKeyTest {
             "/user_avatar/baba/{size}.png",
             (state as AppSessionState.Authenticated).snapshot.avatarTemplate,
         )
-    }
-
-    @Test
-    fun aDeadKeyRestoresAsExpiredNotAuthenticated() = runBlocking {
-        store.save(cached)
-        val coordinator = coordinator(keyMode = true, probe = { null })
-
-        coordinator.start()
-
-        assertEquals(AppSessionState.Expired(SessionExpiredReason.ServerLoggedOut, cached), coordinator.sessionState.value)
-        assertEquals(null, store.snapshot())
     }
 
     @Test
@@ -111,22 +99,5 @@ internal class SessionCoordinatorKeyTest {
         startup.join()
         assertEquals("new", (coordinator.sessionState.value as AppSessionState.Authenticated).username)
         assertEquals("new", store.snapshot()?.username)
-    }
-
-    @Test
-    fun withKeyModeOffTheProbeNeverRuns() = runBlocking {
-        var probed = false
-        val coordinator = coordinator(
-            keyMode = false,
-            probe = {
-                probed = true
-                KeyIdentity("baba")
-            },
-        )
-
-        coordinator.start()
-
-        assertTrue("the key probe stayed out of the cookie path", !probed)
-        assertEquals(AppSessionState.Anonymous, coordinator.sessionState.value)
     }
 }

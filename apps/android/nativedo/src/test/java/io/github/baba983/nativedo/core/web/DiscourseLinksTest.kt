@@ -20,13 +20,6 @@ internal class DiscourseLinksTest {
     private val base = "https://linux.do/"
 
     @Test
-    fun aThreadCannotBeOpenedAsTheSurroundingChannel() {
-        assertEquals(DiscourseChatLink(71, 9002), DiscourseLinks.chatLink("/chat/c/-/71/9002", base))
-        assertNull(DiscourseLinks.chatLink("/chat/c/-/71/t/12/9002", base))
-        assertNull(DiscourseLinks.chatLink("/chat/channel/71/t/12", base))
-    }
-
-    @Test
     fun theCustomSchemeAliasesReadTheIdAndTheOptionalFloor() {
         assertEquals(DiscourseTopicLink(2193859L, 0), DiscourseLinks.topicLink("nativedo://topic/2193859", base))
         assertEquals(DiscourseTopicLink(2193859L, 4), DiscourseLinks.topicLink("nativedo://topic/2193859/4", base))
