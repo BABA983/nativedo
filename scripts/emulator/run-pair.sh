@@ -26,6 +26,9 @@ fi
 mkdir -p "$(dirname "$out")" "$here/../../.amp/in/orb-backup"
 mkdir "$out"
 sha256sum "$apks"/{telegram,nativedo}.apk > "$out/apks.sha256"
+if [[ ${3:-} == --suite ]]; then
+    sha256sum "$apks/tests.apk" >> "$out/apks.sha256"
+fi
 for side in telegram nativedo; do
     apk="$apks/$side.apk"
     info=$("$sdk/build-tools/36.0.0/aapt" dump badging "$apk")
@@ -58,6 +61,9 @@ for side in telegram nativedo; do
     }
     mkdir -p "$data/data/app" "$data/storage/emulated/0"
     cp "$apk" "$data/data/app/$pkg.apk"
+    if [[ $side == nativedo && ${3:-} == --suite ]]; then
+        cp "$apks/tests.apk" "$data/data/app/$pkg.test.apk"
+    fi
     echo "${data##*/}" > "$data/storage/emulated/0/pair-id"
     printf -v command '%q ' env -i HOME="$data" PATH=/usr/bin:/bin "${env_args[@]}" \
         ./tinydroid --adb 15555 --locale zh-CN --size 720x1280 --dpi 320 --data "$data" "${options[@]}"
@@ -83,12 +89,14 @@ for side in telegram nativedo; do
     if [[ $side == nativedo ]]; then
         python3 "$here/telegram_probe.py" check
         if [[ ${3:-} == --suite ]]; then
-            for flow in main_tabs topic_reader emoji-recovery selected-body; do
+            for flow in instrument main_tabs topic_reader emoji-recovery selected-body \
+                        discovery inbox reading composing media post_actions shell_identity; do
                 [[ $(adb shell cat /sdcard/pair-id) == "${data##*/}" ]] || exit 1
                 adb shell pm clear io.github.baba983.nativedo.fixture | grep -q Success
                 case $flow in
-                    main_tabs|topic_reader) python3 "$here/$flow.py" "$out/$flow" ;;
-                    *) python3 "$here/topic_reader.py" "$out/$flow" "--$flow" ;;
+                    instrument) python3 "$here/instrument.py" ;;
+                    emoji-recovery|selected-body) python3 "$here/topic_reader.py" "$out/$flow" "--$flow" ;;
+                    *) python3 "$here/$flow.py" "$out/$flow" ;;
                 esac
             done
         fi

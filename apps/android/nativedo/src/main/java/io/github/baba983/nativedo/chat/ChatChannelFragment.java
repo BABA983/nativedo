@@ -3282,41 +3282,12 @@ public class ChatChannelFragment extends BaseFragment {
     // Test hooks
     // ---------------------------------------------------------------------------------------------
 
-    PostListView listViewForTest() {
-        return listView;
-    }
-
     ComposerVoiceController voiceControllerForTest() {
         return voice();
     }
 
-    /** The floating date capsule, so a test can read the day it names and its fade. */
-    ChatActionCell floatingDateForTest() {
-        return floatingDateView;
-    }
-
     int messageCount() {
         return chatMessages.size();
-    }
-
-    /** The MessageObject drawn at [index], so a test can tell a rebuilt row from the same one. */
-    MessageObject bubbleForTest(int index) {
-        return index >= 0 && index < bubbles.size() ? bubbles.get(index) : null;
-    }
-
-    /** The model drawn at [index], so a test can tell an updated row from a replaced one. */
-    ChatMessage chatMessageForTest(int index) {
-        return index >= 0 && index < chatMessages.size() ? chatMessages.get(index) : null;
-    }
-
-    /** Whether the pending-arrivals button is on screen. */
-    boolean isPendingShownForTest() {
-        return pendingButtons != null && pendingButtons.isButtonVisible(PAGE_DOWN);
-    }
-
-    /** How many arrivals the reader has not seen yet. */
-    int pendingCountForTest() {
-        return pendingCount;
     }
 
     boolean isComposerShown() {
@@ -3328,14 +3299,6 @@ public class ChatChannelFragment extends BaseFragment {
         return listView == null ? bottomInset() : listView.getPaddingBottom();
     }
 
-    SessionUiState stateForTest() {
-        return stateUi;
-    }
-
-    void joinForTest() {
-        join();
-    }
-
     void sendForTest(CharSequence text) {
         send(text);
     }
@@ -3343,11 +3306,6 @@ public class ChatChannelFragment extends BaseFragment {
     /** How many files are staged for the next message. */
     int stagedAttachmentCountForTest() {
         return stagedAttachments.count();
-    }
-
-    String stagedAttachmentNameForTest(int index) {
-        return index >= 0 && index < stagedAttachments.count()
-                ? stagedAttachments.items().get(index).getName() : null;
     }
 
     ChatAttachmentState stagedAttachmentStateForTest(int index) {
@@ -3365,22 +3323,6 @@ public class ChatChannelFragment extends BaseFragment {
         return attachmentStrip != null && attachmentStrip.getVisibility() == View.VISIBLE;
     }
 
-    ComposerAttachmentStrip attachmentStripForTest() {
-        return attachmentStrip;
-    }
-
-    /** The chip's own remove, for a host test that has no touch to dispatch. */
-    void removeStagedAttachmentForTest(int index) {
-        if (index >= 0 && index < stagedAttachments.count()) {
-            removeStagedAttachment(stagedAttachments.items().get(index).getId());
-        }
-    }
-
-    /** The same window read the action bar's refresh asks for. */
-    void refreshForTest() {
-        loadMessages(null, null, true);
-    }
-
     void setComposerTextForTest(CharSequence text) {
         if (composer != null) {
             composer.setFieldText(text);
@@ -3393,10 +3335,6 @@ public class ChatChannelFragment extends BaseFragment {
             return "";
         }
         return DiscourseComposerMarkdown.raw(composer.getFieldText());
-    }
-
-    ChatChannel channelForTest() {
-        return channel;
     }
 
     private String statusLabel(ChatChannel channel) {

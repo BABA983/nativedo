@@ -1,5 +1,7 @@
 package io.github.baba983.nativedo.core.network
 
+import io.github.baba983.nativedo.core.session.SessionRequestAuth
+import io.github.baba983.nativedo.core.session.SessionRequestContext
 import io.github.baba983.nativedo.core.storage.DiscourseReadCache
 import java.io.IOException
 import kotlinx.coroutines.runBlocking
@@ -20,8 +22,28 @@ internal class OfflineCacheTransportTest {
     @Before
     fun setUp() {
         api = site.discourseClient()
-        val reader = ReadCacheScope(site.url("/").toString(), "baba")
+        reader = ReadCacheScope(site.url("/").toString(), "baba")
         api.setReadCache(DiscourseReadCache()) { reader }
+    }
+
+    private lateinit var reader: ReadCacheScope
+
+    @Test
+    fun offlineReadsBelongToTheSiteAndReaderAcrossLogins() = runBlocking {
+        val original = reader
+        var session = SessionRequestContext(1, SessionRequestAuth.Authenticated)
+        api.setSessionBoundary({ session }, { _, _ -> }, {})
+        site.enqueueFixture("latest-topics.json")
+        api.fetchFeed(null, null, 0)
+        site.shutdown()
+
+        session = session.copy(generation = 2)
+        for (other in listOf(original.copy(username = "alice"), original.copy(site = "https://other.example/"))) {
+            reader = other
+            assertTrue(runCatching { api.fetchFeed(null, null, 0) }.exceptionOrNull() is IOException)
+        }
+        reader = original
+        assertTrue(api.fetchFeed(null, null, 0).fromCache)
     }
 
     @Test

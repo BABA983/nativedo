@@ -35,9 +35,12 @@ def launch(control=None):
     wait_for(marker, lambda: marker in private('cat', JOURNAL, check=False), 40)
 
 
-def observe(control=None):
+def observe(control=None, *, finished=False):
     events = private('cat', JOURNAL).splitlines()
-    pid = adb('shell', 'pidof', PACKAGE).strip()
+    # AndroidJUnitRunner exits before am instrument returns. Its fresh journal
+    # must still contain exactly one process, with no events from other runs.
+    pid = (events[0].removeprefix('start ') if finished and events
+           else adb('shell', 'pidof', PACKAGE).strip())
     if not pid.isdigit() or events.count('start ' + pid) != 1:
         raise FlowError('Missing or stale Telegram probe')
     events.remove('start ' + pid)
@@ -55,7 +58,7 @@ def observe(control=None):
 
 
 def check(counts):
-    # UpstreamUiHarness reports the async funnel but only fails on native boundaries.
+    # A Java request attempt does not imply a call through JNI.
     if any(counts[key] for key in FORBIDDEN):
         raise FlowError('Telegram service isolation failed')
 

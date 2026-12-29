@@ -19,7 +19,7 @@ import org.junit.Test
  * pinned here: a valid key not becoming an authenticated session, and a dead key being
  * reported as anything but expired. The cookie bootstrap client must never be consulted.
  */
-internal abstract class KeySessionFixture {
+internal class SessionCoordinatorKeyTest {
 
     private val cookieBootstrap = object : SessionBootstrapClient {
         override suspend fun fetchBootstrap(): ParsedBootstrap =
@@ -32,10 +32,10 @@ internal abstract class KeySessionFixture {
             throw AssertionError("cookie verify must not run in key mode")
     }
 
-    protected val store = SessionStore()
-    protected val cached = SessionSnapshot("old", "Old", "", 1L)
+    private val store = SessionStore()
+    private val cached = SessionSnapshot("old", "Old", "", 1L)
 
-    protected fun coordinator(
+    private fun coordinator(
         keyMode: Boolean,
         probe: suspend () -> KeyIdentity?,
     ): SessionCoordinator = SessionCoordinator(
@@ -45,9 +45,7 @@ internal abstract class KeySessionFixture {
         keyModeActive = { keyMode },
         keyIdentityProbe = probe,
     )
-}
 
-internal class SessionCoordinatorKeyTest : KeySessionFixture() {
     @Test
     fun aValidKeyRestoresAnAuthenticatedSessionWithNoCookies() = runBlocking {
         val coordinator = coordinator(

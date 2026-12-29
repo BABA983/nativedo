@@ -20,8 +20,10 @@ else
     ninja=("$project"/TMessagesProj/.cxx/Debug/*/arm64-v8a/build.ninja)
     [[ ${#ninja[@]} == 1 && -f ${ninja[0]} ]]
     "${ANDROID_HOME:-$HOME/Android/Sdk}/cmake/3.22.1/bin/ninja" -C "${ninja[0]%/*}" -j2 tmessages.49 twidget
-    "${native[@]}" :nativedo:assembleDebug
+    "${native[@]}" :nativedo:assembleDebug :nativedo:assembleDebugAndroidTest
     cp "$root"/apps/android/nativedo/build/outputs/apk/debug/*-fixture-arm64-v8a.apk "$out/nativedo.apk"
+    # Injected ABI builds leave the test APK in intermediates, unlike an ordinary build.
+    cp "$root"/apps/android/nativedo/build/intermediates/apk/androidTest/debug/*.apk "$out/tests.apk"
 fi
 
 # The merge itself contains NativeDo hooks. Its second parent is the pure upstream squash.

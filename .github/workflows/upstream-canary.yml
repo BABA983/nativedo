@@ -29,7 +29,7 @@ concurrency:
 jobs:
   canary:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
@@ -183,14 +183,8 @@ jobs:
         id: behavior
         if: steps.compile.outcome == 'success'
         run: |
-          ./apps/android/telegram/gradlew -p apps/android/telegram :nativedo:testDebugUnitTest \
-            -Pnativedo.test.maxHeapSize=3g --console=plain \
-            --tests '*ReadProgressTest.avatarPreview*' \
-            --tests '*PostListViewTest' \
-            --tests '*PostMenuTest.severalPostsArePickedAndCopiedInTheTopicsOrder' \
-            --tests '*ComposerToolsIntegrationTest.theReplyCapsuleOpensSiteEmojiAndBackKeepsTheTopic' \
-            --tests '*ProfileTransitionTest.aCancelledFlightDrawsTheTopicsHeaderAgain' \
-            --tests '*ProfileScreenTest.tappingTheAvatarExpandsThenOpensAndLandscapeUsesTheSmallSource'
+          ./apps/android/telegram/gradlew -p apps/android/telegram :nativedo:testDebugUnitTest --console=plain
+          scripts/emulator/ci.sh
 
       - uses: actions/cache/save@v4
         if: success() && steps.compile.outcome == 'success' && steps.gradle-cache.outputs.cache-hit != 'true'

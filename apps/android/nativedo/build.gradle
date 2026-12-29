@@ -138,6 +138,7 @@ android {
 
     defaultConfig {
         applicationId 'io.github.baba983.nativedo'
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         minSdk 24
         targetSdk 36
         versionCode gitCommitCount
@@ -234,27 +235,7 @@ android {
         coreLibraryDesugaringEnabled true
     }
 
-    testOptions {
-        unitTests {
-            includeAndroidResources = true
-            all {
-                // Robolectric native graphics also allocates outside the Java heap. Recycle
-                // the JVM between classes so a full run does not accumulate that native state.
-                // CI overrides this on smaller runners; the local default stays 3g.
-                maxHeapSize = project.findProperty('nativedo.test.maxHeapSize') ?: '3g'
-                // A native abort leaves no Java stack; keep the JVM's own fatal-error log beside
-                // the JUnit XML, which the CI failure artifact already uploads.
-                jvmArgs "-XX:ErrorFile=${project.buildDir}/test-results/hs_err_pid%p.log"
-                maxParallelForks = 1
-                forkEvery = 1
-                testLogging {
-                    showStandardStreams = true
-                    events 'passed', 'failed', 'skipped'
-                    exceptionFormat 'full'
-                }
-            }
-        }
-    }
+    sourceSets.androidTest.assets.srcDir('../../../fixtures')
 }
 
 // One flat name for every variant: nativedo-<versionName>-<abi>.apk, with
@@ -264,6 +245,10 @@ android {
 // the APK to build/intermediates/apk, so only that mode needs the extra copy.
 def injectedAbi = project.findProperty('android.injected.build.abi')
 androidComponents {
+    // Instrumentation may change cookies and drafts. Never target a developer's signed-in APK.
+    beforeVariants(selector().withBuildType('debug')) { variant ->
+        variant.enableAndroidTest = project.findProperty('nativedo.fakeSite') == 'true'
+    }
     onVariants(selector().all()) { variant ->
         variant.outputs.each { output ->
             if (variant.buildType == 'debug') {
@@ -287,7 +272,7 @@ androidComponents {
     }
 }
 
-// Robolectric runs on the host JVM, which cannot load the Android JNI library.
+// The JVM transport tests need Conscrypt's desktop native library.
 configurations.configureEach {
     if (name.contains('UnitTest')) {
         resolutionStrategy.dependencySubstitution {
@@ -335,13 +320,12 @@ dependencies {
     implementation 'com.googlecode.mp4parser:isoparser:1.0.6'
 
     testImplementation 'junit:junit:4.13.2'
-    testImplementation 'org.robolectric:robolectric:4.15.1'
-    testImplementation 'androidx.test:core:1.6.1'
-    testImplementation 'androidx.core:core:1.16.0'
-    testImplementation 'androidx.collection:collection:1.4.5'
-    // The screen tests serve fixtures/discourse/* over a local server, so the whole chain
-    // (retrofit client -> models -> stock cells) runs for real instead of being stubbed.
     testImplementation 'com.squareup.okhttp3:mockwebserver:4.12.0'
     testImplementation 'com.squareup.okhttp3:okhttp-tls:4.12.0'
     testImplementation 'org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1'
+
+    androidTestImplementation 'androidx.test:runner:1.6.2'
+    androidTestImplementation 'androidx.test:core:1.6.1'
+    androidTestImplementation 'com.squareup.okhttp3:mockwebserver:4.12.0'
+    androidTestImplementation 'com.squareup.okhttp3:okhttp-tls:4.12.0'
 }

@@ -1,0 +1,211 @@
+package io.github.baba983.nativedo.topic
+
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.os.SystemClock
+import android.view.MenuItem
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.inspector.WindowInspector
+import androidx.test.filters.SdkSuppress
+import androidx.test.platform.app.InstrumentationRegistry
+import io.github.baba983.nativedo.app.NativeDo
+import io.github.baba983.nativedo.app.NativeDoActivity
+import io.github.baba983.nativedo.core.di.AppContainer
+import io.github.baba983.nativedo.harness.FakeDiscourseSite
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.telegram.messenger.AndroidUtilities.dp
+import org.telegram.messenger.ApplicationLoader
+import org.telegram.ui.Cells.ChatMessageCell
+
+class PostListViewTest {
+    private val site = FakeDiscourseSite()
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private lateinit var activity: NativeDoActivity
+    private lateinit var topic: TopicFragment
+    private lateinit var list: PostListView
+    private lateinit var row: ChatMessageCell
+
+    @Before fun openTopic() {
+        site.start()
+        val detail = instrumentation.context.assets
+            .open("discourse/topic-detail.json").bufferedReader().use { JSONObject(it.readText()) }
+        val stream = detail.getJSONObject("post_stream")
+        val first = stream.getJSONArray("posts").getJSONObject(0)
+        val posts = listOf("Hello <strong>world</strong>", "Skipped", "Last").mapIndexed { index, text ->
+            JSONObject(first.toString()).put("id", 501 + index).put("post_number", index + 1)
+                .put("username", "user${index + 1}").put("cooked", "<p>$text</p>")
+        }
+        stream.put("stream", JSONArray(posts.map { it.getInt("id") })).put("posts", JSONArray(posts))
+        site.serveJson("t/707.json", detail.put("id", 707).put("posts_count", 3).put("highest_post_number", 3).toString())
+        NativeDo.setContainerFactory { site.authenticatedContainer(it) }
+        val intent = Intent(instrumentation.targetContext, NativeDoActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        activity = instrumentation.startActivitySync(intent) as NativeDoActivity
+        onMain {
+            topic = TopicFragment.forTopic(707L, "Copy")
+            activity.present(topic)
+        }
+        await {
+            val postsList = topic.fragmentView?.let { root -> views(root).filterIsInstance<PostListView>().firstOrNull() }
+                ?: return@await false
+            val cells = (0 until postsList.childCount).map(postsList::getChildAt).filterIsInstance<ChatMessageCell>()
+            if (cells.size != 3 || cells.any { it.height == 0 } || !postsList.hasWindowFocus()) return@await false
+            list = postsList
+            row = cells.single { it.messageObject.id == 501 }
+            true
+        }
+    }
+
+    private fun onMain(block: () -> Unit) {
+        val task = java.util.concurrent.FutureTask(block, Unit)
+        instrumentation.runOnMainSync(task)
+        task.get()
+    }
+
+    private fun await(condition: () -> Boolean) {
+        val deadline = SystemClock.uptimeMillis() + 10000
+        while (SystemClock.uptimeMillis() < deadline) {
+            var ready = false
+            onMain { ready = condition() }
+            if (ready) return
+            SystemClock.sleep(100)
+        }
+        error("topic interaction timed out")
+    }
+
+    private fun views(root: View): Sequence<View> = sequence {
+        yield(root)
+        if (root is ViewGroup) for (i in 0 until root.childCount) yieldAll(views(root.getChildAt(i)))
+    }
+
+    @After fun close() {
+        if (::activity.isInitialized) onMain { activity.finish() }
+        NativeDo.setContainerFactory { AppContainer(it, NativeDo.SITE_URL, null, null) }
+        site.stop()
+    }
+
+    @SdkSuppress(minSdkVersion = 29)
+    @Test fun selectedWordKeepsItsHtmlAndARefusedCopyIsNotRetriedAsPlainText() {
+        for (refuse in listOf(false, true)) {
+            onMain {
+                val helper = row.delegate.textSelectionHelper
+                helper.select(row, 6, 11)
+                helper.finishOneTouchSelection()
+            }
+            await {
+                val copy = WindowInspector.getGlobalWindowViews().asSequence().flatMap(::views)
+                    .firstOrNull { it.isShown && (it.tag as? MenuItem)?.itemId == android.R.id.copy }
+                    ?: return@await false
+                val app = ApplicationLoader.applicationContext
+                var attempts = 0
+                try {
+                    if (refuse) ApplicationLoader.applicationContext = object : ContextWrapper(app) {
+                        override fun getSystemService(name: String): Any? {
+                            if (name != Context.CLIPBOARD_SERVICE) return super.getSystemService(name)
+                            attempts++
+                            throw SecurityException("Clipboard unavailable")
+                        }
+                    }
+                    assertTrue(copy.performClick())
+                    if (refuse) assertEquals(1, attempts)
+                } finally {
+                    ApplicationLoader.applicationContext = app
+                }
+                assertFalse(list.hasTextSelection())
+                true
+            }
+            onMain {
+                val clip = activity.getSystemService(ClipboardManager::class.java)!!.primaryClip!!.getItemAt(0)
+                assertEquals("world", clip.text.toString())
+                assertEquals("<b>world</b>", clip.htmlText)
+            }
+        }
+    }
+
+    @Test fun pickingLastThenFirstCopiesOnlyThoseFloorsInTopicOrder() {
+        fun pick(id: Int, hold: Boolean) {
+            val down = SystemClock.uptimeMillis()
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                onMain {
+                    val cell = (0 until list.childCount).map(list::getChildAt).filterIsInstance<ChatMessageCell>()
+                        .single { it.messageObject.id == id }
+                    val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
+                        (cell.backgroundDrawableLeft + cell.backgroundDrawableRight) / 2f, cell.y + cell.height / 2f, 0)
+                    list.dispatchTouchEvent(event)
+                    event.recycle()
+                }
+                if (hold && action == MotionEvent.ACTION_DOWN) await { topic.actionBar.isActionModeShowed }
+            }
+        }
+        pick(503, true)
+        pick(501, false)
+        await { row.isDrawingSelectionBackground }
+        onMain {
+            assertTrue(topic.actionBar.actionMode.getItem(MessageSelection.MENU_ITEM_COPY).performClick())
+            assertFalse(topic.actionBar.isActionModeShowed)
+            val clip = activity.getSystemService(ClipboardManager::class.java)!!.primaryClip!!.getItemAt(0)
+            assertEquals("user1:\nHello world\n\nuser3:\nLast", clip.text.toString())
+        }
+    }
+
+    @Test fun cancellationReversalSelectionAndRevocationReleaseScrollWithoutReplying() {
+        onMain {
+            val replies = mutableListOf<ChatMessageCell>()
+            list.setSwipeReplyListener { replies.add(it) }
+            var down = 0L
+            fun touch(action: Int, left: Int, up: Int = 0) {
+                val now = SystemClock.uptimeMillis()
+                if (action == MotionEvent.ACTION_DOWN) down = now
+                val event = MotionEvent.obtain(down, now, action,
+                    list.width * 0.8f - dp(left.toFloat()), row.y + row.height / 2f - dp(up.toFloat()), 0)
+                try {
+                    list.dispatchTouchEvent(event)
+                } finally {
+                    event.recycle()
+                }
+            }
+            fun drag() {
+                touch(MotionEvent.ACTION_DOWN, 0)
+                touch(MotionEvent.ACTION_MOVE, 48)
+                touch(MotionEvent.ACTION_MOVE, 120)
+                assertFalse(list.layoutManager!!.canScrollVertically())
+            }
+            touch(MotionEvent.ACTION_DOWN, 0)
+            touch(MotionEvent.ACTION_MOVE, 48, 36)
+            touch(MotionEvent.ACTION_MOVE, 120, 90)
+            assertEquals(0f, row.slidingOffsetX, 0f)
+            touch(MotionEvent.ACTION_CANCEL, 120, 90)
+            drag()
+            touch(MotionEvent.ACTION_CANCEL, 120)
+            assertTrue(list.layoutManager!!.canScrollVertically())
+            drag()
+            touch(MotionEvent.ACTION_UP, 24)
+            drag()
+            list.setPicking(true)
+            assertTrue(list.layoutManager!!.canScrollVertically())
+            touch(MotionEvent.ACTION_UP, 120)
+            list.setPicking(false)
+            drag()
+            list.setSwipeReplyListener(null)
+            assertTrue(list.layoutManager!!.canScrollVertically())
+            list.setSwipeReplyListener { replies.add(it) }
+            touch(MotionEvent.ACTION_UP, 120)
+            assertTrue(replies.isEmpty())
+            drag()
+            touch(MotionEvent.ACTION_UP, 120)
+            assertEquals(listOf(row), replies)
+            assertTrue(list.layoutManager!!.canScrollVertically())
+        }
+    }
+}

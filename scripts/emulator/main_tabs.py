@@ -9,11 +9,12 @@ fixture data. The second pass revisits the same pages without clearing their sta
 import argparse
 import json
 import os
+import time
 from pathlib import Path
 
 from device import PACKAGE, Device, FlowError, adb, bounds, wait_for
 from fake_site import BASE, PORT, SHORT_TOPIC, FakeSite
-from flows import sign_in
+from flows import go_home, sign_in
 from telegram_probe import check, observe
 
 
@@ -63,6 +64,31 @@ def home(device, site):
     device.wait_part("Topic 101，#ai #llm")
     if site.count(r"GET /latest\.json\?page=0$") != 1:
         raise FlowError("returning to all topics reloaded the feed")
+
+
+def avatar_preview(device, site):
+    def hold_avatar():
+        left, top, _, bottom = bounds(device.wait_part("Topic 101，#ai #llm"))
+        x, y = str(left + (bottom - top) * 2 // 5), str((top + bottom) // 2)
+        adb("shell", "input", "swipe", x, y, x, y, "950")
+        device.wait_words("复制链接")
+        return device.wait_part("Floor 3")
+
+    hold_avatar()
+    # Stay longer than the normal read-report delay, then dismiss via the menu.
+    time.sleep(6)
+    device.shot("preview")
+    device.tap(device.wait_words("复制链接"))
+    device.wait_words("发新帖")
+    card = hold_avatar()
+    if site.count("POST /topics/timings"):
+        raise FlowError("preview marked the topic as read")
+    device.tap(card)
+    wait_for("expanded topic", device.field, 10)
+    wait_for("reading after promotion", lambda: site.count("POST /topics/timings"), 15)
+    if site.count(r"GET /t/101\.json") != 2 or device.find("复制链接") is not None:
+        raise FlowError("promotion reloaded the card or left its menu open")
+    go_home(device)
 
 
 def profile(device, site):
@@ -144,6 +170,7 @@ if __name__ == "__main__":
     adb("reverse", f"tcp:{PORT}", f"tcp:{PORT}")
     try:
         sign_in(device, site)
+        avatar_preview(device, site)
         for phase in ("cold", "warm"):
             home(device, site)
             profile(device, site)

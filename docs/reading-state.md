@@ -186,18 +186,14 @@ everything is read. After a tapped quote it goes back to the reply that held the
 quote, once, as ChatActivity's `returnToMessageId` does; scrolling past that reply
 drops the way back. A post reached by name (a quote, a notification, a bookmark, a
 floor link) is lit where it lands, and resuming a topic lights nothing.
-The [page-down flow](../apps/android/nativedo/src/test/java/io/github/baba983/nativedo/topic/TopicPageDownTest.kt)
-checks forward/backward reading, the fully-read arrow, deleted floors and jump
-loading/retry. Discussion-page counts remain the root's remaining replies, not
+Discussion-page counts remain the root's remaining replies, not
 the ordinary topic's unread badge.
 
 A reply written while the topic is open joins the end of the stream, through the topic's own
 live channel ([TopicRepliesStateHolder](../apps/android/nativedo/src/main/java/io/github/baba983/nativedo/core/messagebus/TopicRepliesStateHolder.kt)).
 The list never moves by itself: the arrow appears or its number grows, and says "有 N 条新回复"
 when those are all that is unread. Only a reader near the end has the new floor loaded for
-them. Edits, reactions and deletions of floors already on screen still need a reload. The
-[new-reply flow](../apps/android/nativedo/src/test/java/io/github/baba983/nativedo/topic/TopicNewRepliesTest.kt)
-covers a window answer older than the reply, ignored people and the poster filter.
+them. Edits, reactions and deletions of floors already on screen still need a reload.
 
 A topic keeps at most about 200 floors loaded. When a page lands beyond that, the floors
 at the other end and more than three pages from the viewport are let go, and paging back
@@ -234,9 +230,6 @@ end-of-topic read-on pull is withheld because the topic's real end was not
 reached. A filtered window that does not arrive leaves the rows on screen
 unchanged, so the row and the capsule go back to the mode those rows were read
 in - not to the mode before the last tap, which a second tap can have replaced.
-The [filter flow](../apps/android/nativedo/src/test/java/io/github/baba983/nativedo/topic/TopicOnlyOpTest.kt)
-drives the overflow row, the filtered request, filtered paging, the suspended
-read report and the way back.
 
 The alternative - hiding non-poster rows from the loaded window - was rejected:
 it cannot show a window that holds none of the poster's floors, would page the
@@ -258,9 +251,8 @@ whose tap opens the login page; an outage there is a retry hint and leaves the r
 standing. The chat hint's retry repeats the read that failed with its own target,
 direction and landing: an older page asks for the same older cursor, a refresh
 refreshes, and a send's own readback still asks around the accepted id, so the message
-just sent can appear. The [topic paging flow](../apps/android/nativedo/src/test/java/io/github/baba983/nativedo/topic/TopicPagingTest.kt)
-and the [channel flow](../apps/android/nativedo/src/test/java/io/github/baba983/nativedo/chat/ChatChannelTest.kt)
-drive both.
+just sent can appear. See the [topic](../scripts/emulator/topic_reader.py) and
+[channel](../scripts/emulator/inbox.py) journeys for the corresponding fixture data.
 
 ### Reading on from the end of a topic
 
@@ -294,11 +286,7 @@ The switch uses the existing navigation and replaces the topic screen rather tha
 stacking one per topic, so continuous reading stays one screen deep and Back
 returns to the list the reader came from. The gesture does not mark unseen floors
 read; ordinary viewport/dwell reporting still runs when leaving and entering a
-topic. The [read-on flow][test] covers the real threshold, the
-under-threshold and cancel rebounds, the reverse drag, a page/window still
-coming or failed, the search and a draft, no candidate, Back, and a doubled
-release. It also covers a long topic whose head window carries no suggestion and
-whose final slice does: the pull stays away until that slice lands, then an
+topic. When only the final slice has a suggestion, the pull stays away until that slice lands, then an
 over-threshold release opens the site's suggestion and Back returns to the list;
 a final slice without a suggestion, and a stale last slice whose window the
 reader has already left, both leave the pull away. The card is drawn by the list
@@ -309,7 +297,6 @@ repaint as the pull grows.
 
 [pull]: ../apps/android/nativedo/src/main/java/io/github/baba983/nativedo/topic/NextTopicPullDrawable.java
 [t-endpoint]: ../contracts/discourse/endpoints.md
-[test]: ../apps/android/nativedo/src/test/java/io/github/baba983/nativedo/topic/NextTopicPullTest.kt
 
 
 ### The topic screen's date rows
@@ -382,15 +369,7 @@ something upstream already draws, and the second changes the channel's row model
 a label the reader only sees while moving; the topic screen, whose rows the site
 itself groups by day, takes the row instead (above).
 
-Verification: the [chat channel flow][chat-test] drives the shipped screen with
-messages on different days and real scrolling, and checks that the capsule names
-the top message's own date, changes across a day boundary in both directions, keeps
-the year before a year boundary, fades once the scroll settles and is cleared when
-the session is lost. The host harness renders the visible, changed and faded states;
-device/GPU timing of the fade is not claimed.
-
 [chat-date]: ../apps/android/telegram/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
-[chat-test]: ../apps/android/nativedo/src/test/java/io/github/baba983/nativedo/chat/ChatChannelTest.kt
 
 
 ### Same-screen topic search
@@ -408,10 +387,8 @@ Closing restores the saved window and pixel anchor without losing the composer
 draft. Query changes, closing and destruction fence late search/window responses.
 Rich bodies use their actual Telegram text layouts and rounded marked-range paths,
 preserving existing HTML marks; plain messages use upstream text highlighting.
-The [search flow](../apps/android/nativedo/src/test/java/io/github/baba983/nativedo/search/SearchTest.kt)
-covers Chinese rich paragraphs, quotes/code, both modes, previous/next windows,
-retry, theme change and restoration with the production-wired host harness. Device/GPU
-scroll timing still requires Android evidence; host captures are not device passes.
+See the [discovery](../scripts/emulator/discovery.py) and [reading](../scripts/emulator/reading.py)
+journeys. Device/GPU scroll timing still requires Android evidence.
 
 [TopicReadReporter](../apps/android/nativedo/src/main/java/io/github/baba983/nativedo/feature/topic/data/TopicReadReporter.kt)
 reports dwell deltas, not lifetime totals. Background time and an idle open screen

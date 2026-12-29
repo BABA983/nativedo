@@ -43,7 +43,6 @@ skills-lock.json
 __pycache__/
 
 .tmp-home/
-.tmp-robolectric/
 
 # Dev tooling for the Jev Router plugin (types only; the plugin itself is dependency-free).
 .amp/plugins/node_modules/

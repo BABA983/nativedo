@@ -4,6 +4,7 @@ import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -23,6 +24,30 @@ internal class WriteTokenTransportTest {
         api.setChallengeRecovery { true }
         site.enqueue(MockResponse().setResponseCode(403).setHeader("cf-mitigated", "challenge"))
         replyWithToken("after-clearance", tokenReads = 2)
+    }
+
+    @Test
+    fun aChallengedPostIsNotReplayedAfterRecovery() {
+        var solved = 0
+        api.setChallengeRecovery { solved++; true }
+        site.enqueue(MockResponse().setBody("""{"csrf":"first"}"""))
+        site.enqueue(MockResponse().setResponseCode(403).setHeader("cf-mitigated", "challenge"))
+        val failure = runCatching { runBlocking { api.createPost(101, "hello", null) } }.exceptionOrNull()
+        assertTrue(failure is SessionRecoveryRequiredException && failure.challenge)
+        assertEquals(1, solved)
+        assertEquals(2, site.requestCount)
+        assertEquals("/session/csrf", site.takeRequest().path)
+        assertEquals("POST", site.takeRequest().method)
+    }
+
+    @Test
+    fun aRateLimitedTokenStopsTheWriteAndReportsTheWait() {
+        site.enqueue(MockResponse().setResponseCode(429).setHeader("Retry-After", "61"))
+        val failure = runCatching { runBlocking { api.createPost(101, "hello", null) } }.exceptionOrNull()
+        assertEquals(429, (failure as? DiscourseRefusalException)?.status)
+        assertTrue(failure!!.message!!.contains("2 分钟"))
+        assertEquals(1, site.requestCount)
+        assertEquals("/session/csrf", site.takeRequest().path)
     }
 
     private fun replyWithToken(token: String, tokenReads: Int) {

@@ -48,7 +48,7 @@ internal class MessageBusSessionTest {
 
     /**
      * Each test's session runs on its own dispatcher rather than the JVM-wide
-     * {@code Dispatchers.Default}: these tests share a JVM with the Robolectric screen tests, and a
+     * {@code Dispatchers.Default}: these tests share a JVM with other suites, and a
      * loaded machine must not turn "the coroutine was scheduled late" into a false failure of the
      * session's own logic.
      */

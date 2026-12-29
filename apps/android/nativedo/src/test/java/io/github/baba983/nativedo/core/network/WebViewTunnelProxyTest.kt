@@ -20,9 +20,6 @@ import org.junit.Test
  * The loopback tunnel WebViews are pointed at while DoH is on. The failures pinned here are
  * the tunnel silently not carrying bytes, and a plain-HTTP request going upstream in
  * absolute-form (which the origin would reject) instead of origin-form.
- *
- * Plain JUnit, not Robolectric: the tunnel is `java.net` only, and the sandbox's paused
- * main looper makes blocking socket reads on the test thread unreliable.
  */
 internal class WebViewTunnelProxyTest {
 

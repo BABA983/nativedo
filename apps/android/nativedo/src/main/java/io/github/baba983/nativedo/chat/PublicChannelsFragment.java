@@ -831,33 +831,6 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
         io.show();
     }
 
-    /** The list, for a screen test. */
-    RecyclerListView listViewForTest() {
-        return listView;
-    }
-
-    /** How many channel rows the list holds. */
-    int channelCount() {
-        return channels.size();
-    }
-
-    /** The state row's own value, or null while the list shows content or a chat-list failure row. */
-    SessionUiState stateForTest() {
-        return stateUi;
-    }
-
-    /** Reads the list again, the same call the refresh item makes. */
-    void refreshForTest() {
-        refresh();
-    }
-
-    /** Opens the channel at [index], the same call a row tap makes. */
-    void openForTest(int index) {
-        if (index >= 0 && index < channels.size()) {
-            open(channels.get(index));
-        }
-    }
-
     private class ChannelAdapter extends RecyclerListView.SelectionAdapter {
 
         @Override

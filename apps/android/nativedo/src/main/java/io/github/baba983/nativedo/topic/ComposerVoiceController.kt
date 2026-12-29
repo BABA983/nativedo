@@ -321,8 +321,6 @@ class ComposerVoiceController internal constructor(
     private fun stillOwned() = !disposed && takeGeneration == sessionGeneration() && takeAccount == sessionUsername()
 
     internal fun attachPendingRecordingForTest(recording: VoiceRecording) = onRecorded(recording)
-    internal fun sendForTest() = send()
-    internal fun cancelForTest() = cancel()
     internal fun pendingForTest(): VoiceRecording? = pending
     internal fun isUploadingForTest(): Boolean = uploading
     internal fun boundRecordHostForTest(): NativeDoHooks.ComposerRecordHost = input

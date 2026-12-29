@@ -11,9 +11,7 @@ import org.junit.Test
  * answers arrive out of order, a filter switch that fails after another tap, the date row a
  * prepend leaves at its seam, and the first floor a mid-stream window does not carry.
  *
- * <p>These are isolation rules rather than a second copy of the screen's behaviour: the screen's
- * own flows (paging, the filter, the prepend) are driven end to end by [TopicHistoryPagingTest],
- * [TopicOnlyOpTest] and [TopicPageDownTest].</p>
+ * The fixture in scripts/emulator/reading.py drives the corresponding screen gestures.
  */
 internal class TopicReadingWindowTest {
 
@@ -134,6 +132,68 @@ internal class TopicReadingWindowTest {
         )
         assertEquals("the new window's cursor did not move", 60, reading.nextPageStart)
         assertTrue(reading.isCurrent(current))
+    }
+
+    @Test fun failedPagesLatchOnlyTheirOwnDirectionAndRetryTheSameCursor() {
+        val reading = TopicReadingWindow()
+        val generation = reading.beginWindow()
+        reading.bindWindow((1L..90L).toList(), posts(31..50))
+        reading.windowShown()
+        reading.startForwardPage()
+        assertFalse(reading.canStartForwardPage(90))
+        reading.failForwardPage(generation)
+        assertFalse(reading.canStartForwardPage(90))
+        assertTrue(reading.canStartBackwardPage(90))
+        reading.startBackwardPage()
+        reading.failBackwardPage(generation)
+        assertFalse(reading.canStartBackwardPage(90))
+        reading.clearBackwardPageFailure()
+        assertTrue(reading.canStartBackwardPage(90))
+        assertEquals(30, reading.windowStart)
+        assertFalse(reading.canStartForwardPage(90))
+        reading.clearForwardPageFailure()
+        assertTrue(reading.canStartForwardPage(90))
+        assertEquals(50, reading.nextPageStart)
+    }
+
+    @Test fun aReplacedHistoryReadCannotFinishOrBlockItsReplacement() {
+        val reading = TopicReadingWindow()
+        val old = reading.beginWindow()
+        reading.bindWindow((1L..90L).toList(), posts(31..50))
+        reading.windowShown()
+        reading.startBackwardPage()
+        val current = reading.beginWindow()
+        reading.failWindowRead()
+        assertFalse(reading.hasPageInFlight())
+        assertTrue(reading.canStartBackwardPage(90))
+        reading.startBackwardPage()
+        reading.failBackwardPage(old)
+        assertFalse(reading.finishBackwardPage(old, 0))
+        assertTrue(reading.hasPageInFlight())
+        assertFalse(reading.isBackwardPageFailed)
+        assertEquals(30, reading.windowStart)
+        assertTrue(reading.finishBackwardPage(current, 10))
+        assertEquals(10, reading.windowStart)
+        assertFalse(reading.hasPageInFlight())
+    }
+
+    @Test fun releasedEdgesArePageableAgainEvenOnASparseFilteredStream() {
+        val reading = TopicReadingWindow()
+        val stream = listOf(1L, 4L, 19L, 85L, 90L)
+        val generation = reading.beginWindow()
+        reading.bindWindow(stream, posts(1..90).filter { it.id in stream })
+        reading.windowShown()
+        assertTrue(reading.isAtStreamEnd(stream.size))
+        reading.releaseFloors(above = true, edge = 1)
+        reading.releaseFloors(above = false, edge = 3)
+        assertTrue(reading.canStartBackwardPage(stream.size))
+        assertEquals(4L, stream[reading.windowStart])
+        assertFalse(reading.isAtStreamEnd(stream.size))
+        assertEquals(90L, stream[reading.nextPageStart])
+        reading.startForwardPage()
+        assertTrue(reading.hasPageInFlight())
+        reading.finishForwardPage(generation, 5)
+        assertTrue(reading.isAtStreamEnd(stream.size))
     }
 
     private fun posts(floors: IntRange): List<Post> = floors.map { floor ->

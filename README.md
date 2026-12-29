@@ -114,8 +114,7 @@ A release build has no fallback: without the shared key its APKs are unsigned.
 Orb setup sizes Gradle for the machine. The 4 GB and 8 GB orbs keep one worker
 and a 1536 MiB or 2 GiB heap respectively. A 16 GB orb gets two workers and a
 4 GiB heap; 32 GB and 44 GB orbs get four workers and a 6 GiB heap. These are
-Gradle limits, not caps on Ninja or total memory. Orb tests keep a separate
-1536 MiB heap and one test JVM at a time.
+Gradle limits, not caps on Ninja or total memory.
 
 For example, a local 16 GB machine can use `~/.gradle/gradle.properties`:
 
@@ -125,9 +124,6 @@ org.gradle.workers.max=2
 org.gradle.parallel=false
 kotlin.compiler.execution.strategy=in-process
 ```
-
-Outside orbs, NativeDo tests default to a 3 GiB heap. They restart the JVM
-between classes to release native graphics allocations.
 
 ## Preview NativeDo in an Amp orb
 
@@ -194,13 +190,19 @@ https://github.com/BABA983/nativedo/releases/latest.
 
 ## Checks
 
-Run Gradle commands sequentially, not in parallel. A host test drives the production screen
-against a fake site; it is not a device or live-site pass.
+Run Gradle commands sequentially. Plain JUnit checks business rules on the host. The Android
+test APK targets only the isolated `.fixture` build (`-Pnativedo.fakeSite=true`). The TinyDroid
+suite runs it and drives the app against a local site. Only the shared message actions are
+compared with the offline Telegram sample. This does not verify a phone or the live site.
 
 ```sh
-# Active app: production UI/network wiring against the fake site on the host JVM.
+# JVM tests.
 ./apps/android/telegram/gradlew -p apps/android/telegram :nativedo:testDebugUnitTest --quiet
 # Narrow a run by appending --tests '<fully-qualified test class>'.
+
+# In an orb, stop any preview and disconnect other adb devices first. Use fresh directories.
+scripts/emulator/build-pair.sh .amp/in/orb-backup/apks
+scripts/emulator/run-pair.sh .amp/in/orb-backup/apks .amp/in/orb-backup/results --suite
 
 # Upstream hook boundary, repository rules and dependency tooling.
 ./scripts/telegram-hook-guard.sh

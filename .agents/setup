@@ -187,7 +187,7 @@ else
   gradle_heap=6g
   gradle_workers=4
 fi
-log "Orb RAM $(( mem_total_kb / 1024 )) MiB: Gradle heap $gradle_heap, test heap 1536 MiB, $gradle_workers worker(s) in $gradle_user_props"
+log "Orb RAM $(( mem_total_kb / 1024 )) MiB: Gradle heap $gradle_heap, $gradle_workers worker(s) in $gradle_user_props"
 mkdir -p "$(dirname "$gradle_user_props")"
 if [[ -f "$gradle_user_props" ]]; then
   # The old small-orb block and the current block both end at this property.
@@ -197,7 +197,6 @@ cat >>"$gradle_user_props" <<EOF
 # linuxdo-native orb memory cap (managed by .agents/setup)
 org.gradle.jvmargs=-Xmx$gradle_heap -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8
 org.gradle.workers.max=$gradle_workers
-nativedo.test.maxHeapSize=1536m
 org.gradle.parallel=false
 kotlin.compiler.execution.strategy=in-process
 kotlin.daemon.jvmargs=-Xmx1024m

@@ -50,7 +50,7 @@ to hide a type if the existing adapter already owns the translation.
 
 Keep upstream Java in Java. Prefer Kotlin for product data/network/state logic;
 keep Java for upstream-shaped UI ports when it makes side-by-side comparison
-clear. Tests use the existing Kotlin harness. Do not convert existing files
+clear. Do not convert existing files
 between languages without a concrete benefit.
 
 Copied/adapted Telegram code retains its licensing and attribution; NativeDo code
