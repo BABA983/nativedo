@@ -29,6 +29,7 @@ import android.widget.TextView
 import androidx.core.view.WindowInsetsCompat
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import androidx.viewpager.widget.ViewPager
 import io.github.baba983.nativedo.core.di.AppContainer
 import io.github.baba983.nativedo.core.html.resolvePostImageUrl
 import io.github.baba983.nativedo.core.model.DiscourseEmoji
@@ -149,7 +150,7 @@ class DiscourseEmojiPicker(
 
     private var insertionTarget: EditTextBoldCursor? = null
     private var onEmojiSelected: OnEmojiSelected? = null
-    private var onGifRequested: Runnable? = null
+    private var catalogAnchor: Pair<Int, Int>? = null
     private var onDismissListener: Runnable? = null
     private var insetsController: WindowInsetsInAppController? = null
 
@@ -166,12 +167,12 @@ class DiscourseEmojiPicker(
      */
     private var expandedHeightPx = 0
 
-    private val search: SearchField
+    internal val search: SearchField
     private val tabs: ScrollSlidingTextTabStrip
     private val grid: RecyclerListView
     private val empty: EmptyTextProgressView
     private val adapter: GridAdapter
-    private val backspace: ImageView
+    internal val backspace: ImageView
     private var backspaceHeld = false
     private var backspaceRepeated = false
     private var backspaceDelay = 350L
@@ -301,24 +302,14 @@ class DiscourseEmojiPicker(
         gridHolder.addView(empty, LayoutHelper.createFrameMatchParent())
 
         column.addView(gridHolder, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 0, 1f))
-        val controls = FrameLayout(context)
-        fun control(icon: Int, description: String, gravity: Int): ImageView = ImageView(context).apply {
-            setImageResource(icon)
+        backspace = ImageView(context).apply {
+            setImageResource(R.drawable.smiles_tab_clear)
             setColorFilter(Theme.getColor(Theme.key_chat_emojiPanelBackspace, resourcesProvider))
             scaleType = ImageView.ScaleType.CENTER
-            contentDescription = description
+            contentDescription = "退格"
             isFocusable = true
             ScaleStateListAnimator.apply(this)
-            controls.addView(this, LayoutHelper.createFrame(48, 48, gravity))
         }
-        control(R.drawable.smiles_tab_search, SEARCH_HINT, Gravity.LEFT).setOnClickListener {
-            search.searchEditText.requestFocus()
-            AndroidUtilities.showKeyboard(search.searchEditText)
-        }
-        control(R.drawable.smiles_tab_gif, GIF_LABEL, Gravity.CENTER).setOnClickListener {
-            onGifRequested?.run()
-        }
-        backspace = control(R.drawable.smiles_tab_clear, "退格", Gravity.RIGHT)
         backspace.setOnClickListener { deleteBackward() }
         backspace.setOnTouchListener { view, event ->
             when (event.actionMasked) {
@@ -337,7 +328,7 @@ class DiscourseEmojiPicker(
             }
             true
         }
-        column.addView(controls, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48))
+        column.setPadding(0, 0, 0, AndroidUtilities.dp(48f))
         addView(column, LayoutHelper.createFrameMatchParent())
 
         // Nothing is loaded until the panel is opened; an unopened picker makes no request.
@@ -355,15 +346,6 @@ class DiscourseEmojiPicker(
     /** Told every time the reader chooses an emoji, in addition to the field insertion. */
     fun setOnEmojiSelected(listener: OnEmojiSelected?) {
         onEmojiSelected = listener
-    }
-
-    /**
-     * Told when the reader chooses the GIF affordance. The owner switches to the sibling
-     * [DiscourseGifPicker]; this panel never fetches GIFs itself and never pretends the site offers
-     * them before that panel's own categories read has answered.
-     */
-    fun setOnGifRequested(listener: Runnable?) {
-        onGifRequested = listener
     }
 
     /** Called when the reader dismisses the panel (a tap outside, a back press). */
@@ -516,14 +498,24 @@ class DiscourseEmojiPicker(
         onDismissListener?.run()
     }
 
-    fun isOpen(): Boolean = !destroyed && visibility == VISIBLE
+    fun isOpen(): Boolean = !destroyed && visibility == VISIBLE && (parent as? ViewPager)?.currentItem == 0
 
-    /** A back press while the panel is open closes it; false means the screen should handle it. */
-    fun onBackPressed(): Boolean {
-        if (!isOpen()) {
-            return false
+    internal fun leaveSearch() {
+        if (searching) {
+            search.hideKeyboard()
+            search.searchEditText.clearFocus()
         }
-        dismiss()
+    }
+
+    fun onBackPressed(): Boolean {
+        if (!isOpen()) return false
+        if (searching || search.searchEditText.text.isNotEmpty()) {
+            leaveSearch()
+            if (search.searchEditText.text.isNotEmpty()) search.searchEditText.setText("")
+            insertionTarget?.requestFocus()
+        } else {
+            dismiss()
+        }
         return true
     }
 
@@ -596,6 +588,7 @@ class DiscourseEmojiPicker(
             )
         }
         siteCategories = built
+        catalogAnchor = null
         categories = withPersonalGroups(built)
         state = if (built.isEmpty()) State.EMPTY else State.LOADED
         if (built.isEmpty()) {
@@ -628,6 +621,7 @@ class DiscourseEmojiPicker(
 
     private fun refreshPersonalGroups() {
         grid.stopScroll()
+        catalogAnchor = null
         categories = withPersonalGroups(siteCategories)
         rebuildTabs()
         applySearch(search.getSearchEditText()?.text?.toString().orEmpty())
@@ -813,13 +807,20 @@ class DiscourseEmojiPicker(
         }
         grid.stopScroll()
         val trimmed = query.trim()
+        val manager = grid.layoutManager as GridLayoutManager
         if (trimmed.isEmpty()) {
             tabs.visibility = VISIBLE
             val index = tabs.getCurrentTabId().coerceIn(0, (categories.size - 1).coerceAtLeast(0))
             adapter.showCatalog()
-            (grid.layoutManager as GridLayoutManager).scrollToPositionWithOffset(adapter.sectionPositions[index], 0)
+            val (position, offset) = catalogAnchor ?: (adapter.sectionPositions[index] to 0)
+            catalogAnchor = null
+            manager.scrollToPositionWithOffset(position, offset)
             updateEmptyState()
             return
+        }
+        if (adapter.browsing) {
+            val first = manager.findFirstVisibleItemPosition()
+            catalogAnchor = manager.findViewByPosition(first)?.let { first to (manager.getDecoratedTop(it) - grid.paddingTop) }
         }
         tabs.visibility = GONE
         val matches = categories.asSequence()
@@ -947,7 +948,7 @@ class DiscourseEmojiPicker(
         pendingImages.add(url)
         scope.launch(Dispatchers.Main) {
             val file = runCatching { imageFetcher(url) }.getOrNull()
-            if (destroyed || !isOpen() || generationAtStart != generation) {
+            if (destroyed || generationAtStart != generation) {
                 return@launch
             }
             pendingImages.remove(url)
@@ -1120,7 +1121,6 @@ class DiscourseEmojiPicker(
         /** The character a category tab's icon span replaces; it is never drawn. */
         const val TAB_ICON_PLACEHOLDER = "\u00a0"
         const val SEARCH_HINT = "搜索表情"
-        const val GIF_LABEL = "GIF"
         const val EMPTY_TEXT = "这个站点还没有表情"
         const val ERROR_TEXT = "表情加载失败，点击重试"
         const val NO_MATCH_TEXT = "没有匹配的表情"

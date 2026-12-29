@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 package io.github.baba983.nativedo.topic
 
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.ImageView
+import androidx.viewpager.widget.PagerAdapter
+import androidx.viewpager.widget.ViewPager
 import io.github.baba983.nativedo.app.GlassPanelHost
 import io.github.baba983.nativedo.core.di.AppContainer
 import io.github.baba983.nativedo.core.model.MentionCandidate
@@ -16,13 +21,18 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import org.telegram.messenger.AndroidUtilities
+import org.telegram.messenger.R
 import org.telegram.ui.ActionBar.AlertDialog
 import org.telegram.ui.ActionBar.BaseFragment
+import org.telegram.ui.ActionBar.Theme
 import org.telegram.ui.Components.ChatActivityEnterView
 import org.telegram.ui.Components.ChatActivityEnterViewAnimatedIconView
 import org.telegram.ui.Components.LayoutHelper
+import org.telegram.ui.Components.PagerSlidingTabStrip
+import org.telegram.ui.Components.ScaleStateListAnimator
 import org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundProviderImpl
 import org.telegram.ui.Components.chat.ChatInputViewsContainer
+import org.telegram.ui.Components.inset.InAppKeyboardInsetView
 import org.telegram.ui.Components.inset.WindowInsetsStateHolder
 
 /**
@@ -47,13 +57,36 @@ class DiscourseComposerTools(
     private val keyboardHeights = mutableMapOf<Int, Int>()
     private val picker = DiscourseEmojiPicker(composer.context, container, fragment.resourceProvider, ::panelHeightPx)
     private val gifPicker = DiscourseGifPicker(composer.context, container, fragment.resourceProvider, ::panelHeightPx)
+    private val controls = FrameLayout(composer.context)
+    private val searchButton = ImageView(composer.context)
+    private val pager = object : ViewPager(composer.context), InAppKeyboardInsetView {
+        override fun applyNavigationBarHeight(height: Int) {
+            picker.applyNavigationBarHeight(height)
+            gifPicker.applyNavigationBarHeight(height)
+        }
+
+        override fun applyInAppKeyboardAnimatedHeight(height: Float) {
+            if (currentItem == 0) picker.applyInAppKeyboardAnimatedHeight(height)
+            else gifPicker.applyInAppKeyboardAnimatedHeight(height)
+        }
+
+        override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+            super.onLayout(changed, l, t, r, b)
+            controls.translationY = -(if (currentItem == 0) picker else gifPicker).paddingBottom.toFloat()
+        }
+    }
 
     // Raw IME insets already include navigation. Never learn the expanded search panel's height.
     private fun panelHeightPx(): Int {
         val resources = inputViews.resources
         val height = inputViews.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
         val fallback = AndroidUtilities.dp(300f) + inputInsets.currentNavigationBarInset
-        return minOf(keyboardHeights[resources.configuration.orientation] ?: fallback, height / 2)
+        val normal = minOf(keyboardHeights[resources.configuration.orientation] ?: fallback, height / 2)
+        if (!pager.hasFocus()) return normal
+        // Search adds the real IME below the results. Leave the editor on screen on short windows.
+        val ime = inputInsets.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime()).bottom
+        val available = height - ime - composer.measuredHeight - AndroidUtilities.dp(12f)
+        return minOf(normal, available.coerceAtLeast(AndroidUtilities.dp(150f)))
     }
     internal val mentions = DiscourseMentions.install(
         composer, inputViews, fragment, fragment.resourceProvider, container.baseUrl, topicId,
@@ -67,29 +100,66 @@ class DiscourseComposerTools(
         ))
         picker.setInsertionTarget(composer.editField)
         picker.setInsetsController(inputInsets)
-        picker.setOnDismissListener { updateEmojiIcon() }
-        picker.setOnGifRequested {
-            picker.dismiss()
-            mentions.dismiss()
-            composer.hidePopup(false)
-            gifPicker.show()
-            updateEmojiIcon()
-        }
         gifPicker.setInsertionTarget(composer.editField)
         gifPicker.setInsetsController(inputInsets)
-        gifPicker.setOnDismissListener { updateEmojiIcon() }
-        gifPicker.setOnBackToEmoji {
-            gifPicker.dismiss()
-            picker.show()
-            updateEmojiIcon()
+        picker.setOnDismissListener { updateEmojiIcon() }
+        gifPicker.setOnDismissListener { waitForKeyboard ->
+            pager.setCurrentItem(0, false)
+            picker.dismiss(waitForKeyboard)
         }
         gifPicker.setOnGifSelected { _ ->
             composer.setFieldFocused()
             AndroidUtilities.showKeyboard(composer.editField)
         }
-        inputViews.inAppKeyboardBubbleContainer.addView(picker, LayoutHelper.createFrameMatchParent())
-        inputViews.inAppKeyboardBubbleContainer.addView(gifPicker, LayoutHelper.createFrameMatchParent())
-        composer.emojiButton.contentDescription = "站点表情"
+        // EmojiView's two site-backed pages. Attaching a page must not start provider reads.
+        val pages = listOf(picker, gifPicker)
+        pager.adapter = object : PagerAdapter() {
+            override fun getCount() = pages.size
+            override fun getPageTitle(position: Int) = if (position == 0) "表情" else "GIF"
+            override fun isViewFromObject(view: View, item: Any) = view === item
+            override fun instantiateItem(container: ViewGroup, position: Int) = pages[position].also {
+                if (it.parent == null) container.addView(it)
+            }
+            override fun destroyItem(container: ViewGroup, position: Int, item: Any) = container.removeView(item as View)
+        }
+        pages.forEach { pager.addView(it) }
+        val modes = PagerSlidingTabStrip(composer.context, fragment.resourceProvider)
+        modes.setViewPager(pager)
+        modes.setIndicatorHeight(AndroidUtilities.dp(3f))
+        modes.setIndicatorColor(Theme.multAlpha(Theme.getColor(Theme.key_chat_emojiPanelIconSelected, fragment.resourceProvider), .08f))
+        modes.setUnderlineHeight(0)
+        modes.setTabPaddingLeftRight(AndroidUtilities.dp(16f))
+        val inset = AndroidUtilities.dp(11f)
+        modes.setPadding(0, inset, 0, inset)
+        modes.setOnPageChangeListener(object : ViewPager.SimpleOnPageChangeListener() {
+            override fun onPageSelected(position: Int) {
+                // A local shortcode search must never become a GIF provider request.
+                if (position == 1) {
+                    picker.leaveSearch()
+                    gifPicker.show()
+                } else if (gifPicker.isOpen()) {
+                    gifPicker.dismiss(switchingPage = true)
+                }
+                updateEmojiIcon()
+            }
+        })
+        // Like EmojiView, keep the entire bottom row outside the horizontally moving pages.
+        searchButton.setImageResource(R.drawable.smiles_tab_search)
+        searchButton.setColorFilter(Theme.getColor(Theme.key_chat_emojiPanelBackspace, fragment.resourceProvider))
+        searchButton.scaleType = ImageView.ScaleType.CENTER
+        searchButton.isFocusable = true
+        ScaleStateListAnimator.apply(searchButton)
+        searchButton.setOnClickListener {
+            val field = (if (gifPicker.isOpen()) gifPicker.search else picker.search).searchEditText
+            field.requestFocus()
+            AndroidUtilities.showKeyboard(field)
+        }
+        controls.addView(searchButton, LayoutHelper.createFrame(48, 48, Gravity.LEFT))
+        controls.addView(modes, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, 48, Gravity.CENTER))
+        controls.addView(picker.backspace, LayoutHelper.createFrame(48, 48, Gravity.RIGHT))
+        inputViews.inAppKeyboardBubbleContainer.addView(pager, LayoutHelper.createFrameMatchParent())
+        inputViews.inAppKeyboardBubbleContainer.addView(controls, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, Gravity.BOTTOM))
+        updateEmojiIcon()
         composer.emojiButton.setOnClickListener {
             if (picker.isOpen() || gifPicker.isOpen()) {
                 if (picker.isOpen()) picker.dismiss(waitForKeyboard = true)
@@ -212,11 +282,11 @@ class DiscourseComposerTools(
             return true
         }
         if (gifPicker.isOpen()) {
-            if (invoked) gifPicker.dismiss()
+            if (invoked) gifPicker.onBackPressed()
             return true
         }
         if (picker.isOpen()) {
-            if (invoked) picker.dismiss()
+            if (invoked) picker.onBackPressed()
             return true
         }
         return confirmVoiceDiscard(invoked)
@@ -260,8 +330,13 @@ class DiscourseComposerTools(
     }
 
     private fun updateEmojiIcon() {
+        val open = picker.isOpen() || gifPicker.isOpen()
+        controls.visibility = if (open) View.VISIBLE else View.GONE
+        picker.backspace.visibility = if (gifPicker.isOpen()) View.GONE else View.VISIBLE
+        searchButton.contentDescription = if (gifPicker.isOpen()) "搜索 GIF" else "搜索表情"
+        composer.emojiButton.contentDescription = if (open) "切换到键盘" else "站点表情"
         (composer.emojiButton as ChatActivityEnterViewAnimatedIconView).setState(
-            if (picker.isOpen() || gifPicker.isOpen()) ChatActivityEnterViewAnimatedIconView.State.KEYBOARD
+            if (open) ChatActivityEnterViewAnimatedIconView.State.KEYBOARD
             else ChatActivityEnterViewAnimatedIconView.State.SMILE, true,
         )
     }

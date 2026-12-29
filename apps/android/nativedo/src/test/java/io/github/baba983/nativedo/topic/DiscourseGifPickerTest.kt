@@ -54,6 +54,7 @@ import org.telegram.ui.Components.ChatActivityEnterView
 import org.telegram.ui.Components.EditTextBoldCursor
 import org.telegram.ui.Components.EmptyTextProgressView
 import org.telegram.ui.Components.ExtendedGridLayoutManager
+import org.telegram.ui.Components.PagerSlidingTabStrip
 import org.telegram.ui.Components.RecyclerListView
 import org.telegram.ui.Components.SearchField
 import org.telegram.ui.Components.chat.ChatInputViewsContainer
@@ -767,16 +768,49 @@ internal class DiscourseGifPickerTest {
         harness.layoutApp()
         harness.await("the GIF categories") { gifGrid(screen)?.adapter?.itemCount == 2 }
 
-        val backToEmoji = descendants(screen.gif).firstOrNull { it.contentDescription == BACK_TO_EMOJI_LABEL }
-            ?: throw AssertionError("the GIF panel has no way back to emoji")
-        backToEmoji.performClick()
+        val modes = descendants(screen.input).filterIsInstance<PagerSlidingTabStrip>().single()
+        val height = screen.insets.inAppKeyboardHeight
+        screen.field.setText("草稿")
+        gifSearch(screen)!!.searchEditText.setText("happy")
+        harness.await("the search results") { harness.layoutApp(); gifGrid(screen)?.adapter?.itemCount == 3 }
+        assertFalse(screen.fragment.onBackPressed(false))
+        assertEquals("happy", gifSearch(screen)!!.searchEditText.text.toString())
+        assertFalse(screen.fragment.onBackPressed(true))
+        harness.layoutApp()
+        assertEquals(2, gifGrid(screen)?.adapter?.itemCount)
+        assertTrue(screen.gif.isOpen())
+        assertTrue(modes.getTab(1).isSelected)
+        assertEquals(BACK_TO_EMOJI_LABEL, (modes.getTab(0) as TextView).text.toString())
+        modes.getTab(0).performClick()
         harness.layoutApp()
         assertFalse("the GIF panel yields to the emoji panel", screen.gif.isOpen())
         assertTrue("the site emoji panel is shown again", screen.picker.isOpen())
+        assertEquals(height, screen.insets.inAppKeyboardHeight)
+        assertEquals("草稿", screen.field.text.toString())
 
-        openGifPanel(screen)
+        val local = descendants(screen.picker).filterIsInstance<SearchField>().single().searchEditText
+        local.setText("smile")
+        harness.idleClock(500)
+        harness.layoutApp()
+        val pager = screen.picker.parent as ViewGroup
+        val down = android.os.SystemClock.uptimeMillis()
+        for (i in 0..10) {
+            val action = when (i) {
+                0 -> MotionEvent.ACTION_DOWN
+                10 -> MotionEvent.ACTION_UP
+                else -> MotionEvent.ACTION_MOVE
+            }
+            val event = MotionEvent.obtain(down, down + i * 20L, action, pager.width * (.9f - .08f * i), pager.height * .5f, 0)
+            pager.dispatchTouchEvent(event)
+            event.recycle()
+            harness.idleClock(20)
+            harness.drawApp()
+        }
+        harness.idleClock(700)
         harness.layoutApp()
         harness.await("the GIF categories again") { gifGrid(screen)?.adapter?.itemCount == 2 }
+        assertEquals("swiping does not submit the private local query", 1, site.queriesFor("gifs/search.json").size)
+        assertTrue(modes.getTab(1).isSelected)
         assertFalse(
             "Back is consumed by the GIF panel, not the screen",
             screen.fragment.onBackPressed(true),
@@ -841,8 +875,8 @@ internal class DiscourseGifPickerTest {
             screen.composer.emojiButton.performClick()
             harness.layoutApp()
         }
-        val gifButton = descendants(screen.picker).firstOrNull { it.contentDescription == GIF_LABEL }
-            ?: throw AssertionError("the site emoji panel has no GIF affordance")
+        val gifButton = descendants(screen.input).filterIsInstance<PagerSlidingTabStrip>().single().getTab(1)
+        assertEquals(GIF_LABEL, (gifButton as TextView).text.toString())
         gifButton.performClick()
         harness.layoutApp()
     }

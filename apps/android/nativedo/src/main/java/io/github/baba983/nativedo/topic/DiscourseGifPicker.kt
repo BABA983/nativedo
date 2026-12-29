@@ -55,7 +55,6 @@ import org.telegram.ui.Components.EmptyTextProgressView
 import org.telegram.ui.Components.ExtendedGridLayoutManager
 import org.telegram.ui.Components.LayoutHelper
 import org.telegram.ui.Components.RecyclerListView
-import org.telegram.ui.Components.ScaleStateListAnimator
 import org.telegram.ui.Components.SearchField
 import org.telegram.ui.Components.Size
 import org.telegram.ui.Components.inset.InAppKeyboardInsetView
@@ -152,15 +151,15 @@ class DiscourseGifPicker(
 
     private var composerField: EditTextBoldCursor? = null
     private var onGifSelected: OnGifSelected? = null
-    private var onBackToEmoji: Runnable? = null
-    private var onDismissListener: Runnable? = null
+    private var onDismissListener: ((Boolean) -> Unit)? = null
     private var insetsController: WindowInsetsInAppController? = null
 
     private var navigationBarHeight = 0
-    private var searching = false
+    private val searching get() = search.searchEditText.hasFocus()
+    private var active = false
     private var expandedHeightPx = 0
 
-    private val search: SearchField
+    internal val search: SearchField
     private val gridHolder = FrameLayout(context)
     private val grid: RecyclerListView
     private val empty: EmptyTextProgressView
@@ -183,13 +182,9 @@ class DiscourseGifPicker(
         search.setHint(SEARCH_HINT)
         search.getSearchEditText()?.setOnFocusChangeListener { _, hasFocus ->
             if (hasFocus) {
-                searching = true
                 expandForSearch()
-            } else {
-                searching = false
-                if (isOpen()) {
-                    collapseToPanel()
-                }
+            } else if (isOpen()) {
+                collapseToPanel()
             }
         }
         column.addView(search, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, HEADER_HEIGHT_DP))
@@ -246,30 +241,11 @@ class DiscourseGifPicker(
         gridHolder.addView(empty, LayoutHelper.createFrameMatchParent())
         column.addView(gridHolder, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 0, 1f))
 
-        val controls = FrameLayout(context)
-        val backToEmoji = ImageView(context).apply {
-            setImageResource(R.drawable.smiles_tab_smiles)
-            setColorFilter(Theme.getColor(Theme.key_chat_emojiPanelBackspace, resourcesProvider))
-            scaleType = ImageView.ScaleType.CENTER
-            contentDescription = BACK_TO_EMOJI_LABEL
-            isFocusable = true
-            ScaleStateListAnimator.apply(this)
-            setOnClickListener { onBackToEmoji?.run() }
-        }
-        controls.addView(backToEmoji, LayoutHelper.createFrame(48, 48, Gravity.LEFT))
-        controls.addView(
-            TextView(context).apply {
-                text = MODE_LABEL
-                setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f)
-                setTextColor(Theme.getColor(Theme.key_chat_emojiPanelEmptyText, resourcesProvider))
-                gravity = Gravity.CENTER
-            },
-            LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER),
-        )
-        column.addView(controls, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48))
+        column.setPadding(0, 0, 0, AndroidUtilities.dp(48f))
         addView(column, LayoutHelper.createFrameMatchParent())
 
-        visibility = GONE
+        // ViewPager measures the adjacent page during a swipe, before selection starts the read.
+        empty.visibility = GONE
         state = State.LOADING
     }
 
@@ -285,12 +261,7 @@ class DiscourseGifPicker(
         onGifSelected = listener
     }
 
-    /** Told when the reader asks to go back to the site emoji panel. */
-    fun setOnBackToEmoji(listener: Runnable?) {
-        onBackToEmoji = listener
-    }
-
-    fun setOnDismissListener(listener: Runnable?) {
+    fun setOnDismissListener(listener: (Boolean) -> Unit) {
         onDismissListener = listener
     }
 
@@ -369,10 +340,9 @@ class DiscourseGifPicker(
             return
         }
         generation++
-        searching = false
+        active = true
         expandedHeightPx = 0
         updateBottomPadding()
-        visibility = VISIBLE
         composerField?.let { AndroidUtilities.hideKeyboard(it) }
         insetsController?.requestInAppKeyboardHeight(panelHeightPx())
         resetSearchField()
@@ -383,31 +353,40 @@ class DiscourseGifPicker(
      * Closes the panel. An in-flight answer is ignored: it must not paint a closed panel or a panel
      * reopened for a different reader.
      */
-    fun dismiss(waitForKeyboard: Boolean = false) {
+    fun dismiss(waitForKeyboard: Boolean = false, switchingPage: Boolean = false) {
         if (destroyed) {
             return
         }
         generation++
-        searching = false
+        active = false
+        if (searching && !waitForKeyboard) search.hideKeyboard()
+        search.searchEditText.clearFocus()
         expandedHeightPx = 0
         updateBottomPadding()
-        visibility = GONE
+        empty.visibility = GONE
         empty.isClickable = false
-        search.getSearchEditText()?.clearFocus()
-        insetsController?.resetInAppKeyboardHeight(waitForKeyboard)
+        resetSearchField()
+        if (switchingPage) insetsController?.requestInAppKeyboardHeight(panelHeightPx())
         adapter.items.clear()
         adapter.notifyDataSetChanged()
         resetPaging()
-        onDismissListener?.run()
+        if (!switchingPage) onDismissListener?.invoke(waitForKeyboard)
     }
 
-    fun isOpen(): Boolean = !destroyed && visibility == VISIBLE
+    fun isOpen(): Boolean = !destroyed && active
 
     fun onBackPressed(): Boolean {
         if (!isOpen()) {
             return false
         }
-        dismiss()
+        if (searching || search.searchEditText.text.isNotEmpty()) {
+            search.hideKeyboard()
+            search.searchEditText.clearFocus()
+            search.searchEditText.setText("")
+            composerField?.requestFocus()
+        } else {
+            dismiss()
+        }
         return true
     }
 
@@ -417,7 +396,6 @@ class DiscourseGifPicker(
         }
         destroyed = true
         generation++
-        searching = false
         expandedHeightPx = 0
         catalogJob?.cancel()
         resetPaging()
@@ -732,7 +710,7 @@ class DiscourseGifPicker(
             is Entry.Category -> startCategorySearch(entry.category)
             is Entry.Media -> {
                 insertMarkdown(entry.gif)
-                dismiss()
+                dismiss(waitForKeyboard = true)
                 onGifSelected?.onGifSelected(entry.gif)
             }
         }
@@ -906,8 +884,6 @@ class DiscourseGifPicker(
         const val SEARCH_DEBOUNCE_MS = 450L
         const val MIN_QUERY_LENGTH = 2
 
-        const val MODE_LABEL = "GIF"
-        const val BACK_TO_EMOJI_LABEL = "表情"
         const val SEARCH_HINT = "搜索 GIF"
         const val HINT_TEXT = "输入关键词搜索 GIF"
         const val NO_RESULTS_TEXT = "没有找到 GIF"

@@ -398,6 +398,15 @@ internal class DiscourseEmojiPickerTest {
             harness.layoutApp(); tabs(screen)!!.currentTabId == 1
         }
         assertTrue("the second group is visible", boundEmojiNames(screen).any { it.startsWith(":object_") })
+        val first = boundEmojiNames(screen).first()
+        val offset = cellFor(screen, first)!!.top
+        search(screen)!!.searchEditText.setText("face")
+        harness.layoutApp()
+        search(screen)!!.searchEditText.setText("face_3")
+        harness.layoutApp()
+        assertFalse(screen.fragment.onBackPressed(true))
+        harness.layoutApp()
+        assertEquals("Back restores the partially visible row", offset, cellFor(screen, first)?.top)
         grid(screen)!!.scrollBy(0, -AndroidUtilities.dp(800f))
         harness.await("scrolling back selects smileys") {
             harness.layoutApp(); tabs(screen)!!.currentTabId == 0
@@ -411,7 +420,7 @@ internal class DiscourseEmojiPickerTest {
         site.serveJson("emojis.json", catalog("smileys" to listOf("smile" to imageUrl("smile"))))
         openPicker(screen)
         harness.await("the emoji") { harness.layoutApp(); cellFor(screen, ":smile:") != null }
-        val button = descendants(screen.picker).first { it.contentDescription == "退格" }
+        val button = descendants(screen.input).first { it.contentDescription == "退格" }
         screen.field.setText("前:smile:后")
         screen.field.setSelection(8)
         button.performClick()
@@ -791,11 +800,20 @@ internal class DiscourseEmojiPickerTest {
      * would hide a panel that double-counts one of them.</p>
      */
     @Test
-    fun searchWithTheKeyboardUpKeepsTheResultsAboveTheImeAndBackReleases() {
+    fun searchWithTheKeyboardUpKeepsTheResultsAboveTheImeAndBackReleases() = checkSearch(312f, "emoji-picker-search-ime")
+
+    @Test @Config(qualifiers = "w320dp-h570dp-xhdpi")
+    fun searchLeavesRoomForTheEditorOnShortScreens() = checkSearch(260f, "emoji-picker-search-short")
+
+    private fun checkSearch(imeDp: Float, capture: String) {
         val screen = openScreen()
         site.serveJson("emojis.json", catalog("smileys" to listOf("grin" to imageUrl("grin"))))
+        site.serveImage("emoji/grin.png", solidPng(Color.YELLOW, 48))
+        val nav = AndroidUtilities.dp(23f)
+        applyInsets(screen.insets, navigationBar = nav, ime = 0)
 
         openPicker(screen)
+        val initialHeight = screen.insets.inAppKeyboardHeight
         harness.layoutApp()
         harness.await("the grid") { grid(screen)!!.adapter!!.itemCount == 3 }
         harness.await("the tile to bind") { harness.layoutApp(); cellFor(screen, ":grin:") != null }
@@ -805,8 +823,7 @@ internal class DiscourseEmojiPickerTest {
         // The reader taps the search field; the real IME opens over the panel's normal place.
         assertTrue("the search field can take focus", search(screen)!!.searchEditText.requestFocus())
         harness.layoutApp()
-        val ime = AndroidUtilities.dp(312f)
-        val nav = AndroidUtilities.dp(23f)
+        val ime = AndroidUtilities.dp(imeDp)
         applyInsets(screen.insets, navigationBar = nav, ime = ime)
         harness.idleClock(500)
         harness.layoutApp()
@@ -831,7 +848,7 @@ internal class DiscourseEmojiPickerTest {
             "a result tile rides above the system IME (tile bottom $cellBottom, IME top $imeTop)",
             cellBottom <= imeTop,
         )
-        val backspace = descendants(screen.picker).first { it.contentDescription == "退格" }
+        val backspace = descendants(screen.input).first { it.contentDescription == "退格" }
         val visibleBounds = android.graphics.Rect()
         assertTrue("backspace has a nonempty on-screen hit target", backspace.getGlobalVisibleRect(visibleBounds))
         assertEquals("the IME search band does not clip the backspace control", backspace.height, visibleBounds.height())
@@ -844,9 +861,18 @@ internal class DiscourseEmojiPickerTest {
             "the capsule stays on screen above the panel",
             windowTop(screen.composer) >= 0 && windowTop(screen.composer) < windowTop(screen.picker),
         )
-        retain(harness.renderApp("emoji-picker-search-ime"), "emoji-picker-search-ime.png")
+        retain(harness.renderApp(capture), "$capture.png")
 
-        // Back releases the lift at once and keeps the new-topic form.
+        assertFalse(screen.fragment.onBackPressed(false))
+        assertEquals("grin", field.text.toString())
+        assertFalse(screen.fragment.onBackPressed(true))
+        applyInsets(screen.insets, navigationBar = nav, ime = 0)
+        harness.idleClock(500)
+        harness.layoutApp()
+        assertEquals("", field.text.toString())
+        assertTrue("first Back leaves the catalog open", screen.picker.isOpen())
+        assertEquals(initialHeight, screen.insets.inAppKeyboardHeight)
+        // The next Back releases the lift and keeps the new-topic form.
         assertFalse(
             "a back press is consumed by the panel, not the screen",
             screen.fragment.onBackPressed(true),
@@ -854,7 +880,7 @@ internal class DiscourseEmojiPickerTest {
         harness.idleClock(500)
         harness.layoutApp()
         assertEquals(
-            "back releases the in-app height even with the IME up",
+            "back releases the in-app height",
             0,
             screen.insets.inAppKeyboardHeight,
         )
