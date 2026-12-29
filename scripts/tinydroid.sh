@@ -32,7 +32,12 @@ case ${1:-desktop} in
       launcher="${CCACHE_DIR%/*}/ccache"
       seed="$HOME/.cache/nativedo/gradle-v1"
       export TINYDROID_BUILD_CACHE="$seed/tasks"
-      if [[ $1 == prefetch ]]; then
+      bootstrap=false
+      if [[ $1 == seed-cache ]]; then
+        bootstrap=true
+        "$root/scripts/tinydroid-cache.sh" prepare
+      elif [[ $1 == prefetch ]] || ! compgen -G "$project/TMessagesProj/.cxx/Debug/*/arm64-v8a/build.ninja" >/dev/null; then
+        bootstrap=true
         "$root/scripts/tinydroid-cache.sh" gradle &
         download=$!
         if ! "$root/scripts/tinydroid-cache.sh" restore; then
@@ -41,28 +46,22 @@ case ${1:-desktop} in
         if ! wait "$download"; then
           echo 'No usable TinyDroid Gradle cache; resolving locally.' >&2
         fi
-        exit 0
       fi
-      prefetch=''
-      if [[ $1 == seed-cache ]]; then
-        "$root/scripts/tinydroid-cache.sh" prepare
-      elif ! compgen -G "$project/TMessagesProj/.cxx/Debug/*/arm64-v8a/build.ninja" >/dev/null; then
-        # Configure needs the launcher path, not the downloaded entries. Wait
-        # for both restores before any compilation can write to their caches.
-        "$root/scripts/tinydroid-cache.sh" prepare || echo 'No ccache launcher; compiling locally.' >&2
-        "$root/scripts/tinydroid.sh" prefetch &
-        prefetch=$!
-        trap 'wait "$prefetch" || true' EXIT
-      fi
+      [[ $1 != prefetch ]] || exit 0
       if [[ -x $launcher ]]; then
         export CMAKE_C_COMPILER_LAUNCHER="$launcher" CMAKE_CXX_COMPILER_LAUNCHER="$launcher"
       fi
       # abiFilter alone still compiles Telegram's native code for all three ABIs.
       gradle=("$project/gradlew" -p "$project" --no-daemon --console=plain
               -PabiFilter=arm64-v8a -Pandroid.injected.build.abi=arm64-v8a)
+      if [[ $1 == seed-cache || ( -d $seed/modules-2 && ${TINYDROID_NO_GRADLE_CACHE:-0} != 1 ) ]]; then
+        gradle+=(--build-cache -I "$root/scripts/tinydroid-cache.gradle")
+        if [[ $1 == run ]]; then
+          export GRADLE_RO_DEP_CACHE="$seed"
+        fi
+      fi
       jobs=0
       if [[ $1 == seed-cache ]]; then
-        gradle+=(--build-cache -I "$root/scripts/tinydroid-cache.gradle")
         gradle+=(--max-workers=2 '-Dorg.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8')
         jobs=$(nproc)
       elif (( $(awk '/^MemTotal:/ {print $2}' /proc/meminfo) < 6000000 )); then
@@ -77,14 +76,14 @@ case ${1:-desktop} in
         # Use the same compiler fingerprint as the seed on larger orbs too.
         jobs=$(nproc)
       fi
+      # A warm preview already has a Ninja graph. Only bootstrap it separately
+      # on first use; assembleDebug still runs AGP's configure and build tasks.
       if (( jobs )); then
-        "${gradle[@]}" ':TMessagesProj:configureCMakeDebug[arm64-v8a]'
-      fi
-      if [[ -n $prefetch ]]; then
-        wait "$prefetch" || echo 'Cache prefetch failed; continuing locally.' >&2
-        trap - EXIT
-      fi
-      if (( jobs )); then
+        if $bootstrap; then
+          # This JVM exits after configuration. Save optimizing JIT work for assembleDebug.
+          JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:-} -XX:TieredStopAtLevel=1" \
+            "${gradle[@]}" ':TMessagesProj:configureCMakeDebug[arm64-v8a]'
+        fi
         native=("$project"/TMessagesProj/.cxx/Debug/*/arm64-v8a/build.ninja)
         [[ ${#native[@]} == 1 && -f ${native[0]} ]] || { echo 'Expected one ARM64 CMake configuration' >&2; exit 1; }
         # Both launchers use the same immutable NDK binary. Hash it once per
@@ -105,10 +104,6 @@ case ${1:-desktop} in
             :nativedo:mergeDebugJavaResource :nativedo:compressDebugAssets :nativedo:l8DexDesugarLibDebug
           exec "$launcher" --show-stats
         fi
-      fi
-      if [[ -d $seed/modules-2 && ${TINYDROID_NO_GRADLE_CACHE:-0} != 1 ]]; then
-        export GRADLE_RO_DEP_CACHE="$seed"
-        gradle+=(--build-cache -I "$root/scripts/tinydroid-cache.gradle")
       fi
       "${gradle[@]}" :nativedo:assembleDebug
       out="$root/apps/android/nativedo/build/outputs/apk/debug"

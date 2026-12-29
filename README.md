@@ -141,10 +141,11 @@ scripts/tinydroid.sh screenshot          # Save the current frame under .amp/in/
 scripts/tinydroid.sh stop                # Stop the service without uninstalling the app
 ```
 
-On orbs below 6 GiB, `run` without an APK stops TinyDroid before building. Gradle configures
-CMake and exits, then Ninja compiles the two ARM64 targets with at most two jobs. This keeps
-the Gradle heap out of memory during C++ compilation. Gradle then assembles the APK and the
-script restarts TinyDroid. The first build can take tens of minutes. Keep the `.cxx` directory
+On orbs below 6 GiB, `run` without an APK stops TinyDroid before building. On first use,
+Gradle configures CMake and exits. Subsequent runs start with the existing Ninja graph.
+Ninja builds the two ARM64 targets with at most two jobs outside the Gradle JVM. Gradle
+still checks the native configuration and builds the APK before the script restarts TinyDroid.
+The first build can take tens of minutes. Keep the `.cxx` directory
 for incremental builds. This path applies only to the ARM64 Debug preview, not release builds
 or the full test suite.
 
@@ -155,7 +156,7 @@ packaging and signing. Never upload a developer's Gradle home or project build d
 
 Orb setup runs Gradle `help` to prepare public plugins without building the app. GitHub
 authentication is available only after setup. `scripts/tinydroid.sh run` downloads both caches
-in parallel with the first ARM64 CMake configuration. Compilation waits for both downloads.
+in parallel before the first ARM64 CMake configuration so Gradle can reuse plugin build outputs.
 Each download uses `gh` and the latest successful manual `main` workflow in `BABA983/nativedo`.
 It checks GitHub's SHA-256 before installing selected entries atomically. Missing, expired or
 invalid downloads fall back to local work independently. Existing Ninja builds keep their objects.
