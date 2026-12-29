@@ -1348,7 +1348,7 @@ public class TopicFragment extends BaseFragment
         picks.attach(listView, avatarContainer, position ->
                 position < 0 || position >= bubbles.size() || isDividerRow(position) ? null : bubbles.get(position),
                 this::quickReact, () -> {
-                    if (picks.isActive()) composer.closeKeyboard();
+                    if (picks.isActive() && composerTools != null) composerTools.enterSelection();
                     inputViews.setVisibility(picks.isActive() || inPreviewMode || topicSearch != null
                             ? View.GONE : View.VISIBLE);
                     updateAttachStrip();

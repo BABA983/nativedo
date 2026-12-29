@@ -104,8 +104,13 @@ public final class MessageSelection {
             // Dragging back restores the selection at finger-down, including earlier ranges.
             var before = new LinkedHashSet<>(picked);
             boolean remove = before.contains(anchor);
+            int top = cell.getTop() - list.getPaddingTop();
             toggle(message);
             if (!isActive()) return true;
+            // Making room for checkboxes can wrap reactions on rows above the finger.
+            if (before.isEmpty() && list.getLayoutManager() instanceof androidx.recyclerview.widget.LinearLayoutManager manager) {
+                manager.scrollToPositionWithOffset(position, top);
+            }
             list.startMultiselect(position, false, new RecyclerListView.onMultiSelectionChanged() {
                 @Override public boolean canSelect(int index) {
                     // A post can span several consecutive bubbles. Only its edge nearest the

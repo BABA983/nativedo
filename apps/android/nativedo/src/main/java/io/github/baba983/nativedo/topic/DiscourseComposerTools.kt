@@ -317,6 +317,17 @@ class DiscourseComposerTools(
     fun onPause() {
         voice?.onPause()
         mentions.onPause()
+        dismissPickers()
+    }
+
+    fun enterSelection() {
+        mentions.dismiss()
+        dismissPickers()
+        composer.closeKeyboard()
+    }
+
+    private fun dismissPickers() {
+        picker.leaveSearch()
         if (picker.isOpen()) picker.dismiss()
         if (gifPicker.isOpen()) gifPicker.dismiss()
     }

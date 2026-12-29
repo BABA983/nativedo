@@ -621,7 +621,7 @@ public class ChatChannelFragment extends BaseFragment {
             cell.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
             toggleReaction(cell.getMessageObject(), reaction);
         }, () -> {
-            if (picks.isActive()) composer.closeKeyboard();
+            if (picks.isActive()) composerTools.enterSelection();
             updateComposerVisibility();
             updatePendingVisibility();
         });
