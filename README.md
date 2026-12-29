@@ -111,10 +111,13 @@ error level, because `--quiet` would otherwise hide it. `:nativedo:signingReport
 a build used: `Config: shared` is the shared key, `Config: debug` is the per-machine fallback.
 A release build has no fallback: without the shared key its APKs are unsigned.
 
-Orb setup and the active CI job override upstream's 8 GB Gradle heap with 3 GB,
-2 workers, no project parallelism and in-process Kotlin compilation. This is a
-memory budget, not a universal optimum or a total-process memory limit. Local
-16 GB machines can use the same settings in `~/.gradle/gradle.properties`:
+Orb setup sizes Gradle for the machine. The 4 GB and 8 GB orbs keep one worker
+and a 1536 MiB or 2 GiB heap respectively. A 16 GB orb gets two workers and a
+4 GiB heap; 32 GB and 44 GB orbs get four workers and a 6 GiB heap. These are
+Gradle limits, not caps on Ninja or total memory. Orb tests keep a separate
+1536 MiB heap and one test JVM at a time.
+
+For example, a local 16 GB machine can use `~/.gradle/gradle.properties`:
 
 ```properties
 org.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8
@@ -123,10 +126,8 @@ org.gradle.parallel=false
 kotlin.compiler.execution.strategy=in-process
 ```
 
-Orbs below 6 GiB use a smaller 1536 MiB Gradle heap. NativeDo tests separately
-limit their heap to 3 GB, run one JVM at a time and restart it between classes to
-release native-graphics allocations. Full tests are slower, but do not keep
-accumulating those allocations in one process.
+Outside orbs, NativeDo tests default to a 3 GiB heap. They restart the JVM
+between classes to release native graphics allocations.
 
 ## Preview NativeDo in an Amp orb
 

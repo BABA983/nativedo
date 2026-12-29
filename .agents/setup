@@ -175,12 +175,19 @@ log "Toolchain environment exported to ~/.bash_profile and ~/.bashrc"
 gradle_user_props="$HOME/.gradle/gradle.properties"
 mem_total_kb="$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo)"
 mem_total_kb="${mem_total_kb:-0}"
+gradle_workers=1
 if (( mem_total_kb < 6000000 )); then
   gradle_heap=1536m
-else
+elif (( mem_total_kb < 12000000 )); then
   gradle_heap=2g
+elif (( mem_total_kb < 24000000 )); then
+  gradle_heap=4g
+  gradle_workers=2
+else
+  gradle_heap=6g
+  gradle_workers=4
 fi
-log "Orb RAM $(( mem_total_kb / 1024 )) MiB: Gradle heap $gradle_heap, test heap 1536 MiB, 1 worker in $gradle_user_props"
+log "Orb RAM $(( mem_total_kb / 1024 )) MiB: Gradle heap $gradle_heap, test heap 1536 MiB, $gradle_workers worker(s) in $gradle_user_props"
 mkdir -p "$(dirname "$gradle_user_props")"
 if [[ -f "$gradle_user_props" ]]; then
   # The old small-orb block and the current block both end at this property.
@@ -189,7 +196,7 @@ fi
 cat >>"$gradle_user_props" <<EOF
 # linuxdo-native orb memory cap (managed by .agents/setup)
 org.gradle.jvmargs=-Xmx$gradle_heap -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8
-org.gradle.workers.max=1
+org.gradle.workers.max=$gradle_workers
 nativedo.test.maxHeapSize=1536m
 org.gradle.parallel=false
 kotlin.compiler.execution.strategy=in-process
