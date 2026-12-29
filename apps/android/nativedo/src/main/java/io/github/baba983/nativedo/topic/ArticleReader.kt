@@ -15,7 +15,7 @@ import android.view.Menu
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
-import android.widget.EditText
+import android.view.inputmethod.EditorInfo
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -44,8 +44,6 @@ import org.telegram.messenger.RichMessageLayout
 import org.telegram.messenger.SharedConfig
 import org.telegram.messenger.Utilities
 import org.telegram.messenger.browser.Browser
-import org.telegram.ui.ActionBar.ActionBar
-import org.telegram.ui.ActionBar.ActionBarMenuItem
 import org.telegram.ui.ActionBar.BaseFragment
 import org.telegram.ui.ActionBar.BottomSheet
 import org.telegram.ui.ActionBar.Theme
@@ -55,6 +53,7 @@ import org.telegram.ui.Components.AnimatedTextView
 import org.telegram.ui.Components.BulletinFactory
 import org.telegram.ui.Components.LinkPath
 import org.telegram.ui.Components.SeekBarView
+import org.telegram.ui.web.WebActionBar
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
@@ -210,6 +209,7 @@ class ArticleReader private constructor(
     }
 
     private lateinit var scroll: NestedScrollView
+    private lateinit var header: WebActionBar
     private lateinit var contents: ScrollView
     private lateinit var article: PageView
     private lateinit var prefs: android.content.SharedPreferences
@@ -221,11 +221,9 @@ class ArticleReader private constructor(
     private var find: Find? = null
 
     override fun createView(context: Context): View {
-        actionBar.setTitle(title)
-        actionBar.setBackButtonImage(R.drawable.ic_ab_back)
-        actionBar.setActionBarMenuOnItemClick(object : ActionBar.ActionBarMenuOnItemClick() {
-            override fun onItemClick(id: Int) { if (id == -1 && onBackPressed(true)) finishFragment() }
-        })
+        actionBar.setAddToContainer(false)
+        find?.cancel()
+        find = positionKey?.let { Find(context) }
         prefs = context.getSharedPreferences("article-reader", Context.MODE_PRIVATE)
         if (positionKey != null) {
             beforeFind = null
@@ -237,7 +235,6 @@ class ArticleReader private constructor(
             setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite))
         }
         val tools = LinearLayout(context)
-        root.addView(tools, -1, dp(48f))
         val footer = LinearLayout(context)
         val threshold = dp(32f)
         var travel = 0
@@ -252,6 +249,9 @@ class ArticleReader private constructor(
             val bottom = footer.layoutParams as LinearLayout.LayoutParams
             // Keep buttons full size. Moving both margins on one clock gives their space to the page.
             fun slide(hidden: Float) {
+                val inset = (threshold * hidden).roundToInt()
+                header.setHeight(dp(56f) - inset)
+                (header.layoutParams as LinearLayout.LayoutParams).bottomMargin = -inset
                 top.topMargin = -(top.height * hidden).roundToInt()
                 bottom.bottomMargin = -(bottom.height * hidden).roundToInt()
                 tools.visibility = if (hidden == 1f) View.INVISIBLE else View.VISIBLE
@@ -267,8 +267,72 @@ class ArticleReader private constructor(
                 start()
             }
         }
+        // ArticleViewer's header needs no account or WebView. Keep navigation local, including
+        // the two right-hand buttons: the browser menu would expose unrelated web actions.
+        header = object : WebActionBar(context, resourceProvider) {
+            private var restoreSelection: (() -> Unit)? = null
+
+            override fun onSearchUpdated(s: String) {
+                if (isSearching) find?.change(s)
+            }
+
+            override fun showSearch(show: Boolean, animated: Boolean) {
+                val search = find ?: return
+                if (show == isSearching) return
+                if (show) {
+                    closeContents()
+                    restoreSelection = article.suspendSelection()
+                    beforeFind = pending ?: article.anchor()
+                    showTools(true, animated = false)
+                }
+                super.showSearch(show, animated)
+                footer.visibility = if (show) View.GONE else View.VISIBLE
+                search.panel.visibility = if (show) View.VISIBLE else View.GONE
+                search.change("")
+                if (!show) {
+                    beforeFind = null
+                    searchEditText.setText("")
+                    scroll.requestLayout()
+                    restoreSelection?.invoke()
+                    restoreSelection = null
+                }
+            }
+        }.apply {
+            occupyStatusBar(actionBar.getOccupyStatusBar())
+            setBackgroundColor(0, getThemedColor(Theme.key_iv_background))
+            setTitle(this@ArticleReader.title, false)
+            contentDescription = this@ArticleReader.title
+            setBackButton(true)
+            backButton.setOnClickListener { if (onBackPressed(true)) finishFragment() }
+            setOnClickListener {
+                if (!longClicked && !isSearching) {
+                    closeContents()
+                    scroll.smoothScrollTo(0, 0)
+                }
+            }
+            forwardButton.setImageResource(R.drawable.msg_list)
+            forwardButton.contentDescription = "目录"
+            menuButton.setImageResource(R.drawable.msg_search)
+            menuButton.contentDescription = "在文章中查找"
+            menuButton.visibility = if (find == null) View.GONE else View.VISIBLE
+            menuButton.setOnClickListener { showSearch(true, RowsAdapter.animationsEnabled()) }
+            searchEditText.hint = "在文章中查找"
+            searchEditText.setOnEditorActionListener { _, action, _ ->
+                if (action != EditorInfo.IME_ACTION_SEARCH) return@setOnEditorActionListener false
+                hideKeyboard()
+                find?.next?.performClick()
+                true
+            }
+            clearButton.contentDescription = "清空查找"
+        }
+        root.addView(header, -1, -2)
+        root.addView(tools, -1, dp(48f))
         article = PageView(context)
         scroll = object : NestedScrollView(context) {
+            private fun updateProgress() {
+                header.setProgress((scrollY.toFloat() / (article.height - height).coerceAtLeast(1)).coerceIn(0f, 1f))
+            }
+
             override fun dispatchTouchEvent(event: MotionEvent): Boolean {
                 article.selection.trackPointer(event)
                 return super.dispatchTouchEvent(event)
@@ -283,6 +347,7 @@ class ArticleReader private constructor(
             override fun onScrollChanged(x: Int, y: Int, oldX: Int, oldY: Int) {
                 super.onScrollChanged(x, y, oldX, oldY)
                 if (y == oldY) return
+                updateProgress()
                 article.selection.parentScrolled()
                 if (positionKey == null || beforeFind != null || visibility != View.VISIBLE ||
                     article.selection.isInSelectionMode || pending != null || isInLayout || (jumping && y != 0)) return
@@ -299,6 +364,7 @@ class ArticleReader private constructor(
                 if (beforeFind != null && (changed || pending != null)) find?.reflow()
                 pending?.let { scrollTo(0, article.offset(it)) }
                 pending = null
+                updateProgress()
                 if (scrollY == 0 && beforeFind == null && !expanded &&
                     !article.selection.isInSelectionMode) showTools(true, animated = false)
             }
@@ -308,8 +374,9 @@ class ArticleReader private constructor(
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         contents = ScrollView(context).apply { visibility = View.GONE }
         root.addView(contents, LinearLayout.LayoutParams(-1, 0, 1f))
-        tools.button("目录") {
-            if (contents.visibility == View.VISIBLE) return@button closeContents()
+        header.forwardButton.setOnClickListener {
+            if (contents.visibility == View.VISIBLE) return@setOnClickListener closeContents()
+            showTools(true, animated = false)
             article.selection.clear(true)
             val list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
             for ((index, label) in article.sections()) {
@@ -361,49 +428,7 @@ class ArticleReader private constructor(
             if (finishFragment(false)) action.run()
         }
         root.addView(footer, -1, dp(50f))
-        if (positionKey != null) {
-            val search = Find(context)
-            find = search
-            root.addView(search.panel, -1, dp(50f))
-            val item = actionBar.createMenu().addItem(1, R.drawable.msg_search)
-            item.contentDescription = "在文章中查找"
-            item.setIsSearchField(true)
-            item.setSearchFieldHint("在文章中查找")
-            item.setActionBarMenuItemSearchListener(object : ActionBarMenuItem.ActionBarMenuItemSearchListener() {
-                private var restoreSelection: (() -> Unit)? = null
-
-                override fun onSearchExpand() {
-                    closeContents()
-                    restoreSelection = article.suspendSelection()
-                    beforeFind = pending ?: article.anchor()
-                    showTools(true, animated = false)
-                    tools.getChildAt(0).visibility = View.GONE
-                    footer.visibility = View.GONE
-                    search.panel.visibility = View.VISIBLE
-                    search.change("")
-                }
-
-                override fun onTextChanged(editText: EditText) {
-                    if (beforeFind != null) search.change(editText.text.toString())
-                }
-
-                override fun onSearchPressed(editText: EditText) = search.select(search.index + 1)
-
-                override fun onSearchCollapse() {
-                    search.change("")
-                    beforeFind = null
-                    item.searchField.setText("")
-                    tools.getChildAt(0).visibility = View.VISIBLE
-                    footer.visibility = View.VISIBLE
-                    search.panel.visibility = View.GONE
-                    // Both rows are 50dp. Without a viewport layout the pre-search anchor can
-                    // survive the swap and undo the reader's next scroll when selection lays out.
-                    scroll.requestLayout()
-                    restoreSelection?.invoke()
-                    restoreSelection = null
-                }
-            })
-        }
+        find?.let { root.addView(it.panel, -1, dp(50f)) }
         fragmentView = root
         return root
     }
@@ -419,7 +444,7 @@ class ArticleReader private constructor(
 
     override fun onBackPressed(invoked: Boolean): Boolean {
         when {
-            beforeFind != null -> if (invoked) actionBar.closeSearchField()
+            beforeFind != null -> if (invoked) header.showSearch(false, RowsAdapter.animationsEnabled())
             ::contents.isInitialized && contents.visibility == View.VISIBLE -> if (invoked) closeContents()
             ::article.isInitialized && article.selection.isInSelectionMode -> if (invoked) article.selection.clear(true)
             else -> return super.onBackPressed(invoked)
@@ -445,15 +470,14 @@ class ArticleReader private constructor(
             panel.addView(this, LinearLayout.LayoutParams(0, -1, 1f))
         }
         private val previous = arrow("上一个", R.drawable.msg_go_up, -1)
-        private val next = arrow("下一个", R.drawable.msg_go_down, 1)
+        val next = arrow("下一个", R.drawable.msg_go_down, 1)
         private var query = ""
         private var hits: List<Int> = emptyList()
         private var source: CharSequence? = null
         private var generation = 0
         private var delayed: Runnable? = null
         private val originals = mutableMapOf<RichMessageLayout.Text, LinkPath?>()
-        var index = -1
-            private set
+        private var index = -1
 
         private fun arrow(label: String, icon: Int, step: Int) = ImageView(panel.context).apply {
             contentDescription = label
@@ -528,7 +552,7 @@ class ArticleReader private constructor(
             if (source !== article.rich?.joinedText) change(query, index) else select(index)
         }
 
-        fun select(target: Int) {
+        private fun select(target: Int) {
             if (target != -1 && target !in hits.indices) return
             for ((part, original) in originals) part.markPath = original
             originals.clear()
@@ -582,6 +606,7 @@ class ArticleReader private constructor(
     override fun onPause() {
         if (toolMotion?.isRunning == true) toolMotion?.end()
         toolMotion = null
+        if (::header.isInitialized) header.hideKeyboard()
         if (::article.isInitialized) article.selection.clear(true)
         if (positionKey != null && ::article.isInitialized) {
             val anchor = beforeFind ?: pending ?: article.anchor()
@@ -775,11 +800,10 @@ class ArticleReader private constructor(
                 if (isFinished || !isInSelectionMode) return true
                 val text = selectedTextPublic?.toString() ?: return true
                 if (text.isBlank()) return true
-                // onSearchExpand owns suspending the range so closing find can restore it.
+                // showSearch suspends the range so closing find can restore it.
                 if (id == FIND) {
-                    val item = actionBar.createMenu().getItem(1)
-                    actionBar.openSearchField(false)
-                    item.searchField.apply {
+                    header.showSearch(true, RowsAdapter.animationsEnabled())
+                    header.searchEditText.apply {
                         setText(text)
                         setSelection(length())
                     }

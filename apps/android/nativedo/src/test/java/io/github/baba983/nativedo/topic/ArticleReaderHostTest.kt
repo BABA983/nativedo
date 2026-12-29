@@ -10,6 +10,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.PopupMenu
 import android.widget.TextView
@@ -33,7 +34,6 @@ import org.telegram.messenger.ApplicationLoader
 import org.telegram.messenger.LocaleController
 import org.telegram.messenger.R
 import org.telegram.messenger.RichMessageLayout
-import org.telegram.ui.ActionBar.ActionBarMenuItem
 import org.telegram.ui.ActionBar.BaseFragment
 import org.telegram.ui.ActionBar.BottomSheet
 import org.telegram.ui.Cells.ChatMessageCell
@@ -42,6 +42,7 @@ import org.telegram.ui.Components.AnimatedTextView
 import org.telegram.ui.Components.ChatActivityEnterView
 import org.telegram.ui.Components.SeekBarView
 import org.telegram.ui.Components.TextPaintImageReceiverSpan
+import org.telegram.ui.web.WebActionBar
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -107,6 +108,8 @@ internal class ArticleReaderHostTest {
     }
 
     private fun page() = views().filterIsInstance<NestedScrollView>().single { it.isShown }
+
+    private fun header() = views().filterIsInstance<WebActionBar>().single { it.isShown }
 
     private fun layout() = ReflectionHelpers.getField<RichMessageLayout>(page().getChildAt(0), "rich")
 
@@ -297,13 +300,9 @@ internal class ArticleReaderHostTest {
     @Test fun longFindDebouncesAndOnlyMarksTheCurrentVisibleLayout() {
         val filler = "<p>${"Long reading sample. ".repeat(50)}</p>".repeat(34)
         openReader(topic("<p>First result</p>$filler<p>Last result</p><span class='spoiler'>Last secret</span>"))
-        val reader = harness.topFragment() as ArticleReader
         val requests = site.recordedRequests
-        val item = reader.actionBar.createMenu().getItem(1)
-        assertTrue(item.performClick())
-        harness.idleClock(500)
-        harness.layoutApp()
-        val field = item.searchField
+        tap("在文章中查找")
+        val field = header().searchEditText
         field.setText("sample")
         field.setText("Last")
         harness.idleClock(150)
@@ -319,7 +318,7 @@ internal class ArticleReaderHostTest {
         harness.renderApp("reader-long-find-resized")
         field.setText("result")
         assertTrue(marked(layout()).isEmpty())
-        reader.actionBar.closeSearchField()
+        assertTrue(header().backButton.performClick())
         harness.idleClock(800)
         harness.layoutApp()
         assertTrue(marked(layout()).isEmpty())
@@ -402,11 +401,8 @@ internal class ArticleReaderHostTest {
         val start = page().scrollY
         assertTrue(start > 0)
         val requests = site.recordedRequests
-        val item = reader.actionBar.createMenu().getItem(1)
-        assertTrue(item.performClick())
-        harness.idleClock(500)
-        harness.layoutApp()
-        val field = item.searchField
+        tap("在文章中查找")
+        val field = header().searchEditText
         assertTrue(field.isShown)
         val count = views().filterIsInstance<AnimatedTextView>().single { it.isShown }
         fun query(value: String) {
@@ -444,7 +440,10 @@ internal class ArticleReaderHostTest {
         harness.renderApp("reader-find-second-resized")
         tap("上一个")
         assertTrue("Needle first" in marked().single().layout.text)
-        query("")
+        field.onEditorAction(EditorInfo.IME_ACTION_SEARCH)
+        harness.idleClock(500)
+        checkSecond()
+        tap("清空查找")
         assertTrue(marked().isEmpty())
         val restored = page().scrollY
         assertTrue(restored > 0)
@@ -466,7 +465,7 @@ internal class ArticleReaderHostTest {
         assertTrue(selection.isInSelectionMode)
         touchText(MotionEvent.ACTION_UP, "Resume here", 2)
         val selected = selection.selectedTextPublic.toString()
-        item.performClick()
+        header().menuButton.performClick()
         assertFalse(selection.isInSelectionMode)
         assertTrue(field.text.isEmpty())
         assertFalse(reader.onBackPressed(false))
@@ -570,12 +569,12 @@ internal class ArticleReaderHostTest {
         tap("目录")
         assertFalse(views().any { it.isShown && it.contentDescription == "Inside" })
         tap("回到开头")
-        val reader = harness.topFragment() as ArticleReader
-        reader.actionBar.openSearchField("HiddenLink", false)
+        tap("在文章中查找")
+        header().searchEditText.setText("HiddenLink")
         harness.idleClock(500)
         harness.layoutApp()
         assertTrue(views().any { it.isShown && it.contentDescription == "0 / 0" })
-        reader.actionBar.closeSearchField()
+        header().backButton.performClick()
         harness.idleClock(500)
         toggle()
         assertSame(span, linkSpan())
@@ -629,21 +628,19 @@ internal class ArticleReaderHostTest {
 
     @Test fun selectionMenuFindsSharesAndSearchesTheSameParagraphRange() {
         openReader(topic("<p>Alpha first</p><p>Bravo second</p><p>${"More reading. ".repeat(45)}</p>"))
-        val reader = harness.topFragment() as ArticleReader
         val body = views().filterIsInstance<TextSelectionHelper.ArticleSelectableView>().single()
         val selected = "first\nBravo"
         val requests = site.recordedRequests
-        val item = reader.actionBar.createMenu().getItem(1)
         assertTrue(selection().selectChildRange(body, 0, 6, 1, 5))
         assertTrue(selectionMenu().getValue("在文章中查找")())
         harness.idleClock(500)
         harness.layoutApp()
-        assertEquals(selected, item.searchField.text.toString())
+        assertEquals(selected, header().searchEditText.text.toString())
         assertTrue(views().any { it.isShown && it.contentDescription == "1 / 1" })
         assertEquals(2, layout().textBlocks.filterIsInstance<RichMessageLayout.Text>().count { it.markPath != null })
         harness.renderApp("reader-selection-find")
         tap("放大字号")
-        reader.actionBar.closeSearchField()
+        header().backButton.performClick()
         harness.idleClock(500)
         harness.layoutApp()
         assertEquals(selected, selection().selectedTextPublic.toString())
@@ -733,8 +730,9 @@ internal class ArticleReaderHostTest {
             harness.layoutApp()
         }
         move(dp(180f))
-        assertFalse(shown("目录") || shown("回复"))
-        assertEquals(height + dp(48f) + dp(50f), viewport.height)
+        assertTrue(shown("目录") && !shown("回复"))
+        assertEquals(height + dp(32f) + dp(48f) + dp(50f), viewport.height)
+        assertEquals(viewport.scrollY.toFloat() / (viewport.getChildAt(0).height - viewport.height), header().progress[0], .0001f)
         checkBack(true)
         harness.renderApp("reader-scroll-collapsed")
         move(-dp(80f))
@@ -748,9 +746,7 @@ internal class ArticleReaderHostTest {
         assertSame(viewport, page())
         move(dp(120f))
         val start = viewport.scrollY
-        reader.actionBar.createMenu().getItem(1).performClick()
-        harness.idleClock(500)
-        harness.layoutApp()
+        tap("在文章中查找")
         move(dp(120f))
         checkBack(false)
         assertTrue(shown("放大字号") && shown("下一个"))
@@ -760,7 +756,15 @@ internal class ArticleReaderHostTest {
         back()
         assertEquals(start.toFloat(), viewport.scrollY.toFloat(), 2f)
         assertTrue(shown("目录") && shown("回复"))
-        move(-viewport.scrollY)
+        assertTrue(header().performClick())
+        // A layout pass alone doesn't advance NestedScrollView's animated title tap.
+        repeat(20) {
+            harness.idleClock(20)
+            viewport.computeScroll()
+        }
+        harness.layoutApp()
+        assertEquals(0, viewport.scrollY)
+        assertEquals(0f, header().progress[0], 0f)
         touchText(MotionEvent.ACTION_DOWN, "Opening", 2)
         harness.idleClock(ViewConfiguration.getLongPressTimeout().toLong() + 100)
         touchText(MotionEvent.ACTION_UP, "Opening", 2)
@@ -885,7 +889,7 @@ internal class ArticleReaderHostTest {
         harness.renderApp("$name-local-link")
         tap("Markdown 预览")
         assertTrue(harness.visibleFragment() is ArticleReader)
-        assertFalse(tree(harness.topFragment()!!.actionBar).filterIsInstance<ActionBarMenuItem>().any { it.isSearchField })
+        assertFalse(header().menuButton.isShown || header().searchEditText.isShown)
         assertTrue(views().any { it.contentDescription?.contains("Strong Unsent") == true })
         assertTrue(layout().textBlocks.none {
             val text = it.layout.text as? Spanned ?: return@none false
