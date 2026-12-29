@@ -3,6 +3,7 @@ package io.github.baba983.nativedo.topic
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.accessibility.AccessibilityManager
+import androidx.recyclerview.widget.RecyclerView
 import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
@@ -91,6 +92,32 @@ internal class PostListViewTest {
     }
 
     private fun cells() = (0 until list.childCount).map { list.getChildAt(it) }.filterIsInstance<ChatMessageCell>()
+
+    @Test
+    fun cancellingAnIncomingFloorRestoresTheSameBubbleWithoutASendTransition() {
+        val animator = checkNotNull(list.itemAnimator)
+        val holder = list.getChildViewHolder(row)
+        val top = row.top
+        assertTrue(animator.canReuseUpdatedViewHolder(holder))
+        // Drive RecyclerView's appearance contract on the bound tail, before the next frame.
+        holder.setIsRecyclable(false)
+        assertTrue(animator.animateAppearance(holder, null, RecyclerView.ItemAnimator.ItemHolderInfo().setFrom(holder)))
+        assertTrue(row.scaleX < 1f)
+        assertFalse(row.transitionParams.messageEntering)
+        animator.runPendingAnimations()
+        assertEquals(0f, row.translationY, 0f)
+        harness.idleClock(140)
+        harness.renderAppFrame("post-list-entering", 0)
+        animator.endAnimations()
+        harness.idleClock(400)
+        assertFalse(animator.isRunning)
+        assertTrue(holder.isRecyclable)
+        assertEquals(1f, row.alpha, 0f)
+        assertEquals(1f, row.scaleX, 0f)
+        assertEquals(1f, row.scaleY, 0f)
+        assertEquals(top.toFloat(), row.y, 0f)
+        assertEquals(row, cells().single { it.messageObject.id == 1002 })
+    }
 
     @Test
     fun oneColumnIncludesDateRowsAndDoesNotMergeNeighbouringFloors() {

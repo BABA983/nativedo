@@ -18,7 +18,6 @@ import androidx.core.view.accessibility.AccessibilityNodeInfoCompat;
 import androidx.dynamicanimation.animation.FloatValueHolder;
 import androidx.dynamicanimation.animation.SpringAnimation;
 import androidx.dynamicanimation.animation.SpringForce;
-import androidx.recyclerview.widget.DefaultItemAnimator;
 import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
@@ -31,6 +30,7 @@ import org.telegram.ui.Cells.TextSelectionHelper;
 import org.telegram.ui.Components.RecyclerAnimationScrollHelper;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.chat.ChatListViewPaddingsAnimator;
+import org.telegram.ui.recyclerview.ChatListItemAnimator;
 
 /**
  * The list a topic's posts are drawn in.
@@ -355,16 +355,10 @@ public class PostListView extends RecyclerListView {
         setVerticalScrollBarEnabled(false);
         setClipToPadding(false);
         setScrollBarStyle(SCROLLBARS_OUTSIDE_OVERLAY);
-        DefaultItemAnimator animator = new DefaultItemAnimator() {
-            @Override
-            protected void onAddAnimationUpdate(RecyclerView.ViewHolder holder) {
-                // ChatMessageCell bakes alpha into its reply/reaction drawing. ViewPropertyAnimator
-                // bypasses its setAlpha override, unlike upstream's chat-list ObjectAnimator.
-                holder.itemView.invalidate();
-            }
-        };
-        // A rich body has one attached cell. Asset rebinds must not cross-fade two owners of it.
-        animator.setSupportsChangeAnimations(false);
+        // Like ChannelAdminLogActivity, the newest row is last. Paging is never a send.
+        ChatListItemAnimator animator = new ChatListItemAnimator(null, this, null);
+        animator.setReversePositions(true);
+        animator.setShouldAnimateEnterFromBottom(false);
         setItemAnimator(animator);
         // ChatActivity's own chat-list flags: taps fire on touch-down and rows do not flash a
         // highlight state the chat suppresses; nested scrolling stays off (no nested parent here).
