@@ -1546,7 +1546,9 @@ internal class ChatChannelTest {
         manager.scrollToPositionWithOffset((lastRead + 1 - 8951).toInt(), 0)
         harness.layoutApp()
         val first = cellOf(fragment, lastRead + 1)!!
-        assertEquals("bar on the real boundary", bar, first.top - manager.getDecoratedTop(first))
+        val divider = manager.findViewByPosition(manager.getPosition(first) - 1) as org.telegram.ui.Cells.ChatUnreadCell
+        assertEquals("bar on the real boundary", divider.bottom, first.top)
+        assertEquals(bar, divider.height)
         assertFalse("the unread bar breaks a run", first.isPinnedTop)
         if (count == 49) {
             fun checkOneAvatar(name: String) {
@@ -1586,7 +1588,11 @@ internal class ChatChannelTest {
         harness.idleClock(400)
         harness.renderApp("chat-group-boundaries")
         val midnight = cellOf(fragment, 9005)!!
-        assertEquals(AndroidUtilities.dp(40f), midnight.top - fragment.listViewForTest().layoutManager!!.getDecoratedTop(midnight))
+        val manager = fragment.listViewForTest().layoutManager!!
+        val date = manager.findViewByPosition(manager.getPosition(midnight) - 1) as org.telegram.ui.Cells.ChatActionCell
+        assertEquals(midnight.top, date.bottom)
+        assertEquals(cellOf(fragment, 9004)!!.bottom, date.top)
+        assertEquals(midnight.messageObject.messageOwner.date, date.customDate)
         for ((i, joined) in listOf(true, true, false, false, false).withIndex()) {
             assertEquals("bottom of ${9001 + i}", joined, cellOf(fragment, 9001L + i)!!.isPinnedBottom)
             assertEquals("top of ${9002 + i}", joined, cellOf(fragment, 9002L + i)!!.isPinnedTop)
@@ -1601,10 +1607,9 @@ internal class ChatChannelTest {
      */
     @Test
     fun aChannelWithUnreadMessagesOpensOnTheUnreadBar() {
-        // messagesFixture alternates baba (the reader) and alice: 9011 is the reader's own, so the
-        // first message the reader has not seen is alice's 9012.
+        // The first unread message, alice's 9012, also opens a new day.
         serveJoinedChannel(lastRead = 9010L)
-        site.serveJson("chat/api/channels/71/messages.json", messagesFixture(40))
+        site.serveJson("chat/api/channels/71/messages.json", datedMessagesFixture(40, 11, isoDaysAgo(2), isoDaysAgo(1)))
 
         val fragment = openChannel(71L, "站点反馈")
         harness.await("the window") { fragment.messageCount() == 40 }
@@ -1613,8 +1618,9 @@ internal class ChatChannelTest {
         val list = fragment.listViewForTest()
         val manager = list.layoutManager as androidx.recyclerview.widget.LinearLayoutManager
         val first = manager.findFirstVisibleItemPosition()
-        assertEquals("the screen opens on the first unread message", 11, first)
-        val firstUnread = manager.findViewByPosition(11)!!
+        assertTrue(manager.findViewByPosition(first) is org.telegram.ui.Cells.ChatUnreadCell)
+        val firstUnread = cellOf(fragment, 9012)!!
+        assertEquals(first + 1, manager.getPosition(firstUnread))
         assertTrue(
             "the bar takes the space above it: top=${firstUnread.top} padding=${list.paddingTop}",
             firstUnread.top - list.paddingTop >= org.telegram.messenger.AndroidUtilities.dp(40f),
@@ -1685,15 +1691,16 @@ internal class ChatChannelTest {
         }
         val fragment = openChannel(71, "站点反馈")
         val manager = fragment.listViewForTest().layoutManager!!
-        fun space(id: Long) = cellOf(fragment, id)!!.let { it.top - manager.getDecoratedTop(it) }
+        fun followsUnread(id: Long) = manager.findViewByPosition(manager.getPosition(cellOf(fragment, id)!!) - 1) is
+            org.telegram.ui.Cells.ChatUnreadCell
         harness.await("first unread") { cellOf(fragment, 9002) != null }
-        assertEquals(AndroidUtilities.dp(40f), space(9002))
+        assertTrue(followsUnread(9002))
         gate.countDown()
         harness.await("boundary removed") { fragment.messageCount() == 5 }
         harness.idleClock(500)
         harness.layoutApp()
-        assertEquals(0, space(9003))
-        assertEquals(AndroidUtilities.dp(40f), space(9004))
+        assertFalse(followsUnread(9003))
+        assertTrue(followsUnread(9004))
     }
 
     /** A deletion removes its own row; every other message keeps its object and place. */
@@ -1857,13 +1864,30 @@ internal class ChatChannelTest {
         assertTrue("and it is not shown", pill.visibility != View.VISIBLE)
         harness.renderApp("chat-date-faded")
 
+        // The new day's row pushes the older capsule away, then hands its date to the capsule.
+        val list = fragment.listViewForTest()
+        val manager = list.layoutManager as androidx.recyclerview.widget.LinearLayoutManager
+        manager.scrollToPositionWithOffset(6, pill.height)
+        harness.layoutApp()
+        scrollList(fragment, pill.height / 2)
+        val divider = manager.findViewByPosition(6) as ChatActionCell
+        assertEquals(1f, divider.alpha, .01f)
+        assertEquals(divider.y, pill.y + pill.height, 1f)
+        harness.renderAppFrame("chat-date-push", 0)
+        scrollList(fragment, divider.top - list.paddingTop + 1)
+        harness.idleClock(700)
+        assertEquals(0f, divider.alpha, .01f)
+        assertEquals(1f, pill.alpha, .01f)
+        assertEquals(ChatRows.epochSeconds(newerDay), pill.customDate)
+        harness.renderAppFrame("chat-date-handoff", 0)
+
         // Down to the newest: the top message is on the newer day, a different label.
         scrollList(fragment, 100_000)
         val newerTop = firstVisiblePosition(fragment)
         assertTrue("the reader moved down the window", newerTop > 0)
         assertEquals(
             "the capsule follows the newer day",
-            ChatRows.epochSeconds(fragment.chatMessageForTest(newerTop)!!.createdAt),
+            ChatRows.epochSeconds(newerDay),
             pill.customDate,
         )
         assertTrue(
@@ -1872,7 +1896,18 @@ internal class ChatChannelTest {
         )
         val newerLabel = pillText(pill)
         assertTrue("a message inside the year drops the year ($newerLabel)", newerLabel?.contains(olderYear) == false)
-        harness.renderApp("chat-date-changed")
+        harness.renderAppFrame("chat-date-changed", 0)
+        val tap = android.os.SystemClock.uptimeMillis()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            pill.dispatchTouchEvent(MotionEvent.obtain(tap, tap + action * 40, action, pill.width / 2f, pill.height / 2f, 0))
+        }
+        harness.layoutApp()
+        val firstMessage = cellOf(fragment, 9007)!!
+        val landed = manager.findViewByPosition(manager.getPosition(firstMessage) - 1) as ChatActionCell
+        assertTrue(landed.top in list.paddingTop..list.paddingTop + landed.height)
+        assertEquals(landed.bottom, firstMessage.top)
+        assertEquals(0f, pill.alpha, .01f)
+        harness.renderAppFrame("chat-date-landed", 0)
         harness.assertNoTelegramSideEffects()
     }
 

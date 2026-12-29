@@ -189,6 +189,8 @@ public class TopicFragment extends BaseFragment
      * the posts while that day's own date row is above the list's top edge.
      */
     private org.telegram.ui.Cells.ChatActionCell floatingDate;
+    private int requestedDay;
+    private int requestedDayGeneration;
     /** How far the pill is pushed up as the day's own date row leaves the top edge. */
     private float floatingDateOffset;
     private AudioBar audioBar;
@@ -1186,6 +1188,12 @@ public class TopicFragment extends BaseFragment
             }
         };
         floatingDate.setCustomDate((int) (System.currentTimeMillis() / 1000), false, false);
+        floatingDate.setOnActionClickListener(view -> {
+            if (view.getAlpha() == 0 || picks.isActive() || reading.isLoadingWindow()) return;
+            requestedDay = reading.dayKey(floatingDate.getCustomDate());
+            requestedDayGeneration = reading.getGeneration();
+            jumpToRequestedDay();
+        });
         floatingDate.setAlpha(0f);
         floatingDate.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         floatingDate.setInvalidateColors(true);
@@ -4393,6 +4401,41 @@ public class TopicFragment extends BaseFragment
         listView.post(this::reportViewport);
     }
 
+    // A resumed window may start halfway through the tapped day. Keep following the same
+    // stream cursor until we see the previous day, without replacing the reading window.
+    private void jumpToRequestedDay() {
+        if (requestedDay <= 0) return;
+        if (!reading.isCurrent(requestedDayGeneration) || listView == null || picks.isActive() || isFinished) {
+            requestedDay = 0;
+            return;
+        }
+        boolean atStart = true;
+        for (int i = 0; i < bubbles.size(); i++) {
+            if (isDividerRow(i)) continue;
+            if (reading.dayKey(bubbles.get(i).messageOwner.date) != requestedDay) {
+                atStart = false;
+                continue;
+            }
+            if (atStart && !threadMode && (reading.isLoadingBackwardPage()
+                    || reading.canStartBackwardPage(streamPostIds.size()))) {
+                loadPreviousStreamPage();
+                return;
+            }
+            requestedDay = 0;
+            listView.stopScroll();
+            // Land on the in-list date with any unread bar below it, not midway through the date.
+            int start = i;
+            while (start > 0 && isDividerRow(start - 1)) start--;
+            cancelFloatingDateAnimation();
+            floatingDate.setTag(null);
+            floatingDate.setAlpha(0f);
+            ((LinearLayoutManager) listView.getLayoutManager()).scrollToPositionWithOffset(start, AndroidUtilities.dp(4));
+            lightRowOnceLaidOut(i);
+            return;
+        }
+        requestedDay = 0;
+    }
+
     /**
      * Moves the list to a reply's target: a floor already loaded scrolls into view, and one the
      * window does not carry is read the way the floor's own link is, which lands the list on it.
@@ -5336,10 +5379,12 @@ public class TopicFragment extends BaseFragment
                 // The slice holds no visible posts (deleted, or not visible to this reader): the
                 // cursor still moves past it, so the next approach asks for the slice above it
                 // instead of asking for this empty one forever.
+                jumpToRequestedDay();
                 return kotlin.Unit.INSTANCE;
             }
             prependStreamPage(loaded);
             releaseDistantFloors(false);
+            jumpToRequestedDay();
             return kotlin.Unit.INSTANCE;
         }, error -> {
             if (!reading.isCurrent(generation)) {
@@ -5348,6 +5393,7 @@ public class TopicFragment extends BaseFragment
             // The rows already on screen stay and the cursor does not move. The direction is latched
             // for this visit to the top edge; the hint carries the retry explicitly.
             reading.failBackwardPage(generation);
+            requestedDay = 0;
             showPagingFailure(error, false);
             return kotlin.Unit.INSTANCE;
         });

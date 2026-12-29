@@ -127,6 +127,9 @@ public class ChatChannelFragment extends BaseFragment {
     private static final int TYPE_NOTE = 1;
     /** A session state row: the state and the tap that acts on it. */
     private static final int TYPE_STATE = 2;
+    private static final int TYPE_DATE = 3;
+    private static final int TYPE_UNREAD = 4;
+    private final ArrayList<Integer> messageRows = new ArrayList<>();
 
     private static final int LOAD_OLDER_THRESHOLD = 4;
 
@@ -248,6 +251,7 @@ public class ChatChannelFragment extends BaseFragment {
      * leaves once the scroll settles (ChatActivity:13604-13658). It is never a list row.
      */
     private ChatActionCell floatingDateView;
+    private boolean dateAtEdge;
     /** ChatActivity's own floatingDateAnimation (13612-13624): one 150 ms alpha set, tag-guarded. */
     private AnimatorSet floatingDateAnimation;
     /**
@@ -447,53 +451,9 @@ public class ChatChannelFragment extends BaseFragment {
             }
         });
         listView.setAdapter(new MessageAdapter());
-        var unreadDivider = new org.telegram.ui.Cells.ChatUnreadCell(context, getResourceProvider());
-        unreadDivider.setText("未读消息");
-        var dateDivider = new ChatActionCell(context, false, new DatePillThemeProvider());
-        dateDivider.setInvalidateColors(true);
-        // Keep one adapter position per site message. Both separators belong to the row below.
-        listView.addItemDecoration(new RecyclerView.ItemDecoration() {
-            @Override
-            public void getItemOffsets(@NonNull android.graphics.Rect outRect, @NonNull View view,
-                    @NonNull RecyclerView parent, @NonNull RecyclerView.State state) {
-                outRect.top = separatorHeight(parent.getChildAdapterPosition(view) - messageRowOffset());
-            }
-
-            @Override
-            public void onDraw(@NonNull android.graphics.Canvas canvas, @NonNull RecyclerView parent,
-                    @NonNull RecyclerView.State state) {
-                for (int i = 0; i < parent.getChildCount(); i++) {
-                    View child = parent.getChildAt(i);
-                    int index = parent.getChildAdapterPosition(child) - messageRowOffset();
-                    int height = separatorHeight(index);
-                    if (height == 0) continue;
-                    float y = child.getY() - height;
-                    if (startsDay(index)) {
-                        dateDivider.setCustomDate(bubbles.get(index).messageOwner.date, false, false);
-                        drawDivider(canvas, dateDivider, parent.getWidth(), y);
-                        y += AndroidUtilities.dp(40);
-                    }
-                    if (chatMessages.get(index).getId() == firstUnreadId) drawDivider(canvas, unreadDivider, parent.getWidth(), y);
-                }
-            }
-
-            private void drawDivider(android.graphics.Canvas canvas, View cell, int width, float y) {
-                int height = AndroidUtilities.dp(40);
-                if (cell.getWidth() != width || cell.isLayoutRequested()) {
-                    cell.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
-                    cell.layout(0, 0, width, cell.getMeasuredHeight());
-                }
-                float top = y + (height - cell.getHeight()) / 2f;
-                if (cell instanceof ChatActionCell date) date.setVisiblePart(top, listView.getHeight());
-                canvas.save();
-                canvas.translate(0, top);
-                cell.draw(canvas);
-                canvas.restore();
-            }
-        });
         listView.setAvatarSource(senderId -> users.get(senderId));
         listView.addOnLayoutChangeListener((view, l, t, r, b, oldL, oldT, oldR, oldB) -> {
+            updateFloatingDate(false);
             if (creditAfterLayout && view == listView && b - t > view.getPaddingTop() + view.getPaddingBottom()) {
                 creditAfterLayout = false;
                 markNewestReadIfSeen();
@@ -527,12 +487,7 @@ public class ChatChannelFragment extends BaseFragment {
                     markNewestReadIfSeen();
                 }
                 updatePendingVisibility();
-                if (dy != 0) {
-                    // ChatActivity:6876-6881: while the reader scrolls, the floating capsule carries
-                    // the chat date of the message now at the top of the viewport.
-                    updateFloatingDate();
-                    showFloatingDate();
-                }
+                updateFloatingDate(dy != 0);
             }
         });
         contentView.addView(listView, LayoutHelper.createFrame(
@@ -557,6 +512,19 @@ public class ChatChannelFragment extends BaseFragment {
         // consumes no row and can never reach the composer. The theme delegate keeps the night
         // capsule opaque, the same fix the topic list's own pill uses (TopicListFragment:3498).
         floatingDateView = new ChatActionCell(context, false, new DatePillThemeProvider()) {
+            @Override
+            public boolean isFloating() {
+                return true;
+            }
+
+            @Override
+            protected void onDraw(android.graphics.Canvas canvas) {
+                canvas.save();
+                canvas.clipRect(0, listView.getPaddingTop() - getY(), getWidth(), getHeight());
+                super.onDraw(canvas);
+                canvas.restore();
+            }
+
             // ChatActivity:7090-7094: an alpha of zero is what takes the view out; the fade is the
             // only visibility state there is.
             @Override
@@ -642,7 +610,7 @@ public class ChatChannelFragment extends BaseFragment {
         avatarContainer = new org.telegram.ui.Components.ChatAvatarContainer(
                 context, this, false, resourceProvider);
         picks.attach(listView, avatarContainer, position -> {
-            int index = position - messageRowOffset();
+            int index = messageIndex(position);
             return index < 0 || index >= bubbles.size() ? null : bubbles.get(index);
         }, cell -> {
             int index = bubbles.indexOf(cell.getMessageObject());
@@ -776,7 +744,7 @@ public class ChatChannelFragment extends BaseFragment {
         if (listView == null || (!canLoadMoreFuture && isAtBottom())) return;
         LinearLayoutManager manager = (LinearLayoutManager) listView.getLayoutManager();
         if (manager == null) return;
-        int position = manager.findFirstVisibleItemPosition();
+        int position = firstMessagePosition(manager);
         View row = manager.findViewByPosition(position);
         if (!(row instanceof ChatMessageCell cell)) return;
         int index = bubbles.indexOf(cell.getMessageObject());
@@ -1015,6 +983,8 @@ public class ChatChannelFragment extends BaseFragment {
         channel = null;
         chatMessages.clear();
         bubbles.clear();
+        messageRows.clear();
+        pendingJumpDay = 0;
         bodies.clear();
         users.clear();
         seenIds.clear();
@@ -1203,6 +1173,7 @@ public class ChatChannelFragment extends BaseFragment {
                     loading = false;
                     loadingOlder = false;
                     loadingNewer = false;
+                    pendingJumpDay = 0;
                     FileLog.e("chat messages failed", error);
                     // A read that did not arrive with nothing on screen is its own state; one that
                     // failed with messages already drawn leaves them standing and says in passing
@@ -1273,12 +1244,12 @@ public class ChatChannelFragment extends BaseFragment {
     private void applyPage(ChatMessagePage page, boolean replace, boolean newer, Landing landing) {
         boolean landOnTarget = landing != Landing.AUTO;
         LinearLayoutManager manager = (LinearLayoutManager) listView.getLayoutManager();
-        int anchor = manager == null ? -1 : manager.findFirstVisibleItemPosition();
+        int anchor = manager == null ? -1 : firstMessagePosition(manager);
         View anchorView = manager == null ? null : manager.findViewByPosition(anchor);
         int anchorTop = anchorView == null ? 0 : anchorView.getTop() - listView.getPaddingTop();
         Long anchorMessageId = null;
         if (anchor >= 0) {
-            int index = anchor - messageRowOffset();
+            int index = messageIndex(anchor);
             if (index >= 0 && index < chatMessages.size()) {
                 anchorMessageId = chatMessages.get(index).getId();
             }
@@ -1321,8 +1292,7 @@ public class ChatChannelFragment extends BaseFragment {
         placeOutgoing();
         rebuildBubbles(retained);
         notifyRowsChanged();
-        // scrollToPositionWithOffset positions the decorated row. Preserve the message itself,
-        // even when the newly loaded page first establishes a divider above that very message.
+        // Restore the message itself even when a page adds a divider before it.
         boolean restoreAnchor = true;
         if (replace) {
             startLiveUpdates();
@@ -1356,17 +1326,13 @@ public class ChatChannelFragment extends BaseFragment {
         }
         if (restoreAnchor && anchorMessageId != null && manager != null) {
             int restored = indexOfMessage(anchorMessageId);
-            if (restored >= 0) manager.scrollToPositionWithOffset(messageRowOffset() + restored,
-                    anchorTop - separatorHeight(restored));
+            if (restored >= 0) manager.scrollToPositionWithOffset(messagePosition(restored), anchorTop);
         }
         showPending();
-        // A prepended or replaced window moves the rows; re-read the capsule so it never names the
-        // message that used to be on top.
-        updateFloatingDateIfShown();
         if (pendingJumpDay != 0) {
             int day = pendingJumpDay;
             pendingJumpDay = 0;
-            if (!replace) jumpToDay(day);
+            if (!replace && !newer && (!canLoadMorePast || !added.isEmpty())) jumpToDay(day);
         }
         if (replace) picks.clear();
     }
@@ -1387,6 +1353,7 @@ public class ChatChannelFragment extends BaseFragment {
         }
         bubbles.clear();
         bubbles.addAll(nextBubbles);
+        rebuildMessageRows();
         bodies.clear();
         bodies.addAll(nextBodies);
         bindReplyTarget();
@@ -1466,7 +1433,7 @@ public class ChatChannelFragment extends BaseFragment {
                 continue;
             }
             DiscourseImageBridge.INSTANCE.refreshVideoCovers(bubbles.get(index));
-            invalidateRow(messageRowOffset() + index);
+            invalidateRow(messagePosition(index));
         }
     }
 
@@ -1526,7 +1493,7 @@ public class ChatChannelFragment extends BaseFragment {
                     photo.updateButtonState(true);
                 }
             }
-            invalidateRow(messageRowOffset() + index);
+            invalidateRow(messagePosition(index));
         }
     }
 
@@ -1619,7 +1586,7 @@ public class ChatChannelFragment extends BaseFragment {
                     || DiscourseRows.userId(message.getUser().getUsername()) != senderId) {
                 continue;
             }
-            View view = manager.findViewByPosition(messageRowOffset() + index);
+            View view = manager.findViewByPosition(messagePosition(index));
             if (view != null) {
                 view.invalidate();
             }
@@ -1672,7 +1639,7 @@ public class ChatChannelFragment extends BaseFragment {
 
     private void scrollToNewest(boolean animated) {
         if (listView != null && listView.getAdapter() != null && chatMessages.size() > 0) {
-            final int target = messageRowOffset() + chatMessages.size() - 1;
+            final int target = messagePosition(chatMessages.size() - 1);
             if (animated && listView.getHeight() > 0) {
                 listView.stopScroll();
                 if (listView.getItemAnimator() != null) listView.getItemAnimator().endAnimations();
@@ -1694,7 +1661,7 @@ public class ChatChannelFragment extends BaseFragment {
                         }
                         listView.removeOnLayoutChangeListener(this);
                         if (!chatMessages.isEmpty()) {
-                            listView.scrollToPosition(messageRowOffset() + chatMessages.size() - 1);
+                            listView.scrollToPosition(messagePosition(chatMessages.size() - 1));
                             creditAfterLayout = true;
                         }
                     }
@@ -1734,7 +1701,7 @@ public class ChatChannelFragment extends BaseFragment {
             long id = chatMessages.get(index).getId();
             if (id > 0) {
                 if (id <= creditedId) return;
-                View row = listView.getLayoutManager().findViewByPosition(messageRowOffset() + index);
+                View row = listView.getLayoutManager().findViewByPosition(messagePosition(index));
                 if (!(row instanceof ChatMessageCell cell) || cell.getMessageObject() != bubbles.get(index)
                         || row.getTop() >= listView.getHeight() - listView.getPaddingBottom()
                         || row.getBottom() <= listView.getPaddingTop()) return;
@@ -1798,56 +1765,49 @@ public class ChatChannelFragment extends BaseFragment {
     // Floating date capsule
     // ---------------------------------------------------------------------------------------------
 
-    /**
-     * Sets the capsule to the chat date the top visible message itself carries
-     * (ChatActivity:16316-16325 reads {@code messageObject.messageOwner.date} of the topmost
-     * message child). Status, note and header rows are not messages, so the first message row at or
-     * below the top of the viewport is the one named. With no message row in front of the reader (a
-     * loading, failed, empty or session state) there is nothing to say and the capsule is left
-     * alone; it is cleared by {@link #clearFloatingDate()} where such a state begins.
-     */
-    private void updateFloatingDate() {
-        int date = topVisibleMessageDate();
-        if (floatingDateView == null || date == 0) {
+    /** ChatActivity:17212-17299. The incoming date pushes the old capsule above the clip edge,
+     * then the capsule stands in for the clipped date row even if scrolling stops there. */
+    private void updateFloatingDate(boolean scrolled) {
+        if (floatingDateView == null || listView == null || stateUi != null || bubbles.isEmpty()) return;
+        int edge = listView.getPaddingTop();
+        boolean pinned = false;
+        float offset = 0;
+        int date = 0;
+        int top = Integer.MAX_VALUE;
+        for (int i = 0; i < listView.getChildCount(); i++) {
+            View child = listView.getChildAt(i);
+            if (listView.getChildAdapterPosition(child) < 0) continue;
+            if (child instanceof ChatActionCell divider) {
+                divider.setVisiblePart(child.getY(), listView.getHeight());
+                divider.setAlpha(child.getY() <= edge ? 0f : 1f);
+                if (child.getY() <= edge && child.getBottom() > edge) pinned = true;
+                if (child.getY() > edge) {
+                    offset = Math.min(offset, child.getY() - edge - floatingDateView.getMeasuredHeight());
+                }
+            }
+            if (child.getBottom() <= edge || child.getTop() >= top) continue;
+            top = child.getTop();
+            if (child instanceof ChatActionCell divider) date = divider.getCustomDate();
+            else if (child instanceof ChatMessageCell cell) date = cell.getMessageObject().messageOwner.date;
+            else date = 0;
+        }
+        boolean wasPinned = dateAtEdge;
+        dateAtEdge = pinned;
+        floatingDateView.setTranslationY(edge - AndroidUtilities.dp(4) + offset);
+        if (date == 0) {
+            clearFloatingDate();
             return;
         }
-        // setCustomDate formats the same chat date a chat's own date separator shows, so a day and
-        // a year boundary change it by themselves.
-        floatingDateView.setCustomDate(date, false, false);
-    }
-
-    /** Re-reads the top message while the capsule is up, so a history prepend or edit stays true. */
-    private void updateFloatingDateIfShown() {
-        if (floatingDateView != null && floatingDateView.getTag() != null) {
-            updateFloatingDate();
+        floatingDateView.setCustomDate(date, false, true);
+        if (pinned) {
+            if (floatingDateAnimation != null) floatingDateAnimation.cancel();
+            floatingDateView.setTag(1);
+            floatingDateView.setAlpha(1f);
+        } else if (scrolled) {
+            showFloatingDate();
+        } else if (wasPinned) {
+            hideFloatingDate();
         }
-    }
-
-    /**
-     * The epoch of the message at the top of the viewport, or 0 when no message row is in front of
-     * the reader. The first visible adapter position is read fresh every time, so a prepended or
-     * appended window does not leave a stale index behind.
-     */
-    private int topVisibleMessageDate() {
-        if (stateUi != null || chatMessages.isEmpty()
-                || listView == null || !(listView.getLayoutManager() instanceof LinearLayoutManager)) {
-            return 0;
-        }
-        LinearLayoutManager manager = (LinearLayoutManager) listView.getLayoutManager();
-        int first = manager.findFirstVisibleItemPosition();
-        if (first == RecyclerView.NO_POSITION) {
-            return 0;
-        }
-        // A note row sits above the first message; the first message below it is the top one.
-        int index = Math.max(0, first - messageRowOffset());
-        if (index >= bubbles.size()) {
-            return 0;
-        }
-        MessageObject message = bubbles.get(index);
-        if (message == null || message.messageOwner == null) {
-            return 0;
-        }
-        return message.messageOwner.date;
     }
 
     /**
@@ -1884,7 +1844,7 @@ public class ChatChannelFragment extends BaseFragment {
 
     /** ChatActivity:13632-13658: the floating date leaves by the same 150 ms alpha set. */
     private void hideFloatingDate() {
-        if (floatingDateView == null || floatingDateView.getTag() == null) {
+        if (dateAtEdge || floatingDateView == null || floatingDateView.getTag() == null) {
             return;
         }
         floatingDateView.setTag(null);
@@ -1910,6 +1870,7 @@ public class ChatChannelFragment extends BaseFragment {
      * an empty window or a lost session must never leave the last date standing.
      */
     private void clearFloatingDate() {
+        dateAtEdge = false;
         if (floatingDateView == null) {
             return;
         }
@@ -2452,7 +2413,7 @@ public class ChatChannelFragment extends BaseFragment {
         int index = indexOfMessage(item.getId());
         if (index >= 0) {
             bubbles.get(index).messageOwner.send_state = MessageObject.MESSAGE_SEND_STATE_SEND_ERROR;
-            invalidateRow(messageRowOffset() + index);
+            invalidateRow(messagePosition(index));
         }
         dropLanded();
         if (!container.getChatOutbox().list(draftOwner).contains(item)) return;
@@ -2518,7 +2479,7 @@ public class ChatChannelFragment extends BaseFragment {
             MessageObject bubble = bubbles.get(index);
             bubble.messageOwner.id = (int) acceptedId;
             bubble.messageOwner.send_state = MessageObject.MESSAGE_SEND_STATE_SENT;
-            invalidateRow(messageRowOffset() + index);
+            invalidateRow(messagePosition(index));
             markNewestReadIfSeen();
         }
         if (index >= 0 && liveHolder == null) loadMessages(acceptedId, null, true, Landing.NEWEST);
@@ -2551,17 +2512,11 @@ public class ChatChannelFragment extends BaseFragment {
                 && bubbles.get(index - 1).dateKeyInt != bubbles.get(index).dateKeyInt;
     }
 
-    private int separatorHeight(int index) {
-        if (stateUi != null || index < 0 || index >= bubbles.size()) return 0;
-        return (startsDay(index) ? AndroidUtilities.dp(40) : 0)
-                + (chatMessages.get(index).getId() == firstUnreadId ? AndroidUtilities.dp(40) : 0);
-    }
-
-    /** The adapter row the unread bar sits above, or -1 when there is none on the list. */
+    /** The unread bar itself, or -1 when there is none on the list. */
     private int unreadRow() {
         if (firstUnreadId == 0 || stateUi != null) return -1;
         int index = indexOfMessage(firstUnreadId);
-        return index < 0 ? -1 : messageRowOffset() + index;
+        return index < 0 ? -1 : messagePosition(index) - 1;
     }
 
     /** What the bubble draws before the site has cooked the text: the text itself, as written. */
@@ -2669,11 +2624,11 @@ public class ChatChannelFragment extends BaseFragment {
         int index = indexOfMessage(id);
         if (index < 0 || listView == null) return;
         LinearLayoutManager manager = (LinearLayoutManager) listView.getLayoutManager();
-        manager.scrollToPositionWithOffset(messageRowOffset() + index, AndroidUtilities.dp(24));
+        manager.scrollToPositionWithOffset(messagePosition(index), AndroidUtilities.dp(24));
         listView.postOnAnimation(() -> {
             int current = indexOfMessage(id);
             if (current < 0 || isFinished) return;
-            View row = manager.findViewByPosition(messageRowOffset() + current);
+            View row = manager.findViewByPosition(messagePosition(current));
             if (row instanceof ChatMessageCell) ((ChatMessageCell) row).setHighlightedAnimated();
         });
     }
@@ -2911,23 +2866,26 @@ public class ChatChannelFragment extends BaseFragment {
      * begins, so the live tail and read position stay as they were.
      */
     private void jumpToDay(int dayStart) {
-        if (listView == null || bubbles.isEmpty()) return;
+        if (listView == null || bubbles.isEmpty() || picks.isActive()) return;
+        pendingJumpDay = 0;
         int index = 0;
         while (index < bubbles.size() && bubbles.get(index).messageOwner.date < dayStart) index++;
         if (index == bubbles.size()) return;
-        if (index == 0 && canLoadMorePast && !loadingOlder && pendingJumpDay == 0
-                && bubbles.get(0).messageOwner.date >= dayStart) {
+        if (index == 0 && canLoadMorePast && !loading && !sending && !loadingNewer) {
             pendingJumpDay = dayStart;
-            loadMessages(chatMessages.get(0).getId(), "past", false);
+            if (!loadingOlder) loadMessages(chatMessages.get(0).getId(), "past", false);
             return;
         }
         long id = chatMessages.get(index).getId();
         LinearLayoutManager manager = (LinearLayoutManager) listView.getLayoutManager();
-        manager.scrollToPositionWithOffset(messageRowOffset() + index, AndroidUtilities.dp(48));
+        listView.stopScroll();
+        clearFloatingDate();
+        int start = index == 0 ? messageRowOffset() : messagePosition(index - 1) + 1;
+        manager.scrollToPositionWithOffset(start, AndroidUtilities.dp(4));
         listView.postOnAnimation(() -> {
             int current = indexOfMessage(id);
             if (current < 0 || isFinished) return;
-            View row = manager.findViewByPosition(messageRowOffset() + current);
+            View row = manager.findViewByPosition(messagePosition(current));
             if (row instanceof ChatMessageCell) ((ChatMessageCell) row).setHighlightedAnimated();
         });
     }
@@ -3081,7 +3039,7 @@ public class ChatChannelFragment extends BaseFragment {
         for (TLRPC.User user : users.values()) {
             getMessagesController().putUser(user, true);
         }
-        invalidateRow(messageRowOffset() + index);
+        invalidateRow(messagePosition(index));
         fetchAvatars();
         refreshLocalCandidates();
     }
@@ -3096,17 +3054,17 @@ public class ChatChannelFragment extends BaseFragment {
         PreparedPostBody body = prepareBody(message);
         bodies.add(body);
         bubbles.add(buildBubble(message, body));
+        int position = messageRowOffset() + appendMessageRow();
         fetchMessageMedia(bodies.size() - 1);
         for (TLRPC.User user : users.values()) {
             getMessagesController().putUser(user, true);
         }
         MessageAdapter adapter = messageAdapter();
         if (adapter != null && stateUi == null) {
-            int position = messageRowOffset() + bubbles.size() - 1;
-            adapter.notifyItemInserted(position);
+            adapter.notifyItemRangeInserted(position, adapter.getItemCount() - position);
             // The run boundary above the new message may have changed: its bottom pin is recomputed.
             if (chatMessages.size() >= 2 && joinsPrevious(chatMessages.size() - 1)) {
-                invalidateRow(messageRowOffset() + bubbles.size() - 2);
+                invalidateRow(messagePosition(bubbles.size() - 2));
             }
         }
         fetchAvatars();
@@ -3138,6 +3096,9 @@ public class ChatChannelFragment extends BaseFragment {
         if (index < 0) {
             return;
         }
+        int removedPosition = messagePosition(index);
+        boolean changesDivider = startsDay(index) || index + 1 < bubbles.size() && startsDay(index + 1)
+                || deletedId == firstUnreadId;
         ChatMessage removed = chatMessages.remove(index);
         seenIds.remove(removed.getId());
         bubbles.remove(index);
@@ -3154,18 +3115,22 @@ public class ChatChannelFragment extends BaseFragment {
         if (index < bodies.size()) {
             bodies.remove(index);
         }
+        rebuildMessageRows();
+        refreshLocalCandidates();
         MessageAdapter adapter = messageAdapter();
         if (adapter != null && stateUi == null) {
-            adapter.notifyItemRemoved(messageRowOffset() + index);
-            listView.invalidateItemDecorations();
+            if (changesDivider) {
+                adapter.notifyDataSetChanged();
+                return;
+            }
+            adapter.notifyItemRemoved(removedPosition);
             if (index > 0) {
-                invalidateRow(messageRowOffset() + index - 1);
+                invalidateRow(messagePosition(index - 1));
             }
             if (index < bubbles.size()) {
-                invalidateRow(messageRowOffset() + index);
+                invalidateRow(messagePosition(index));
             }
         }
-        refreshLocalCandidates();
     }
 
     /** The adapter, when the list has one; null before the screen is built. */
@@ -3186,7 +3151,7 @@ public class ChatChannelFragment extends BaseFragment {
         if (view instanceof ChatMessageCell) {
             ChatMessageCell cell = (ChatMessageCell) view;
             cell.forceResetMessageObject();
-            int index = adapterPosition - messageRowOffset();
+            int index = messageIndex(adapterPosition);
             cell.setMessageObject(bubbles.get(index), null,
                     joinsPrevious(index + 1), joinsPrevious(index), false);
             view.requestLayout();
@@ -3536,18 +3501,57 @@ public class ChatChannelFragment extends BaseFragment {
         return hasNoteRow() ? 1 : 0;
     }
 
+    // Store message positions without the optional channel note. A binary search miss gives
+    // the message immediately after a date or unread row, without treating either as a message.
+    private void rebuildMessageRows() {
+        messageRows.clear();
+        while (messageRows.size() < bubbles.size()) appendMessageRow();
+    }
+
+    private int appendMessageRow() {
+        int index = messageRows.size();
+        int start = index == 0 ? 0 : messageRows.get(index - 1) + 1;
+        messageRows.add(start + (startsDay(index) ? 1 : 0)
+                + (chatMessages.get(index).getId() == firstUnreadId ? 1 : 0));
+        return start;
+    }
+
+    private int messagePosition(int index) {
+        return messageRowOffset() + messageRows.get(index);
+    }
+
+    private int messageIndex(int position) {
+        return java.util.Collections.binarySearch(messageRows, position - messageRowOffset());
+    }
+
+    private int firstMessagePosition(LinearLayoutManager manager) {
+        int first = manager.findFirstVisibleItemPosition();
+        if (first < 0 || messageRows.isEmpty()) return RecyclerView.NO_POSITION;
+        int index = messageIndex(first);
+        return index >= 0 ? first : messagePosition(~index);
+    }
+
     private class MessageAdapter extends RecyclerListView.SelectionAdapter {
 
         @Override
         public long getItemId(int position) {
-            int index = position - messageRowOffset();
-            return index >= 0 && index < chatMessages.size() ? chatMessages.get(index).getId() : RecyclerView.NO_ID;
+            if (stateUi != null || position < messageRowOffset()) return RecyclerView.NO_ID;
+            int index = messageIndex(position);
+            if (index >= 0) return chatMessages.get(index).getId();
+            return position == unreadRow() ? Long.MIN_VALUE : Long.MIN_VALUE + 1L + bubbles.get(~index).dateKeyInt;
         }
 
         @NonNull
         @Override
         public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
             Context context = parent.getContext();
+            if (viewType == TYPE_DATE || viewType == TYPE_UNREAD) {
+                View cell = viewType == TYPE_DATE ? new ChatActionCell(context, false, new DatePillThemeProvider())
+                        : new org.telegram.ui.Cells.ChatUnreadCell(context, resourceProvider);
+                cell.setLayoutParams(new RecyclerView.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                return new RecyclerListView.Holder(cell);
+            }
             if (viewType == TYPE_NOTE || viewType == TYPE_STATE) {
                 TextInfoPrivacyCell cell = new TextInfoPrivacyCell(context, resourceProvider);
                 cell.setLayoutParams(new RecyclerView.LayoutParams(
@@ -3581,7 +3585,17 @@ public class ChatChannelFragment extends BaseFragment {
                 }
                 return;
             }
-            int index = position - messageRowOffset();
+            int index = messageIndex(position);
+            if (holder.itemView instanceof ChatActionCell date) {
+                date.setAlpha(1f);
+                date.setInvalidateColors(true);
+                date.setCustomDate(bubbles.get(~index).messageOwner.date, false, false);
+                return;
+            }
+            if (holder.itemView instanceof org.telegram.ui.Cells.ChatUnreadCell unread) {
+                unread.setText("未读消息");
+                return;
+            }
             if (index < 0 || index >= bubbles.size()) {
                 return;
             }
@@ -3604,7 +3618,8 @@ public class ChatChannelFragment extends BaseFragment {
             if (hasNoteRow() && position == 0) {
                 return TYPE_NOTE;
             }
-            return TYPE_MESSAGE;
+            if (messageIndex(position) >= 0) return TYPE_MESSAGE;
+            return position == unreadRow() ? TYPE_UNREAD : TYPE_DATE;
         }
 
         @Override
@@ -3612,7 +3627,7 @@ public class ChatChannelFragment extends BaseFragment {
             if (stateUi != null) {
                 return 1;
             }
-            return messageRowOffset() + bubbles.size();
+            return messageRows.isEmpty() ? messageRowOffset() : messagePosition(messageRows.size() - 1) + 1;
         }
 
         @Override

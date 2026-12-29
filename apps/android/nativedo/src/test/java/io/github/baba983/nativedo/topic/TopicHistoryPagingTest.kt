@@ -1,5 +1,6 @@
 package io.github.baba983.nativedo.topic
 
+import android.view.MotionEvent
 import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
@@ -80,6 +81,7 @@ internal class TopicHistoryPagingTest {
     @get:org.junit.Rule val harness = UpstreamUiHarness()
     private val site = FakeDiscourseSite()
     private var totalFloors = 70
+    private var dayOfFloor: (Int) -> Int = { it % 9 + 1 }
     private val artifacts: java.io.File = java.io.File(repoRoot(), ".amp/in/artifacts/topic-history")
 
     private fun repoRoot(): java.io.File {
@@ -135,6 +137,40 @@ internal class TopicHistoryPagingTest {
         val ids = floorsOf(fragment).map { it.id }
         assertEquals("no earlier post was overwritten", ids.sorted().distinct(), ids)
         harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun tappingTheFloatingDateFindsTheFirstPostAcrossTheWindowSeam() {
+        dayOfFloor = { if (it < 27) 1 else 2 }
+        serveResumeSite()
+        val fragment = openResumeWindow()
+        val list = listView()!!
+        harness.idleClock(400)
+        harness.layoutApp()
+        val time = android.os.SystemClock.uptimeMillis()
+        list.dispatchTouchEvent(MotionEvent.obtain(time, time, MotionEvent.ACTION_DOWN, list.width / 2f, list.height * .5f, 0))
+        list.dispatchTouchEvent(MotionEvent.obtain(time, time + 60, MotionEvent.ACTION_MOVE, list.width / 2f, list.height * .4f, 0))
+        harness.idleClock(200)
+        list.dispatchTouchEvent(MotionEvent.obtain(time, time + 200, MotionEvent.ACTION_CANCEL, 0f, 0f, 0))
+        val pill = field(fragment, "floatingDate") as org.telegram.ui.Cells.ChatActionCell
+        harness.renderAppFrame("topic-date-tap", 0)
+        assertTrue(pill.alpha > .5f)
+        assertEquals(WINDOW_FLOOR_FIRST, firstFloor(fragment))
+        val tap = android.os.SystemClock.uptimeMillis()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            pill.dispatchTouchEvent(MotionEvent.obtain(tap, tap + action * 40, action, pill.width / 2f, pill.height / 2f, 0))
+        }
+        harness.await("the day starts in the previous page") { firstFloor(fragment) == 16 }
+        harness.layoutApp()
+        val first = bubbleFloorsOf(fragment).indices.first {
+            !isDividerRow(fragment, it) && floorsOf(fragment)[bubbleFloorsOf(fragment)[it]].postNumber == 27
+        }
+        val row = list.layoutManager!!.findViewByPosition(first) as ChatMessageCell
+        val date = list.layoutManager!!.findViewByPosition(first - 1) as org.telegram.ui.Cells.ChatActionCell
+        assertTrue(date.top in list.paddingTop..list.paddingTop + date.height)
+        assertEquals(date.bottom, row.top)
+        assertEquals(0f, pill.alpha, .01f)
+        harness.renderApp("topic-date-landed")
     }
 
     /**
@@ -1088,7 +1124,7 @@ internal class TopicHistoryPagingTest {
             put("username", "reader$floor")
             put("name", "Reader $floor")
             put("reply_count", 0)
-            put("created_at", "2024-01-0${(floor % 9) + 1}T10:00:00.000Z")
+            put("created_at", "2024-01-0${dayOfFloor(floor)}T10:00:00.000Z")
             // Tall enough that a whole window does not fit on screen: the reader has somewhere to
             // scroll up to, so a backward prefetch is the thing that keeps a window from being the
             // end of the topic, and the forward prefetch is not spuriously reached.
