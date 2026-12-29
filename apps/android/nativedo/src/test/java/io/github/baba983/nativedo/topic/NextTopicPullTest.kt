@@ -457,6 +457,41 @@ internal class NextTopicPullTest {
     }
 
     @Test
+    fun destroyingTheTopicDuringReleaseDropsTheHandoff() {
+        serveWholeTopicWithSuggestions()
+        serveNextTopic()
+        val fragment = openTopic()
+        awaitWholeStream(fragment)
+        settleAtTheEnd()
+        assertTrue(dragUp(1400f, MotionEvent.ACTION_UP) > PULL_THRESHOLD_PX)
+        harness.idleClock(40)
+        fragment.onFragmentDestroy()
+        harness.idleClock(500)
+        assertTrue(site.requestPaths.none { it == "t/$NEXT_TOPIC_ID.json" })
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun disabledAnimationsCompleteReleaseWithoutWaitingForAFrame() {
+        serveWholeTopicWithSuggestions()
+        val fragment = openTopic()
+        awaitWholeStream(fragment)
+        settleAtTheEnd()
+        val scale = android.animation.ValueAnimator::class.java.getMethod("setDurationScale", Float::class.java)
+        val previous = android.animation.ValueAnimator.getDurationScale()
+        scale.invoke(null, 0f)
+        try {
+            var releases = 0
+            postList().pullDrawable().finishRelease { releases++ }
+            assertEquals(1, releases)
+            harness.idleClock(300)
+            assertEquals(1, releases)
+        } finally {
+            scale.invoke(null, previous)
+        }
+    }
+
+    @Test
     fun aSecondReleaseWhileTheFirstIsOpeningOpensOnlyOneTopic() {
         serveWholeTopicWithSuggestions()
         serveNextTopic()
@@ -478,10 +513,16 @@ internal class NextTopicPullTest {
             )
         }
         assertTrue("the pull is past the threshold", pullingOffset() > PULL_THRESHOLD_PX)
+        writeVisual("next-topic-armed")
+        harness.idleClock(100)
         list.dispatchTouchEvent(MotionEvent.obtain(downTime, time + 16, MotionEvent.ACTION_UP, x, startY - 1440f, 0))
         // A second let-go before the first has opened anything must not open a second screen.
         list.dispatchTouchEvent(MotionEvent.obtain(downTime, time + 32, MotionEvent.ACTION_UP, x, startY - 1440f, 0))
 
+        // The 120ms text swap has ended, but the release handoff started only 80ms ago.
+        harness.idleClock(80)
+        assertEquals(TOPIC_ID, topicIdOnTop())
+        writeVisual("next-topic-handoff")
         harness.idleClock(900)
         harness.await("the suggested topic to be read") {
             site.requestPaths.contains("t/$NEXT_TOPIC_ID.json")

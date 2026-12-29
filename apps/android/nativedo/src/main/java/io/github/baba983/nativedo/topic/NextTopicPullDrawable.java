@@ -3,6 +3,9 @@ package io.github.baba983.nativedo.topic;
 
 import static org.telegram.messenger.AndroidUtilities.dp;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ValueAnimator;
 import android.graphics.Canvas;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.LayerDrawable;
@@ -15,7 +18,6 @@ import android.view.View;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.Components.AnimatedFloat;
 import org.telegram.ui.Components.AnimatedTextView.AnimatedTextDrawable;
 import org.telegram.ui.Components.CrossfadeDrawable;
 import org.telegram.ui.Components.CubicBezierInterpolator;
@@ -33,7 +35,8 @@ final class NextTopicPullDrawable {
     private final Drawable background;
     private final Text title = new Text("", 14, AndroidUtilities.bold());
     private final AnimatedTextDrawable hint = new AnimatedTextDrawable(true, true, true);
-    private final AnimatedFloat transition;
+    private ValueAnimator transition;
+    private float change;
     private CrossfadeDrawable icon;
     private int iconColor;
     private int width;
@@ -45,17 +48,11 @@ final class NextTopicPullDrawable {
         this.list = list;
         // The list has no blur behind the service tint, so give small text a second layer of contrast.
         background = new LayerDrawable(new Drawable[]{fill, Theme.createServiceDrawable(dp(20), list, list)});
-        transition = new AnimatedFloat(0f, list, 0, 250, CubicBezierInterpolator.EASE_OUT_BACK);
         hint.setTextSize(dp(13));
         hint.setGravity(Gravity.CENTER);
         hint.setAllowCancel(true);
         hint.setAnimationProperties(.5f, 0, 120, CubicBezierInterpolator.DEFAULT);
         hint.setOnWidthUpdatedListener(list::invalidate);
-        hint.setOnAnimationFinishListener(() -> {
-            Runnable finish = pending;
-            pending = null;
-            if (finish != null) finish.run();
-        });
     }
 
     void setTarget(CharSequence value) {
@@ -73,9 +70,8 @@ final class NextTopicPullDrawable {
     }
 
     void draw(Canvas canvas, View parent, float anchorY, float progress, float alpha) {
-        if (pending == null && armed != (progress >= 1f)) {
-            armed = !armed;
-            hint.setText(armed ? RELEASE : SWIPE, true, !armed);
+        if (armed != (progress >= 1f)) {
+            moveTo(!armed, null);
             long now = SystemClock.uptimeMillis();
             if (now - lastHaptic > 100) {
                 parent.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
@@ -92,7 +88,6 @@ final class NextTopicPullDrawable {
                     Theme.getThemedDrawable(parent.getContext(), R.drawable.news_arrow_up, color),
                     Theme.getThemedDrawable(parent.getContext(), R.drawable.msg_text_check, color));
         }
-        float change = transition.set(armed);
         icon.setProgress(Math.max(0f, Math.min(1f, change)));
         int cx = width / 2;
         int top = -offset - Math.round(dp(40) * Math.max(0f, change - 1f));
@@ -119,19 +114,54 @@ final class NextTopicPullDrawable {
         if (pending != null) return;
         // UP can arrive before dispatchDraw has seen the last MOVE.
         setWidth(list.getWidth());
-        if (!armed) {
-            armed = true;
-            hint.setText(RELEASE, true, false);
+        moveTo(true, navigate);
+    }
+
+    // ChatPullingDownDrawable.runOnAnimationFinish settles the current bounce, not the hint.
+    private void moveTo(boolean release, Runnable navigate) {
+        cancelTransition();
+        armed = release;
+        boolean animate = RowsAdapter.animationsEnabled();
+        hint.setText(armed ? RELEASE : SWIPE, animate, !armed);
+        float target = armed ? 1f : 0f;
+        if (!animate || change == target) {
+            change = target;
+            list.invalidate();
+            if (navigate != null) navigate.run();
+            return;
         }
-        if (hint.isAnimating()) pending = navigate;
-        else navigate.run();
+        pending = navigate;
+        transition = ValueAnimator.ofFloat(change, target);
+        transition.setDuration(navigate == null ? 250 : 120);
+        transition.setInterpolator(navigate == null ? CubicBezierInterpolator.EASE_OUT_BACK : CubicBezierInterpolator.DEFAULT);
+        transition.addUpdateListener(animation -> {
+            change = (float) animation.getAnimatedValue();
+            list.invalidate();
+        });
+        transition.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                transition = null;
+                Runnable finish = pending;
+                pending = null;
+                if (finish != null) finish.run();
+            }
+        });
+        transition.start();
+    }
+
+    private void cancelTransition() {
+        if (transition == null) return;
+        pending = null;
+        transition.removeAllListeners();
+        transition.cancel();
+        transition = null;
     }
 
     void reset() {
-        transition.force(false);
+        cancelTransition();
+        change = 0f;
         if (!armed && !hint.isAnimating()) return;
-        // Cancelling AnimatedTextDrawable also delivers its end listener.
-        pending = null;
         armed = false;
         hint.setText(SWIPE, false);
     }
