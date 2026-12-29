@@ -69,12 +69,26 @@ case ${1:-desktop} in
         fi
         gradle+=(--max-workers=1 '-Dorg.gradle.jvmargs=-Xmx1536m -XX:+UseSerialGC -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8')
         jobs=2
+      elif [[ -x $launcher ]]; then
+        # Use the same compiler fingerprint as the seed on larger orbs too.
+        jobs=$(nproc)
       fi
       if (( jobs )); then
         "${gradle[@]}" ':TMessagesProj:configureCMakeDebug[arm64-v8a]'
         native=("$project"/TMessagesProj/.cxx/Debug/*/arm64-v8a/build.ninja)
         [[ ${#native[@]} == 1 && -f ${native[0]} ]] || { echo 'Expected one ARM64 CMake configuration' >&2; exit 1; }
+        # Both launchers use the same immutable NDK binary. Hash it once per
+        # Ninja invocation instead of reading 129 MiB for each translation unit.
+        clang="$sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
+        cmake_files="${native[0]%/*}/CMakeFiles"
+        if [[ $clang -ef $clang++ ]] &&
+            grep -Fxq "set(CMAKE_C_COMPILER \"$clang\")" "$cmake_files"/*/CMakeCCompiler.cmake &&
+            grep -Fxq "set(CMAKE_CXX_COMPILER \"$clang++\")" "$cmake_files"/*/CMakeCXXCompiler.cmake; then
+          fingerprint=$(sha256sum "$clang")
+          export CCACHE_COMPILERCHECK="string:${fingerprint%% *}"
+        fi
         "$sdk/cmake/3.22.1/bin/ninja" -C "${native[0]%/*}" -j "$jobs" tmessages.49 twidget
+        export CCACHE_COMPILERCHECK=content
         if [[ $1 == seed-cache ]]; then
           # Warm the compilation and dex graphs without packaging or signing.
           "${gradle[@]}" :nativedo:mergeExtDexDebug :nativedo:mergeLibDexDebug :nativedo:mergeProjectDexDebug \

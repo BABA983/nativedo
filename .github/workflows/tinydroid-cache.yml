@@ -36,6 +36,8 @@ jobs:
           GRADLE_USER_HOME: ${{ runner.temp }}/tinydroid-gradle
         run: |
           scripts/telegram-deps.sh
+          # Match orb setup: Telegram generates a different BETA_URL when this file is absent.
+          printf 'sdk.dir=%s\n' "$ANDROID_HOME" > apps/android/telegram/local.properties
           scripts/tinydroid.sh seed-cache
           mv "$GRADLE_USER_HOME/caches/modules-2" ~/.cache/nativedo/gradle-v1/
       - uses: actions/upload-artifact@v4

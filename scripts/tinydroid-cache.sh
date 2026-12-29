@@ -20,10 +20,20 @@ if [[ $1 != prepare && ! -d $cache ]]; then
     --jq '.workflow_runs[0] | select(.head_repository.full_name == "BABA983/nativedo" and .path == ".github/workflows/tinydroid-cache.yml") | .id')
   [[ $run =~ ^[0-9]+$ ]] || exit 1
   artifact=$(timeout 15 gh api "$api/runs/$run/artifacts" \
-    --jq ".artifacts[] | select(.name == \"$name\" and .expired == false) | [.id, .digest] | @tsv")
-  read -r id digest <<<"$artifact"
-  [[ $id =~ ^[0-9]+$ && $digest =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
-  timeout 180 gh api "$api/artifacts/$id/zip" >"$tmp/cache.zip"
+    --jq ".artifacts[] | select(.name == \"$name\" and .expired == false) | [.id, .digest, .size_in_bytes] | @tsv")
+  read -r id digest size <<<"$artifact"
+  [[ $id =~ ^[0-9]+$ && $digest =~ ^sha256:[0-9a-f]{64}$ && $size =~ ^[1-9][0-9]*$ ]] || exit 1
+  # A single transfer takes over a minute on small orbs. Verify the complete
+  # archive before extraction, including when a server ignores a Range header.
+  for i in 0 1 2 3; do
+    range="$((size*i/4))-$((size*(i+1)/4-1))"
+    timeout 90 gh api -H "Range: bytes=$range" "$api/artifacts/$id/zip" >"$tmp/part$i" &
+    pids[i]=$!
+  done
+  failed=0
+  for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+  (( ! failed )) || exit 1
+  cat "$tmp"/part* >"$tmp/cache.zip"
   echo "${digest#sha256:}  $tmp/cache.zip" | sha256sum -c -
   # Only Gradle task keys, dependency files/metadata or ccache entries. No
   # init scripts, properties, lock files or project-local incremental state.

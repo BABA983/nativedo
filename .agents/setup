@@ -52,15 +52,6 @@ if [[ -x "$REPO_ROOT/scripts/telegram-deps.sh" ]]; then
   trap 'kill "$deps_pid" 2>/dev/null || true' EXIT
 fi
 
-# Download only. A snapshot can serve many orbs; never run Gradle or sign here.
-cache_pid=""
-if command -v gh >/dev/null && [[ -x "$REPO_ROOT/scripts/tinydroid.sh" ]]; then
-  log "Prefetching optional TinyDroid build caches"
-  timeout -k 5s 110s "$REPO_ROOT/scripts/tinydroid.sh" prefetch &
-  cache_pid=$!
-  trap 'kill "$cache_pid" "$deps_pid" 2>/dev/null || true' EXIT
-fi
-
 # --- System packages ---------------------------------------------------------
 # AGP 9.5 and Kotlin 2.2 both target JVM 17, so a JDK 17+ is required.
 need_jdk=1
@@ -221,10 +212,15 @@ if [[ -n "$deps_pid" ]]; then
     grep -E '^(FAIL|ERROR)' "$deps_log" || tail -n 5 "$deps_log"
   fi
 fi
-if [[ -n "$cache_pid" ]] && ! wait "$cache_pid"; then
-  log "TinyDroid cache prefetch incomplete; run will retry missing caches"
-fi
 trap - EXIT
+
+# Actions artifacts require thread credentials, unavailable during setup. Prime
+# public plugin dependencies and build logic only; no app tasks or signing.
+log "Preparing Gradle plugins for the orb snapshot"
+if ! timeout -k 10s 360s "$GRADLE_PROJECT/gradlew" -p "$GRADLE_PROJECT" \
+    --no-daemon --quiet help >/dev/null 2>&1; then
+  log "Gradle plugin preparation skipped; the first build will resolve plugins"
+fi
 
 # --- Repo git hooks ----------------------------------------------------------
 # .githooks/pre-commit runs the Telegram hook guard, so agent commits are
