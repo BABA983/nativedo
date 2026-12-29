@@ -22,6 +22,10 @@ apply from: 'telegram-app-resources.gradle'
 // `kotlin` extension. The serialization plugin stays explicit.
 apply plugin: 'org.jetbrains.kotlin.plugin.serialization'
 
+if (project.findProperty('nativedo.fakeSite') == 'true') {
+    apply from: 'fixture-probe.gradle'
+}
+
 // --- Shared signing key ------------------------------------------------------
 // Every builder (Mac, another PC, orb, CI) has to sign with the same key: a package signed by
 // another machine's key cannot replace an install in place, and the installer reports

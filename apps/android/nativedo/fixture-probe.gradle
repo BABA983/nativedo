@@ -1,0 +1,81 @@
+// Only the .fixture APK. Never change :TMessagesProj's outputs (shared with normal builds).
+import com.android.build.api.instrumentation.*
+import groovy.transform.CompileStatic
+import org.objectweb.asm.*
+import org.objectweb.asm.tree.*
+
+android.sourceSets.debug.java.srcDir('src/fixture/java')
+androidComponents.onVariants(androidComponents.selector().withBuildType('debug')) { variant ->
+    variant.instrumentation.transformClassesWith(TelegramProbeFactory, InstrumentationScope.ALL) {}
+}
+
+@CompileStatic
+abstract class TelegramProbeFactory implements AsmClassVisitorFactory<InstrumentationParameters.None> {
+    static final String MANAGER = 'org/telegram/tgnet/ConnectionsManager'
+    static final String DB = 'org/telegram/SQLite/SQLiteDatabase'
+    static final String APP = 'io/github/baba983/nativedo/app/NativeDoApplication'
+    static final String PROBE = 'io/github/baba983/nativedo/fixture/TelegramProbe'
+
+    boolean isInstrumentable(ClassData data) {
+        return data.className.replace('.', '/') in [MANAGER, DB, APP, PROBE]
+    }
+
+    ClassVisitor createClassVisitor(ClassContext context, ClassVisitor next) {
+        return new ClassNode(Opcodes.ASM9) {
+            @Override void visitEnd() {
+                TelegramProbeFactory.instrument(this)
+                accept(next)
+            }
+        }
+    }
+
+    static void instrument(ClassNode node) {
+        // RegisterNatives needs the original names and descriptors. Keep those declarations
+        // private and redirect both pinned callers and the negative controls before JNI.
+        Set<String> redirected = new HashSet<>()
+        for (MethodNode method : node.methods) {
+            if (node.name == APP && method.name == 'onCreate') {
+                InsnList start = new InsnList()
+                start.add(new VarInsnNode(Opcodes.ALOAD, 0))
+                start.add(new MethodInsnNode(Opcodes.INVOKESTATIC, PROBE, 'start', '(Landroid/app/Application;)V'))
+                method.instructions.insert(start)
+            }
+            if (node.name == MANAGER && method.name in ['native_init', 'native_sendRequest']) {
+                method.access = Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC | Opcodes.ACC_NATIVE
+            }
+            for (AbstractInsnNode insn : method.instructions) {
+                if (insn instanceof MethodInsnNode && insn.owner == MANAGER &&
+                        insn.name in ['native_init', 'native_sendRequest']) {
+                    redirected.add(insn.name)
+                    insn.owner = PROBE
+                }
+            }
+            // Like the Shadow, stop the async funnel before enqueue. Sync sends still
+            // reach the independently guarded native_sendRequest boundary.
+            if (node.name == MANAGER && method.name == 'sendRequest' &&
+                    Type.getArgumentTypes(method.desc).length == 9) {
+                replace(method, 'request', '()I', Opcodes.IRETURN)
+                redirected.add('request')
+            }
+            if (node.name == DB && method.name == 'opendb') {
+                replace(method, 'open', '()J', Opcodes.LRETURN)
+                redirected.add('open')
+            }
+        }
+        if ((node.name == MANAGER && redirected != ['native_init', 'native_sendRequest', 'request'].toSet()) ||
+                (node.name == DB && !redirected.contains('open'))) {
+            throw new GradleException("Telegram service boundaries changed in ${node.name}: $redirected")
+        }
+    }
+
+    static void replace(MethodNode method, String name, String descriptor, int opcode) {
+        method.access &= ~Opcodes.ACC_NATIVE
+        method.instructions.clear()
+        method.tryCatchBlocks.clear()
+        method.localVariables?.clear()
+        method.instructions.add(new MethodInsnNode(Opcodes.INVOKESTATIC, PROBE, name, descriptor))
+        method.instructions.add(new InsnNode(opcode))
+        method.maxStack = 2
+        method.maxLocals = 1 + Type.getArgumentTypes(method.desc).length
+    }
+}
