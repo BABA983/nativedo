@@ -452,6 +452,13 @@ public class TopicListFragment extends BaseFragment
             }
 
             @Override
+            public boolean canScrollHorizontally(int direction) {
+                // As in NewsActivity, let canParentTabsSlide decide by direction. Otherwise
+                // ViewPagerFixed.findScrollingChild sees a previous category and skips both ways.
+                return !hasMainTabs && super.canScrollHorizontally(direction);
+            }
+
+            @Override
             protected boolean canScroll(MotionEvent event) {
                 ContentView frame = (ContentView) getParent();
                 return stripHasTabs && !searching && !tabsView.isEditing() && !tabsView.isAnimatingIndicator()

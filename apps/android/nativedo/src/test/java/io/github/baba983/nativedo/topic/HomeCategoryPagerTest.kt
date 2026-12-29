@@ -365,6 +365,97 @@ internal class HomeCategoryPagerTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    private fun openLastCategory(): View {
+        val data = org.json.JSONObject(harness.fixture("categories.json"))
+        val categories = data.getJSONObject("category_list").getJSONArray("categories")
+        while (categories.length() > 1) categories.remove(1)
+        site.serveJson("categories.json", data.toString())
+        harness.bootApp()
+        harness.await("all and feedback") { tabIds() == listOf(0, 2) && rowCount() == 30 }
+        tapTab(2)
+        harness.idleClock(500)
+        harness.layoutApp()
+        return harness.topFragment()!!.fragmentView
+    }
+
+    @Test
+    fun lastCategoryYieldsOnlyTheOutwardDragToMessages() {
+        val root = openLastCategory()
+        harness.await("feedback") { rowCount() == 20 }
+        val width = root.width.toFloat()
+        drag(root, width * .2f, width * .85f)
+        harness.idleClock(700)
+        assertEquals(0, strip()!!.currentTabId)
+        drag(root, width * .85f, width * .2f)
+        harness.idleClock(700)
+        assertEquals(2, strip()!!.currentTabId)
+        val homePage = fragment().fragmentView.parent as View
+        swipe(root, width * .85f, width * .65f, release = false)
+        assertTrue("the root page follows the drag", homePage.translationX < 0f)
+        val cancel = MotionEvent.obtain(0, 144, MotionEvent.ACTION_CANCEL, width * .65f, harness.height * .45f, 0)
+        root.dispatchTouchEvent(cancel)
+        cancel.recycle()
+        harness.idleClock(700)
+        assertEquals(0f, homePage.translationX, .01f)
+        assertEquals(2, strip()!!.currentTabId)
+        drag(root, width * .85f, width * .2f)
+        harness.idleClock(700)
+        assertEquals("MessageCenterFragment", harness.visibleFragmentName())
+        harness.assertNoTelegramSideEffects()
+    }
+
+    private fun openFailedLastCategory(): View {
+        site.serveResponse("c/feedback/2/l/latest.json") { MockResponse().setResponseCode(500) }
+        val root = openLastCategory()
+        harness.await("failed feedback") { (pager().currentView as TopicListFragment.ViewPage).emptyView.isShown }
+        return root
+    }
+
+    @Test
+    fun aFailedLastCategoryStillYieldsToMessages() {
+        val root = openFailedLastCategory()
+        drag(root, root.width * .85f, root.width * .2f)
+        harness.idleClock(700)
+        assertEquals("MessageCenterFragment", harness.visibleFragmentName())
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun aShortFlingOnTheFailedLastCategoryReachesMessages() {
+        val root = openFailedLastCategory()
+        // Below the pager's one-third distance threshold, only velocity can commit the switch.
+        swipe(root, root.width * .8f, root.width * .52f, steps = 5, stepMs = 8, release = true)
+        harness.idleClock(700)
+        assertEquals("MessageCenterFragment", harness.visibleFragmentName())
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun lastCategoryTitleYieldsToMessagesUnlessEditingOrSearching() {
+        site.serveJson("u/recent-searches.json", """{"success":"OK","recent_searches":[]}""")
+        val root = openLastCategory()
+        harness.await("feedback") { rowCount() == 20 }
+        val home = fragment()
+        fun slideTitle() {
+            swipe(root, root.width * .8f, root.width * .2f, release = true, startY = home.actionBar.height * .6f)
+            harness.idleClock(700)
+        }
+        strip()!!.setIsEditing(true)
+        slideTitle()
+        assertSame(home, harness.visibleFragment())
+        strip()!!.setIsEditing(false)
+        home.actionBar.createMenu().getItem(TopicListFragment.SEARCH_ITEM).performClick()
+        harness.idleClock(500)
+        assertTrue((fragmentField("searchContainer") as View).isShown)
+        slideTitle()
+        assertSame(home, harness.visibleFragment())
+        assertFalse(home.onBackPressed(true))
+        harness.idleClock(500)
+        slideTitle()
+        assertEquals("MessageCenterFragment", harness.visibleFragmentName())
+        harness.assertNoTelegramSideEffects()
+    }
+
     /**
      * A horizontal drag on the list moves to the neighbouring category (and back): the strip's
      * indicator follows the finger and the page pair settles on the neighbour. The failure: the
@@ -854,8 +945,8 @@ internal class HomeCategoryPagerTest {
      * ACTION_UP is sent but the looper is *not* drained afterwards, so a test can sample the
      * settle the release starts frame by frame.
      */
-    private fun swipe(view: View, fromX: Float, toX: Float, steps: Int = 8, stepMs: Long = 16, release: Boolean) {
-        val startY = harness.height * 0.45f
+    private fun swipe(view: View, fromX: Float, toX: Float, steps: Int = 8, stepMs: Long = 16,
+                      release: Boolean, startY: Float = harness.height * 0.45f) {
         fun event(action: Int, x: Float, time: Long): MotionEvent =
             MotionEvent.obtain(0L, time, action, x, startY, 0)
         view.dispatchTouchEvent(event(MotionEvent.ACTION_DOWN, fromX, 0L))
