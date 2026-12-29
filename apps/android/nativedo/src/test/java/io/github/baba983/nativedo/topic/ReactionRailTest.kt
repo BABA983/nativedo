@@ -483,7 +483,7 @@ internal class ReactionRailTest {
         assertTrue("the dim fades in", dim.alpha > 0f && dim.alpha < 1f)
         harness.idleClock(450)
         assertEquals(1f, dim.alpha, 0.001f)
-        assertTrue("the first ordinary row has focus", latestItemOptionsMenu(harness.activity).first().isFocused)
+        assertFalse("a touch must not highlight Copy", latestItemOptionsMenu(harness.activity).first().isFocusableInTouchMode)
         val firstScrim = findRail(first)!!.parent as View
         firstScrim.dispatchKeyEvent(android.view.KeyEvent(
             android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_BACK))
@@ -522,7 +522,7 @@ internal class ReactionRailTest {
         assertFalse("a replacement discards the closing popup", closing.isAttachedToWindow)
         harness.idleClock(500)
         assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS, list.importantForAccessibility)
-        assertTrue(latestItemOptionsMenu(harness.activity).first().isFocused)
+        assertFalse(latestItemOptionsMenu(harness.activity).first().isFocusableInTouchMode)
         openMenu()
         harness.frame(3)
         topic.onFragmentDestroy()

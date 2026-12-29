@@ -34,6 +34,7 @@
     ]
   },
   "details": {
+    "can_create_post": true,
     "notification_level": 2,
     "created_by": {
       "username": "baba",

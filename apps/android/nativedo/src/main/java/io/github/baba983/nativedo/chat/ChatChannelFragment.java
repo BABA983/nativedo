@@ -184,7 +184,7 @@ public class ChatChannelFragment extends BaseFragment {
     /** The draft the composer held before an edit took the field; restored when the edit ends. */
     private CharSequence draftBeforeEdit;
     private DiscourseReplyPanel replyPanel;
-    private TextSelectionHelper.ChatListTextSelectionHelper selection;
+    private SiteTextSelection selection;
 
     private boolean loading;
     private boolean loadingOlder;
@@ -3735,12 +3735,8 @@ public class ChatChannelFragment extends BaseFragment {
                         object.richLayout.attach(cell);
                         cell.requestLayout();
                     }
-                    CharSequence all = object.richLayout.joinedText;
                     cell.post(() -> {
-                        if (cell.getMessageObject() != object) return;
-                        selection.isRich = true;
-                        selection.select(cell, 0, all.length());
-                        cell.invalidate();
+                        if (cell.getMessageObject() == object) selection.selectVisibleText(cell);
                     });
                 }));
             }

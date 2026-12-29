@@ -237,15 +237,14 @@ internal class PostListViewTest {
     fun localNegativeIdsNeverSlideAndSelectionReleasesTheScrollLock() {
         drag()
         assertFalse(list.layoutManager!!.canScrollVertically())
-        var picks = 0
-        list.setPickListener { picks++ }
+        list.setPicking(true)
         assertTrue(list.layoutManager!!.canScrollVertically())
         assertEquals(0f, row.slidingOffsetX, 0f)
         touch(MotionEvent.ACTION_CANCEL, 120)
-        touch(MotionEvent.ACTION_DOWN, 0)
-        touch(MotionEvent.ACTION_UP, 0)
-        assertEquals(1, picks)
-        list.setPickListener(null)
+        drag()
+        assertEquals(0f, row.slidingOffsetX, 0f)
+        touch(MotionEvent.ACTION_UP, 120)
+        list.setPicking(false)
         // Keep the same bound row and gesture, changing only the local message identity.
         row.messageObject.messageOwner.id = -1
         drag()

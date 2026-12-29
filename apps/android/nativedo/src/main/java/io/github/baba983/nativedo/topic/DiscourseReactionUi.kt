@@ -14,7 +14,6 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
-import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.FrameLayout
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -316,10 +315,11 @@ object DiscourseReactionUi {
         val focusFirst = Runnable {
             val first = popupLayout.getItemAt(0) ?: return@Runnable
             if (controller.dismissed || !first.isAttachedToWindow) return@Runnable
-            first.isFocusableInTouchMode = true
-            first.requestFocus()
-            first.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
-            first.sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_FOCUSED)
+            if (!first.isInTouchMode) first.requestFocus()
+            if (first.context.getSystemService(android.view.accessibility.AccessibilityManager::class.java)
+                    ?.isTouchExplorationEnabled == true) {
+                first.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
+            }
         }
         val popup = object : ActionBarPopupWindow(
             scrimContainer, LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT,

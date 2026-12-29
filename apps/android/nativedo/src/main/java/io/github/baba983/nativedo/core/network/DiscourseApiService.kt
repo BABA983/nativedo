@@ -1433,6 +1433,8 @@ data class TopicDetailsDto(
      */
     @SerialName("notification_level")
     val notificationLevel: Int? = null,
+    @SerialName("can_create_post")
+    val canCreatePost: Boolean = false,
     @SerialName("can_edit")
     val canEdit: Boolean = false,
 )
@@ -2301,6 +2303,7 @@ internal fun TopicResponseDto.toModel(
         lastReadPostId = lastReadPostId,
         categoryId = categoryId ?: 0,
         canEdit = details?.canEdit == true,
+        canCreatePost = details?.canCreatePost == true,
         bookmarked = bookmarked,
         createdBy = details?.createdBy?.toModel(),
         notificationLevel = details?.notificationLevel ?: 1,

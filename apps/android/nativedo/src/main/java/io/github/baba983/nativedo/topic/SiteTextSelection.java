@@ -16,6 +16,7 @@ import org.telegram.messenger.RichMessageLayout;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
+import org.telegram.ui.Cells.ChatMessageCell;
 import org.telegram.ui.Cells.TextSelectionHelper;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.LayoutHelper;
@@ -51,6 +52,33 @@ public class SiteTextSelection extends TextSelectionHelper.ChatListTextSelection
     public static boolean hasText(MessageObject message) {
         return message != null && message.richLayout != null && !message.richLayout.textBlocks.isEmpty()
                 && !message.richLayout.joinedText.toString().trim().isEmpty();
+    }
+
+    /** Start with reachable handles. The toolbar's Select All still covers the entire post. */
+    public void selectVisibleText(ChatMessageCell cell) {
+        if (parentView == null || cell.getParent() != parentView || !hasText(cell.getMessageObject())) return;
+        RichMessageLayout rich = cell.getMessageObject().richLayout;
+        int top = getParentTopPadding() - Math.round(cell.getY()) - cell.getTextY();
+        int bottom = top + parentView.getHeight() - getParentTopPadding() - getParentBottomPadding()
+                - AndroidUtilities.dp(24);
+        int start = -1, end = -1;
+        for (int i = 0; i < rich.textBlocks.size(); i++) {
+            var block = rich.textBlocks.get(i);
+            var layout = block.getLayout();
+            int y = (int) block.getY();
+            if (y >= bottom || y + layout.getHeight() <= top) continue;
+            int first = layout.getLineForVertical(top - y);
+            int last = layout.getLineForVertical(bottom - y);
+            if (y + layout.getLineTop(first) < top) first++;
+            if (y + layout.getLineBottom(last) > bottom) last--;
+            if (first > last) continue;
+            int offset = rich.textBlockCharOffsets.get(i);
+            if (start < 0) start = offset + layout.getLineStart(first);
+            end = offset + layout.getLineVisibleEnd(last);
+        }
+        if (start < 0 || end <= start) return;
+        select(cell, start, end);
+        cell.invalidate();
     }
 
     @Override protected boolean onCopyOverride() {

@@ -49,6 +49,7 @@ data class TopicDetail(
      * answer leaves it false; the UI suppresses writes and says so while it is true.
      */
     val fromCache: Boolean = false,
+    val canCreatePost: Boolean = false,
 ) {
     /** The same topic under what the site now calls it. */
     fun withEdit(title: String, categoryId: Int, tags: List<Tag>): TopicDetail =

@@ -61,43 +61,16 @@ public class PostListView extends RecyclerListView {
     private TextSelectionHelper.ChatListTextSelectionHelper textSelectionHelper;
     private SwipeReplyListener swipeReplyListener;
     private java.util.function.Consumer<ChatMessageCell> searchHighlighter;
-    /** While set, a tap picks a message instead of reaching the cell (ChatActivity's action mode). */
-    private java.util.function.Consumer<ChatMessageCell> pickListener;
-    private boolean pickingGesture;
-    private final android.view.GestureDetector gestures = new android.view.GestureDetector(getContext(),
-            new android.view.GestureDetector.SimpleOnGestureListener() {
-                @Override
-                public void onLongPress(MotionEvent e) {
-                    if (pickListener != null && findChildViewUnder(e.getX(), e.getY()) instanceof ChatMessageCell cell
-                            && longClickItem(cell, getChildAdapterPosition(cell))) {
-                        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-                    }
-                }
-
-                @Override
-                public boolean onSingleTapUp(MotionEvent e) {
-                    if (pickListener != null && findChildViewUnder(e.getX(), e.getY()) instanceof ChatMessageCell cell) {
-                        pickListener.accept(cell);
-                    }
-                    return false;
-                }
-            });
+    private boolean picking;
 
     boolean selectingText() {
         return textSelectionHelper != null && (textSelectionHelper.isTryingSelect() || hasTextSelection());
     }
 
-    // RecyclerListView otherwise offers DOWN to the bubble before its own long-press detector.
-    // In action mode the list's tap and hold detector owns the entire row, including rich content.
-    @Override
-    protected boolean allowSelectChildAtPosition(float x, float y) {
-        return pickListener == null && super.allowSelectChildAtPosition(x, y);
-    }
-
-    /** Null leaves message selection; otherwise taps toggle messages and never reach a cell. */
-    public void setPickListener(java.util.function.Consumer<ChatMessageCell> listener) {
-        if (listener != null) cancelSlidingView();
-        pickListener = listener;
+    // ChatActivity disables swipe, but still lets checked cells start text selection.
+    public void setPicking(boolean picking) {
+        if (picking) cancelSlidingView();
+        this.picking = picking;
     }
 
     public void setSearchHighlighter(java.util.function.Consumer<ChatMessageCell> highlighter) {
@@ -297,12 +270,7 @@ public class PostListView extends RecyclerListView {
                 || e.getActionMasked() == MotionEvent.ACTION_CANCEL)) {
             onPullingDownGestureEnd(e.getActionMasked() == MotionEvent.ACTION_UP);
         }
-        // Finish the detector's stream even if a hold starts a range or clears the last tick.
-        // The initial long press belongs to RecyclerListView and must not become a tap on release.
-        if (e.getActionMasked() == MotionEvent.ACTION_DOWN) pickingGesture = pickListener != null;
-        boolean handled = super.dispatchTouchEvent(e);
-        if (pickingGesture) gestures.onTouchEvent(e);
-        return handled;
+        return super.dispatchTouchEvent(e);
     }
 
     /**
@@ -461,8 +429,7 @@ public class PostListView extends RecyclerListView {
             textSelectionHelper.checkSelectionCancel(e);
         }
         boolean result = super.onInterceptTouchEvent(e);
-        if (pickListener != null) return true;
-        processTouchEvent(e);
+        if (!picking) processTouchEvent(e);
         return result;
     }
 
@@ -472,8 +439,7 @@ public class PostListView extends RecyclerListView {
             textSelectionHelper.checkSelectionCancel(e);
         }
         boolean result = super.onTouchEvent(e);
-        if (pickListener != null) return true;
-        processTouchEvent(e);
+        if (!picking) processTouchEvent(e);
         return startedTrackingSlidingView || result;
     }
 

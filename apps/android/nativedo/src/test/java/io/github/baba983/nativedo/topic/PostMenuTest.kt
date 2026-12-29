@@ -194,12 +194,18 @@ internal class PostMenuTest {
         }
         assertTrue(input.isShown)
         var down = 0L
-        fun touch(id: Int, action: Int) {
+        fun touch(id: Int, action: Int, gutter: Boolean = false, text: Boolean = false) {
             val at = cell(id)
             val now = android.os.SystemClock.uptimeMillis()
             if (action == android.view.MotionEvent.ACTION_DOWN) down = now
-            val event = android.view.MotionEvent.obtain(down, now, action,
-                (at.backgroundDrawableLeft + at.backgroundDrawableRight) / 2f, at.y + at.height / 2f, 0)
+            var x = if (gutter) 8f else (at.backgroundDrawableLeft + at.backgroundDrawableRight) / 2f
+            var y = at.y + at.height / 2f
+            if (text) {
+                val block = at.messageObject.richLayout.textBlocks.first()
+                x = at.textX + block.x + block.layout.getPrimaryHorizontal(2)
+                y = at.y + at.textY + block.y + block.layout.getLineBottom(0) / 2f
+            }
+            val event = android.view.MotionEvent.obtain(down, now, action, x, y, 0)
             list.dispatchTouchEvent(event)
             event.recycle()
         }
@@ -213,15 +219,29 @@ internal class PostMenuTest {
         val count = (0 until mode.childCount).map(mode::getChildAt)
             .filterIsInstance<org.telegram.ui.Components.AnimatedTextView>().single()
         assertEquals("已选 1 条", count.text.toString())
+        val actions = (list.parent as android.view.ViewGroup).let { root ->
+            (0 until root.childCount).map(root::getChildAt)
+                .filterIsInstance<org.telegram.ui.Components.chat.layouts.ChatActivityActionsButtonsLayout>().single()
+        }
+        val reply = actions.getChildAt(0)
+        assertTrue("one post can be replied to", reply.isShown)
+        harness.drawApp()
+        touch(503, android.view.MotionEvent.ACTION_DOWN, text = true)
+        harness.idleClock(800)
+        touch(503, android.view.MotionEvent.ACTION_UP, text = true)
+        assertTrue("holding checked text starts selection", list.hasTextSelection())
+        assertTrue(!topic.onBackPressed(true) && topic.actionBar.isActionModeShowed)
         touch(501, android.view.MotionEvent.ACTION_DOWN)
         touch(501, android.view.MotionEvent.ACTION_UP)
         // MessageBackgroundDrawable advances by at most 20 ms per draw, even after a long idle.
-        repeat(18) { harness.frame(); harness.drawApp() }
+        // The bottom reply button takes 320 ms to slide out.
+        repeat(24) { harness.frame(); harness.drawApp() }
         assertTrue((501..505).all { cell(it).isCheckBoxVisible })
         assertEquals("a tap picks the second one", listOf(501, 503),
             (501..505).filter { cell(it).isDrawingSelectionBackground })
         harness.renderApp("topic-posts-picked")
         assertEquals("已选 2 条", count.text.toString())
+        assertTrue("two posts have no single reply target", !reply.isShown)
         val copy = mode.getItem(MessageSelection.MENU_ITEM_COPY)
         val share = mode.getItem(MessageSelection.MENU_ITEM_SHARE)
         assertTrue("the label fits at 320dp", count.drawable.currentWidth <= count.width)
@@ -253,7 +273,7 @@ internal class PostMenuTest {
         touch(502, android.view.MotionEvent.ACTION_MOVE)
         touch(502, android.view.MotionEvent.ACTION_UP)
         fun drag(from: Int, through: Int, to: Int) {
-            touch(from, android.view.MotionEvent.ACTION_DOWN)
+            touch(from, android.view.MotionEvent.ACTION_DOWN, gutter = true)
             harness.idleClock(800)
             assertTrue("another hold takes over scrolling", list.isMultiselect)
             for (id in listOf(from, through, to)) touch(id, android.view.MotionEvent.ACTION_MOVE)
@@ -270,6 +290,14 @@ internal class PostMenuTest {
         topic.actionBar.actionBarMenuOnItemClick.onItemClick(MessageSelection.MENU_ITEM_COPY)
         assertEquals("drag back releases only the first post", "user2:\n第 2 楼说的话\n\nuser3:\n第 3 楼说的话",
             clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+        harness.idleClock(500)
+        touch(504, android.view.MotionEvent.ACTION_DOWN)
+        harness.idleClock(800)
+        touch(504, android.view.MotionEvent.ACTION_UP)
+        assertTrue(reply.isShown && reply.performClick())
+        assertTrue(input.isShown && !topic.actionBar.isActionModeShowed)
+        assertEquals(4, TopicFragment::class.java.getDeclaredField("replyToPostNumber")
+            .apply { isAccessible = true }.get(topic))
         harness.assertNoTelegramSideEffects()
     }
 
@@ -306,6 +334,37 @@ internal class PostMenuTest {
         harness.idleClock(600)
         harness.renderApp("post-quote-reply")
         harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun aReadOnlyLongPostCanBeSelectedInTheMiddleWithoutOfferingReply() {
+        val base = org.json.JSONObject(harness.fixture("topic-detail.json"))
+        base.getJSONObject("details").remove("can_create_post")
+        val stream = base.getJSONObject("post_stream")
+        val post = stream.getJSONArray("posts").getJSONObject(0)
+        post.put("cooked", "<p>" + (1..120).joinToString("<br>") { "Line $it of the post" } + "</p>")
+        stream.put("stream", org.json.JSONArray().put(post.getInt("id")))
+        site.serveJson("t/$TOPIC_ID.json", base.put("posts_count", 1).put("highest_post_number", 1).toString())
+        harness.bootApp()
+        harness.await("home") { rowCount() == 2 }
+        harness.present(TopicFragment.forTopic(TOPIC_ID, "Long post"))
+        harness.await("post") { laidOutCells().isNotEmpty() }
+        val list = listView()!!
+        val cell = laidOutCells().first()
+        list.scrollBy(0, cell.top + cell.height / 2 - list.height / 2)
+        harness.drawApp()
+        assertTrue(cell.top < 0 && cell.bottom > list.height)
+        cell.delegate.didLongPress(cell, 0f, cell.height / 2f)
+        harness.idle()
+        val menu = latestItemOptionsMenu(harness.activity)
+        assertTrue("回复" !in menuItemLabels(menu))
+        clickMenuItem(menu, "选择文本")
+        harness.idleClock(600)
+        val helper = cell.delegate.textSelectionHelper
+        assertTrue(helper.selectionStart > 0 && helper.selectionEnd > helper.selectionStart)
+        assertTrue(helper.selectionEnd < cell.messageObject.richLayout.joinedText.length)
+        harness.renderApp("long-post-selection")
     }
 
     /**

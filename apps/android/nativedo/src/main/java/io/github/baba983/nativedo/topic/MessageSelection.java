@@ -69,7 +69,12 @@ public final class MessageSelection {
 
             @Override
             public void onItemClick(View view, int position, float x, float y) {
-                if (!(view instanceof ChatMessageCell cell) || !canPress(cell)) return;
+                if (!(view instanceof ChatMessageCell cell)) return;
+                if (isActive()) {
+                    if (!list.selectingText()) toggle(cell.getMessageObject());
+                    return;
+                }
+                if (!canPress(cell)) return;
                 MessageObject message = cell.getMessageObject();
                 if (message.isSendError()) {
                     // Failed sends have a row-wide retry menu, including the error icon outside the bubble.
@@ -90,7 +95,7 @@ public final class MessageSelection {
             }
         });
         list.setOnItemLongClickListener((view, position, x, y) -> {
-            if (!(view instanceof ChatMessageCell cell) || list.isMultiselect()
+            if (!(view instanceof ChatMessageCell cell) || list.isMultiselect() || list.selectingText()
                     || (!isActive() && (!canPress(cell) || !cell.isInsideBackground(x, y)))) return false;
             MessageObject message = cell.getMessageObject();
             if (message == null || row.apply(position) != message) return false;
@@ -149,6 +154,10 @@ public final class MessageSelection {
         return !picked.isEmpty();
     }
 
+    long singlePostId() {
+        return picked.size() == 1 ? picked.iterator().next() : 0;
+    }
+
     /** Picks [message], or puts it back; the first one enters the action mode, the last one leaves it. */
     public void toggle(MessageObject message) {
         long id = idOf.applyAsLong(message);
@@ -185,9 +194,9 @@ public final class MessageSelection {
                     header.setVisibility(View.INVISIBLE);
                 }
             }).start();
-            list.setPickListener(cell -> toggle(cell.getMessageObject()));
-            modeChanged.run();
+            list.setPicking(true);
         }
+        modeChanged.run();
         count.setText("已选 " + picked.size() + " 条", !first);
         updateRows();
     }
@@ -237,7 +246,7 @@ public final class MessageSelection {
         fragment.getActionBar().hideActionMode();
         header.setVisibility(View.VISIBLE);
         header.animate().alpha(1f).setDuration(150).start();
-        list.setPickListener(null);
+        list.setPicking(false);
         modeChanged.run();
         updateRows();
     }

@@ -172,7 +172,7 @@ public class TopicFragment extends BaseFragment
      * posts hand it their touches the way {@code ChatMessageCell} does, and the overlay it draws
      * (handles, highlight and the copy bar) is added to the content view.
      */
-    private org.telegram.ui.Cells.TextSelectionHelper.ChatListTextSelectionHelper textSelectionHelper;
+    private SiteTextSelection textSelectionHelper;
     /** The topic's floors, in order: one post each, drawn as one or more bubbles. */
     private final List<Post> floors = new ArrayList<>();
     /** Every bubble of every floor, in order; this is what the list binds. */
@@ -334,6 +334,7 @@ public class TopicFragment extends BaseFragment
     };
     /** Upstream's floating-composer host: the island bubble the enter view rides in. */
     private org.telegram.ui.Components.chat.ChatInputViewsContainer inputViews;
+    private org.telegram.ui.Components.chat.layouts.ChatActivityActionsButtonsLayout selectionActions;
     private org.telegram.ui.Components.inset.WindowInsetsStateHolder inputInsets;
     private DiscourseComposerTools composerTools;
     /** The native reply strip above the composer, created the first time the reader answers a post. */
@@ -471,6 +472,7 @@ public class TopicFragment extends BaseFragment
                     fadeView.updateColors();
                 }
                 if (inputViews != null) {
+                    selectionActions.updateColors();
                     // The composer island's blur drawables carry their own colours too.
                     inputViews.updateColors();
                 }
@@ -856,7 +858,7 @@ public class TopicFragment extends BaseFragment
                     Post first = postByNumber.get(1);
                     boolean signedIn = !currentUsername().isEmpty();
                     ArticleReader.open(TopicFragment.this, topicDetail, first, topicBookmarked,
-                            signedIn && editFloor < 0 ? () -> replyTo(floorOfPost(first.getId())) : null,
+                            canReply() ? () -> replyTo(floorOfPost(first.getId())) : null,
                             signedIn ? TopicFragment.this::toggleTopicBookmark : null,
                             topicDetail != null && topicDetail.getHighestPostNumber() > 1 ? () -> jumpToFloor(2) : null);
                 } else if (id == MENU_ITEM_JUMP && topicDetail != null) {
@@ -1306,6 +1308,20 @@ public class TopicFragment extends BaseFragment
                 org.telegram.ui.Components.LayoutHelper.MATCH_PARENT,
                 org.telegram.ui.Components.LayoutHelper.MATCH_PARENT));
         createComposer(contentView);
+        selectionActions = new org.telegram.ui.Components.chat.layouts.ChatActivityActionsButtonsLayout(
+                context, resourceProvider, buttonProvider, glassHost.getFactory());
+        selectionActions.setPadding(0, AndroidUtilities.dp(56), 0, 0);
+        selectionActions.setClipToPadding(false);
+        selectionActions.setVisibility(View.GONE);
+        selectionActions.setTotalVisibilityFactor(1f);
+        selectionActions.setForwardButtonOnClickListener(v -> picks.onItemClick(MessageSelection.MENU_ITEM_SHARE));
+        selectionActions.setReplyButtonOnClickListener(v -> {
+            int floor = selectedReplyFloor();
+            if (floor < 0) return;
+            picks.clear();
+            replyTo(floor);
+        });
+        contentView.addView(selectionActions, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 106, Gravity.BOTTOM));
         // The affordance floats on the island's own measured height, which is only known after a
         // layout: reposition it whenever the island's size changes, not only on an inset change.
         inputViews.getInputIslandBubbleContainer().addOnLayoutChangeListener(
@@ -1348,7 +1364,11 @@ public class TopicFragment extends BaseFragment
         picks.attach(listView, avatarContainer, position ->
                 position < 0 || position >= bubbles.size() || isDividerRow(position) ? null : bubbles.get(position),
                 this::quickReact, () -> {
-                    if (picks.isActive() && composerTools != null) composerTools.enterSelection();
+                    boolean entering = picks.isActive() && selectionActions.getVisibility() != View.VISIBLE;
+                    selectionActions.showReplyButton(selectedReplyFloor() >= 0, !entering);
+                    selectionActions.setVisibility(picks.isActive() ? View.VISIBLE : View.GONE);
+                    if (entering && composerTools != null) composerTools.enterSelection();
+                    if (!picks.isActive() && listView.hasTextSelection()) textSelectionHelper.clear();
                     inputViews.setVisibility(picks.isActive() || inPreviewMode || topicSearch != null
                             ? View.GONE : View.VISIBLE);
                     updateAttachStrip();
@@ -1403,8 +1423,7 @@ public class TopicFragment extends BaseFragment
         }) {
             @Override
             protected boolean canShowQuote() {
-                if (composer == null || editFloor >= 0 || getSelectedCell() == null
-                        || composer.isRecordingAudioVideo() || composer.hasAudioToSend()) return false;
+                if (!canReply() || getSelectedCell() == null) return false;
                 int floor = floorOf(getSelectedCell().getMessageObject());
                 return floor >= 0 && floors.get(floor).getPostNumber() != null;
             }
@@ -1422,6 +1441,7 @@ public class TopicFragment extends BaseFragment
                 String body = text.toString().replaceAll("(?i)\\[(?=/?quote(?:=|\\]))", "&#91;");
                 String quote = prefix + "[quote=\"" + author + ", post:" + post.getPostNumber()
                         + ", topic:" + topicId + "\"]\n" + body + "\n[/quote]\n\n";
+                picks.clear();
                 composer.replaceWithText(cursor, 0, quote, true);
                 replyTo(floor);
             }
@@ -1438,6 +1458,7 @@ public class TopicFragment extends BaseFragment
 
             @Override
             public void onTextCopied() {
+                picks.clear();
             }
         });
         View selectionOverlay = textSelectionHelper.getOverlayView(context);
@@ -1773,6 +1794,12 @@ public class TopicFragment extends BaseFragment
         }
         if (inPreviewMode) {
             listView.setChatPaddings(listPaddingTop, AndroidUtilities.dp(4), false);
+        } else if (picks.isActive()) {
+            int bottom = Math.max(bottomInset, Math.round(inputInsets.getAnimatedMaxBottomInset()))
+                    + AndroidUtilities.dp(org.telegram.ui.Components.chat.ChatInputViewsContainer.INPUT_BUBBLE_BOTTOM);
+            selectionActions.setTranslationY(-bottom);
+            listView.setChatPaddings(listPaddingTop, bottom + AndroidUtilities.dp(54), false);
+            placeThreadStatus();
         } else if (topicSearch != null) {
             int bottom = inputInsets == null ? bottomInset
                     : Math.max(bottomInset, Math.round(inputInsets.getAnimatedMaxBottomInset()));
@@ -4091,6 +4118,7 @@ public class TopicFragment extends BaseFragment
             uploadProgress = null;
         }
         inputViews = null;
+        selectionActions = null;
         NotificationCenter.getGlobalInstance().removeObserver(
                 themeObserver, NotificationCenter.needSetDayNightTheme);
         NotificationCenter.getGlobalInstance().removeObserver(
@@ -5916,7 +5944,7 @@ public class TopicFragment extends BaseFragment
                         : org.telegram.messenger.R.drawable.msg_fave,
                 bookmarked ? "取消书签" : "添加书签",
                 () -> toggleBookmark(floorOfPost(postId))));
-        if (editFloor < 0) {
+        if (canReply() && reactionPost.getPostNumber() != null) {
             actions.add(new DiscourseReactionUi.Action(org.telegram.messenger.R.drawable.menu_reply, "回复",
                     () -> replyTo(floorOfPost(postId))));
         }
@@ -5977,18 +6005,7 @@ public class TopicFragment extends BaseFragment
         if (selectable) SiteTextSelection.showMenuHint(this, bottomInputHeight());
     }
 
-    /**
-     * The reader asked for the post's text. Upstream starts a selection by holding a finger on a
-     * message's text, and the message has to be in the state its menu put it in; our menu is a popup
-     * that owns the screen while it is up, so the menu is where the selection starts: the whole text
-     * is picked, and the handles are what narrows it. From there the overlay is upstream's own.
-     *
-     * <p>A post's body is a rich layout, and the helper draws a selection over one only while it is
-     * told so — a touch sets that flag on its way in, and a selection started from the menu has to
-     * set it itself, or there is no highlight and the handles are measured against the wrong
-     * layout. The cell is asked to draw again for the same reason: its draw pass is what hands the
-     * helper the text's position inside it.</p>
-     */
+    /** Unfold quotes before measuring which lines the menu can select. */
     private void startTextSelection(ChatMessageCell cell) {
         if (textSelectionHelper == null || cell == null || cell.getMessageObject() == null
                 || cell.getMessageObject().richLayout == null) {
@@ -5997,16 +6014,12 @@ public class TopicFragment extends BaseFragment
         MessageObject message = cell.getMessageObject();
         if (DiscourseRows.unfoldQuotes(message, users)) {
             rebindRowInPlace(bubbles.indexOf(message));
-            listView.post(() -> startTextSelection(cell));
+            listView.post(() -> {
+                if (cell.getMessageObject() == message) startTextSelection(cell);
+            });
             return;
         }
-        CharSequence text = message.richLayout.joinedText;
-        if (text == null || text.length() == 0) {
-            return;
-        }
-        textSelectionHelper.isRich = true;
-        textSelectionHelper.select(cell, 0, text.length());
-        cell.invalidate();
+        textSelectionHelper.selectVisibleText(cell);
     }
 
     /**
@@ -6428,13 +6441,26 @@ public class TopicFragment extends BaseFragment
         replyTo(floorOf(cell.getMessageObject()));
     }
 
+    private boolean canReply() {
+        return topicDetail != null && topicDetail.getCanCreatePost() && !showingCachedContent
+                && editFloor < 0 && composer != null && !currentUsername().isEmpty()
+                && !composer.isRecordingAudioVideo() && !composer.hasAudioToSend();
+    }
+
+    private int selectedReplyFloor() {
+        long id = picks.singlePostId();
+        if (id <= 0 || !canReply()) return -1;
+        int floor = floorOfPost(id);
+        return floor >= 0 && floors.get(floor).getPostNumber() != null ? floor : -1;
+    }
+
     /**
      * Answers one post. The target is the native reply strip above the field - upstream's own reply
      * panel - not text written into the field: a draft the reader already typed is never overwritten
      * to insert an {@code @name}, and cancelling the strip leaves the draft exactly as it was.
      */
     private void replyTo(int floor) {
-        if (editFloor >= 0 || floor < 0 || floor >= floors.size()) {
+        if (!canReply() || floor < 0 || floor >= floors.size()) {
             return;
         }
         Post post = floors.get(floor);
@@ -8136,7 +8162,7 @@ public class TopicFragment extends BaseFragment
             return textSelectionHelper;
         }
 
-        /** During action mode the list owns the press, even over links, polls and reactions. */
+        /** Keep the cell's text selection, but suppress links, polls and reactions in action mode. */
         @Override
         public boolean canPerformActions() {
             return !picks.isActive();
