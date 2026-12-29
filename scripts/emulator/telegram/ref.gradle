@@ -1,0 +1,12 @@
+beforeProject { p ->
+    if (p.path in [':TMessagesProj', ':TMessagesProj_App']) {
+        p.afterEvaluate {
+            p.android.externalNativeBuild.cmake.path = null
+            if (p.path == ':TMessagesProj_App') {
+                p.android.sourceSets.main.jniLibs.srcDir(p.rootProject.file('lib'))
+                p.android.productFlavors.afat.ndk.abiFilters.clear()
+                p.android.productFlavors.afat.ndk.abiFilters.add('arm64-v8a')
+            }
+        }
+    }
+}

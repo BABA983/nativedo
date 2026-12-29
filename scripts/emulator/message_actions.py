@@ -4,9 +4,7 @@
     python scripts/emulator/message_actions.py nativedo OUT
     python scripts/emulator/message_actions.py compare OUT
 
-Open the offline FixtureActivity's 林夏 chat first. On the other device install a fresh
-assembleDebug -Pnativedo.fakeSite=true -PabiFilter=arm64-v8a build. TinyDroid needs --net
-and a WebView browser for loopback login. Use a new output directory per pair.
+Use run-pair.sh APK_DIR NEW_OUTPUT_DIR to start both isolated fixtures in sequence.
 """
 
 import argparse
@@ -20,6 +18,33 @@ from flows import open_topic, sign_in
 
 TEXT = "集合地点：图书馆"
 TELEGRAM = "org.telegram.messenger.beta"
+
+
+def open_fixture_chat(device: Device) -> None:
+    activities = adb("shell", "dumpsys", "activity", "activities")
+    if not any("mResumedActivity" in line and TELEGRAM + "/offline.FixtureActivity" in line
+               for line in activities.splitlines()):
+        raise FlowError("expected the offline Telegram fixture")
+
+    def first_chat():
+        nodes = device.screen()
+        dismiss = device.find("Not now", "暂不", nodes=nodes, package=TELEGRAM)
+        if dismiss is not None:
+            device.tap(dismiss)
+            return None
+        if device.find("林夏", nodes=nodes, package=TELEGRAM) is not None:
+            return True
+        # DialogCell has no accessible name here. 林夏 is the only pinned chat.
+        search = device.find("Search Chats", "搜索聊天", nodes=nodes, package=TELEGRAM)
+        if search is not None:
+            return next((n for n in nodes if n.get("package") == TELEGRAM
+                         and n.get("class") == "android.view.ViewGroup" and n.get("focusable") == "true"
+                         and bounds(n)[1] >= bounds(search)[3] and bounds(n)[0] == 0), None)
+
+    row = wait_for("pinned Telegram chat", first_chat, 40)
+    if row is not True:
+        device.tap(row)
+    wait_for("林夏 chat", lambda: device.find("林夏", package=TELEGRAM), 30)
 
 
 def message_actions(device: Device, package: str) -> dict:
@@ -43,12 +68,15 @@ def message_actions(device: Device, package: str) -> dict:
             device.tap_at(left + (right - left) // 3, (top + bottom) // 2)
         else:
             device.hold(row)
+
         def ready():
             current = state()
             if current["copy"] and current["selected"] == (name == "selection"):
                 return current
 
         result[name] = wait_for(name + " with Copy", ready, 10)
+        # Back replaces last.xml. Keep the exact tree used to judge each gesture.
+        (device.output / "last.xml").replace(device.output / f"{name}.xml")
         device.shot(name)
         device.key("4")
         wait_for("back to the same message", lambda: message() is not None and not state()["copy"], 10)
@@ -75,10 +103,7 @@ def main() -> None:
     report = output / "actions.json"
     report.unlink(missing_ok=True)
     if args.side == "telegram":
-        activities = adb("shell", "dumpsys", "activity", "activities")
-        if not any("mResumedActivity" in line and TELEGRAM + "/offline.FixtureActivity" in line
-                   for line in activities.splitlines()):
-            raise FlowError("open the offline Telegram fixture first")
+        open_fixture_chat(device)
         report.write_text(json.dumps(message_actions(device, TELEGRAM)))
         return
 
