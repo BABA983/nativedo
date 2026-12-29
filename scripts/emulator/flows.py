@@ -19,6 +19,7 @@ from pathlib import Path
 
 from device import ACTIVITY, EDIT_TEXT, HOME_KEY, PACKAGE, Device, FlowError, adb, bounds, wait_for
 from fake_site import BASE, LONG_FLOORS, LONG_READ, LONG_TOPIC, PORT, SHORT_TOPIC, FakeSite
+from telegram_probe import check, observe
 
 # Short, because the emulator's keyboard needs seconds for a key at first and the system drops the
 # keys that have waited ten.
@@ -427,7 +428,39 @@ def reply_and_leave(device: Device, site: FakeSite) -> None:
         raise FlowError(f"the site should hold one reply, it holds {site.replies}")
 
 
+def emoji_recovery(device: Device, site: FakeSite) -> None:
+    """A corrupt 200 must be fetched again; an adjacent valid emoji must stay cached."""
+    site.emoji_recovered = False
+    prefix = f"/emoji/probe/{time.time_ns()}"
+    site.floors(SHORT_TOPIC)[1]["cooked"] = "<p>Emoji test: " + " ".join(
+        f"{key}<img class='emoji' alt=':{key}:' src='{BASE}{prefix}/{key}.png' width='20' height='20'>"
+        for key in ("bad", "ok")) + "</p>"
+
+    def painted(recovered: bool):
+        # Count the actual painted pixels, not just requests or the presence of an emoji span.
+        raw = subprocess.check_output(["adb", "exec-out", "screencap"], timeout=30)
+        healthy = raw.count(bytes.fromhex("00 d0 b8 ff")) > 100
+        repaired = raw.count(bytes.fromhex("e4 2f 9d ff")) > 100
+        return healthy and repaired == recovered
+
+    open_topic(device, SHORT_TOPIC)
+    device.wait_part("Emoji test:")
+    wait_for("the initial failed request", lambda: site.count(f"GET {prefix}/bad.png") > 0, 15)
+    wait_for("one decoded emoji", lambda: painted(False), 15)
+    device.shot("corrupt-and-valid")
+    go_home(device)
+    site.emoji_recovered = True
+    open_topic(device, SHORT_TOPIC)
+    device.wait_part("Emoji test:")
+    wait_for("both emoji painted after recovery", lambda: painted(True), 15)
+    device.shot("recovered")
+    if site.count(f"GET {prefix}/ok.png") != 1:
+        raise FlowError("the healthy emoji was fetched again")
+    go_home(device)
+
+
 FLOWS = {
+    "emoji-recovery": emoji_recovery,
     "login": login,
     "home": home,
     "long-topic": long_topic,
@@ -467,6 +500,10 @@ def main() -> int:
         adb("install", "-r", "-g", str(options.apk), timeout=600)
         sign_in(device, site)
         FLOWS[options.flow](device, site)
+        # Notification delivery deliberately kills and restarts the process. A single
+        # observation cannot span that boundary, and the historical control has no probe.
+        if PACKAGE.endswith(".fixture") and options.flow != "notification":
+            check(observe())
     except (FlowError, subprocess.TimeoutExpired) as error:
         problem = str(error)
     (options.output / "requests.txt").write_text("\n".join(site.requests), encoding="utf-8")

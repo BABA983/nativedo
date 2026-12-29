@@ -114,7 +114,7 @@ jobs:
       fail-fast: false
       matrix:
         build: [fixed]
-        flow: [login, home, long-topic, leave-editor, offline, theme, chat, notification, reply-and-leave]
+        flow: [login, home, long-topic, leave-editor, offline, theme, chat, notification, reply-and-leave, emoji-recovery]
         include:
           - {build: broken, flow: leave-editor, expect: --login-seconds 6 --expect-stop "unsent edit to be back"}
           - {build: broken, flow: chat, expect: --login-seconds 6 --expect-stop "unsent message in its place"}

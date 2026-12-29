@@ -6,6 +6,7 @@ the same address. No request of a flow ever leaves for linux.do.
 
 from __future__ import annotations
 
+import base64
 import html
 import json
 import re
@@ -69,6 +70,7 @@ class FakeSite:
                               for n in range(1, 31)]
         self.notifications: list[dict] = []
         self.topics: dict[int, list[dict]] = {}
+        self.emoji_recovered = False
         # Seconds the login page stays before it hands over to the app.
         self.login_seconds = 0.0
         # While it is down every connection ends without an answer, as on a lost network.
@@ -139,7 +141,8 @@ class FakeSite:
             return
 
         def send(payload, code: int = 200, kind: str = "application/json", cookie: str = "") -> None:
-            data = payload.encode() if isinstance(payload, str) else json.dumps(payload).encode()
+            data = payload if isinstance(payload, bytes) else (
+                payload.encode() if isinstance(payload, str) else json.dumps(payload).encode())
             request.send_response(code)
             request.send_header("Content-Type", kind)
             request.send_header("Content-Length", str(len(data)))
@@ -163,6 +166,20 @@ class FakeSite:
         elif path == "/":
             home = (FIXTURES / "home-bootstrap.html").read_text(encoding="utf-8")
             send(home.replace("<head>", f"<head>{signed_in}"), kind=page)
+        elif path.startswith("/emoji/probe/"):
+            # A successful status alone must not make an image a cache hit on the next open.
+            if not self.emoji_recovered and path.endswith("/bad.png"):
+                send(b"not a PNG", kind="image/png")
+            elif path.endswith("/bad.png"):
+                # A separate pink square so a duplicated healthy image cannot pass for recovery.
+                send(base64.b64decode(
+                    "iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAIAAAADnC86AAAAMklEQVRYw+3NAQ0AMAgAoPtC"
+                    "JradQYzh5qAA0Vlvw19ZxWKxWCwWi8VisVgsFovFR+MB7Y0CAKRJBaoAAAAASUVORK5CYII="), kind="image/png")
+            else:
+                # 40x40 opaque teal, easy to distinguish from the loading placeholder.
+                send(base64.b64decode(
+                    "iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAIAAAADnC86AAAAMElEQVRYw+3NAQ0AAAQAMPQP"
+                    "JIZIYtjsL/CM6bhQJ6tYLBaLxWKxWCwWi8VisfhpvPhxAdipFzejAAAAAElFTkSuQmCC"), kind="image/png")
         elif path.startswith("/message-bus/"):
             time.sleep(4)
             send([])

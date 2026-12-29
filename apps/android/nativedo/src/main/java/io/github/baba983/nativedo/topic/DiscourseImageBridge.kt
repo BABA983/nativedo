@@ -1427,6 +1427,12 @@ object DiscourseImageBridge {
         val valid = if (emoji) ::decodableEmoji else ::decodablePhoto
         val broken = targets.filterNot(valid)
         if (broken.isEmpty()) return PhotoDownload.Stored
+        // The cache directory can be evicted independently of the images directory. Repair
+        // the missing copy locally even when the CDN is throttled or the device is offline.
+        val cached = targets.firstOrNull { it !in broken }
+        if (cached != null) {
+            return if (copyPhoto(cached, broken)) PhotoDownload.Stored else PhotoDownload.Failed("无法保存图片")
+        }
         broken.forEach { it.delete() }
         // A burst of originals/previews shares the origin's quota. A single refused custom
         // emoji must not suppress the rest of the line.
@@ -1514,14 +1520,15 @@ object DiscourseImageBridge {
         if (!AtomicFileWrite.commit(partial, targets.first())) {
             return false
         }
-        val source = targets.first()
-        for (target in targets.drop(1)) {
-            val written = AtomicFileWrite.write(target) { output -> source.inputStream().use { it.copyTo(output) } }
-            if (!written) {
-                return false
-            }
+        return copyPhoto(targets.first(), targets.drop(1))
+    }
+
+    private fun copyPhoto(source: File, targets: List<File>): Boolean = try {
+        targets.all { target ->
+            AtomicFileWrite.write(target) { output -> source.inputStream().use { it.copyTo(output) } }
         }
-        return true
+    } catch (_: java.io.IOException) {
+        false
     }
 
     private fun reportPhotoProgress(name: String, loaded: Long, total: Long) {

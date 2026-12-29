@@ -14,7 +14,8 @@ from pathlib import Path
 
 from device import PACKAGE, Device, FlowError, adb, bounds, wait_for
 from fake_site import LONG_FLOORS, LONG_READ, LONG_TOPIC, PORT, SHORT_TOPIC, FakeSite, load
-from flows import go_home, open_topic, send, sign_in, type_into_field, visible_floors
+from flows import emoji_recovery, go_home, open_topic, send, sign_in, type_into_field, visible_floors
+from telegram_probe import check, observe
 
 
 class ReaderSite(FakeSite):
@@ -190,8 +191,9 @@ def selected_body(device: Device):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--selected-body", action="store_true",
-                        help="only check the known long-press difference in message selection")
+    scenario = parser.add_mutually_exclusive_group()
+    scenario.add_argument("--selected-body", action="store_true", help="hold a selected message's text")
+    scenario.add_argument("--emoji-recovery", action="store_true", help="reopen after a corrupt image response")
     args = parser.parse_args()
     if not os.getenv("ANDROID_SERIAL") or not PACKAGE.endswith(".fixture"):
         parser.error("select an isolated fixture device")
@@ -209,6 +211,9 @@ def main():
             if args.selected_body:
                 selected_body(device)
                 expected = 0
+            elif args.emoji_recovery:
+                emoji_recovery(device, site)
+                expected = 0
             else:
                 topic = SHORT_TOPIC + (10 if warm else 0)
                 paging(device, site, warm)
@@ -219,8 +224,8 @@ def main():
                 expected = 4 if warm else 2
             if not pid or device.pid() != pid or len(site.attempts) != expected:
                 raise FlowError("process changed or unexpected reply during selection")
-            scenario = "selected body" if args.selected_body else "reader, draft, swipe, selection and drag"
-            print(f"{output.name}: {scenario} passed", flush=True)
+            check(observe())
+            print(f"{output.name}: passed", flush=True)
     except FlowError:
         device.shot("failed")
         raise
