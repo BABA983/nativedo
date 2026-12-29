@@ -134,21 +134,26 @@ internal class PostMenuTest {
         val base = org.json.JSONObject(harness.fixture("topic-detail.json"))
         val stream = base.getJSONObject("post_stream")
         val first = stream.getJSONArray("posts").getJSONObject(0)
-        val posts = (1..3).map { floor ->
+        val posts = (1..5).map { floor ->
             org.json.JSONObject(first.toString()).put("id", 500 + floor).put("post_number", floor)
                 .put("username", "user$floor").put("cooked", "<p>第 $floor 楼说的话</p>")
         }
         stream.put("stream", org.json.JSONArray(posts.map { it.getInt("id") })).put("posts", org.json.JSONArray(posts))
-        site.serveJson("t/$TOPIC_ID.json", base.put("id", TOPIC_ID).put("posts_count", 3).toString())
+        site.serveJson("t/$TOPIC_ID.json", base.put("id", TOPIC_ID).put("posts_count", posts.size).toString())
         harness.bootApp()
         harness.await("the topic list to load") { rowCount() == 2 }
         val topic = TopicFragment.forTopic(TOPIC_ID, "Pick")
         harness.present(topic)
-        harness.await("the topic to load") { laidOutCells().count { it.messageObject != null } >= 3 }
+        harness.await("the topic to load") { laidOutCells().count { it.messageObject != null } >= posts.size }
         harness.drawApp()
         fun cell(id: Int) = laidOutCells().first { it.messageObject?.messageOwner?.id == id }
 
         val list = cell(501).parent as PostListView
+        val input = (list.parent as android.view.ViewGroup).let { root ->
+            (0 until root.childCount).map(root::getChildAt)
+                .filterIsInstance<org.telegram.ui.Components.chat.ChatInputViewsContainer>().single()
+        }
+        assertTrue(input.isShown)
         var down = 0L
         fun touch(id: Int, action: Int) {
             val at = cell(id)
@@ -162,6 +167,7 @@ internal class PostMenuTest {
         touch(503, android.view.MotionEvent.ACTION_DOWN)
         harness.idleClock(800)
         assertTrue("hold selects before release", topic.actionBar.isActionModeShowed)
+        assertTrue(!input.isShown && !topic.threadStatusView().isShown)
         touch(503, android.view.MotionEvent.ACTION_UP)
         harness.idleClock(400)
         val mode = topic.actionBar.actionMode
@@ -170,12 +176,11 @@ internal class PostMenuTest {
         assertEquals("已选 1 条", count.text.toString())
         touch(501, android.view.MotionEvent.ACTION_DOWN)
         touch(501, android.view.MotionEvent.ACTION_UP)
-        harness.idleClock(600); harness.drawApp(); harness.idleClock(200); harness.drawApp()
-        assertEquals("a tap picks the second one", listOf(true, false, true),
-            listOf(501, 502, 503).map {
-                (org.telegram.ui.Cells.ChatMessageCell::class.java.getDeclaredField("checkBox")
-                    .apply { isAccessible = true }.get(cell(it)) as org.telegram.ui.Components.CheckBoxBase).isChecked
-            })
+        // MessageBackgroundDrawable advances by at most 20 ms per draw, even after a long idle.
+        repeat(18) { harness.frame(); harness.drawApp() }
+        assertTrue((501..505).all { cell(it).isCheckBoxVisible })
+        assertEquals("a tap picks the second one", listOf(501, 503),
+            (501..505).filter { cell(it).isDrawingSelectionBackground })
         harness.renderApp("topic-posts-picked")
         assertEquals("已选 2 条", count.text.toString())
         val copy = mode.getItem(MessageSelection.MENU_ITEM_COPY)
@@ -190,6 +195,7 @@ internal class PostMenuTest {
         assertEquals("user1:\n第 1 楼说的话\n\nuser3:\n第 3 楼说的话",
             clipboard.primaryClip?.getItemAt(0)?.text?.toString())
         assertTrue("the copy ends it", !topic.actionBar.isActionModeShowed)
+        assertTrue(input.isShown)
 
         harness.idleClock(400)
         touch(502, android.view.MotionEvent.ACTION_DOWN)
@@ -207,6 +213,21 @@ internal class PostMenuTest {
         touch(501, android.view.MotionEvent.ACTION_MOVE)
         touch(502, android.view.MotionEvent.ACTION_MOVE)
         touch(502, android.view.MotionEvent.ACTION_UP)
+        fun drag(from: Int, through: Int, to: Int) {
+            touch(from, android.view.MotionEvent.ACTION_DOWN)
+            harness.idleClock(800)
+            assertTrue("another hold takes over scrolling", list.isMultiselect)
+            for (id in listOf(from, through, to)) touch(id, android.view.MotionEvent.ACTION_MOVE)
+            touch(to, android.view.MotionEvent.ACTION_UP)
+            harness.idleClock(400)
+            harness.drawApp()
+        }
+        drag(505, 501, 504)
+        assertEquals("backtracking preserves the first range", listOf(502, 503, 504, 505),
+            (501..505).filter { cell(it).isDrawingSelectionBackground })
+        drag(505, 503, 504)
+        assertEquals("dragging from a checked row subtracts", listOf(502, 503),
+            (501..505).filter { cell(it).isDrawingSelectionBackground })
         topic.actionBar.actionBarMenuOnItemClick.onItemClick(MessageSelection.MENU_ITEM_COPY)
         assertEquals("drag back releases only the first post", "user2:\n第 2 楼说的话\n\nuser3:\n第 3 楼说的话",
             clipboard.primaryClip?.getItemAt(0)?.text?.toString())

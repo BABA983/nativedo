@@ -648,6 +648,7 @@ internal class ChatMediaTest {
             chatMessageJson(9001, "<p>第一条</p>"), chatMessageJson(9002, "<p>第二条</p>")))
         harness.drawApp()
         // Picked newest first: a copy in pick order would put the second message on top.
+        assertTrue(fragment.isComposerShown())
         for (id in listOf(9002L, 9001L)) {
             val cell = cellOf(fragment, id)
             cell.delegate.didLongPress(cell, 20f, 20f)
@@ -655,15 +656,18 @@ internal class ChatMediaTest {
             harness.idle()
         }
         assertTrue(fragment.actionBar.isActionModeShowed)
-        // Upstream advances the checkbox slide while drawing, one frame behind.
-        harness.idleClock(600); harness.drawApp(); harness.idleClock(100); harness.drawApp()
+        assertFalse(fragment.isComposerShown())
+        // Both the checkbox slide and the selection background advance while drawing.
+        repeat(18) { harness.frame(); harness.drawApp() }
         assertTrue("picked rows show the checkbox and slide over", cellOf(fragment, 9001).let { it.isCheckBoxVisible && it.translationX > 0f })
+        harness.renderApp("channel-picked")
         fragment.actionBar.actionBarMenuOnItemClick.onItemClick(io.github.baba983.nativedo.topic.MessageSelection.MENU_ITEM_COPY)
         harness.idle()
         val clipboard = harness.activity.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
             as android.content.ClipboardManager
         assertEquals("alice:\n第一条\n\nalice:\n第二条", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
         assertFalse("copy leaves the action mode", fragment.actionBar.isActionModeShowed)
+        assertTrue(fragment.isComposerShown())
 
         val cell = cellOf(fragment, 9001)
         cell.delegate.didLongPress(cell, 20f, 20f)
@@ -671,7 +675,12 @@ internal class ChatMediaTest {
         harness.idle()
         assertFalse("Back is consumed by the selection", fragment.onBackPressed(true))
         assertFalse(fragment.actionBar.isActionModeShowed)
+        assertTrue(fragment.isComposerShown())
         assertSame(fragment, harness.visibleFragment())
+        repeat(18) { harness.frame(); harness.drawApp() }
+        assertFalse(cell.isCheckBoxVisible || cell.isDrawingSelectionBackground)
+        assertEquals(0f, cell.translationX, 0f)
+        harness.renderApp("channel-after-pick")
     }
 
     @Test

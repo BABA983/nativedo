@@ -1339,7 +1339,13 @@ public class TopicFragment extends BaseFragment
                 context, this, false, resourceProvider);
         picks.attach(listView, avatarContainer, position ->
                 position < 0 || position >= bubbles.size() || isDividerRow(position) ? null : bubbles.get(position),
-                this::quickReact);
+                this::quickReact, () -> {
+                    if (picks.isActive()) composer.closeKeyboard();
+                    inputViews.setVisibility(picks.isActive() || inPreviewMode || topicSearch != null
+                            ? View.GONE : View.VISIBLE);
+                    updateAttachStrip();
+                    applyListPadding();
+                });
         avatarContainer.setGlassMode();
         avatarContainer.setClipChildren(false);
         avatarContainer.setActionBar(actionBar);
@@ -1696,7 +1702,7 @@ public class TopicFragment extends BaseFragment
             return;
         }
         boolean hasText = composer.getEditField() != null && composer.getEditField().length() > 0;
-        int wanted = hasText && topicSearch == null ? View.VISIBLE : View.GONE;
+        int wanted = hasText && topicSearch == null && !picks.isActive() ? View.VISIBLE : View.GONE;
         if (attachStrip.getVisibility() != wanted) {
             attachStrip.setVisibility(wanted);
             // The strip is an overlay on the list, so the list keeps its last post clear of it too
@@ -2608,7 +2614,7 @@ public class TopicFragment extends BaseFragment
         if (threadPageDown == null) {
             return;
         }
-        float factor = pageDownVisible.getFloatValue();
+        float factor = picks.isActive() ? 0f : pageDownVisible.getFloatValue();
         if (composer != null && (composer.isRecordingAudioVideo() || composer.hasAudioToSend())) {
             factor = 0f;
         }
@@ -2651,7 +2657,7 @@ public class TopicFragment extends BaseFragment
         if (threadPageUp == null) {
             return;
         }
-        float factor = pageUpVisible.getFloatValue();
+        float factor = picks.isActive() ? 0f : pageUpVisible.getFloatValue();
         if (composer != null && (composer.isRecordingAudioVideo() || composer.hasAudioToSend())) {
             factor = 0f;
         }
@@ -3998,6 +4004,7 @@ public class TopicFragment extends BaseFragment
     }
 
     private void releaseTopicViews(boolean leaving) {
+        picks.clear();
         cancelNextTopicPull();
         if (listView != null) listView.setNextTopicPullHost(null);
         if (uploadProgress != null) uploadProgress.cancel();
@@ -4239,11 +4246,11 @@ public class TopicFragment extends BaseFragment
         if (overflowItem != null) {
             overflowItem.setVisibility(View.GONE);
         }
+        picks.clear();
         inputViews.setVisibility(View.GONE);
         attachStrip.setVisibility(View.GONE);
         applyPageDownVisible(false, false);
         applyPageUpVisible(false, false);
-        picks.clear();
         threadEmptyCell.setVisibility(View.GONE);
         topicSearch = new io.github.baba983.nativedo.search.TopicSearch(
                 getContext(), container, topicId, (android.widget.FrameLayout) fragmentView,
@@ -8097,15 +8104,10 @@ public class TopicFragment extends BaseFragment
             return textSelectionHelper;
         }
 
-        /**
-         * Upstream gates every touch on this. Its own chat answers true whenever no action mode or
-         * report screen is up, and this screen never has one - a poll answer, a link, a reaction chip
-         * and a long press are all reached through the cell's own touch handling, so a client that
-         * left the default (false) would draw a poll nobody could vote in.
-         */
+        /** During action mode the list owns the press, even over links, polls and reactions. */
         @Override
         public boolean canPerformActions() {
-            return true;
+            return !picks.isActive();
         }
 
         @Override

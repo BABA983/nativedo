@@ -249,6 +249,12 @@ internal class ChatChannelTest {
         val fragment = openChannel(72L, "闲聊")
         harness.await("the channel") { fragment.channelForTest() != null }
         assertFalse("a channel the reader has not joined offers no composer", fragment.isComposerShown())
+        harness.await("the read-only messages") { fragment.messageCount() == 3 }
+        harness.drawApp()
+        messageAction(fragment, 9002, "选择")
+        assertTrue(fragment.actionBar.isActionModeShowed)
+        assertFalse(fragment.onBackPressed(true))
+        assertFalse("leaving selection cannot grant posting", fragment.isComposerShown())
 
         // The site answers the join with a membership; the re-read then carries it, and the
         // composer follows the site's answer rather than the tap.
@@ -1182,11 +1188,15 @@ internal class ChatChannelTest {
         press(tail, 750)
         harness.idleClock(500)
         assertTrue(fragment.actionBar.isActionModeShowed)
+        assertFalse(fragment.isAttachmentStripShownForTest())
+        assertFalse(preview.isShown)
         repeat(2) { harness.drawApp(); harness.frame() }
         harness.renderApp("channel-hold")
         assertFalse(fragment.onBackPressed(true))
         harness.idleClock(500)
         repeat(2) { harness.drawApp(); harness.frame() }
+        assertTrue(fragment.isAttachmentStripShownForTest())
+        assertTrue(preview.isShown)
         press(tail, 30)
         harness.idleClock(700)
         assertTrue("回复" in menuItemLabels(latestItemOptionsMenu(harness.activity)))
@@ -1214,6 +1224,16 @@ internal class ChatChannelTest {
         harness.idleClock(400)
         assertTrue("the newest message is out of sight", fragment.isPendingShownForTest())
         harness.renderApp("chat-page-down")
+
+        val row = descendants(fragment.listViewForTest()).filterIsInstance<org.telegram.ui.Cells.ChatMessageCell>()
+            .first { it.y > fragment.listViewForTest().paddingTop }
+        row.delegate.didLongPress(row, 20f, 20f)
+        clickMenuItem(latestItemOptionsMenu(harness.activity), "选择")
+        harness.idleClock(400)
+        assertFalse(fragment.isPendingShownForTest())
+        assertFalse(fragment.onBackPressed(true))
+        harness.idleClock(400)
+        assertTrue(fragment.isPendingShownForTest())
 
         pageDownButton(fragment).performClick()
         assertTrue(fragment.listViewForTest().fastScrollAnimationRunning)

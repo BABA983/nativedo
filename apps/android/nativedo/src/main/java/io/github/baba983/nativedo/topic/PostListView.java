@@ -63,8 +63,17 @@ public class PostListView extends RecyclerListView {
     private java.util.function.Consumer<ChatMessageCell> searchHighlighter;
     /** While set, a tap picks a message instead of reaching the cell (ChatActivity's action mode). */
     private java.util.function.Consumer<ChatMessageCell> pickListener;
+    private boolean pickingGesture;
     private final android.view.GestureDetector gestures = new android.view.GestureDetector(getContext(),
             new android.view.GestureDetector.SimpleOnGestureListener() {
+                @Override
+                public void onLongPress(MotionEvent e) {
+                    if (pickListener != null && findChildViewUnder(e.getX(), e.getY()) instanceof ChatMessageCell cell
+                            && longClickItem(cell, getChildAdapterPosition(cell))) {
+                        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                    }
+                }
+
                 @Override
                 public boolean onSingleTapUp(MotionEvent e) {
                     if (pickListener != null && findChildViewUnder(e.getX(), e.getY()) instanceof ChatMessageCell cell) {
@@ -76,6 +85,13 @@ public class PostListView extends RecyclerListView {
 
     boolean selectingText() {
         return textSelectionHelper != null && (textSelectionHelper.isTryingSelect() || hasTextSelection());
+    }
+
+    // RecyclerListView otherwise offers DOWN to the bubble before its own long-press detector.
+    // In action mode the list's tap and hold detector owns the entire row, including rich content.
+    @Override
+    protected boolean allowSelectChildAtPosition(float x, float y) {
+        return pickListener == null && super.allowSelectChildAtPosition(x, y);
     }
 
     /** Null leaves message selection; otherwise taps toggle messages and never reach a cell. */
@@ -281,10 +297,11 @@ public class PostListView extends RecyclerListView {
                 || e.getActionMasked() == MotionEvent.ACTION_CANCEL)) {
             onPullingDownGestureEnd(e.getActionMasked() == MotionEvent.ACTION_UP);
         }
-        // Let the row finish while selection is still active, even when this tap clears the last tick.
-        boolean picking = pickListener != null && !isMultiselect();
+        // Finish the detector's stream even if a hold starts a range or clears the last tick.
+        // The initial long press belongs to RecyclerListView and must not become a tap on release.
+        if (e.getActionMasked() == MotionEvent.ACTION_DOWN) pickingGesture = pickListener != null;
         boolean handled = super.dispatchTouchEvent(e);
-        if (picking) gestures.onTouchEvent(e);
+        if (pickingGesture) gestures.onTouchEvent(e);
         return handled;
     }
 
@@ -685,16 +702,25 @@ public class PostListView extends RecyclerListView {
         if (searchHighlighter != null && child instanceof ChatMessageCell) {
             searchHighlighter.accept((ChatMessageCell) child);
         }
+        if (child instanceof ChatMessageCell cell) {
+            var background = cell.getBackgroundDrawable();
+            if (background.isAnimationInProgress() || cell.isDrawingSelectionBackground()) {
+                int top = (int) cell.getY();
+                background.setColor(getThemedColor(Theme.key_chat_selectedBackground));
+                background.setBounds(0, top, getMeasuredWidth(), top + cell.getMeasuredHeight());
+                canvas.save();
+                canvas.clipRect(background.getBounds());
+                background.draw(canvas);
+                canvas.restore();
+            }
+        }
         boolean result = super.drawChild(canvas, child, drawingTime);
         if (child instanceof ChatMessageCell cell && cell.getAvatarImage() != null) {
             drawAvatar(canvas, cell);
         }
         // ChatActivity.drawChild: the selection checkbox sits in the list's gutter, not the cell.
         if (child instanceof ChatMessageCell cell && cell.isCheckBoxVisible()) {
-            canvas.save();
-            canvas.translate(0, child.getTranslationY());
             cell.drawCheckBox(canvas);
-            canvas.restore();
         }
         return result;
     }

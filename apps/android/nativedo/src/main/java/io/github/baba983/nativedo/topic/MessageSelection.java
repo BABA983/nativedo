@@ -37,6 +37,7 @@ public final class MessageSelection {
     private PostListView list;
     private View header;
     private AnimatedTextView count;
+    private Runnable modeChanged;
 
     /**
      * [idOf] names the message a bubble draws, 0 for one that cannot be picked. [textOf] writes the
@@ -51,9 +52,10 @@ public final class MessageSelection {
 
     /** The views it works on: the list, and the header the action mode takes the place of. */
     public void attach(PostListView list, View header, java.util.function.IntFunction<MessageObject> row,
-            java.util.function.Consumer<ChatMessageCell> quickReact) {
+            java.util.function.Consumer<ChatMessageCell> quickReact, Runnable modeChanged) {
         this.list = list;
         this.header = header;
+        this.modeChanged = modeChanged;
         // RecyclerListView asks the cell first. Only an unclaimed press reaches these listeners.
         list.setOnItemClickListener(new RecyclerListView.OnItemClickListenerExtended() {
             private MessageObject tapped;
@@ -88,15 +90,22 @@ public final class MessageSelection {
             }
         });
         list.setOnItemLongClickListener((view, position, x, y) -> {
-            if (!(view instanceof ChatMessageCell cell) || !canPress(cell) || !cell.isInsideBackground(x, y)) return false;
+            if (!(view instanceof ChatMessageCell cell) || list.isMultiselect()
+                    || (!isActive() && (!canPress(cell) || !cell.isInsideBackground(x, y)))) return false;
             MessageObject message = cell.getMessageObject();
+            if (message == null || row.apply(position) != message) return false;
             if (message.isSendError()) {
+                if (isActive()) return false;
                 cell.getDelegate().didLongPress(cell, x, y);
                 return true;
             }
             long anchor = idOf.applyAsLong(message);
             if (anchor == 0) return false;
+            // Dragging back restores the selection at finger-down, including earlier ranges.
+            var before = new LinkedHashSet<>(picked);
+            boolean remove = before.contains(anchor);
             toggle(message);
+            if (!isActive()) return true;
             list.startMultiselect(position, false, new RecyclerListView.onMultiSelectionChanged() {
                 @Override public boolean canSelect(int index) {
                     // A post can span several consecutive bubbles. Only its edge nearest the
@@ -105,12 +114,13 @@ public final class MessageSelection {
                     if (target == null || !isActive() || row.apply(position) != message) return false;
                     long id = idOf.applyAsLong(target);
                     MessageObject nearer = row.apply(index < position ? index + 1 : index - 1);
-                    return id != 0 && id != anchor && (nearer == null || idOf.applyAsLong(nearer) != id);
+                    return id != 0 && id != anchor && before.contains(id) == remove
+                            && (nearer == null || idOf.applyAsLong(nearer) != id);
                 }
 
                 @Override public void onSelectionChanged(int index, boolean selected, float x, float y) {
                     MessageObject target = row.apply(index);
-                    if (picked.contains(idOf.applyAsLong(target)) != selected) toggle(target);
+                    if (picked.contains(idOf.applyAsLong(target)) != (selected != remove)) toggle(target);
                 }
 
                 @Override public int checkPosition(int index, boolean fromTop) { return index; }
@@ -171,9 +181,10 @@ public final class MessageSelection {
                 }
             }).start();
             list.setPickListener(cell -> toggle(cell.getMessageObject()));
+            modeChanged.run();
         }
         count.setText("已选 " + picked.size() + " 条", !first);
-        updateRows(first);
+        updateRows();
     }
 
     public void clear() {
@@ -205,9 +216,16 @@ public final class MessageSelection {
 
     /** A row was bound: its check box and its tick, without a slide. */
     public void bind(ChatMessageCell cell) {
-        boolean on = picked.contains(idOf.applyAsLong(cell.getMessageObject()));
-        cell.setCheckBoxVisible(isActive(), false);
-        cell.setChecked(on, on, false);
+        bind(cell, false);
+    }
+
+    private void bind(ChatMessageCell cell, boolean animated) {
+        long id = isActive() ? idOf.applyAsLong(cell.getMessageObject()) : 0;
+        boolean on = picked.contains(id);
+        cell.setCheckBoxVisible(id != 0, animated);
+        cell.setDrawSelectionBackground(on);
+        cell.setCheckPressed(!isActive(), on);
+        cell.setChecked(on, on, animated);
     }
 
     private void leave() {
@@ -215,17 +233,14 @@ public final class MessageSelection {
         header.setVisibility(View.VISIBLE);
         header.animate().alpha(1f).setDuration(150).start();
         list.setPickListener(null);
-        updateRows(true);
+        modeChanged.run();
+        updateRows();
     }
 
-    private void updateRows(boolean visibility) {
+    private void updateRows() {
         for (int i = 0; i < list.getChildCount(); i++) {
-            if (!(list.getChildAt(i) instanceof ChatMessageCell cell)) continue;
-            boolean on = picked.contains(idOf.applyAsLong(cell.getMessageObject()));
-            if (visibility) {
-                cell.setCheckBoxVisible(isActive(), true);
-            }
-            cell.setChecked(on, on, true);
+            if (list.getChildAt(i) instanceof ChatMessageCell cell) bind(cell, true);
         }
+        list.invalidate();
     }
 }

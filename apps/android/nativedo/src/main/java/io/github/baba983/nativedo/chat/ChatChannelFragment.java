@@ -652,6 +652,10 @@ public class ChatChannelFragment extends BaseFragment {
             if (reaction == null) return;
             cell.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
             toggleReaction(cell.getMessageObject(), reaction);
+        }, () -> {
+            if (picks.isActive()) composer.closeKeyboard();
+            updateComposerVisibility();
+            updatePendingVisibility();
         });
         avatarContainer.setGlassMode();
         avatarContainer.setClipChildren(false);
@@ -1756,7 +1760,7 @@ public class ChatChannelFragment extends BaseFragment {
     /** The way down is offered wherever the newest message is not in front of the reader. */
     private void updatePendingVisibility() {
         if (pendingButtons != null) {
-            pendingButtons.showButton(PAGE_DOWN, stateUi == null && !chatMessages.isEmpty()
+            pendingButtons.showButton(PAGE_DOWN, !picks.isActive() && stateUi == null && !chatMessages.isEmpty()
                     && (pendingCount > 0 || returnToMessageId != null || canLoadMoreFuture || !isAtBottom()), true);
         }
     }
@@ -2145,7 +2149,7 @@ public class ChatChannelFragment extends BaseFragment {
                             return;
                         }
                         stagedAttachments.markProgress(item.getId(), progress);
-                        if (attachmentStrip != null) {
+                        if (attachmentStrip != null && !picks.isActive()) {
                             attachmentStrip.bind(stagedAttachments.items());
                         }
                     });
@@ -2174,7 +2178,7 @@ public class ChatChannelFragment extends BaseFragment {
 
     /** Redraws the band from the staging and lets the composer offer its own Send for a file. */
     private void refreshAttachments() {
-        if (attachmentStrip != null) {
+        if (attachmentStrip != null && !picks.isActive()) {
             attachmentStrip.bind(stagedAttachments.items());
         }
         applyListPadding();
@@ -2580,10 +2584,14 @@ public class ChatChannelFragment extends BaseFragment {
     }
 
     private void updateComposerVisibility() {
-        boolean canPost = lastSessionState instanceof AppSessionState.Authenticated
+        boolean canPost = !picks.isActive() && lastSessionState instanceof AppSessionState.Authenticated
                 && channel != null && channel.getCanPost() && (!sending || editingMessage != null);
         if (inputViews != null) {
             inputViews.setVisibility(canPost ? View.VISIBLE : View.GONE);
+        }
+        if (attachmentStrip != null) {
+            if (picks.isActive()) attachmentStrip.setVisibility(View.GONE);
+            else attachmentStrip.bind(stagedAttachments.items());
         }
         if (listView != null) listView.setSwipeReplyListener(canPost && editingMessage == null ? this::onSwipeReply : null);
         applyListPadding();
@@ -3822,15 +3830,10 @@ public class ChatChannelFragment extends BaseFragment {
             forceUpdate(cell, anchorScroll);
         }
 
-        /**
-         * Upstream gates every touch a message receives on this. Its own chat answers true whenever
-         * no action mode or report screen is up, and this screen never has either - a picture, an
-         * ordinary link and a onebox are all reached through the cell's own touch handling, so a
-         * screen that left the default (false) drew media nobody could press.
-         */
+        /** During action mode the list owns the press, even over links and pictures. */
         @Override
         public boolean canPerformActions() {
-            return !isFinished;
+            return !isFinished && !picks.isActive();
         }
 
         /** Photos and the reader's explicit download fallback after a stream fails. */
