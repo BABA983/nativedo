@@ -151,6 +151,21 @@ internal class PrivateMessageComposerTest {
     }
 
     @Test
+    fun keyboardNextVisitsRecipientsBeforeTheBody() {
+        harness.bootApp()
+        harness.await("the topic list") { rowCount() == 2 }
+        openForm(null)
+        val form = harness.visibleFragment() as NewTopicFragment
+        val title = form.titleField()!!
+        val recipients = form.recipientsField()!!
+        assertTrue(title.requestFocus())
+        title.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT)
+        assertTrue("next from title focuses recipients", recipients.hasFocus())
+        recipients.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT)
+        assertTrue("next from recipients focuses body", composer()!!.editField?.hasFocus() == true)
+    }
+
+    @Test
     fun aSentPrivateMessageOpensTheTopicTheSiteCreated() {
         site.serveJson("posts.json", harness.fixture("private-message-post.json"))
         site.serve(createdTopicId(), "topic-detail.json")
