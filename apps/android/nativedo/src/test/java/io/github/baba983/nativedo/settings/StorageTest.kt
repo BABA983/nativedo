@@ -36,7 +36,9 @@ import org.telegram.messenger.ApplicationLoader
 import org.telegram.messenger.AutoDeleteMediaTask
 import org.telegram.messenger.FileLoader
 import org.telegram.ui.ActionBar.AlertDialog
+import org.telegram.ui.CacheControlActivity.ClearCacheButton
 import org.telegram.ui.Cells.CheckBoxCell
+import org.telegram.ui.Components.SlideChooseView
 import org.telegram.ui.Components.UniversalAdapter
 import org.telegram.ui.MainTabsLayout
 import java.io.File
@@ -99,23 +101,31 @@ internal class StorageTest {
         cached.writeBytes(ByteArray(4096))
         assertTrue(cached.setLastModified(System.currentTimeMillis() - 5 * 86_400_000L))
 
-        fun preview(label: String, expected: String, shot: String): AlertDialog {
-            clickNamedRow(label)
-            val dialog = ShadowDialog.getLatestDialog() as AlertDialog
-            val slider = viewsUnder(dialog.window!!.decorView)
-                .filterIsInstance<org.telegram.ui.Components.SlideChooseView>().single()
-            assertTrue(slider.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD, null))
-            harness.idleClock(400)
-            assertTrue(slider.createAccessibilityNodeInfo().text.toString() == expected)
-            harness.renderComposite(".amp/in/artifacts/nativedo/$shot.png")
-            assertTrue(cached.exists())
-            return dialog
+        val list = checkNotNull(contentListOf(harness.activity))
+        list.scrollToPosition(list.adapter!!.itemCount - 1)
+        harness.layoutApp()
+        val sliders = viewsUnder(list).filterIsInstance<SlideChooseView>()
+        fun slider(value: String) = sliders.single { it.createAccessibilityNodeInfo().text.toString() == value }
+        val back = android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+        assertTrue(slider("1 GB").performAccessibilityAction(back, null))
+        assertTrue(slider("1 周").performAccessibilityAction(back, null))
+        harness.drawApp()
+        harness.idleClock(400)
+        harness.renderApp("storage-sliders")
+        assertTrue(cached.exists())
+        fun applySettings(): AlertDialog {
+            clickNamedRow("应用自动清理设置")
+            return ShadowDialog.getLatestDialog() as AlertDialog
         }
-        confirmButton(preview("缓存上限", "300 MB", "storage-limit-preview"), "取消")
+        val preview = applySettings()
+        assertTrue(textsOf(preview.window!!.decorView).any { "300 MB" in it && "3 天" in it })
+        harness.renderComposite(".amp/in/artifacts/nativedo/storage-limits-confirm.png")
+        confirmButton(preview, "取消")
         assertTrue(StorageJanitor.limitMb(harness.context) == 1024)
-        confirmButton(preview("保留时间", "3 天", "storage-days-preview"), "取消")
         assertTrue(StorageJanitor.keepDays(harness.context) == 7)
-        confirmButton(preview("保留时间", "3 天", "storage-days-apply"), "应用")
+        assertTrue(cached.exists())
+        assertTrue(slider("300 MB").performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, null))
+        confirmButton(applySettings(), "应用")
         harness.await("only the confirmed three-day limit removes the old file") { !cached.exists() }
         assertTrue(StorageJanitor.keepDays(harness.context) == 3)
         assertTrue(StorageJanitor.limitMb(harness.context) == 1024)
@@ -200,7 +210,7 @@ internal class StorageTest {
             harness.await("storage") { harness.visibleFragment() is StorageFragment }
             val list = checkNotNull(contentListOf(harness.activity))
             val adapter = list.adapter as UniversalAdapter
-            fun clear() = (0 until adapter.itemCount).map { adapter.getItem(it) }.single { it.text == "清理缓存" }
+            fun clear() = viewsUnder(list).filterIsInstance<ClearCacheButton>().single().getChildAt(0)
             fun toggle(group: Int) {
                 harness.layoutApp()
                 fun current() = viewsUnder(list).filterIsInstance<CheckBoxCell>().firstOrNull {
@@ -211,16 +221,21 @@ internal class StorageTest {
                 list.clickItem(cell, list.getChildAdapterPosition(cell))
                 harness.await("checkbox $group toggled") { current()?.isChecked == !previous }
             }
-            harness.await("eligible bytes measured") { clear().enabled }
+            harness.layoutApp()
+            harness.await("eligible bytes measured") { clear().isClickable }
+            harness.layoutApp()
             val eligible = listOf(document, photo, cached, stale).sumOf { it.length() }
-            assertEquals(AndroidUtilities.formatFileSize(eligible), clear().textValue.toString())
+            assertEquals("清理缓存\t" + AndroidUtilities.formatFileSize(eligible), clear().contentDescription.toString())
+            assertEquals(listOf(photo.length(), document.length(), cached.length() + stale.length()).map {
+                AndroidUtilities.formatFileSize(it)
+            }, viewsUnder(list).filterIsInstance<CheckBoxCell>().map { it.valueTextView.text.toString() })
             toggle(StorageLoader.IMAGES)
             toggle(StorageLoader.OTHER)
             toggle(StorageLoader.DOCUMENTS)
-            assertFalse(clear().enabled)
+            assertFalse(clear().isClickable)
             toggle(StorageLoader.DOCUMENTS)
             val amount = AndroidUtilities.formatFileSize(document.length())
-            assertEquals(amount, clear().textValue.toString())
+            assertEquals("清理所选缓存\t$amount", clear().contentDescription.toString())
             harness.idleClock(500)
             harness.renderApp("storage-documents-selected")
             val chart = viewsUnder(list).filterIsInstance<org.telegram.ui.Components.CacheChart>().single()
@@ -248,18 +263,18 @@ internal class StorageTest {
             touch(android.view.MotionEvent.ACTION_DOWN, 81f)
             touch(android.view.MotionEvent.ACTION_UP, 81f)
             assertFalse(android.R.attr.state_pressed in list.selectorDrawable.state)
-            assertEquals(amount, clear().textValue.toString())
-            clickNamedRow("清理缓存")
+            assertEquals("清理所选缓存\t$amount", clear().contentDescription.toString())
+            assertTrue(clear().performClick())
             val dialog = ShadowDialog.getLatestDialog() as AlertDialog
             val message = textsOf(dialog.window!!.decorView).single { "将清理" in it }
             assertTrue("文件" in message && amount in message && "图片" !in message && "其他缓存" !in message)
             harness.renderComposite(".amp/in/artifacts/nativedo/storage-documents-confirm.png")
             confirmButton(dialog, "取消")
             assertTrue(document.exists())
-            clickNamedRow("清理缓存")
+            assertTrue(clear().performClick())
             confirmButton(ShadowDialog.getLatestDialog() as AlertDialog, "清理")
             harness.await("selected bytes remeasured") {
-                !document.exists() && !clear().enabled && clear().textValue == AndroidUtilities.formatFileSize(0L)
+                !document.exists() && !clear().isClickable && clear().contentDescription.toString().trim() == "清理所选缓存"
             }
             assertTrue(listOf(photo, cached, draft, marker, busy, recent, stale).all { it.isFile })
             assertTrue(container.cookieJar.hasAuthenticatedCookies())
@@ -292,7 +307,8 @@ internal class StorageTest {
         harness.layoutApp()
         harness.idleClock(1500)
         harness.renderApp("settings-storage")
-        clickNamedRow("清理缓存")
+        val button = viewsUnder(checkNotNull(contentListOf(harness.activity))).filterIsInstance<ClearCacheButton>().single()
+        assertTrue(button.getChildAt(0).performClick())
         val confirm = ShadowDialog.getLatestDialog() as? AlertDialog
             ?: throw AssertionError("clearing the cache asked nothing")
         confirmButton(confirm, "清理")

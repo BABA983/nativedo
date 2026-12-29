@@ -4,6 +4,8 @@
   here replaces the English one :TMessagesProj supplies under the same name.
 -->
 <resources>
+    <string name="ClearCache">清理缓存</string>
+    <string name="ClearSelectedCache">清理所选缓存</string>
     <string name="login_webview_title">登录 linux.do</string>
     <string name="verification_webview_title">验证 linux.do</string>
     <string name="verification_webview_hint">网页验证后点完成，返回取消</string>

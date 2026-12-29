@@ -8,7 +8,11 @@ import android.widget.FrameLayout;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
+import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.CacheControlActivity.ClearCacheButton;
+import org.telegram.ui.Cells.CheckBoxCell;
+import org.telegram.ui.Cells.LoadingCell;
 import org.telegram.ui.Components.CacheChart;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RecyclerListView;
@@ -35,9 +39,7 @@ public class StorageFragment extends BaseFragment {
 
     private static final int[] GROUPS = {StorageLoader.IMAGES, StorageLoader.DOCUMENTS, StorageLoader.OTHER};
     private static final String[] LABELS = {"图片与视频", "文件", "其他缓存"};
-    private static final int ROW_CLEAR = 8;
-    private static final int ROW_KEEP = 5;
-    private static final int ROW_LIMIT = 6;
+    private static final int ROW_APPLY = 5;
     private static final int ROW_PREVIEWS = 7;
 
     /** The chart's segments, in the rows' order; upstream draws the last one ("other") first. */
@@ -53,6 +55,8 @@ public class StorageFragment extends BaseFragment {
     };
 
     private CacheChart chart;
+    private ClearCacheButton clearButton;
+    private SlideChooseView keepSlider, limitSlider;
     private UniversalRecyclerView listView;
     private StorageSizes sizes;
     private int selected = StorageLoader.ALL;
@@ -67,6 +71,7 @@ public class StorageFragment extends BaseFragment {
                     return;
                 }
                 chart.updateColors();
+                clearButton.updateColors();
                 notifyRowsChanged();
                 if (simpleActionBar != null) {
                     simpleActionBar.updateColors();
@@ -81,6 +86,12 @@ public class StorageFragment extends BaseFragment {
     @Override
     protected boolean useSimpleActionBar() {
         return true;
+    }
+
+    // The chart's central amount scrolls directly behind the title.
+    @Override
+    protected boolean useFadeDrawableForActionBar() {
+        return false;
     }
 
     @Override
@@ -101,7 +112,7 @@ public class StorageFragment extends BaseFragment {
                 }
             }
         });
-        simpleActionBar.setBackground(null);
+        org.telegram.ui.ActionBar.ThemeBind.backgroundColor(simpleActionBar, Theme.key_windowBackgroundGray, getResourceProvider());
 
         chart = new CacheChart(context, CHART_COLORS.length, CHART_COLORS, CacheChart.TYPE_CACHE, CHART_PARTICLES) {
             @Override
@@ -117,6 +128,11 @@ public class StorageFragment extends BaseFragment {
         // makes RecyclerListView clear the selector immediately after onSectionDown.
         chart.setInterceptTouch(false);
         chart.setTag(RecyclerListView.TAG_NOT_SECTION);
+        clearButton = new ClearCacheButton(context);
+        // The public button exposes setSize, but only its inner frame receives taps.
+        clearButton.getChildAt(0).setOnClickListener(v -> confirmClear());
+        keepSlider = slider(context, StorageJanitor.KEEP_DAYS, true);
+        limitSlider = slider(context, StorageJanitor.LIMIT_MB, false);
         listView = new UniversalRecyclerView(this,
                 (items, adapter) -> fillItems(items),
                 (item, view, position, x, y) -> onClick(item),
@@ -149,7 +165,9 @@ public class StorageFragment extends BaseFragment {
             if (request != measurement || isFinished) return kotlin.Unit.INSTANCE;
             sizes = loaded;
             measuring = false;
-            updateSelection();
+            // UItem's round-checkbox diff ignores the value and enabled state. Rebind
+            // after measurement even if all three check marks stayed the same.
+            updateSelection(false);
             return kotlin.Unit.INSTANCE;
         });
     }
@@ -169,13 +187,13 @@ public class StorageFragment extends BaseFragment {
         return total;
     }
 
-    private void updateSelection() {
+    private void updateSelection(boolean animateRows) {
         CacheChart.SegmentSize[] segments = new CacheChart.SegmentSize[GROUPS.length];
         for (int i = 0; i < GROUPS.length; i++) {
             segments[i] = CacheChart.SegmentSize.of(bytes(GROUPS[i]), (selected & GROUPS[i]) != 0);
         }
         chart.setSegments(sizes.getTotal(), true, segments);
-        notifyRowsChanged();
+        listView.adapter.update(animateRows);
     }
 
     private void notifyRowsChanged() {
@@ -189,15 +207,23 @@ public class StorageFragment extends BaseFragment {
         // UniversalAdapter binds round checkbox rows to upstream CheckBoxCell.
         for (int i = 0; i < GROUPS.length; i++) {
             int group = GROUPS[i];
-            items.add(UItem.asRoundCheckbox(group, legend(i, LABELS[i] + "  " + sizeText(bytes(group))))
-                    .setChecked((selected & group) != 0).setEnabled(!measuring && !clearing));
+            int color = CHART_COLORS[i];
+            UItem row = UItem.asRoundCheckbox(group, LABELS[i])
+                    .setChecked((selected & group) != 0).setEnabled(!measuring && !clearing);
+            row.textValue = sizeText(bytes(group));
+            items.add(row.onBind(view -> {
+                CheckBoxCell cell = (CheckBoxCell) view;
+                cell.getValueTextView().setText(row.textValue);
+                cell.setCheckBoxColor(color, Theme.key_windowBackgroundWhiteGrayIcon, Theme.key_checkboxCheck);
+            }));
         }
+        clearButton.setSize(selected == StorageLoader.ALL, selectedBytes());
+        if (measuring || clearing) clearButton.setDisabled(true);
+        items.add(UItem.asCustom(clearButton, LayoutHelper.WRAP_CONTENT));
         items.add(UItem.asShadow(measuring
                 ? "正在计算缓存占用…"
                 : "共 " + sizeText(sizes.getTotal()) + "，已选 " + sizeText(selectedBytes())
                         + "。清理后需要时会重新下载，不影响登录状态、草稿与阅读进度。"));
-        items.add(UItem.asButton(ROW_CLEAR, "清理缓存", clearing ? "清理中…" : sizeText(selectedBytes()))
-                .red().setEnabled(!measuring && !clearing && selectedBytes() > 0));
 
         Context context = getContext();
         if (context == null) {
@@ -207,18 +233,14 @@ public class StorageFragment extends BaseFragment {
         items.add(UItem.asCheck(ROW_PREVIEWS, "只加载预览图")
                 .setChecked(MediaDataSettings.previewsOnMobile(context)));
         items.add(UItem.asShadow("打开后，用移动网络或按流量计费的网络时，图片先显示预览，点开图片再下载原图。附件在任何网络下都要点按才下载。"));
-        items.add(UItem.asHeader("自动清理"));
-        items.add(UItem.asSettingsCell(ROW_KEEP, "保留时间", keepText(StorageJanitor.keepDays(context))));
-        items.add(UItem.asSettingsCell(ROW_LIMIT, "缓存上限", limitText(StorageJanitor.limitMb(context))));
+        items.add(UItem.asHeader("保留时间"));
+        items.add(UItem.asCustom(keepSlider));
+        items.add(UItem.asHeader("缓存上限"));
+        items.add(UItem.asCustom(limitSlider));
+        boolean changed = StorageJanitor.KEEP_DAYS[keepSlider.getSelectedIndex()] != StorageJanitor.keepDays(context)
+                || StorageJanitor.LIMIT_MB[limitSlider.getSelectedIndex()] != StorageJanitor.limitMb(context);
+        items.add(UItem.asButton(ROW_APPLY, "应用自动清理设置").setEnabled(changed && !clearing && !measuring));
         items.add(UItem.asShadow("超过保留时间的缓存，以及总量超出上限时最早的缓存，会在打开应用时自动删除，需要时再重新下载。"));
-    }
-
-    /** A row's name after a dot in its chart segment's colour, so the ring can be read. */
-    private static CharSequence legend(int segment, String name) {
-        android.text.SpannableString text = new android.text.SpannableString("●  " + name);
-        text.setSpan(new android.text.style.ForegroundColorSpan(Theme.getColor(CHART_COLORS[segment])),
-                0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        return text;
     }
 
     private static String keepText(int days) {
@@ -238,11 +260,7 @@ public class StorageFragment extends BaseFragment {
     }
 
     /** The slider reports intermediate stops even on a cancelled drag. Only Apply may sweep. */
-    private void choose(String title, int[] values, boolean keep) {
-        Context context = getParentActivity();
-        if (context == null) {
-            return;
-        }
+    private SlideChooseView slider(Context context, int[] values, boolean keep) {
         String[] labels = new String[values.length];
         int current = keep ? StorageJanitor.keepDays(context) : StorageJanitor.limitMb(context);
         int selected = 0;
@@ -252,20 +270,23 @@ public class StorageFragment extends BaseFragment {
         }
         SlideChooseView slider = new SlideChooseView(context, getResourceProvider());
         slider.setOptions(selected, labels);
-        int[] pending = { current };
-        slider.setCallback(index -> pending[0] = values[index]);
-        showDialog(new AlertDialog.Builder(context, getResourceProvider())
-                .setTitle(title)
-                .setMessage("应用后会立即清理超出新限制的缓存。")
-                .setView(slider)
-                .setNegativeButton("取消", null)
+        slider.setCallback(index -> notifyRowsChanged());
+        return slider;
+    }
+
+    private void confirmLimits() {
+        Context context = getParentActivity();
+        if (context == null || measuring) return;
+        int days = StorageJanitor.KEEP_DAYS[keepSlider.getSelectedIndex()];
+        int limit = StorageJanitor.LIMIT_MB[limitSlider.getSelectedIndex()];
+        showConfirmation(new AlertDialog.Builder(context, getResourceProvider())
+                .setTitle("应用自动清理设置")
+                .setMessage("保留时间：" + keepText(days) + "\n缓存上限：" + limitText(limit)
+                        + "\n应用后会立即清理超出新限制的缓存。")
                 .setPositiveButton("应用", (dialog, which) -> {
-                    if (pending[0] == current || getVisibleDialog() != dialog) return;
-                    int days = keep ? pending[0] : StorageJanitor.keepDays(context);
-                    int limit = keep ? StorageJanitor.limitMb(context) : pending[0];
-                    StorageJanitor.update(context, days, limit, this::loadSizes);
-                    notifyRowsChanged();
-                }).create());
+                    if (getVisibleDialog() != dialog || clearing || measuring || isFinished) return;
+                    StorageJanitor.update(context, days, limit, startClearing());
+                }));
     }
 
     private String sizeText(long bytes) {
@@ -277,16 +298,12 @@ public class StorageFragment extends BaseFragment {
         if (item.id == StorageLoader.IMAGES || item.id == StorageLoader.DOCUMENTS || item.id == StorageLoader.OTHER) {
             if (measuring) return;
             selected ^= item.id;
-            updateSelection();
-        } else if (item.id == ROW_CLEAR) {
-            confirmClear();
+            updateSelection(true);
+        } else if (item.id == ROW_APPLY) {
+            confirmLimits();
         } else if (item.id == ROW_PREVIEWS) {
             MediaDataSettings.setPreviewsOnMobile(getContext(), !MediaDataSettings.previewsOnMobile(getContext()));
             notifyRowsChanged();
-        } else if (item.id == ROW_KEEP) {
-            choose("保留时间", StorageJanitor.KEEP_DAYS, true);
-        } else if (item.id == ROW_LIMIT) {
-            choose("缓存上限", StorageJanitor.LIMIT_MB, false);
         }
     }
 
@@ -306,29 +323,47 @@ public class StorageFragment extends BaseFragment {
         builder.setPositiveButton("清理", (dialog, which) -> {
             if (getVisibleDialog() == dialog && !clearing && !measuring && !isFinished) clear(confirmed);
         });
-        builder.setNegativeButton("取消", null);
-        AlertDialog alert = builder.create();
-        showDialog(alert);
-        alert.redPositive();
+        showConfirmation(builder).redPositive();
     }
 
-    private void clear(int confirmed) {
+    private AlertDialog showConfirmation(AlertDialog.Builder builder) {
+        AlertDialog alert = builder.setNegativeButton("取消", null).create();
+        showDialog(alert);
+        if (alert.getButton(AlertDialog.BUTTON_NEGATIVE) instanceof android.widget.TextView cancel) {
+            cancel.setSingleLine(false);
+            cancel.setEllipsize(null);
+        }
+        return alert;
+    }
+
+    /** Both sweeps only report completion, so show indeterminate progress for slow work. */
+    private Runnable startClearing() {
         clearing = true;
         notifyRowsChanged();
-        AlertDialog progress = new AlertDialog(getParentActivity(), AlertDialog.ALERT_TYPE_SPINNER);
-        progress.setCancelDialog(false);
+        BottomSheet progress = new BottomSheet(getParentActivity(), false);
+        progress.fixNavigationBar();
+        progress.setCanDismissWithTouchOutside(false);
+        progress.setCanDismissWithSwipe(false);
         progress.setCancelable(false);
+        progress.setTitle("正在清理缓存…");
+        progress.setCustomView(new LoadingCell(getParentActivity()));
         Runnable showProgress = () -> {
             if (!isFinished && !isPaused && clearing) showDialog(progress);
         };
         AndroidUtilities.runOnUIThread(showProgress, 150);
-        StorageLoader.INSTANCE.clear(confirmed, freed -> {
+        return () -> {
             AndroidUtilities.cancelRunOnUIThread(showProgress);
             if (getVisibleDialog() == progress) dismissCurrentDialog();
-            if (isFinished) return kotlin.Unit.INSTANCE;
             clearing = false;
-            loadSizes();
-            if (getParentActivity() != null) {
+            if (!isFinished) loadSizes();
+        };
+    }
+
+    private void clear(int confirmed) {
+        Runnable finish = startClearing();
+        StorageLoader.INSTANCE.clear(confirmed, freed -> {
+            finish.run();
+            if (!isFinished && getParentActivity() != null) {
                 org.telegram.ui.Components.BulletinFactory.of(this).createSimpleBulletin(
                         org.telegram.messenger.R.raw.contact_check,
                         "缓存已清理", "已释放 " + AndroidUtilities.formatFileSize(freed)).show();
