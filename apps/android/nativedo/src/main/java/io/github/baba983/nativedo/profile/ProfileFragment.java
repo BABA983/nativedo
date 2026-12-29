@@ -759,6 +759,11 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
                 openExpandedPhoto();
             }
         });
+        avatarImage.setOnLongClickListener(v -> {
+            if (isPulledDown) return false;
+            openExpandedPhoto();
+            return true;
+        });
         avatarContainer.addView(avatarImage, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
         if (transitionAvatar != null) {
             // The capsule's picture whole, or the initials if it has not drawn yet.

@@ -91,7 +91,8 @@ public class SearchPanel extends FrameLayout {
 
         void openTopic(TopicSummary topic);
 
-        void showLinkOptions(View row, TopicSummary topic);
+        RecyclerListView.OnItemLongClickListenerExtended resultLongPress(
+                java.util.function.BiFunction<View, Integer, TopicSummary> hitAt);
 
         void openPerson(SearchUserSummary person);
 
@@ -825,13 +826,12 @@ public class SearchPanel extends FrameLayout {
             itemsEnterAnimator = new RecyclerItemsEnterAnimator(listView, true);
             listView.setOnItemClickListener((view, position) -> adapter.open(position));
             if (links) {
-                listView.setOnItemLongClickListener((view, position) -> {
+                listView.setOnItemLongClickListener(delegate.resultLongPress((view, position) -> {
                     List<TopicSummary> hits = kind == PAGE_POSTS ? postHits : topicHits;
                     if (!(view instanceof DialogCell) || position < 0 || position >= hits.size()
-                            || adapter.showsRecent() || listView.getChildAdapterPosition(view) != position) return false;
-                    delegate.showLinkOptions(view, hits.get(position));
-                    return true;
-                });
+                            || adapter.showsRecent() || listView.getChildAdapterPosition(view) != position) return null;
+                    return hits.get(position);
+                }));
             }
 
             loadingView = new FlickerLoadingView(context, resourcesProvider);

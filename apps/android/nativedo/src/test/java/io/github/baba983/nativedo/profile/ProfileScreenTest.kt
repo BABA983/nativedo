@@ -253,13 +253,14 @@ internal class ProfileScreenTest {
         val large = ProfileFragment::class.java.getDeclaredField("expandedPhotoView").apply { isAccessible = true }
             .get(profile) as org.telegram.ui.Components.BackupImageView
         harness.await("both pictures") { harness.drawApp(); small.imageReceiver.bitmap != null && large.imageReceiver.bitmap != null }
-        fun tap(view: View) {
+        fun tap(view: View, hold: Boolean = false) {
             val r = android.graphics.Rect()
             assertTrue("source bounds: $view", view.getGlobalVisibleRect(r))
             val origin = IntArray(2).also { root.getLocationOnScreen(it) }
             val now = android.os.SystemClock.uptimeMillis()
             for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
-                MotionEvent.obtain(now, now + action * 40L, action, r.exactCenterX() - origin[0], r.exactCenterY() - origin[1], 0).also {
+                if (hold && action == MotionEvent.ACTION_UP) harness.idleClock(900)
+                MotionEvent.obtain(now, android.os.SystemClock.uptimeMillis(), action, r.exactCenterX() - origin[0], r.exactCenterY() - origin[1], 0).also {
                     root.dispatchTouchEvent(it); it.recycle()
                 }
             }
@@ -268,10 +269,6 @@ internal class ProfileScreenTest {
         repeat(20) { harness.idleClock(20); harness.drawApp() }
         val round = magentaPixels(harness.renderApp("avatar-round"))
         assertTrue(round > 0)
-        tap(small)
-        repeat(20) { harness.idleClock(20); harness.drawApp() }
-        assertTrue("the expanded photo is drawn: $large", magentaPixels(harness.renderApp("avatar-square")) > round * 4)
-        assertTrue("the small avatar opens the square", large.isShown && !small.isShown)
         val viewer = org.telegram.ui.PhotoViewer.getInstance()
         fun checkViewer(source: org.telegram.ui.Components.BackupImageView) {
             assertTrue("viewer opened from $source", viewer.isVisible)
@@ -286,6 +283,14 @@ internal class ProfileScreenTest {
             harness.idleClock(450)
             assertTrue(!viewer.isVisible && source.imageReceiver.visible)
         }
+        tap(small, hold = true)
+        harness.renderComposite(".amp/in/artifacts/nativedo/avatar-held.png")
+        checkViewer(small)
+        assertTrue(small.isShown && !large.isShown)
+        tap(small)
+        repeat(20) { harness.idleClock(20); harness.drawApp() }
+        assertTrue("the expanded photo is drawn: $large", magentaPixels(harness.renderApp("avatar-square")) > round * 4)
+        assertTrue("the small avatar opens the square", large.isShown && !small.isShown)
         tap(large)
         checkViewer(large)
         fun resize(w: Int, h: Int) {

@@ -927,6 +927,57 @@ public class TopicListFragment extends BaseFragment
         }
     }
 
+    private RecyclerListView.OnItemLongClickListenerExtended topicLongPress(boolean fromSearch,
+            java.util.function.BiFunction<View, Integer, TopicSummary> hitAt) {
+        return new RecyclerListView.OnItemLongClickListenerExtended() {
+            private boolean passivePreview;
+
+            @Override
+            public boolean onItemClick(View view, int position, float x, float y) {
+                passivePreview = false;
+                if (getParentActivity() == null || container == null || getParentLayout() == null
+                        || getParentLayout().isInPreviewMode() || fromSearch != searching) {
+                    return false;
+                }
+                TopicSummary topic = hitAt.apply(view, position);
+                if (topic == null) return false;
+                if (fromSearch) AndroidUtilities.hideKeyboard(view);
+                // RecyclerListView.longClickItem sends (0, 0) for an accessibility row action.
+                if ((x != 0 || y != 0) && view instanceof DialogCell cell && cell.isPointInsideAvatar(x, y)
+                        && !AndroidUtilities.isTablet() && (tabsView == null || !tabsView.isEditing())) {
+                    if (previewBlur != null) return false;
+                    TopicFragment preview = fromSearch ? searchTopic(topic) : TopicFragment.forTopic(topic);
+                    preparePreviewBlur();
+                    if (AndroidUtilities.displaySize.x > AndroidUtilities.displaySize.y) {
+                        passivePreview = presentFragmentAsPreview(preview);
+                        if (!passivePreview) clearPreviewBlur();
+                        return passivePreview;
+                    }
+                    var options = topicOptions(cell, topic, fromSearch, true).setOnDismiss(preview::finishPreviewFragment);
+                    getParentLayout().setHighlightActionButtons(true);
+                    preview.previewMenu = (ActionBarPopupWindowLayout) options.getLayout();
+                    if (presentFragmentAsPreviewWithMenu(preview, preview.previewMenu)) return true;
+                    getParentLayout().setHighlightActionButtons(false);
+                    clearPreviewBlur();
+                    return false;
+                }
+                topicOptions(view, topic, fromSearch, false).show();
+                return true;
+            }
+
+            @Override
+            public void onMove(float dx, float dy) {
+                if (passivePreview && getParentLayout() != null) movePreviewFragment(dy);
+            }
+
+            @Override
+            public void onLongClickRelease() {
+                if (passivePreview) finishPreviewFragment();
+                passivePreview = false;
+            }
+        };
+    }
+
     /**
      * One page and everything it owns, built the way upstream builds each {@code ViewPage}
      * (4052-4110, its list listener at 4470-4610): list, layout manager, scroller, row adapter,
@@ -987,52 +1038,9 @@ public class TopicListFragment extends BaseFragment
                 presentTopic(page.feed.topics.get(position));
             }
         });
-        page.listView.setOnItemLongClickListener(new RecyclerListView.OnItemLongClickListenerExtended() {
-            private boolean passivePreview;
-
-            @Override
-            public boolean onItemClick(View view, int position, float x, float y) {
-                passivePreview = false;
-                if (getParentActivity() == null || container == null || getParentLayout() == null
-                        || getParentLayout().isInPreviewMode() || page.feed == null
-                        || position < 0 || position >= page.feed.topics.size()) {
-                    return false;
-                }
-                TopicSummary topic = page.feed.topics.get(position);
-                // RecyclerListView.longClickItem sends (0, 0) for an accessibility row action.
-                if ((x != 0 || y != 0) && view instanceof DialogCell cell && cell.isPointInsideAvatar(x, y)
-                        && !AndroidUtilities.isTablet() && (tabsView == null || !tabsView.isEditing())) {
-                    if (previewBlur != null) return false;
-                    TopicFragment preview = TopicFragment.forTopic(topic);
-                    preparePreviewBlur();
-                    if (AndroidUtilities.displaySize.x > AndroidUtilities.displaySize.y) {
-                        passivePreview = presentFragmentAsPreview(preview);
-                        if (!passivePreview) clearPreviewBlur();
-                        return passivePreview;
-                    }
-                    var options = topicOptions(cell, topic, false, true).setOnDismiss(preview::finishPreviewFragment);
-                    getParentLayout().setHighlightActionButtons(true);
-                    preview.previewMenu = (ActionBarPopupWindowLayout) options.getLayout();
-                    if (presentFragmentAsPreviewWithMenu(preview, preview.previewMenu)) return true;
-                    getParentLayout().setHighlightActionButtons(false);
-                    clearPreviewBlur();
-                    return false;
-                }
-                topicOptions(view, topic, false, false).show();
-                return true;
-            }
-
-            @Override
-            public void onMove(float dx, float dy) {
-                if (passivePreview && getParentLayout() != null) movePreviewFragment(dy);
-            }
-
-            @Override
-            public void onLongClickRelease() {
-                if (passivePreview) finishPreviewFragment();
-                passivePreview = false;
-            }
-        });
+        page.listView.setOnItemLongClickListener(topicLongPress(false, (view, position) ->
+                page.feed == null || position < 0 || position >= page.feed.topics.size()
+                        ? null : page.feed.topics.get(position)));
         // DialogsActivity's own scroller (4066), which the snap rides the list with.
         page.scroller = new RecyclerListViewScroller(page.listView);
         // DialogsActivity's list listener (4470-4610): the floating button leaves while the reader
@@ -3468,20 +3476,23 @@ public class TopicListFragment extends BaseFragment
         return super.onBackPressed(invoked);
     }
 
+    private TopicFragment searchTopic(TopicSummary topic) {
+        return TopicFragment.forFloor(topic.getId(), topic.getTitle(), topic.getTargetPostNumber(),
+                topic.getAuthorUsername(), topic.getAuthorAvatarTemplate());
+    }
+
     /** What a chosen search row asks for: open it, or filter the home list by it. */
     private class SearchDelegate implements io.github.baba983.nativedo.search.SearchPanel.Delegate {
 
         @Override
-        public void showLinkOptions(View row, TopicSummary topic) {
-            AndroidUtilities.hideKeyboard(row);
-            if (getParentActivity() != null && container != null) topicOptions(row, topic, true, false).show();
+        public RecyclerListView.OnItemLongClickListenerExtended resultLongPress(
+                java.util.function.BiFunction<View, Integer, TopicSummary> hitAt) {
+            return topicLongPress(true, hitAt);
         }
 
         @Override
         public void openTopic(TopicSummary topic) {
-            presentFragment(TopicFragment.forFloor(
-                    topic.getId(), topic.getTitle(), topic.getTargetPostNumber(),
-                    topic.getAuthorUsername(), topic.getAuthorAvatarTemplate()));
+            presentFragment(searchTopic(topic));
         }
 
         @Override

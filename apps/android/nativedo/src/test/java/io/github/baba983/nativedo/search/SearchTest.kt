@@ -2,6 +2,8 @@ package io.github.baba983.nativedo.search
 
 import android.content.DialogInterface.BUTTON_NEGATIVE
 import android.content.DialogInterface.BUTTON_POSITIVE
+import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
@@ -43,6 +45,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.telegram.messenger.AndroidUtilities
 import org.telegram.messenger.ApplicationLoader
+import org.telegram.ui.ActionBar.ActionBarPopupWindow.ActionBarPopupWindowLayout
 import org.telegram.ui.ActionBar.AlertDialog
 import org.telegram.ui.Cells.ChatMessageCell
 import org.telegram.ui.Cells.GraySectionCell
@@ -256,6 +259,80 @@ internal class SearchTest {
         println("search: post hit opened at post " + drawn)
         assertEquals("the floor the post hit stands for", POST_ID_BASE + FLOOR, drawn)
         harness.renderApp("search-result-floor")
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun resultAvatarPreviewsKeepSearchAndOnlyExpandAtTheSelectedFloor() {
+        val full = topicAround(1, TOTAL_FLOORS)
+        site.serveJson("t/202.json", JSONObject(full).put("id", 202).toString())
+        site.serveJson("t/$TOPIC_ID/$FLOOR.json", full)
+        site.serveJson("topics/timings", "{}")
+        val shell = harness.bootApp()
+        harness.await("home") { rowCount() == 2 }
+        val home = harness.topFragment()
+        val feed = harness.visibleFragment()!!.fragmentView as ViewGroup
+        fun snapshot() = (0 until feed.childCount).map(feed::getChildAt).singleOrNull {
+            it.background is android.graphics.drawable.BitmapDrawable && it.width == feed.width && it.height == feed.height
+        }
+        val store = NativeDo.container(shell).topicReadPositionStore
+        val key = io.github.baba983.nativedo.feature.topic.data.TopicReadPositionKey(site.baseUrl, "baba", TOPIC_ID)
+        store.save(key, 1)
+        openSearch()
+        type(QUERY)
+        val panel = searchPanel()!!
+        fun hold(page: Int): TopicFragment {
+            val list = panel.pageList(page)
+            harness.await("search result") { harness.layoutApp(); list.childCount > 0 }
+            val row = list.getChildAt(0)
+            val down = SystemClock.uptimeMillis()
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
+                    AndroidUtilities.dp(30f).toFloat(), row.y + row.height / 2f, 0)
+                list.dispatchTouchEvent(event)
+                event.recycle()
+                if (action == MotionEvent.ACTION_DOWN) harness.idleClock(900)
+            }
+            val topic = harness.topFragment() as TopicFragment
+            harness.await("preview posts") { harness.layoutApp(); chatCells(topic.fragmentView).isNotEmpty() }
+            harness.idleClock(6_000)
+            assertTrue(topic.isInPreviewMode)
+            assertTrue(snapshot()?.alpha == 1f)
+            assertEquals(1, store.load(key))
+            assertTrue("no preview dwell", "topics/timings" !in site.requestPaths)
+            return topic
+        }
+        val first = hold(SearchPanel.PAGE_TOPICS)
+        assertTrue("t/202.json" in site.requestPaths)
+        val menu = walk(first.parentLayout.view) { it is ActionBarPopupWindowLayout && it.isShown } as ActionBarPopupWindowLayout
+        assertEquals(2, menu.itemsCount)
+        assertTrue(menu.getItemAt(0).performClick())
+        harness.await("back to search") { harness.topFragment() === home }
+        harness.idleClock(500)
+        assertTrue(snapshot() == null)
+        assertEquals(QUERY, searchField()!!.editText.text.toString())
+        selectPage(SearchPanel.PAGE_POSTS)
+        val topic = hold(SearchPanel.PAGE_POSTS)
+        harness.renderApp("search-preview")
+        assertTrue(POST_ID_BASE + FLOOR in drawnPostIds())
+        val layout = topic.parentLayout.view
+        val down = SystemClock.uptimeMillis()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(down, down, action, topic.fragmentView.width / 2f, topic.fragmentView.height / 2f, 0)
+            layout.dispatchTouchEvent(event)
+            event.recycle()
+        }
+        harness.idleClock(500)
+        assertTrue(harness.topFragment() === topic && !topic.isInPreviewMode)
+        assertTrue(snapshot() == null)
+        harness.renderApp("search-expanded")
+        assertEquals(1, site.requestPaths.count { it == "t/$TOPIC_ID/$FLOOR.json" })
+        shell.onBackPressed()
+        harness.idleClock(700)
+        harness.renderApp("search-return")
+        assertTrue(searchPanel() === panel && panel.pageList(SearchPanel.PAGE_POSTS).isShown)
+        assertEquals(QUERY, searchField()!!.editText.text.toString())
+        assertEquals(1, site.queriesFor("search.json").size)
         harness.assertNoTelegramSideEffects()
     }
 
@@ -1582,14 +1659,14 @@ internal class SearchTest {
     }
 
     /** A topic answered as the site answers a request for one floor: the window, and the stream. */
-    private fun topicAround(floor: Int): String {
+    private fun topicAround(floor: Int, through: Int = floor + 2): String {
         val base = JSONObject(harness.fixture("topic-detail.json"))
         val stream = JSONArray()
         val posts = JSONArray()
         val template = base.getJSONObject("post_stream").getJSONArray("posts").getJSONObject(0)
         for (number in 1..TOTAL_FLOORS) {
             stream.put(POST_ID_BASE + number)
-            if (number < floor || number > floor + 2) continue
+            if (number < floor || number > through) continue
             val post = JSONObject(template.toString())
             post.put("id", POST_ID_BASE + number)
             post.put("post_number", number)
