@@ -977,6 +977,12 @@ public class TopicFragment extends BaseFragment
             private boolean previewTap;
 
             @Override
+            public int measureKeyboardHeight() {
+                return keyboardHeight = inputInsets == null ? 0
+                        : inputInsets.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime()).bottom;
+            }
+
+            @Override
             public boolean dispatchTouchEvent(MotionEvent ev) {
                 // ChatActivity:18654. A tap promotes this page; never pass it to a post or the composer.
                 if (inPreviewMode) {
@@ -1018,18 +1024,7 @@ public class TopicFragment extends BaseFragment
             @Override
             protected void onLayout(boolean changed, int l, int t, int r, int b) {
                 super.onLayout(changed, l, t, r, b);
-                if (composer == null) return;
-                // ChatActivityFragmentView: recording overlays share the input island's inset.
-                int inset = inputInsets == null ? 0 : inputInsets.getCurrentMaxBottomInset();
-                for (int i = 0; i < getChildCount(); i++) {
-                    View child = getChildAt(i);
-                    if (composer.isRecordCircleOrControlsView(child)) {
-                        child.offsetTopAndBottom(-inset - AndroidUtilities.dp(7));
-                        child.offsetLeftAndRight(-AndroidUtilities.dp(3));
-                    } else if (child == composer.recordedAudioPanel) {
-                        child.offsetTopAndBottom(-inset - AndroidUtilities.dp(9));
-                    }
-                }
+                if (composerTools != null) composerTools.layoutRecordingControls(this);
             }
 
             // ChatActivityFragmentView (17652-17660): the bar floats over the posts, so the
@@ -1329,20 +1324,8 @@ public class TopicFragment extends BaseFragment
         inputViews = new org.telegram.ui.Components.chat.ChatInputViewsContainer(context);
         if (inPreviewMode) inputViews.setVisibility(View.GONE);
         inputViews.setClipChildren(false);
-        inputInsets = new org.telegram.ui.Components.inset.WindowInsetsStateHolder(() -> {
-            if (inputViews != null) {
-                inputViews.checkInsets();
-                applyListPadding();
-            }
-        });
-        inputViews.setWindowInsetsProvider(inputInsets);
-        // ChatActivity:9153: the holder subscribes to the root's animated inset relay, so the
-        // composer (and the search panel's bottom band, through applyListPadding) follows the
-        // keyboard while it animates instead of jumping between its two end states.
-        if (getParentActivity() instanceof NativeDoActivity) {
-            inputInsets.setupAnimatedInsetsProvider(
-                    ((NativeDoActivity) getParentActivity()).getRootAnimatedInsetsListener(), contentView);
-        }
+        inputInsets = DiscourseComposerDelegate.installPageInsets(
+                this, contentView, inputViews, () -> attachSheet, this::applyListPadding);
         inputViews.getInputIslandBubbleContainer().setClipChildren(false);
         org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundProvider inputProvider =
                 org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundProviderImpl
@@ -1535,7 +1518,6 @@ public class TopicFragment extends BaseFragment
                 });
             }
         }
-        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(contentView, this::onInsetsInternal);
         // The capsules' glass and the capsule's own colours follow the day/night switch, the way
         // the topic list's strip is told.
         NotificationCenter.getGlobalInstance().addObserver(
@@ -1663,14 +1645,8 @@ public class TopicFragment extends BaseFragment
         // a first layout), so the decision is repeated there too.
         view.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
             updateComposerActions();
-            // ChatActivity re-reads the island height and the insets when the input's height
-            // changes (checkUi_inputIslandHeight, 46388-46403); the list padding and the fade zone
-            // below then follow the real input instead of a fixed strip.
-            if (inputViews != null) {
-                inputViews.setInputBubbleHeight(Math.max(view.getIslandTotalHeight(false), AndroidUtilities.dp(44)));
-                inputViews.checkInsets();
-                applyListPadding();
-            }
+            // The field's touch bounds can extend past the animated island.
+            if (bottom - top != oldBottom - oldTop) applyListPadding();
         });
         composer = view;
         return view;
@@ -1917,25 +1893,9 @@ public class TopicFragment extends BaseFragment
     }
 
     @Override
-    public androidx.core.view.WindowInsetsCompat onInsetsInternal(@NonNull View view,
-            @NonNull androidx.core.view.WindowInsetsCompat insets) {
-        androidx.core.graphics.Insets bars = AndroidUtilities.getDefaultWindowInsets(insets, false);
-        onInsets(bars.left, bars.top, bars.right, bars.bottom);
-        if (inputInsets != null) {
-            inputInsets.setInsets(insets);
-        }
-        return androidx.core.view.WindowInsetsCompat.CONSUMED;
-    }
-
-    @Override
     public void onInsets(int left, int top, int right, int bottom) {
         super.onInsets(left, top, right, bottom);
         bottomInset = bottom;
-        // The floating composer reads the bar inset through WindowInsetsStateHolder; the same call upstream
-        // makes when the window's insets change (ChatActivity:9024, 9049).
-        if (inputViews != null) {
-            inputViews.checkInsets();
-        }
         updateListPadding();
     }
 
@@ -3956,6 +3916,7 @@ public class TopicFragment extends BaseFragment
     @Override
     public void onResume() {
         super.onResume();
+        if (wallpaperView != null) wallpaperView.onResume();
         if (previewMenu != null && previewMenu.getParent() instanceof View host) {
             // Consume taps in the gap beside the menu before they reach the live feed underneath.
             host.setOnTouchListener((v, event) -> {
@@ -4113,6 +4074,7 @@ public class TopicFragment extends BaseFragment
         if (composer != null) {
             composer.onPause();
         }
+        if (wallpaperView != null) wallpaperView.onPause();
         stopReplyPresence(false);
         leaveTopic();
     }
@@ -4132,11 +4094,8 @@ public class TopicFragment extends BaseFragment
         if (uploadProgress != null) uploadProgress.cancel();
         postCellDelegate.cancelLoading();
         if (inputInsets != null) {
-            if (getParentActivity() instanceof NativeDoActivity) {
-                ((NativeDoActivity) getParentActivity()).getRootAnimatedInsetsListener()
-                        .unsubscribeFromWindowInsetsAnimation(inputInsets);
-            }
-            inputInsets.reset();
+            DiscourseComposerDelegate.releasePageInsets(this, wallpaperView, inputInsets);
+            inputInsets = null;
         }
         // A dialog nobody dismisses outlives the screen that opened it; the sheet goes with this one.
         if (attachSheet != null) {

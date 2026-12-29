@@ -4,13 +4,24 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
+
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.ChatActivityEnterView;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.MediaActionDrawable;
 import org.telegram.ui.Components.RadialProgress2;
+import org.telegram.ui.Components.SizeNotifierFrameLayout;
+import org.telegram.ui.Components.chat.ChatInputViewsContainer;
+import org.telegram.ui.Components.inset.WindowInsetsStateHolder;
 
+import java.util.function.Supplier;
+
+import io.github.baba983.nativedo.app.NativeDoActivity;
 import io.github.baba983.nativedo.hooks.NativeDoHooks;
 
 /**
@@ -37,6 +48,46 @@ public abstract class DiscourseComposerDelegate
 
     /** The recording host bound to the owning screen, or null when none is bound. */
     private NativeDoHooks.ComposerRecordHost recordHost;
+
+    /** ChatActivity.getChatWindowInsets: the attachment window owns its IME, including animation frames. */
+    public static WindowInsetsStateHolder installPageInsets(BaseFragment page, SizeNotifierFrameLayout root,
+            ChatInputViewsContainer input, Supplier<DiscourseAttachSheet> attachment, Runnable positionList) {
+        int ime = WindowInsetsCompat.Type.ime();
+        WindowInsetsStateHolder holder = new WindowInsetsStateHolder(() -> {
+            input.checkInsets();
+            positionList.run();
+        }) {
+            @Override
+            protected WindowInsetsCompat filterInsets(WindowInsetsCompat insets) {
+                DiscourseAttachSheet sheet = attachment.get();
+                if (insets == null || sheet == null || !(sheet.isShowing() && !sheet.isDismissed()
+                        || sheet.isGramSendDismissalInProgress())) return insets;
+                return new WindowInsetsCompat.Builder(insets).setInsets(ime, Insets.NONE).setVisible(ime, false).build();
+            }
+        };
+        input.setWindowInsetsProvider(holder);
+        if (page.getParentActivity() instanceof NativeDoActivity) {
+            holder.setupAnimatedInsetsProvider(
+                    ((NativeDoActivity) page.getParentActivity()).getRootAnimatedInsetsListener(), root);
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(root, (view, insets) -> {
+            int previous = holder.getInsets(ime).bottom;
+            holder.setInsets(insets);
+            // An edge-to-edge root need not lay out again, especially for a same-height emoji swap.
+            if (previous != holder.getInsets(ime).bottom) root.notifyHeightChanged();
+            return page.onInsetsInternal(view, insets);
+        });
+        return holder;
+    }
+
+    public static void releasePageInsets(BaseFragment page, SizeNotifierFrameLayout root, WindowInsetsStateHolder holder) {
+        ViewCompat.setOnApplyWindowInsetsListener(root, null);
+        if (page.getParentActivity() instanceof NativeDoActivity) {
+            ((NativeDoActivity) page.getParentActivity()).getRootAnimatedInsetsListener()
+                    .unsubscribeFromWindowInsetsAnimation(holder);
+        }
+        holder.reset();
+    }
 
     /** The send slot stays in place even when the field is empty and the paperclip is fading. */
     static UploadProgress installUploadProgress(ChatActivityEnterView composer) {

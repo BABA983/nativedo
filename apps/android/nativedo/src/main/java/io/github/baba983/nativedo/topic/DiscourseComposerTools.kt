@@ -181,6 +181,21 @@ class DiscourseComposerTools(
     /** Whether this screen's composer offers its own microphone (a recording host is bound). */
     fun isVoiceReady(): Boolean = voice != null
 
+    // ChatActivityFragmentView lays these direct children out above the keyboard, outside the island.
+    fun layoutRecordingControls(root: FrameLayout) {
+        val inset = inputInsets.currentMaxBottomInset
+        for (i in 0 until root.childCount) {
+            val child = root.getChildAt(i)
+            if (child.visibility == View.GONE) continue
+            if (composer.isRecordCircleOrControlsView(child)) {
+                child.offsetTopAndBottom(-inset - AndroidUtilities.dp(7f))
+                child.offsetLeftAndRight(-AndroidUtilities.dp(3f))
+            } else if (child === composer.recordedAudioPanel) {
+                child.offsetTopAndBottom(-inset - AndroidUtilities.dp(9f))
+            }
+        }
+    }
+
     /** The microphone permission answer; forwarded to this screen's recording host. */
     fun onPermissionResult(requestCode: Int) = voice?.onPermissionResult(requestCode)
 

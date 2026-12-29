@@ -361,6 +361,24 @@ internal class ChatChannelTest {
         assertTrue(reply.isShown)
         assertEquals("回复 alice", reply.name.text.toString())
         assertEquals("原草稿", fragment.composerTextForTest())
+        showKeyboard(fragment, 245)
+        val list = fragment.listViewForTest()
+        val editor = descendants(fragment.fragmentView).filterIsInstance<ChatActivityEnterView>().single()
+        val preview = descendants(fragment.fragmentView).single { it.contentDescription == "Markdown 预览" }
+        val padding = list.paddingBottom
+        assertTrue(yOnScreen(list) + list.height - padding <= yOnScreen(preview))
+        assertTrue(yOnScreen(preview) + preview.height <= yOnScreen(reply))
+        editor.emojiButton.performClick()
+        showKeyboard(fragment, 0)
+        assertFalse(editor.isKeyboardVisible)
+        assertEquals("same-height panel keeps the list anchored", padding, list.paddingBottom)
+        assertEquals("回复 alice", reply.name.text.toString())
+        harness.renderApp("chat-reply-emoji")
+        assertFalse(fragment.onBackPressed(true))
+        harness.idleClock(500)
+        assertTrue(reply.isShown)
+        assertEquals("原草稿", fragment.composerTextForTest())
+        assertEquals(padding - AndroidUtilities.dp(245f) + AndroidUtilities.dp(23f), list.paddingBottom)
         harness.assertNoTelegramSideEffects()
     }
 
@@ -1352,6 +1370,8 @@ internal class ChatChannelTest {
         val restingTop = composerTop(fragment)
 
         showKeyboard(fragment, 289)
+        val composer = descendants(fragment.fragmentView).filterIsInstance<ChatActivityEnterView>().single()
+        assertTrue("the editor knows the IME is open", composer.isKeyboardVisible)
         assertTrue("the composer rides on the keyboard", composerTop(fragment) < restingTop - AndroidUtilities.dp(200f))
         assertAboveComposer(fragment, 24)
 
@@ -1364,6 +1384,7 @@ internal class ChatChannelTest {
         harness.renderApp("chat-send-keyboard")
 
         showKeyboard(fragment, 0)
+        assertFalse(composer.isKeyboardVisible)
         assertAboveComposer(fragment, 25)
         val gap = composerTop(fragment) - bottomOf(fragment, 25)
         assertTrue("the keyboard's space goes with it; gap=$gap", gap < AndroidUtilities.dp(40f))

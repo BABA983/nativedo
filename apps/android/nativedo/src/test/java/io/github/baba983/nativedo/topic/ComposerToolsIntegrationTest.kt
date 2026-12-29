@@ -170,13 +170,14 @@ internal class ComposerToolsIntegrationTest {
         val composer = composer(fragment)
         val input = descendants(fragment.fragmentView).filterIsInstance<ChatInputViewsContainer>().single()
         composer.setFieldText("保留草稿")
-        fun keyboard(height: Int) {
+        fun keyboard(height: Int, ownedBySheet: Boolean = false) {
             val insets = WindowInsetsCompat.Builder()
                 .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, height))
                 .build()
             ViewCompat.dispatchApplyWindowInsets(fragment.fragmentView, insets)
             harness.idleClock(500)
             harness.drawApp()
+            assertEquals("only the editor's system IME counts", height > 0 && !ownedBySheet, composer.isKeyboardVisible)
         }
         for (height in listOf(247f, 319f)) {
             keyboard(AndroidUtilities.dp(height))
@@ -191,6 +192,9 @@ internal class ComposerToolsIntegrationTest {
                 harness.idleClock(500)
                 val sheet = org.robolectric.shadows.ShadowDialog.getLatestDialog() as DiscourseAttachSheet
                 assertTrue(sheet.isShowing)
+                keyboard(AndroidUtilities.dp(335f), ownedBySheet = true)
+                assertEquals("the sheet's taller IME must not lift the topic", top, input.inputBubbleTop, 1f)
+                keyboard(0)
                 sheet.onBackPressed()
                 harness.idleClock(500)
                 assertTrue(sheet.isDismissed)

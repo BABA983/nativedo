@@ -14,7 +14,6 @@ import android.view.View;
 import android.view.ViewGroup;
 
 import androidx.annotation.NonNull;
-import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -56,7 +55,6 @@ import io.github.baba983.nativedo.R;
 import io.github.baba983.nativedo.app.GlassPanelHost;
 import io.github.baba983.nativedo.app.NativeDo;
 import io.github.baba983.nativedo.auth.LoginWebViewFragment;
-import io.github.baba983.nativedo.app.NativeDoActivity;
 import io.github.baba983.nativedo.core.di.AppContainer;
 import io.github.baba983.nativedo.core.messagebus.ChatChannelStateHolder;
 import io.github.baba983.nativedo.core.messagebus.ChatLiveEvent;
@@ -370,6 +368,18 @@ public class ChatChannelFragment extends BaseFragment {
 
         contentView = new SizeNotifierFrameLayout(context) {
             @Override
+            public int measureKeyboardHeight() {
+                return keyboardHeight = inputInsets == null ? 0
+                        : inputInsets.getInsets(WindowInsetsCompat.Type.ime()).bottom;
+            }
+
+            @Override
+            protected void onLayout(boolean changed, int l, int t, int r, int b) {
+                super.onLayout(changed, l, t, r, b);
+                if (composerTools != null) composerTools.layoutRecordingControls(this);
+            }
+
+            @Override
             public boolean dispatchTouchEvent(android.view.MotionEvent event) {
                 if (selection.isInSelectionMode() && selection.getOverlayView(getContext()).checkOnTap(event)) {
                     event.setAction(android.view.MotionEvent.ACTION_CANCEL);
@@ -590,17 +600,8 @@ public class ChatChannelFragment extends BaseFragment {
         // The composer rides in upstream's floating island the way the reply box does.
         inputViews = new ChatInputViewsContainer(context);
         inputViews.setClipChildren(false);
-        inputInsets = new WindowInsetsStateHolder(() -> {
-            if (inputViews != null) {
-                inputViews.checkInsets();
-                applyListPadding();
-            }
-        });
-        inputViews.setWindowInsetsProvider(inputInsets);
-        if (getParentActivity() instanceof NativeDoActivity) {
-            inputInsets.setupAnimatedInsetsProvider(
-                    ((NativeDoActivity) getParentActivity()).getRootAnimatedInsetsListener(), contentView);
-        }
+        inputInsets = DiscourseComposerDelegate.installPageInsets(
+                this, contentView, inputViews, () -> attachSheet, this::applyListPadding);
         inputViews.getInputIslandBubbleContainer().setClipChildren(false);
         org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundProvider inputProvider =
                 org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundProviderImpl
@@ -705,7 +706,6 @@ public class ChatChannelFragment extends BaseFragment {
         });
         contentView.addView(selection.getOverlayView(context));
         fragmentView = contentView;
-        ViewCompat.setOnApplyWindowInsetsListener(contentView, this::onInsetsInternal);
         // The retry pill anchors above the composer island, the way ChatActivity's delegate does
         // (animated inset + island height + the bubble's own margins), not at the nav-bar inset
         // underneath it.
@@ -793,11 +793,7 @@ public class ChatChannelFragment extends BaseFragment {
         view.textFieldContainer.addView(editDone, LayoutHelper.createFrame(side, side, Gravity.BOTTOM | Gravity.RIGHT));
         view.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
             updateComposerActions();
-            if (inputViews != null) {
-                inputViews.setInputBubbleHeight(Math.max(view.getIslandTotalHeight(false), AndroidUtilities.dp(44)));
-                inputViews.checkInsets();
-                applyListPadding();
-            }
+            if (bottom - top != oldBottom - oldTop) applyListPadding();
         });
         composer = view;
         return view;
@@ -859,6 +855,7 @@ public class ChatChannelFragment extends BaseFragment {
     @Override
     public void onResume() {
         super.onResume();
+        if (contentView != null) contentView.onResume();
         if (attachSheet != null) attachSheet.onResume();
         if (composer != null) composer.onResume();
         if (composerTools != null) composerTools.onResume();
@@ -883,6 +880,7 @@ public class ChatChannelFragment extends BaseFragment {
         // recorder is released and the playback stops. A finished take that has not been sent is
         // kept, so a transient pause does not throw away a message the reader just recorded.
         if (composer != null) composer.onPause();
+        if (contentView != null) contentView.onPause();
         super.onPause();
     }
 
@@ -965,11 +963,7 @@ public class ChatChannelFragment extends BaseFragment {
         if (selection != null) selection.clear();
         cellDelegate.cancelLoading();
         if (inputInsets != null) {
-            if (getParentActivity() instanceof NativeDoActivity) {
-                ((NativeDoActivity) getParentActivity()).getRootAnimatedInsetsListener()
-                        .unsubscribeFromWindowInsetsAnimation(inputInsets);
-            }
-            inputInsets.reset();
+            DiscourseComposerDelegate.releasePageInsets(this, contentView, inputInsets);
             inputInsets = null;
         }
         // The screen is gone: a block that outlives it must not call back to start a fetch for a row
@@ -3280,22 +3274,9 @@ public class ChatChannelFragment extends BaseFragment {
     }
 
     @Override
-    public WindowInsetsCompat onInsetsInternal(@NonNull View view, @NonNull WindowInsetsCompat insets) {
-        androidx.core.graphics.Insets bars = AndroidUtilities.getDefaultWindowInsets(insets, false);
-        onInsets(bars.left, bars.top, bars.right, bars.bottom);
-        if (inputInsets != null) {
-            inputInsets.setInsets(insets);
-        }
-        return WindowInsetsCompat.CONSUMED;
-    }
-
-    @Override
     public void onInsets(int left, int top, int right, int bottom) {
         super.onInsets(left, top, right, bottom);
         navigationBarHeight = bottom;
-        if (inputViews != null) {
-            inputViews.checkInsets();
-        }
         applyListPadding();
     }
 
