@@ -2850,8 +2850,7 @@ public class ChatChannelFragment extends BaseFragment {
                 .setNegativeButton("取消", null)
                 .create();
         showDialog(dialog);
-        android.widget.TextView button = (android.widget.TextView) dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
-        if (button != null) button.setTextColor(getThemedColor(Theme.key_text_RedBold));
+        dialog.redPositive();
     }
 
     /** The site's own permalink for a message: /chat/c/{slug}/{channel}/{message}. */

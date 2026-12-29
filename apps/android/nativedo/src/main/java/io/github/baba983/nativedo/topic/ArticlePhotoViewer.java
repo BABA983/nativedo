@@ -51,7 +51,7 @@ public final class ArticlePhotoViewer {
     static void openTablePhoto(BaseFragment fragment, MessageObject message, TLRPC.Photo photo) {
         TL_iv.pageBlockPhoto block = new TL_iv.pageBlockPhoto();
         block.photo_id = photo.id;
-        if (photoOf(message.messageOwner.rich_message, photo.id) == null) {
+        if (ArticleViewer.WebPageUtils.getPhotoWithId(message.messageOwner.rich_message, photo.id) == null) {
             message.messageOwner.rich_message.photos.add(photo);
         }
         List<TL_iv.PageBlock> media = java.util.Collections.singletonList(block);
@@ -64,7 +64,7 @@ public final class ArticlePhotoViewer {
     static void openTableVideo(BaseFragment fragment, MessageObject message, PostVideo video, Runnable streamFailed) {
         TL_iv.pageBlockVideo block = new TL_iv.pageBlockVideo();
         block.video_id = video.getId();
-        if (documentOf(message.messageOwner.rich_message, video.getId()) == null) {
+        if (ArticleViewer.WebPageUtils.getDocumentWithId(message.messageOwner.rich_message, video.getId()) == null) {
             message.messageOwner.rich_message.documents.add(DiscourseImageBridge.INSTANCE.videoDocument(video));
         }
         List<TL_iv.PageBlock> media = java.util.Collections.singletonList(block);
@@ -126,50 +126,21 @@ public final class ArticlePhotoViewer {
         }
         for (TL_iv.PageBlock block : media) {
             block.groupId = groupId;
-            if (block instanceof TL_iv.pageBlockPhoto) {
-                TLRPC.Photo photo = photoOf(page, ((TL_iv.pageBlockPhoto) block).photo_id);
-                if (photo == null) {
-                    continue;
-                }
+            TLObject item = ArticleViewer.WebPageUtils.getMedia(page, block);
+            if (item instanceof TLRPC.Photo) {
+                TLRPC.Photo photo = (TLRPC.Photo) item;
                 TLRPC.PhotoSize thumb = NativeDoHooks.photoThumbSize(photo.sizes);
                 if (thumb == null) {
                     thumb = FileLoader.getClosestPhotoSizeWithSize(photo.sizes, 56, true);
                 }
                 block.thumb = thumb;
                 block.thumbObject = photo;
-            } else if (block instanceof TL_iv.pageBlockVideo) {
-                TLRPC.Document document = documentOf(page, ((TL_iv.pageBlockVideo) block).video_id);
-                if (document == null) {
-                    continue;
-                }
+            } else if (item instanceof TLRPC.Document) {
+                TLRPC.Document document = (TLRPC.Document) item;
                 block.thumb = FileLoader.getClosestPhotoSizeWithSize(document.thumbs, 56, true);
                 block.thumbObject = document;
             }
         }
-    }
-
-    private static TLRPC.Photo photoOf(TL_iv.RichMessage page, long photoId) {
-        if (page == null || page.photos == null) {
-            return null;
-        }
-        for (TLRPC.Photo photo : page.photos) {
-            if (photo != null && photo.id == photoId) {
-                return photo;
-            }
-        }
-        return null;
-    }
-
-    private static TLRPC.Document documentOf(TL_iv.RichMessage page, long documentId) {
-        if (page == null || page.documents == null) {
-            return null;
-        }
-        for (TLRPC.Document document : page.documents) {
-            if (document != null && document.id == documentId) {
-                return document;
-            }
-        }
-        return null;
     }
 
     /** ChatActivity's rich-media source lookup, using this topic's list and actual content insets. */

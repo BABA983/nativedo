@@ -1,7 +1,6 @@
 package io.github.baba983.nativedo.settings;
 
 import android.content.Context;
-import android.content.DialogInterface;
 import android.graphics.drawable.ColorDrawable;
 import android.view.Gravity;
 import android.view.View;
@@ -537,7 +536,7 @@ public class PreferencesFragment extends UniversalFragment {
             return;
         }
         String name = device.getBrowser().isEmpty() ? device.getDevice() : device.getBrowser() + " · " + device.getOs();
-        AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
+        AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity(), getResourceProvider());
         builder.setTitle("退出这台设备");
         builder.setMessage("让「" + name + "」退出 linux.do 登录？");
         builder.setPositiveButton("退出登录", (dialog, which) -> {
@@ -558,11 +557,7 @@ public class PreferencesFragment extends UniversalFragment {
         builder.setNegativeButton("取消", null);
         AlertDialog alert = builder.create();
         showDialog(alert);
-        android.view.View positive = alert.getButton(DialogInterface.BUTTON_POSITIVE);
-        if (positive instanceof android.widget.TextView) {
-            ((android.widget.TextView) positive).setTextColor(org.telegram.ui.ActionBar.Theme.getColor(
-                    org.telegram.ui.ActionBar.Theme.key_text_RedBold, getResourceProvider()));
-        }
+        alert.redPositive();
     }
 
     /** An ISO 8601 instant [days] from now, the form the site's ignore takes. */
