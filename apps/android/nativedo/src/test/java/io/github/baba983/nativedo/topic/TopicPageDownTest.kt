@@ -440,6 +440,7 @@ internal class TopicPageDownTest {
         harness.idleClock(600)
         assertTrue("the down arrow is up while posts remain below", down.visibility == View.VISIBLE)
         assertTrue("the way back up is up too", up.visibility == View.VISIBLE)
+        writeVisual("topic-pagedown-stack")
         val downRest = down.translationY
         val stacked = up.translationY
         assertEquals(

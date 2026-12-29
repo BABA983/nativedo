@@ -10,10 +10,11 @@ import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.ActionBarMenu;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.ChatMessageCell;
+import org.telegram.ui.Components.AnimatedTextView;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.LayoutHelper;
-import org.telegram.ui.Components.NumberTextView;
 import org.telegram.ui.Components.RecyclerListView;
 
 import java.util.LinkedHashSet;
@@ -35,7 +36,7 @@ public final class MessageSelection {
     private final LinkedHashSet<Long> picked = new LinkedHashSet<>();
     private PostListView list;
     private View header;
-    private NumberTextView count;
+    private AnimatedTextView count;
 
     /**
      * [idOf] names the message a bubble draws, 0 for one that cannot be picked. [textOf] writes the
@@ -151,11 +152,15 @@ public final class MessageSelection {
         if (first) {
             if (!bar.actionModeIsExist(null)) {
                 ActionBarMenu mode = bar.createActionMode();
-                count = new NumberTextView(mode.getContext());
-                count.setTextSize(18);
+                count = new AnimatedTextView(mode.getContext(), true, true, true);
+                count.setTextSize(AndroidUtilities.dp(18));
                 count.setTypeface(AndroidUtilities.bold());
-                count.setTextColor(fragment.getThemedColor(Theme.key_actionBarActionModeDefaultIcon));
-                mode.addView(count, LayoutHelper.createLinear(0, LayoutHelper.MATCH_PARENT, 1.0f, 65, 0, 0, 0));
+                ThemeBind.textColor(count, Theme.key_actionBarActionModeDefaultIcon, fragment.getResourceProvider());
+                count.setOnTouchListener((v, event) -> true);
+                count.setEllipsizeByGradient(true);
+                count.setRightPadding(AndroidUtilities.dp(8));
+                count.getDrawable().setOverrideFullWidth(AndroidUtilities.dp(300));
+                mode.addView(count, LayoutHelper.createLinear(0, LayoutHelper.MATCH_PARENT, 1.0f, 85, 0, 5, 0));
                 mode.addItemWithWidth(MENU_ITEM_COPY, R.drawable.msg_copy, AndroidUtilities.dp(54), "复制");
                 mode.addItemWithWidth(MENU_ITEM_SHARE, R.drawable.msg_share, AndroidUtilities.dp(54), "分享");
             }
@@ -167,7 +172,7 @@ public final class MessageSelection {
             }).start();
             list.setPickListener(cell -> toggle(cell.getMessageObject()));
         }
-        count.setNumber(picked.size(), !first);
+        count.setText("已选 " + picked.size() + " 条", !first);
         updateRows(first);
     }
 

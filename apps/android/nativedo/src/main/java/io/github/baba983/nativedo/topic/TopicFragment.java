@@ -2,12 +2,10 @@ package io.github.baba983.nativedo.topic;
 
 import android.content.Context;
 import android.graphics.Canvas;
-import android.graphics.RectF;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.FrameLayout;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
@@ -27,10 +25,10 @@ import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.EdgeToEdgeSupportMode;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.Cells.ChatLoadingCell;
 import org.telegram.ui.Cells.ChatMessageCell;
 import org.telegram.ui.Components.ChatActivityEnterView;
 import org.telegram.ui.Components.LayoutHelper;
-import org.telegram.ui.Components.RadialProgressView;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.SizeNotifierFrameLayout;
 
@@ -432,14 +430,7 @@ public class TopicFragment extends BaseFragment
      * leaves the row saying what it said.
      */
     private int topicNotificationLevel = 1;
-    /**
-     * ChatActivity's own first-load view (6984-7016): chats do not show the chat list's shimmer;
-     * they show a centred ring on the service background while the first page of messages is on
-     * its way, and this screen does the same.
-     */
-    private FrameLayout progressView;
-    private View progressView2;
-    private RadialProgressView progressBar;
+    private ChatLoadingCell progressView;
     /** ChatActivity's animateProgressViewTo (11865): the state the ring is animating towards. */
     private boolean animateProgressViewTo;
     /**
@@ -451,8 +442,8 @@ public class TopicFragment extends BaseFragment
                 if (id == NotificationCenter.didSetNewWallpapper) {
                     // ChatActivity:23988 - a new wallpaper replaces the one the screen draws.
                     updateBackground();
-                    if (progressView2 != null) {
-                        progressView2.invalidate();
+                    if (progressView != null) {
+                        progressView.invalidate();
                     }
                     return;
                 }
@@ -460,15 +451,8 @@ public class TopicFragment extends BaseFragment
                     return;
                 }
                 updateBackground();
-                if (progressBar != null) {
-                    // Upstream's own description for the ring (ChatActivity:42981, key_chat_serviceText);
-                    // this screen is not rebuilt on the switch, so the colour is re-set in place.
-                    progressBar.setProgressColor(
-                            getThemedColor(Theme.key_chat_serviceText));
-                    progressBar.invalidate();
-                }
-                if (progressView2 != null) {
-                    progressView2.invalidate();
+                if (progressView != null) {
+                    progressView.updateColors();
                 }
                 if (glassHost != null) {
                     glassHost.updateColors();
@@ -1270,7 +1254,8 @@ public class TopicFragment extends BaseFragment
                         resourceProvider,
                         glassHost.getFactory(),
                         buttonProvider,
-                        io.github.baba983.nativedo.R.drawable.ic_nativedo_page_up);
+                        org.telegram.messenger.R.drawable.pagedown);
+        threadPageUp.reverseIconByY();
         threadPageUp.setClipChildren(false);
         threadPageUp.setClipToPadding(false);
         threadPageUp.setVisibility(View.GONE);
@@ -1319,46 +1304,14 @@ public class TopicFragment extends BaseFragment
                 (v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) ->
                         placeThreadStatus());
 
-        // ChatActivity's own first-load view (6984-7016): a 36dp round rect on the service
-        // background with a 32dp progress ring (its size 28dp) on it, centred. Shown and hidden
-        // by showProgressView with upstream's 150ms alpha/scale animation; a chat does not show
-        // the list shimmer, and neither does this screen.
-        progressView = new FrameLayout(context);
-        progressView.setVisibility(View.INVISIBLE);
-        contentView.addView(progressView, org.telegram.ui.Components.LayoutHelper.createFrame(
-                org.telegram.ui.Components.LayoutHelper.MATCH_PARENT,
-                org.telegram.ui.Components.LayoutHelper.MATCH_PARENT,
-                Gravity.TOP | Gravity.LEFT));
-        progressView2 = new View(context) {
-            private final RectF rect = new RectF();
-
-            @Override
-            protected void dispatchDraw(Canvas canvas) {
-                rect.set(0, 0, getWidth(), getHeight());
-                applyServiceShaderMatrix();
-                canvas.drawRoundRect(rect, AndroidUtilities.dp(18), AndroidUtilities.dp(18),
-                        getThemedPaint(Theme.key_paint_chatActionBackground));
-                if (resourceProvider != null ? resourceProvider.hasGradientService()
-                        : Theme.hasGradientService()) {
-                    canvas.drawRoundRect(rect, AndroidUtilities.dp(18), AndroidUtilities.dp(18),
-                            getThemedPaint(Theme.key_paint_chatActionBackgroundDarken));
-                }
-                super.dispatchDraw(canvas);
-            }
-
-            /** ChatActivity:7001-7006 - the rect is read through the chat's own service shader. */
-            private void applyServiceShaderMatrix() {
-                Theme.applyServiceShaderMatrix(getMeasuredWidth(),
-                        contentView.getMeasuredHeight(), getX(), getY());
-            }
-        };
-        progressView.addView(progressView2, org.telegram.ui.Components.LayoutHelper.createFrame(
-                36, 36, Gravity.CENTER));
-        progressBar = new RadialProgressView(context, resourceProvider);
-        progressBar.setSize(AndroidUtilities.dp(28));
-        progressBar.setProgressColor(getThemedColor(Theme.key_chat_serviceText));
-        progressView.addView(progressBar, org.telegram.ui.Components.LayoutHelper.createFrame(
-                32, 32, Gravity.CENTER));
+        // ChatLoadingCell samples the wallpaper at its own X and the supplied visible top.
+        // Match the 36dp service disc's width and account for its inset in the 44dp row.
+        ChatLoadingCell loading = new ChatLoadingCell(context, contentView, resourceProvider);
+        loading.setVisibility(View.INVISIBLE);
+        contentView.addView(loading, LayoutHelper.createFrame(36, 44, Gravity.CENTER));
+        loading.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) ->
+                loading.setVisiblePart(t + (v.getHeight() - v.getWidth()) / 2, contentView.getHeight()));
+        progressView = loading;
 
         // The same wallpaper-backed service bubble a chat uses for its empty notice. A failure
         // offers retry or session recovery, without exposing the transport's diagnostic message.
@@ -4094,6 +4047,11 @@ public class TopicFragment extends BaseFragment
         // drop the frame callback rather than let it draw into a dead view.
         pageDownVisible.cancel();
         pageUpVisible.cancel();
+        if (progressView != null) {
+            progressView.animate().setListener(null).cancel();
+            progressView = null;
+            animateProgressViewTo = false;
+        }
         stopTitleGradient();
         cancelFloatingDateAnimation();
         pageDownJumping = false;

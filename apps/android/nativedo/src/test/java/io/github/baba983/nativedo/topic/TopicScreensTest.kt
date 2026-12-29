@@ -30,6 +30,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.telegram.messenger.ApplicationLoader
+import org.telegram.ui.Cells.ChatLoadingCell
 import org.telegram.ui.Cells.ChatMessageCell
 import org.telegram.tgnet.tl.TL_iv
 import org.telegram.ui.Cells.DialogCell
@@ -194,10 +195,11 @@ internal class TopicScreensTest {
 
         harness.bootApp()
         harness.await("the topic list to load") { rowCount() == 2 }
-        harness.present(TopicFragment.forTopic(TOPIC_ID, "Welcome to NativeDo Android"))
-        harness.await("the ring while the first page is on its way") {
-            progressView()?.visibility == View.VISIBLE
-        }
+        val topic = TopicFragment.forTopic(TOPIC_ID, "Welcome to NativeDo Android")
+        harness.present(topic)
+        val root = topic.fragmentView as ViewGroup
+        val ring = (0 until root.childCount).map(root::getChildAt).filterIsInstance<ChatLoadingCell>().single()
+        harness.await("the ring while the first page is on its way") { ring.isShown }
         // The ring's own arc is animated off the clock and only exists after an onDraw
         // (RadialProgressView.updateAnimation runs at the end of it), so draw, step the clock and
         // draw again: the captured frame is the arc, not the bare service circle.
@@ -206,25 +208,22 @@ internal class TopicScreensTest {
         harness.drawApp()
         harness.idleClock(150)
         harness.renderApp("topic-first-load-ring")
+        assertEquals(root.width / 2f, ring.x + ring.width / 2f, 1f)
+        assertEquals(root.height / 2f, ring.y + ring.height / 2f, 1f)
+        assertEquals(1f, ring.alpha, 0.01f)
+        assertEquals(1f, ring.scaleX, 0.01f)
 
         answer.countDown()
         harness.await("the topic's posts") { rowCount() == 1 }
         harness.await("the ring to go with the answer") {
             harness.idleClock(120)
-            progressView()?.visibility != View.VISIBLE
+            ring.visibility != View.VISIBLE
         }
         harness.assertNoTelegramSideEffects()
     }
 
     private fun listView(): RecyclerListView? =
         contentListOf(harness.activity)
-
-    /** The topic's own first-load view, where ChatActivity's ring is ported. */
-    private fun progressView(): View? {
-        val fragment = harness.visibleFragment() as? TopicFragment ?: return null
-        val field = TopicFragment::class.java.getDeclaredField("progressView").apply { isAccessible = true }
-        return field.get(fragment) as? View
-    }
 
     /** What the adapter holds, which is what the fetch produced. */
     private fun rowCount(): Int = contentRowCount(harness)

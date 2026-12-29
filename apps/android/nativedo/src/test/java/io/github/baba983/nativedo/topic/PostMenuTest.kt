@@ -129,6 +129,7 @@ internal class PostMenuTest {
      * the topic instead of the selection.
      */
     @Test
+    @Config(qualifiers = "w320dp-h800dp-xxhdpi")
     fun severalPostsArePickedAndCopiedInTheTopicsOrder() {
         val base = org.json.JSONObject(harness.fixture("topic-detail.json"))
         val stream = base.getJSONObject("post_stream")
@@ -163,7 +164,10 @@ internal class PostMenuTest {
         assertTrue("hold selects before release", topic.actionBar.isActionModeShowed)
         touch(503, android.view.MotionEvent.ACTION_UP)
         harness.idleClock(400)
-        assertTrue("the bar shows the count", topic.actionBar.isActionModeShowed)
+        val mode = topic.actionBar.actionMode
+        val count = (0 until mode.childCount).map(mode::getChildAt)
+            .filterIsInstance<org.telegram.ui.Components.AnimatedTextView>().single()
+        assertEquals("已选 1 条", count.text.toString())
         touch(501, android.view.MotionEvent.ACTION_DOWN)
         touch(501, android.view.MotionEvent.ACTION_UP)
         harness.idleClock(600); harness.drawApp(); harness.idleClock(200); harness.drawApp()
@@ -173,7 +177,14 @@ internal class PostMenuTest {
                     .apply { isAccessible = true }.get(cell(it)) as org.telegram.ui.Components.CheckBoxBase).isChecked
             })
         harness.renderApp("topic-posts-picked")
-        topic.actionBar.actionBarMenuOnItemClick.onItemClick(MessageSelection.MENU_ITEM_COPY)
+        assertEquals("已选 2 条", count.text.toString())
+        val copy = mode.getItem(MessageSelection.MENU_ITEM_COPY)
+        val share = mode.getItem(MessageSelection.MENU_ITEM_SHARE)
+        assertTrue("the label fits at 320dp", count.drawable.currentWidth <= count.width)
+        // The glass menu overlaps item margins. Each icon centre must still have its own space.
+        assertTrue(count.right < copy.x + copy.width / 2 && copy.right < share.x + share.width / 2)
+        assertTrue(share.x + share.width / 2 < mode.width)
+        assertTrue(copy.performClick())
         harness.idle()
         val clipboard = harness.activity.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
         assertEquals("user1:\n第 1 楼说的话\n\nuser3:\n第 3 楼说的话",
