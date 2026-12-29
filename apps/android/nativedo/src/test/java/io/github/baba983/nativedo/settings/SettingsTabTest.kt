@@ -1,5 +1,6 @@
 package io.github.baba983.nativedo.settings
 
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
@@ -101,7 +102,7 @@ internal class SettingsTabTest {
     }
 
     @Test
-    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Config(qualifiers = "w360dp-h640dp-xhdpi", shadows = [io.github.baba983.nativedo.search.SearchTest.ActiveIme::class])
     fun settingsSearchShowsLivePathsAndLocatesActionsWithoutRunningThem() {
         val shell = harness.bootApp()
         harness.await("the topic list") { currentFragmentName(shell) == "TopicListFragment" }
@@ -171,8 +172,26 @@ internal class SettingsTabTest {
         assertEquals(listOf("DoH 解析", "DoH 服务商"), results().map { textsOf(it).first() })
         assertTrue(results().all { "设置 > 网络" in textsOf(it) })
         harness.renderApp("settings-search-network")
+        val ime = editor.context.getSystemService(android.view.inputmethod.InputMethodManager::class.java)!!
+        val keyboard = org.robolectric.Shadows.shadowOf(ime)
+        ime.showSoftInput(editor, 0)
+        val rows = list()
+        val down = android.os.SystemClock.uptimeMillis()
+        fun touch(action: Int, elapsed: Long, y: Float) {
+            val event = MotionEvent.obtain(down, down + elapsed, action, rows.width / 2f, rows.height * y, 0)
+            rows.dispatchTouchEvent(event)
+            event.recycle()
+        }
+        touch(MotionEvent.ACTION_DOWN, 0, .8f)
+        assertTrue(keyboard.isSoftInputVisible)
+        touch(MotionEvent.ACTION_MOVE, 16, .5f)
+        touch(MotionEvent.ACTION_CANCEL, 32, .5f)
+        assertFalse("dragging even a short result list hides the keyboard", keyboard.isSoftInputVisible)
+        assertEquals(" doh ", editor.text.toString())
+        ime.showSoftInput(editor, 0)
         editor.setText("")
         settleResults()
+        assertTrue("refreshing results keeps the keyboard", keyboard.isSoftInputVisible)
         assertFalse(list().canScrollVertically(-1))
         assertTrue(results().isEmpty() && "外观" in rowTexts())
         assertFalse(settings.onBackPressed(false))

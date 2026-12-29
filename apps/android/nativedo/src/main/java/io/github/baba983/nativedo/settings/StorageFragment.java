@@ -1,13 +1,10 @@
 package io.github.baba983.nativedo.settings;
 
 import android.content.Context;
-import android.view.Gravity;
 import android.view.View;
-import android.widget.FrameLayout;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.ui.ActionBar.AlertDialog;
-import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.CacheControlActivity.ClearCacheButton;
@@ -18,7 +15,8 @@ import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.SlideChooseView;
 import org.telegram.ui.Components.UItem;
-import org.telegram.ui.Components.UniversalRecyclerView;
+import org.telegram.ui.Components.UniversalAdapter;
+import org.telegram.ui.Components.UniversalFragment;
 
 import java.util.ArrayList;
 
@@ -35,7 +33,7 @@ import java.util.ArrayList;
  * sweep here cover the same directories, and neither touches the session store the reader's
  * login lives in.</p>
  */
-public class StorageFragment extends BaseFragment {
+public class StorageFragment extends UniversalFragment {
 
     private static final int[] GROUPS = {StorageLoader.IMAGES, StorageLoader.DOCUMENTS, StorageLoader.OTHER};
     private static final String[] LABELS = {"图片与视频", "文件", "其他缓存"};
@@ -57,7 +55,6 @@ public class StorageFragment extends BaseFragment {
     private CacheChart chart;
     private ClearCacheButton clearButton;
     private SlideChooseView keepSlider, limitSlider;
-    private UniversalRecyclerView listView;
     private StorageSizes sizes;
     private int selected = StorageLoader.ALL;
     private int measurement;
@@ -100,20 +97,13 @@ public class StorageFragment extends BaseFragment {
     }
 
     @Override
-    protected View createView(Context context) {
-        setHasOwnBackground(true);
-        simpleActionBar.setTitle("存储使用");
-        simpleActionBar.setBackButtonImage(org.telegram.messenger.R.drawable.ic_ab_back);
-        simpleActionBar.setActionBarMenuOnItemClick(new org.telegram.ui.ActionBar.ActionBar.ActionBarMenuOnItemClick() {
-            @Override
-            public void onItemClick(int id) {
-                if (id == -1) {
-                    finishFragment();
-                }
-            }
-        });
-        org.telegram.ui.ActionBar.ThemeBind.backgroundColor(simpleActionBar, Theme.key_windowBackgroundGray, getResourceProvider());
+    protected CharSequence getTitle() {
+        return "存储使用";
+    }
 
+    @Override
+    public View createView(Context context) {
+        setHasOwnBackground(true);
         chart = new CacheChart(context, CHART_COLORS.length, CHART_COLORS, CacheChart.TYPE_CACHE, CHART_PARTICLES) {
             @Override
             protected void onSectionDown(int index, boolean down) {
@@ -133,19 +123,12 @@ public class StorageFragment extends BaseFragment {
         clearButton.getChildAt(0).setOnClickListener(v -> confirmClear());
         keepSlider = slider(context, StorageJanitor.KEEP_DAYS, true);
         limitSlider = slider(context, StorageJanitor.LIMIT_MB, false);
-        listView = new UniversalRecyclerView(this,
-                (items, adapter) -> fillItems(items),
-                (item, view, position, x, y) -> onClick(item),
-                (item, view, position, x, y) -> false);
+        super.createView(context);
+        org.telegram.ui.ActionBar.ThemeBind.backgroundColor(simpleActionBar, Theme.key_windowBackgroundGray, getResourceProvider());
         listView.setSections();
         listView.setSectionsDrawBackground(true);
         listView.setCaptureSectionsDecoratorAllowed(true);
         listView.setVerticalScrollBarEnabled(false);
-
-        FrameLayout contentView = new FrameLayout(context);
-        contentView.addView(listView, LayoutHelper.createFrame(
-                LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.FILL));
-        fragmentView = contentView;
         loadSizes();
         org.telegram.messenger.NotificationCenter.getGlobalInstance().addObserver(
                 themeObserver, org.telegram.messenger.NotificationCenter.needSetDayNightTheme);
@@ -202,7 +185,8 @@ public class StorageFragment extends BaseFragment {
         }
     }
 
-    private void fillItems(ArrayList<UItem> items) {
+    @Override
+    protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
         items.add(UItem.asCustom(chart));
         // UniversalAdapter binds round checkbox rows to upstream CheckBoxCell.
         for (int i = 0; i < GROUPS.length; i++) {
@@ -293,7 +277,13 @@ public class StorageFragment extends BaseFragment {
         return AndroidUtilities.formatFileSize(bytes);
     }
 
-    private void onClick(UItem item) {
+    @Override
+    protected boolean onLongClick(UItem item, View view, int position, float x, float y) {
+        return false;
+    }
+
+    @Override
+    protected void onClick(UItem item, View view, int position, float x, float y) {
         if (!item.enabled || clearing) return;
         if (item.id == StorageLoader.IMAGES || item.id == StorageLoader.DOCUMENTS || item.id == StorageLoader.OTHER) {
             if (measuring) return;

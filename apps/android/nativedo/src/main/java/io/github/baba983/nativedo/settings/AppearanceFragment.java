@@ -9,7 +9,6 @@ import android.net.Uri;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
-import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 
@@ -27,7 +26,6 @@ import org.telegram.ui.Components.RLottieDrawable;
 import org.telegram.ui.DialogsActivity;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.utils.wallpaper.WallpaperFiles;
-import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.ChatMessageCell;
 import org.telegram.ui.Cells.RadioColorCell;
@@ -37,7 +35,8 @@ import org.telegram.ui.Cells.WallpaperCell;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.UItem;
-import org.telegram.ui.Components.UniversalRecyclerView;
+import org.telegram.ui.Components.UniversalAdapter;
+import org.telegram.ui.Components.UniversalFragment;
 import org.telegram.ui.ThemeActivity;
 import org.telegram.ui.WallpapersListActivity.ColorWallpaper;
 
@@ -58,7 +57,7 @@ import io.github.baba983.nativedo.topic.DiscourseReactionPicker;
  * {@code needSetDayNightTheme}, which the shell applies locally; upstream's night-mode page is
  * hosted as it is, since it touches no server.</p>
  */
-public class AppearanceFragment extends BaseFragment {
+public class AppearanceFragment extends UniversalFragment {
 
     private static final int ROW_NIGHT = 1;
     private static final int ROW_PHOTO = 2;
@@ -75,7 +74,7 @@ public class AppearanceFragment extends BaseFragment {
             0xFF1C1C1E, 0xFF2A241B, 0xFF1E2630, 0xFF1D2620,
     };
 
-    private UniversalRecyclerView listView;
+    private HorizontalScrollView accentsScroll, backgroundsScroll;
     private ThemesHorizontalListCell themesCell;
     private TextCell dayNightCell;
     private RLottieDrawable sun;
@@ -114,20 +113,13 @@ public class AppearanceFragment extends BaseFragment {
     }
 
     @Override
-    protected View createView(Context context) {
-        setHasOwnBackground(true);
-        simpleActionBar.setTitle("外观");
-        simpleActionBar.setBackButtonImage(org.telegram.messenger.R.drawable.ic_ab_back);
-        simpleActionBar.setActionBarMenuOnItemClick(new org.telegram.ui.ActionBar.ActionBar.ActionBarMenuOnItemClick() {
-            @Override
-            public void onItemClick(int id) {
-                if (id == -1) {
-                    finishFragment();
-                }
-            }
-        });
-        simpleActionBar.setBackground(null);
+    protected CharSequence getTitle() {
+        return "外观";
+    }
 
+    @Override
+    public View createView(Context context) {
+        setHasOwnBackground(true);
         loadThemes();
         themesCell = new ThemesHorizontalListCell(context, this, ThemeActivity.THEME_TYPE_THEMES_BROWSER,
                 defaultThemes, customThemes) {
@@ -170,7 +162,7 @@ public class AppearanceFragment extends BaseFragment {
         }
         preview.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
 
-        HorizontalScrollView accentsScroll = new HorizontalScrollView(context);
+        accentsScroll = new HorizontalScrollView(context);
         accentsScroll.setHorizontalScrollBarEnabled(false);
         accentsRow = new LinearLayout(context);
         accentsRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -178,7 +170,7 @@ public class AppearanceFragment extends BaseFragment {
         accentsScroll.addView(accentsRow);
         fillAccents(context);
 
-        HorizontalScrollView backgroundsScroll = new HorizontalScrollView(context);
+        backgroundsScroll = new HorizontalScrollView(context);
         backgroundsScroll.setHorizontalScrollBarEnabled(false);
         backgroundsRow = new LinearLayout(context);
         backgroundsRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -186,75 +178,78 @@ public class AppearanceFragment extends BaseFragment {
         backgroundsScroll.addView(backgroundsRow);
         fillBackgrounds(context);
 
-        listView = new UniversalRecyclerView(this,
-                (items, adapter) -> {
-                    items.add(UItem.asHeader("文字大小"));
-                    items.add(UItem.asIntSlideView(0, MIN_FONT_SIZE, SharedConfig.fontSize, MAX_FONT_SIZE,
-                            size -> String.valueOf(size), this::setFontSize));
-                    items.add(UItem.asCustom(preview, LayoutHelper.WRAP_CONTENT));
-                    items.add(UItem.asShadow("帖子与聊天消息的正文大小，重新打开帖子后生效。"));
-                    items.add(UItem.asHeader("主题"));
-                    items.add(UItem.asCustom(themesCell, 148));
-                    if (Theme.getCurrentTheme().hasAccentColors()) {
-                        items.add(UItem.asCustom(accentsScroll, 64));
-                    }
-                    items.add(UItem.asCustom(dayNightCell, LayoutHelper.WRAP_CONTENT));
-                    items.add(UItem.asButton(ROW_BROWSE, R.drawable.msg_colors, "浏览主题"));
-                    items.add(UItem.asShadow("长按主题可指定日间或夜间切换时使用的主题。"));
-                    items.add(UItem.asHeader("聊天背景"));
-                    items.add(UItem.asCustom(backgroundsScroll, 88));
-                    items.add(UItem.asButton(ROW_PHOTO, "从相册选择图片", isPhotoBackground() ? "使用中" : null));
-                    items.add(UItem.asShadow("背景只保存在本机，跟随当前主题。"));
-                    items.add(UItem.asButton(ROW_QUICK_REACTION, "双击反应", DiscourseReactionPicker.label(context)));
-                    items.add(UItem.asShadow("打开帖子后可选择站点允许的反应。帖子和聊天共用此设置，不可用时双击不发送。"));
-                    items.add(UItem.asHeader("夜间模式"));
-                    items.add(UItem.asButton(ROW_NIGHT, "自动夜间模式", nightModeName()));
-                    items.add(UItem.asShadow(null));
-                },
-                (item, view, position, x, y) -> {
-                    if (item.id == ROW_NIGHT) {
-                        presentFragment(new ThemeActivity(ThemeActivity.THEME_TYPE_NIGHT));
-                    } else if (item.id == ROW_BROWSE) {
-                        ArrayList<Theme.ThemeInfo> themes = new ArrayList<>(defaultThemes);
-                        themes.addAll(customThemes);
-                        String[] names = new String[themes.size()];
-                        for (int i = 0; i < names.length; i++) names[i] = themes.get(i).getName();
-                        showDialog(AlertsCreator.createSingleChoiceDialog(getParentActivity(), names, "浏览主题",
-                                themes.indexOf(Theme.getCurrentTheme()), (dialog, which) -> {
-                                    themesCell.selectTheme(themes.get(which), view);
-                                    themesCell.scrollToCurrentTheme(listView.getWidth(), true);
-                                }));
-                    } else if (item.id == ROW_QUICK_REACTION) {
-                        DiscourseReactionPicker.configure(this, () -> listView.adapter.update(true));
-                    } else if (item.id == ROW_PHOTO) {
-                        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                        intent.addCategory(Intent.CATEGORY_OPENABLE);
-                        intent.setType("image/*");
-                        pickerChoice = ++wallpaperChoice;
-                        pickerTheme = Theme.getActiveTheme();
-                        pickerAccent = pickerTheme.currentAccentId;
-                        try {
-                            startActivityForResult(intent, PICK_WALLPAPER);
-                        } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
-                            pickerTheme = null;
-                            BulletinFactory.of(this).createErrorBulletin("无法打开图片选择器").show();
-                        }
-                    }
-                },
-                (item, view, position, x, y) -> false);
+        super.createView(context);
         listView.setSections();
         listView.setSectionsDrawBackground(true);
         listView.setCaptureSectionsDecoratorAllowed(true);
         listView.setVerticalScrollBarEnabled(false);
-
-        FrameLayout contentView = new FrameLayout(context);
-        contentView.addView(listView, LayoutHelper.createFrame(
-                LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.FILL));
-        fragmentView = contentView;
         NotificationCenter.getGlobalInstance().addObserver(themeObserver, NotificationCenter.needSetDayNightTheme);
         NotificationCenter.getGlobalInstance().addObserver(themeObserver, NotificationCenter.didSetNewTheme);
         NotificationCenter.getGlobalInstance().addObserver(themeObserver, NotificationCenter.didSetNewWallpapper);
         return fragmentView;
+    }
+
+    @Override
+    protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
+        items.add(UItem.asHeader("文字大小"));
+        items.add(UItem.asIntSlideView(0, MIN_FONT_SIZE, SharedConfig.fontSize, MAX_FONT_SIZE,
+                size -> String.valueOf(size), this::setFontSize));
+        items.add(UItem.asCustom(preview, LayoutHelper.WRAP_CONTENT));
+        items.add(UItem.asShadow("帖子与聊天消息的正文大小，重新打开帖子后生效。"));
+        items.add(UItem.asHeader("主题"));
+        items.add(UItem.asCustom(themesCell, 148));
+        if (Theme.getCurrentTheme().hasAccentColors()) {
+            items.add(UItem.asCustom(accentsScroll, 64));
+        }
+        items.add(UItem.asCustom(dayNightCell, LayoutHelper.WRAP_CONTENT));
+        items.add(UItem.asButton(ROW_BROWSE, R.drawable.msg_colors, "浏览主题"));
+        items.add(UItem.asShadow("长按主题可指定日间或夜间切换时使用的主题。"));
+        items.add(UItem.asHeader("聊天背景"));
+        items.add(UItem.asCustom(backgroundsScroll, 88));
+        items.add(UItem.asButton(ROW_PHOTO, "从相册选择图片", isPhotoBackground() ? "使用中" : null));
+        items.add(UItem.asShadow("背景只保存在本机，跟随当前主题。"));
+        items.add(UItem.asButton(ROW_QUICK_REACTION, "双击反应", DiscourseReactionPicker.label(contentView.getContext())));
+        items.add(UItem.asShadow("打开帖子后可选择站点允许的反应。帖子和聊天共用此设置，不可用时双击不发送。"));
+        items.add(UItem.asHeader("夜间模式"));
+        items.add(UItem.asButton(ROW_NIGHT, "自动夜间模式", nightModeName()));
+        items.add(UItem.asShadow(null));
+    }
+
+    @Override
+    protected void onClick(UItem item, View view, int position, float x, float y) {
+        if (item.id == ROW_NIGHT) {
+            presentFragment(new ThemeActivity(ThemeActivity.THEME_TYPE_NIGHT));
+        } else if (item.id == ROW_BROWSE) {
+            ArrayList<Theme.ThemeInfo> themes = new ArrayList<>(defaultThemes);
+            themes.addAll(customThemes);
+            String[] names = new String[themes.size()];
+            for (int i = 0; i < names.length; i++) names[i] = themes.get(i).getName();
+            showDialog(AlertsCreator.createSingleChoiceDialog(getParentActivity(), names, "浏览主题",
+                    themes.indexOf(Theme.getCurrentTheme()), (dialog, which) -> {
+                        themesCell.selectTheme(themes.get(which), view);
+                        themesCell.scrollToCurrentTheme(listView.getWidth(), true);
+                    }));
+        } else if (item.id == ROW_QUICK_REACTION) {
+            DiscourseReactionPicker.configure(this, () -> listView.adapter.update(true));
+        } else if (item.id == ROW_PHOTO) {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("image/*");
+            pickerChoice = ++wallpaperChoice;
+            pickerTheme = Theme.getActiveTheme();
+            pickerAccent = pickerTheme.currentAccentId;
+            try {
+                startActivityForResult(intent, PICK_WALLPAPER);
+            } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
+                pickerTheme = null;
+                BulletinFactory.of(this).createErrorBulletin("无法打开图片选择器").show();
+            }
+        }
+    }
+
+    @Override
+    protected boolean onLongClick(UItem item, View view, int position, float x, float y) {
+        return false;
     }
 
     private void updateDayNight() {
@@ -405,7 +400,7 @@ public class AppearanceFragment extends BaseFragment {
     }
 
     private void scrollToAccent(View view, boolean animated) {
-        HorizontalScrollView scroll = (HorizontalScrollView) accentsRow.getParent();
+        HorizontalScrollView scroll = accentsScroll;
         int margin = Math.min(AndroidUtilities.dp(52), Math.max(0, (scroll.getWidth() - view.getWidth()) / 2));
         int x = Math.max(view.getRight() + margin - scroll.getWidth(), Math.min(scroll.getScrollX(), view.getLeft() - margin));
         if (animated) scroll.smoothScrollTo(x, 0);

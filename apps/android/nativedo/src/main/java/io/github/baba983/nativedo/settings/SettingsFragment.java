@@ -42,6 +42,7 @@ import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.IconBackgroundColors;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.ProfileGooeyView;
+import org.telegram.ui.Components.SizeNotifierFrameLayout;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.UniversalAdapter;
@@ -308,7 +309,7 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
         });
         simpleActionBar.setBackground(null);
 
-        contentView = new FrameLayout(context) {
+        contentView = new SizeNotifierFrameLayout(context) {
             @Override
             protected void dispatchDraw(Canvas canvas) {
                 updateAvatarHide();
@@ -376,6 +377,8 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
             public void onScrollStateChanged(@NonNull RecyclerView recyclerView, int newState) {
                 if (newState == RecyclerView.SCROLL_STATE_IDLE) {
                     snapAvatarHide();
+                } else if (newState == RecyclerView.SCROLL_STATE_DRAGGING && viewsAlive && simpleActionBar.isSearchFieldVisible()) {
+                    AndroidUtilities.hideKeyboard(fragmentView);
                 }
             }
         });

@@ -19,6 +19,7 @@ import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
+import org.telegram.ui.Components.UniversalFragment;
 import org.telegram.ui.Components.UniversalRecyclerView;
 
 import java.util.ArrayList;
@@ -47,7 +48,7 @@ import io.github.baba983.nativedo.sessionui.SessionUi;
  * {@code PUT /u/{username}.json}; this screen draws exactly those options, with the site's own
  * enum values, so a switch flips the same value the site's own preferences page flips.</p>
  */
-public class PreferencesFragment extends BaseFragment {
+public class PreferencesFragment extends UniversalFragment {
 
     /** The reader's notification and tracking options: what linux.do tells them about. */
     public static final int MODE_NOTIFICATIONS = 0;
@@ -110,8 +111,6 @@ public class PreferencesFragment extends BaseFragment {
     private boolean loading = true;
     private boolean failed;
 
-    private UniversalRecyclerView listView;
-
     /** The day/night switch recolors this page in place, the way it does the settings tab. */
     private final org.telegram.messenger.NotificationCenter.NotificationCenterDelegate themeObserver =
             (id, account, args) -> {
@@ -146,7 +145,12 @@ public class PreferencesFragment extends BaseFragment {
     }
 
     @Override
-    protected View createView(Context context) {
+    protected CharSequence getTitle() {
+        return mode == MODE_NOTIFICATIONS ? "通知" : mode == MODE_DEVICES ? "登录设备" : "隐私";
+    }
+
+    @Override
+    public View createView(Context context) {
         setHasOwnBackground(true);
         container = NativeDo.container(getParentActivity());
         SessionSnapshot reader = container == null ? null : container.getSessionStore().snapshot();
@@ -158,22 +162,7 @@ public class PreferencesFragment extends BaseFragment {
             });
         }
 
-        simpleActionBar.setTitle(mode == MODE_NOTIFICATIONS ? "通知" : mode == MODE_DEVICES ? "登录设备" : "隐私");
-        simpleActionBar.setBackButtonImage(org.telegram.messenger.R.drawable.ic_ab_back);
-        simpleActionBar.setActionBarMenuOnItemClick(new org.telegram.ui.ActionBar.ActionBar.ActionBarMenuOnItemClick() {
-            @Override
-            public void onItemClick(int id) {
-                if (id == -1) {
-                    finishFragment();
-                }
-            }
-        });
-        simpleActionBar.setBackground(null);
-
-        listView = new UniversalRecyclerView(this,
-                (items, adapter) -> fillItems(items),
-                (item, view, position, x, y) -> onClick(item),
-                (item, view, position, x, y) -> showUserMenu(item, view));
+        super.createView(context);
         listView.setRecyclerListener(holder -> {
             if (holder.itemView instanceof ManageChatUserCell) {
                 ((ManageChatUserCell) holder.itemView).recycle();
@@ -184,10 +173,6 @@ public class PreferencesFragment extends BaseFragment {
         listView.setCaptureSectionsDecoratorAllowed(true);
         listView.setVerticalScrollBarEnabled(false);
 
-        FrameLayout contentView = new FrameLayout(context);
-        contentView.addView(listView, LayoutHelper.createFrame(
-                LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.FILL));
-        fragmentView = contentView;
         load();
 
         org.telegram.messenger.NotificationCenter.getGlobalInstance().addObserver(
@@ -238,7 +223,8 @@ public class PreferencesFragment extends BaseFragment {
         }
     }
 
-    private void fillItems(ArrayList<UItem> items) {
+    @Override
+    protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
         if (loading || failed || preferences == null) {
             // The checkbox-shaped shimmer stands until the site's answer arrives, and the retry
             // row stands in for one that did not.
@@ -382,7 +368,13 @@ public class PreferencesFragment extends BaseFragment {
         return String.valueOf(value);
     }
 
-    private void onClick(UItem item) {
+    @Override
+    protected boolean onLongClick(UItem item, View view, int position, float x, float y) {
+        return showUserMenu(item, view);
+    }
+
+    @Override
+    protected void onClick(UItem item, View view, int position, float x, float y) {
         if (item.id == ROW_RETRY) {
             load();
             return;
