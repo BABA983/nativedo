@@ -155,6 +155,8 @@ internal class ProfileTransitionTest {
             flight.currentPlayTime = duration / 2
             harness.layoutApp()
             val middle = rect(avatar)
+            val bar = checkNotNull(profile.simpleActionBar)
+            assertEquals("the glass controls enter with the profile", listView().alpha, bar.alpha, .001f)
             assertTrue("the middle grew out of the capsule", middle.width() > source.width() + 1f)
             assertTrue(
                 "the middle is on its way to the round header, not the full viewport",
@@ -212,6 +214,7 @@ internal class ProfileTransitionTest {
 
             flight.end()
             harness.layoutApp()
+            assertEquals(1f, bar.alpha, .001f)
             assertRect("the last flight frame and the resting header agree", landed, rect(avatar))
             assertRect("the title does not jump at the handover", landedName, rect(name))
             assertColorNear(
@@ -609,6 +612,7 @@ internal class ProfileTransitionTest {
         // square the pull left, held continuously into the first reverse frame - not the header's
         // round corners. The check reads the two observed frames against each other.
         val expandedCorner = avatar.roundRadiusForExpand
+        val expandedBounds = rect(avatar)
         profile.finishFragment()
         val close = field<android.animation.AnimatorSet?>(actionBarLayout(), "currentAnimation")
         assertTrue("the expanded photo has a return transition", close != null)
@@ -622,6 +626,11 @@ internal class ProfileTransitionTest {
             expandedCorner, avatar.roundRadiusForExpand,
         )
         copyReviewFrame(harness.renderAppFrame("header-profile-expanded-close-start", 0))
+        close.currentPlayTime = close.duration / 2
+        harness.layoutApp()
+        assertTrue("the photo itself returns toward the capsule", avatar.isShown &&
+            rect(avatar).width() < expandedBounds.width() && rect(avatar).width() > AndroidUtilities.dp(42f))
+        copyReviewFrame(harness.renderAppFrame("header-profile-expanded-close-mid", 0))
         close.end()
         harness.idle()
         harness.assertNoTelegramSideEffects()

@@ -238,11 +238,17 @@ internal class ProfileScreenTest {
 
     @Test
     fun tappingTheAvatarExpandsThenOpensAndLandscapeUsesTheSmallSource() {
-        val path = "uploads/tappable.png"
+        val path = "uploads/tappable-${System.nanoTime()}"
+        val releaseLarge = CountDownLatch(1)
         val json = staticProfile()
-        json.getJSONObject("user").put("avatar_template", "/$path")
+        json.getJSONObject("user").put("avatar_template", "/$path/{size}.png")
         site.serveJson("u/baba.json", json.toString())
-        site.serveImage(path, magentaPng(320, 320))
+        site.serveImage("$path/96.png", magentaPng(96, 96))
+        val photo = magentaPng(320, 320)
+        site.serveResponse("$path/720.png") {
+            check(releaseLarge.await(30, TimeUnit.SECONDS))
+            MockResponse().setHeader("Content-Type", "image/png").setBody(Buffer().write(photo))
+        }
         harness.bootApp()
         harness.await("home") { rowCount() == 2 }
         val profile = ProfileFragment.forUser("baba", "Baba")
@@ -250,9 +256,8 @@ internal class ProfileScreenTest {
         val root = profile.fragmentView
         val small = ProfileFragment::class.java.getDeclaredField("avatarImage").apply { isAccessible = true }
             .get(profile) as org.telegram.ui.ProfileActivity.AvatarImageView
-        val large = ProfileFragment::class.java.getDeclaredField("expandedPhotoView").apply { isAccessible = true }
-            .get(profile) as org.telegram.ui.Components.BackupImageView
-        harness.await("both pictures") { harness.drawApp(); small.imageReceiver.bitmap != null && large.imageReceiver.bitmap != null }
+        val large = small.foregroundImageReceiver
+        harness.await("small avatar") { harness.drawApp(); small.imageReceiver.bitmap != null }
         fun tap(view: View, hold: Boolean = false) {
             val r = android.graphics.Rect()
             assertTrue("source bounds: $view", view.getGlobalVisibleRect(r))
@@ -270,7 +275,7 @@ internal class ProfileScreenTest {
         val round = magentaPixels(harness.renderApp("avatar-round"))
         assertTrue(round > 0)
         val viewer = org.telegram.ui.PhotoViewer.getInstance()
-        fun checkViewer(source: org.telegram.ui.Components.BackupImageView) {
+        fun checkViewer(source: org.telegram.messenger.ImageReceiver) {
             assertTrue("viewer opened from $source", viewer.isVisible)
             val provider = viewer.javaClass.getDeclaredField("placeProvider").apply { isAccessible = true }
                 .get(viewer) as org.telegram.ui.PhotoViewer.PhotoViewerProvider
@@ -278,20 +283,30 @@ internal class ProfileScreenTest {
             assertEquals("@baba", provider.getSubtitleFor(0))
             val place = viewer.javaClass.getDeclaredField("currentPlaceObject").apply { isAccessible = true }
                 .get(viewer) as org.telegram.ui.PhotoViewer.PlaceProviderObject
-            assertEquals(source.imageReceiver, place.imageReceiver)
+            assertEquals(source, place.imageReceiver)
+            assertEquals((small.parent as View).scaleX, place.scale, .001f)
             viewer.closePhoto(true, false)
             harness.idleClock(450)
-            assertTrue(!viewer.isVisible && source.imageReceiver.visible)
+            assertTrue(!viewer.isVisible && source.visible)
         }
         tap(small, hold = true)
         harness.renderComposite(".amp/in/artifacts/nativedo/avatar-held.png")
-        checkViewer(small)
-        assertTrue(small.isShown && !large.isShown)
+        checkViewer(small.imageReceiver)
+        assertTrue(small.isShown && small.foregroundAlpha == 0f)
         tap(small)
         repeat(20) { harness.idleClock(20); harness.drawApp() }
+        assertTrue("the preview fills the header while the full photo loads",
+            magentaPixels(harness.renderApp("avatar-square-pending")) > round * 4)
+        releaseLarge.countDown()
+        harness.await("the late full photo replaces the preview without another tap") {
+            harness.drawApp()
+            small.foregroundAlpha == 1f && (large.bitmap?.width ?: 0) > 96
+        }
         assertTrue("the expanded photo is drawn: $large", magentaPixels(harness.renderApp("avatar-square")) > round * 4)
-        assertTrue("the small avatar opens the square", large.isShown && !small.isShown)
-        tap(large)
+        assertTrue("the same avatar opens the square", small.isShown && small.foregroundAlpha == 1f)
+        val bounds = android.graphics.Rect().also { small.getGlobalVisibleRect(it) }
+        assertEquals("the photo spans the header", root.width.toFloat(), bounds.width().toFloat(), 1f)
+        tap(small)
         checkViewer(large)
         fun resize(w: Int, h: Int) {
             repeat(2) {
@@ -300,12 +315,12 @@ internal class ProfileScreenTest {
             }
         }
         resize(harness.height, harness.width)
-        assertTrue("the square cannot hide landscape rows", small.isShown && !large.isShown)
+        assertTrue("the square cannot hide landscape rows", small.isShown && small.foregroundAlpha == 0f)
         assertTrue(small.performClick())
         harness.idleClock(500)
-        checkViewer(small)
+        checkViewer(small.imageReceiver)
         resize(harness.width, harness.height)
-        assertTrue(small.isShown && !large.isShown)
+        assertTrue(small.isShown && small.foregroundAlpha == 0f)
         val list = listView()!!
         val manager = list.layoutManager!!
         fun top() = manager.getDecoratedTop(manager.findViewByPosition(0)!!)
@@ -324,7 +339,7 @@ internal class ProfileScreenTest {
         harness.idleClock(800)
         harness.renderApp("avatar-cancel")
         assertEquals(rest, top())
-        assertTrue(small.isShown && !large.isShown && !viewer.isVisible)
+        assertTrue(small.isShown && small.foregroundAlpha == 0f && !viewer.isVisible)
         harness.assertNoTelegramSideEffects()
     }
 
