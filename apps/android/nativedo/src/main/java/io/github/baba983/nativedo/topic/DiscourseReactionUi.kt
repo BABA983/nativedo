@@ -7,6 +7,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -36,7 +37,9 @@ import org.telegram.ui.ActionBar.ActionBarMenuSubItem
 import org.telegram.ui.ActionBar.ActionBarPopupWindow
 import org.telegram.ui.ActionBar.BaseFragment
 import org.telegram.ui.ActionBar.BottomSheet
+import org.telegram.ui.ActionBar.MessageDrawable
 import org.telegram.ui.ActionBar.Theme
+import org.telegram.ui.Cells.ChatMessageCell
 import org.telegram.ui.Cells.UserCell
 import org.telegram.ui.Components.ChatScrimPopupContainerLayout
 import org.telegram.ui.Components.CubicBezierInterpolator
@@ -51,18 +54,12 @@ import org.telegram.ui.Components.TextSelectionHint
  *
  * <p>Upstream does not draw a reaction rail inside the action list: a message's menu is a
  * [ChatScrimPopupContainerLayout] with the [ReactionsContainerLayout] a sibling above the
- * `ActionBarPopupWindowLayout` that holds the ordinary rows (ChatActivity.java:32111-32175,
- * 32313-32317). The rail is then a rounded bubble floating over the dim, not a rectangle clipped by
- * the list's own frame, and its enter animation is driven by the shared scrim layout
+ * `ActionBarPopupWindowLayout` that holds the ordinary rows. The rail floats above the list's
+ * frame, and its enter animation is driven by the shared scrim layout
  * ([ChatScrimPopupContainerLayout.setReactionsTransitionProgress]). This object builds that same
  * composition from the site's finite reaction list.</p>
  *
- * <p>Two things upstream does that a naive port does not. The picker is built and fitted to the
- * chat's catalog <em>before</em> the popup is measured and shown (ChatActivity.java:32147-32161),
- * so its first frame already carries every reaction. And the dim is not the popup window's own dim
- * flag - which would darken the very message that was pressed - but a layer the screen draws over
- * the page with the pressed message drawn again above it (ChatActivity.java:10678-10840,
- * 17776-17970). Both are reproduced here.</p>
+ * The screen owns the dim so the window never darkens the selected bubble.
  */
 object DiscourseReactionUi {
 
@@ -79,7 +76,7 @@ object DiscourseReactionUi {
 
     /** Call only for an accepted add/change, not a removal, retry or server refresh. */
     @JvmStatic
-    fun animateReaction(cell: org.telegram.ui.Cells.ChatMessageCell, container: AppContainer, id: String, catalog: Map<String, String>) {
+    fun animateReaction(cell: ChatMessageCell, container: AppContainer, id: String, catalog: Map<String, String>) {
         if (!RowsAdapter.animationsEnabled() || !org.telegram.messenger.LiteMode.isEnabled(
                 org.telegram.messenger.LiteMode.FLAG_ANIMATED_EMOJI_REACTIONS)) return
         val root = cell.rootView as? ViewGroup ?: return
@@ -350,6 +347,7 @@ object DiscourseReactionUi {
             },
         )
         popup.setFocusable(true)
+        scrimContainer.isFocusableInTouchMode = true
         popup.setInputMethodMode(ActionBarPopupWindow.INPUT_METHOD_NOT_NEEDED)
         popup.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
 
@@ -361,6 +359,8 @@ object DiscourseReactionUi {
                 rail.setSelectedEmojis(arrayListOf(DiscourseReactions.emoticonOf(it)))
             }
             rail.reset()
+            rail.setParentLayout(scrimContainer)
+            rail.setTransitionProgress(0f)
         }
 
         scrimContainer.measure(
@@ -368,57 +368,40 @@ object DiscourseReactionUi {
             View.MeasureSpec.makeMeasureSpec(AndroidUtilities.dp(1000f), View.MeasureSpec.AT_MOST),
         )
 
+        // ChatActivity anchors the popup in list coordinates. Use window coordinates throughout
+        // so a translated list or a second pane carries both the press and the clamps with it.
         val loc = IntArray(2)
-        scrim.getLocationInWindow(loc)
-        // Upstream anchors the menu on the point inside the pressed bubble that was pressed, not on
-        // the bubble's corner, and lets the finger drive both axes (ChatActivity.java:32365-32412).
-        // The menu is bounded by the list the bubble belongs to and by the content view above the
-        // composer: upstream reserves `measuredHeight + dp(48)` at the bottom - the composer's own
-        // band - and clamps the top between `chatListView.getY() + dp(24)` and that reserve. This
-        // host knows its real composer band, so it reserves the larger of the two.
         val fragmentView = fragment.fragmentView
-        val contentLoc = IntArray(2)
-        (fragmentView ?: scrim).getLocationInWindow(contentLoc)
-        val contentTop = contentLoc[1]
-        val contentHeight = (fragmentView?.height ?: 0).takeIf { it > 0 } ?: AndroidUtilities.displaySize.y
         val list = scrim.ancestorRecycler()
-        val listWidth = list?.measuredWidth?.takeIf { it > 0 } ?: AndroidUtilities.displaySize.x
-
-        // Upstream reads the menu drawable's own padding into the anchor (ChatActivity.java:32366).
-        val backgroundPaddings = android.graphics.Rect()
-        runCatching {
-            activity.resources.getDrawable(org.telegram.messenger.R.drawable.popup_fixed_alert4)
-                .mutate().getPadding(backgroundPaddings)
-        }
+        val contentLoc = IntArray(2)
+        val viewport = list ?: fragmentView ?: scrim.rootView
+        val backgroundPaddings = popupLayout.padding
         val width = scrimContainer.measuredWidth
         val measuredHeight = scrimContainer.measuredHeight
-
-        // popupX = v.getLeft() + x - measuredWidth + backgroundPaddings.left - dp(28), clamped into
-        // the list (ChatActivity.java:32365-32370).
-        var x = loc[0] + pressX.toInt() - width + backgroundPaddings.left - AndroidUtilities.dp(28f)
-        if (x < AndroidUtilities.dp(6f)) {
-            x = AndroidUtilities.dp(6f)
-        } else if (x > listWidth - AndroidUtilities.dp(6f) - width) {
-            x = listWidth - AndroidUtilities.dp(6f) - width
-        }
-
-        // popupY = the press point, shifted up when the menu is taller than the reserve, then clamped
-        // between the list's top and the reserve above the composer (ChatActivity.java:32386-32413).
-        val minY = contentTop + (list?.top ?: 0) + AndroidUtilities.dp(24f)
+        val margin = AndroidUtilities.dp(6f)
+        // The 48dp band sets the finger offset. A larger draft or IME only limits available space.
+        val height = measuredHeight + AndroidUtilities.dp(48f)
+        val shift = if (height - backgroundPaddings.top - backgroundPaddings.bottom > AndroidUtilities.dp(240f)) {
+            AndroidUtilities.dp(240f) - height
+        } else 0
+        var x = 0
         var y = 0
         var limit = Int.MIN_VALUE
         var popupIme = 0
         fun fit() {
             if (controller.dismissed) return
+            viewport.getLocationInWindow(contentLoc)
+            scrim.getLocationInWindow(loc)
+            val left = (loc[0] + pressX.toInt() - width + backgroundPaddings.left - AndroidUtilities.dp(28f))
+                .coerceAtMost(contentLoc[0] + viewport.width - margin - width).coerceAtLeast(contentLoc[0] + margin)
+            val minY = contentLoc[1] + AndroidUtilities.dp(24f)
             val reserve = maxOf(AndroidUtilities.dp(48f), list?.paddingBottom ?: bottomInsetPx, popupIme)
-            val bottom = contentTop + (fragmentView?.height?.takeIf { it > 0 } ?: contentHeight) - reserve - AndroidUtilities.dp(8f)
-            if (limit == bottom) return
+            val bottom = contentLoc[1] + viewport.height - reserve - AndroidUtilities.dp(8f)
+            val top = (loc[1] + pressY.toInt() + shift).coerceAtMost(bottom - measuredHeight).coerceAtLeast(minY)
+            if (limit == bottom && x == left && y == top) return
             limit = bottom
-            val height = measuredHeight + reserve
-            val shift = if (height - backgroundPaddings.top - backgroundPaddings.bottom > AndroidUtilities.dp(240f)) {
-                AndroidUtilities.dp(240f) - height
-            } else 0
-            y = (loc[1] + pressY.toInt() + shift).coerceAtMost(bottom - measuredHeight).coerceAtLeast(minY)
+            x = left
+            y = top
             // Only the menu may scroll. The reserved band must not be added back into its cap.
             scrimContainer.setMaxHeight((bottom - y).coerceAtLeast(1))
             if (popup.isShowing) {
@@ -428,11 +411,15 @@ object DiscourseReactionUi {
             }
         }
         fit()
-        val refit = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fit() }
+        val refit = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            controller.dim?.invalidate()
+            fit()
+        }
 
         // Don't change the page or install listeners until the window was accepted.
         popup.setOnDismissListener {
-            fragmentView?.removeOnLayoutChangeListener(refit)
+            viewport.removeOnLayoutChangeListener(refit)
+            scrim.removeOnAttachStateChangeListener(controller)
             fragmentView?.removeOnAttachStateChangeListener(controller)
             controller.popup = null
         }
@@ -443,7 +430,8 @@ object DiscourseReactionUi {
             return controller
         }
         fragmentView?.addOnAttachStateChangeListener(controller)
-        fragmentView?.addOnLayoutChangeListener(refit)
+        scrim.addOnAttachStateChangeListener(controller)
+        viewport.addOnLayoutChangeListener(refit)
         // ChatActivity.keepScrimPopupAboveKeyboard: another window can make the popup an IME target.
         if (android.os.Build.VERSION.SDK_INT >= 30) {
             scrimContainer.rootView.setOnApplyWindowInsetsListener { view, insets ->
@@ -454,8 +442,6 @@ object DiscourseReactionUi {
             scrimContainer.rootView.requestApplyInsets()
         }
         AndroidUtilities.runOnUIThread(focusFirst, 420)
-        // The dim, drawn by the screen with the pressed post redrawn above it, rather than the
-        // popup window's own dim - which would darken the very message the reader pressed.
         if (fragmentView is ViewGroup) {
             list?.stopScroll()
             val layer = MenuDimLayer(activity, scrim, bottomInsetPx, controller)
@@ -473,11 +459,6 @@ object DiscourseReactionUi {
 
         if (rail != null && message != null && chat != null && post != null) {
             val r = rail
-            r.setParentLayout(scrimContainer)
-            // Upstream seeds the transition at zero before the popup is on screen and then runs the
-            // rail's own enter animation (ChatActivity.java:32161, 32316, 32366); the scrim layout is
-            // driven from the same progress through setTransitionProgress.
-            r.setTransitionProgress(0f)
             r.setDelegate { _, reaction, _, _ ->
                 val id = DiscourseReactions.idOf(reaction.emojicon.orEmpty())
                 if (!controller.dismissed && id in allowed) {
@@ -525,24 +506,26 @@ object DiscourseReactionUi {
 }
 
 /**
- * The dim the menu lays over the page, with the pressed post still lit on top of it.
- *
- * <p>Upstream does not dim with the popup window's own dim flag: the window would paint its scrim
- * over everything, pressed message included, and the bubble the reader pressed would go dark.
- * Instead the screen draws the scrim itself and then draws the pressed message again above it
- * (ChatActivity.java:10678-10840 dims the fragment, 17776-17970 redraws the scrim view lit). This is
- * that layer, hosted by this screen rather than upstream's chat: it covers the page, redraws the
- * pressed post at its live window position so it keeps its brightness, and is removed - restoring
- * the page - when the menu closes or the screen goes away.</p>
+ * ChatActivity skips the selected cell in drawChild and draws it above the dim. Our list already
+ * drew it, so leave its bubble clear instead of drawing the article and its media a second time.
  */
 internal class MenuDimLayer(
     context: Context,
-    private val pressed: View,
+    pressed: View,
     private val bottomInsetPx: Int,
     private val controller: DiscourseReactionUi.Controller,
 ) : View(context) {
 
-    private val paint = Paint()
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(51, 0, 0, 0) }
+    private val visibleBubble = Path()
+    // Theme drawables are shared between cells. Give the mask its own bounds and corner state.
+    private val cell = pressed as? ChatMessageCell
+    private val bubble = cell?.messageObject?.let {
+        val type = if (cell.getCurrentBackgroundDrawable(true).isMediaType) {
+            MessageDrawable.TYPE_MEDIA
+        } else MessageDrawable.TYPE_TEXT
+        MessageDrawable(type, it.isOutOwner, false)
+    }
     private val pressedLoc = IntArray(2)
     private val selfLoc = IntArray(2)
     private val listLoc = IntArray(2)
@@ -559,7 +542,6 @@ internal class MenuDimLayer(
 
     fun open() {
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-        paint.color = Color.BLACK
         setOnClickListener { controller.popup?.dismiss() }
         list?.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         list?.addOnScrollListener(scrollDismiss)
@@ -610,28 +592,29 @@ internal class MenuDimLayer(
     }
 
     override fun onDraw(canvas: Canvas) {
-        paint.alpha = (255 * 0.2f).toInt()
-        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
-        if (pressed.isAttachedToWindow && pressed.width > 0 && pressed.height > 0) {
-            pressed.getLocationInWindow(pressedLoc)
-            getLocationInWindow(selfLoc)
-            canvas.save()
-            // Upstream lights the pressed message only inside the list's own area - under the bar,
-            // above the composer (ChatActivity.java:19019-19120) - so a post taller than the screen
-            // never covers the header capsules or runs under the status bar.
-            var clipTop = 0f
-            if (list != null) {
-                list.getLocationInWindow(listLoc)
-                clipTop = (listLoc[1] - selfLoc[1] + list.paddingTop - AndroidUtilities.dp(4f)).toFloat()
-            }
-            canvas.clipRect(0f, clipTop.coerceAtLeast(0f), width.toFloat(), (height - (list?.paddingBottom ?: bottomInsetPx)).toFloat())
-            canvas.translate(
-                (pressedLoc[0] - selfLoc[0]).toFloat(),
-                (pressedLoc[1] - selfLoc[1]).toFloat(),
-            )
-            pressed.draw(canvas)
-            canvas.restore()
+        if (cell == null || bubble == null || !cell.isAttachedToWindow || cell.messageObject == null) {
+            canvas.drawColor(paint.color)
+            return
         }
+        cell.getLocationInWindow(pressedLoc)
+        getLocationInWindow(selfLoc)
+        bubble.setTopBottomNear(cell.isPinnedTop, cell.isPinnedBottom)
+        bubble.setBounds(cell.backgroundDrawableLeft, cell.backgroundDrawableTop,
+            cell.backgroundDrawableRight, cell.backgroundDrawableBottom)
+        val outline = bubble.makePath()
+        outline.offset((pressedLoc[0] - selfLoc[0]).toFloat(), (pressedLoc[1] - selfLoc[1] + cell.paddingTop).toFloat())
+
+        // Only the part between the floating header and the composer is visible on long posts.
+        val viewport = list ?: this
+        viewport.getLocationInWindow(listLoc)
+        val top = listLoc[1] - selfLoc[1]
+        visibleBubble.rewind()
+        visibleBubble.fillType = Path.FillType.WINDING
+        visibleBubble.addRect(0f, (top + viewport.paddingTop - AndroidUtilities.dp(4f)).toFloat(),
+            width.toFloat(), (top + viewport.height - (list?.paddingBottom ?: bottomInsetPx)).toFloat(), Path.Direction.CW)
+        visibleBubble.op(outline, Path.Op.INTERSECT)
+        visibleBubble.toggleInverseFillType()
+        canvas.drawPath(visibleBubble, paint)
     }
 }
 

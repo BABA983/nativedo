@@ -94,14 +94,20 @@ internal class ReactionRailTest {
             post.put("cooked", "<p>A post worth reacting to.</p>")
             post.put("post_number", 1)
         }
+        serveSinglePost()
+        NativeDo.setContainerFactory { context -> site.authenticatedContainer(context) }
+    }
+
+    private fun serveSinglePost(cooked: String? = null) {
         val topic = JSONObject(harness.fixture("topic-detail.json"))
         val stream = topic.getJSONObject("post_stream")
-        stream.put("stream", org.json.JSONArray().put(stream.getJSONArray("posts").getJSONObject(0).getLong("id")))
+        val post = stream.getJSONArray("posts").getJSONObject(0)
+        if (cooked != null) post.put("cooked", cooked)
+        stream.put("stream", JSONArray().put(post.getLong("id")))
         topic.put("posts_count", 1)
         topic.put("highest_post_number", 1)
         topic.put("valid_reactions", org.json.JSONArray(TEN_REACTIONS))
         site.serveJson("t/$TOPIC_ID.json", topic.toString())
-        NativeDo.setContainerFactory { context -> site.authenticatedContainer(context) }
     }
 
     @After
@@ -349,11 +355,7 @@ internal class ReactionRailTest {
     /**
      * The menu dims the page but leaves the pressed post lit. The failure this pins: dimming with the
      * popup window's own dim flag darkens the very post the reader pressed - the bubble they are
-     * acting on goes dark with everything else. Upstream instead draws the scrim itself and draws the
-     * pressed post again above it, so the bubble keeps its brightness while the rest recedes.
-     *
-     * <p>Read from the dim layer alone: outside the pressed post it is the 20% black scrim; inside
-     * it, the post's own opaque pixels survive on top.</p>
+     * acting on goes dark with everything else. Painting the cell twice also doubles animated content.
      */
     @Test
     fun theMenuDimsThePageButKeepsThePressedPostLitAboveTheDim() {
@@ -385,29 +387,66 @@ internal class ReactionRailTest {
             255 * 0.2f, Color.alpha(outside).toFloat(), 2f,
         )
 
-        // Over the pressed post: its pixels are drawn again above the scrim, so they are opaque.
+        // The list already drew the bubble. The scrim must leave it untouched, including live media.
         val cellLoc = IntArray(2)
         cell.getLocationInWindow(cellLoc)
         val layerLoc = IntArray(2)
         layer.getLocationInWindow(layerLoc)
-        val left = (cellLoc[0] - layerLoc[0]).coerceAtLeast(0)
-        val top = (cellLoc[1] - layerLoc[1]).coerceAtLeast(0)
-        val right = (left + cell.width).coerceAtMost(layer.width)
-        val bottom = (top + cell.height).coerceAtMost(layer.height)
-        var lit = 0
-        for (y in top until bottom) {
-            for (x in left until right) {
-                if (Color.alpha(bitmap.getPixel(x, y)) == 255) lit++
-            }
-        }
-        println("dim: lit pixels over the pressed post = $lit of ${(right - left) * (bottom - top)}")
-        assertTrue("the pressed post is drawn above the dim, not darkened with it", lit > 0)
+        val x = cellLoc[0] - layerLoc[0] + (cell.backgroundDrawableLeft + cell.backgroundDrawableRight) / 2
+        val y = cellLoc[1] - layerLoc[1] + cell.height / 2
+        assertEquals(0, Color.alpha(bitmap.getPixel(x, y)))
+        assertEquals(51, Color.alpha(bitmap.getPixel(0, y)))
 
         // And it is restored: dismissing the menu takes the layer with it.
         val topic = harness.topFragment() as TopicFragment
         topic.onFragmentDestroy()
         harness.idleClock(300)
         assertNull("the dim layer is gone with the menu", findDimLayer(harness.activity.window.decorView))
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun tallPostLeavesBothBarsDimAndAnchorsToTheVisiblePress() {
+        serveSinglePost((1..100).joinToString("") { "<p>Line $it of a long post.</p>" })
+        harness.bootApp()
+        harness.await("home") { rowCount() == 2 }
+        harness.present(TopicFragment.forTopic(TOPIC_ID, "Tall"))
+        harness.await("long post") { laidOutCells().any { it.height > 2 * listView()!!.height } }
+        val list = listView()!!
+        val cell = laidOutCells().first { it.height > list.height }
+        list.scrollBy(0, cell.top + list.height / 2)
+        harness.drawApp()
+        assertTrue(cell.top < 0 && cell.bottom > list.height)
+        val loc = IntArray(2)
+        list.getLocationInWindow(loc)
+        val bottom = list.height - list.paddingBottom
+        fun open(y: Int, name: String): Int {
+            cell.delegate.didLongPress(cell, cell.width / 2f, y - cell.y)
+            harness.idleClock(600)
+            val root = popupRoot(harness.activity)!!
+            awaitScrolledRailReady(findRail(root)!!)
+            renderMenuComposite(name)
+            val top = popupWindowXY(harness.activity)!![1] - loc[1]
+            assertTrue(top + root.height <= bottom)
+            return top
+        }
+        val high = open(list.paddingTop + 10, "menu-tall-top")
+        val low = open(bottom - 10, "menu-tall-bottom")
+        assertTrue(high >= AndroidUtilities.dp(24f) && low > high)
+        val dim = findDimLayer(harness.activity.window.decorView)!!
+        val bitmap = Bitmap.createBitmap(dim.width, dim.height, Bitmap.Config.ARGB_8888)
+        dim.draw(Canvas(bitmap))
+        val layerLoc = IntArray(2)
+        dim.getLocationInWindow(layerLoc)
+        fun alpha(y: Int) = Color.alpha(bitmap.getPixel(list.width / 2, loc[1] - layerLoc[1] + y))
+        assertEquals(51, alpha(list.paddingTop / 2))
+        assertEquals(0, alpha(list.height / 2))
+        assertEquals(51, alpha(bottom + list.paddingBottom / 2))
+        dim.performClick()
+        harness.idleClock(700)
+        assertNull(dim.parent)
+        assertNull(popupRoot(harness.activity))
+        renderMenuComposite("menu-tall-closed")
         harness.assertNoTelegramSideEffects()
     }
 
