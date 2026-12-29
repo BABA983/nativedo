@@ -123,6 +123,45 @@ internal class PostMenuTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-mdpi")
+    fun reactionRowsLeaveRoomForTheArticleCheckbox() {
+        val topic = org.json.JSONObject(harness.fixture("topic-detail.json"))
+        val stream = topic.getJSONObject("post_stream")
+        val first = stream.getJSONArray("posts").getJSONObject(0)
+        val reactions = listOf("heart" to 229, "+1" to 6, "clap" to 1, "open_mouth" to 1, "raised_hands" to 1)
+            .map { (emoji, count) -> org.json.JSONObject().put("id", emoji).put("count", count) }
+        val posts = (1..2).map { floor ->
+            org.json.JSONObject(first.toString()).put("id", 600 + floor).put("post_number", floor)
+                .put("username", "user$floor").put("cooked", "<p>来了来了</p>")
+                .put("reactions", org.json.JSONArray(reactions.take(6 - floor)))
+        }
+        stream.put("stream", org.json.JSONArray(listOf(601, 602))).put("posts", org.json.JSONArray(posts))
+        site.serveJson("t/$TOPIC_ID.json", topic.put("id", TOPIC_ID).put("posts_count", 2).toString())
+        harness.bootApp()
+        harness.await("home") { rowCount() == 2 }
+        val fragment = TopicFragment.forTopic(TOPIC_ID, "选择")
+        harness.present(fragment)
+        harness.await("two floors") { laidOutCells().size == 2 }
+        harness.drawApp()
+        val cell = laidOutCells().last()
+        val right = cell.currentBackgroundRight
+        cell.delegate.didLongPress(cell, 20f, 20f)
+        clickMenuItem(latestItemOptionsMenu(harness.activity), "选择")
+        repeat(20) { harness.frame(); harness.drawApp() }
+        harness.renderApp("topic-reaction-picks")
+        for (row in laidOutCells()) {
+            assertTrue("checkbox off screen: right=${row.currentBackgroundRight}, width=${row.width}", row.checkBoxTranslation > 0)
+            assertTrue(row.currentBackgroundRight + row.translationX <= row.width)
+        }
+        assertTrue(!fragment.onBackPressed(true))
+        repeat(20) { harness.frame(); harness.drawApp() }
+        assertEquals(right, cell.currentBackgroundRight)
+        assertEquals(0f, cell.translationX, 0f)
+        harness.renderApp("topic-reaction-restored")
+        harness.assertNoTelegramSideEffects()
+    }
+
     /**
      * Several posts are picked and copied together. The failure modes: the copy in the order they
      * were picked; a tap on a second post opening something instead of picking it; and Back leaving

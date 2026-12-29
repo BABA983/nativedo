@@ -5,6 +5,7 @@ import android.graphics.Canvas;
 import android.view.View;
 import android.view.ViewGroup;
 import org.telegram.messenger.ChatMessageSharedResources;
+import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.RichMessageLayout;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.ChatMessageCell;
@@ -14,9 +15,26 @@ import static org.telegram.messenger.AndroidUtilities.dp;
 /** Host only the controls that need the site's transport. Upstream owns all block geometry. */
 public final class PostMediaCell extends ChatMessageCell {
     private final LinkedHashMap<RichMessageLayout.RichBlock, View> controls = new LinkedHashMap<>();
+    private boolean reserveCheckBox;
 
     public PostMediaCell(Context context, int account, ChatMessageSharedResources shared, Theme.ResourcesProvider theme) {
         super(context, account, false, shared, theme);
+    }
+
+    // ChatMessageCell gives articles 40dp more line width than text. During selection use
+    // the text budget so Telegram wraps reactions and time before deciding if its 35dp slide fits.
+    @Override public int getParentWidth() {
+        return super.getParentWidth() - (reserveCheckBox ? dp(40) : 0);
+    }
+
+    @Override public void setCheckBoxVisible(boolean visible, boolean animated) {
+        MessageObject message = getMessageObject();
+        boolean reserve = visible && message != null && message.type == MessageObject.TYPE_ARTICLE;
+        if (reserve != reserveCheckBox) {
+            reserveCheckBox = reserve;
+            if (isCellAttachedToWindow() && message != null) forceResetMessageObject();
+        }
+        super.setCheckBoxVisible(visible, animated);
     }
 
     @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
