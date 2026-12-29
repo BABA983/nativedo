@@ -344,13 +344,13 @@ abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCe
                 }
                 body.tablePhotos[target]?.let { image ->
                     val container = io.github.baba983.nativedo.app.NativeDo.container(cell.context)
-                    DiscourseLoader.cacheImages(container, listOf(image)) {
+                    DiscourseLoader.fetchPostPhoto(container, image, {
                         if (!owner.isFinished && !owner.isPaused && cell.messageObject === message && cell.isShown) {
                             if (DiscourseImageBridge.localFiles(image).any { it.length() > 0 }) {
                                 ArticlePhotoViewer.openTablePhoto(owner, message, DiscourseImageBridge.photoOf(image))
                             } else notice("图片加载失败，请重试")
                         }
-                    }
+                    })
                     return
                 }
             }

@@ -228,8 +228,8 @@ object DiscourseImageBridge {
                 image.replaceWith(TextNode(image.attr("alt").ifBlank { image.attr("title") }))
                 continue
             }
-            if (!emojiCached(asset.image)) emojiImages += asset.image
-            seedEmojiDocument(asset.image)
+            emojiImages += asset.image
+            seedEmojiDocument(asset.image, null)
             image.replaceWith(animatedEmojiElement(asset))
         }
         for (wrapper in body.select(WRAPPERS)) {
@@ -631,7 +631,8 @@ object DiscourseImageBridge {
      */
     private suspend fun cacheCover(client: OkHttpClient, video: PostVideo) {
         val cover = video.cover ?: return
-        val file = cache(client, cover) ?: return
+        if (downloadPhoto(client, cover) {} != PhotoDownload.Stored) return
+        val file = localFiles(cover).first()
         val expected = File(
             FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE),
             file.nameWithoutExtension + "." + extensionOf(video.url),
@@ -753,12 +754,16 @@ object DiscourseImageBridge {
      * emoji keeps its readable label instead of drawing a blank square. Same rule the reaction
      * chips use - the bytes are checked, not the response code.
      */
-    fun emojiCached(image: PostImage): Boolean = localFiles(image).any { file ->
-        file.exists() && file.length() > 0 && runCatching {
-            val bitmap = android.graphics.BitmapFactory.decodeFile(file.absolutePath) ?: return@runCatching false
-            bitmap.recycle()
-            true
-        }.getOrDefault(false)
+    private fun decodableEmoji(file: File): Boolean {
+        if (file.length() == 0L) return false
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return false
+        bounds.inJustDecodeBounds = false
+        bounds.inSampleSize = (maxOf(bounds.outWidth, bounds.outHeight) / 256).coerceAtLeast(1)
+        val bitmap = BitmapFactory.decodeFile(file.absolutePath, bounds) ?: return false
+        bitmap.recycle()
+        return true
     }
 
     /** The tag upstream's importer reads as a custom emoji: its id, and the label it covers. */
@@ -784,8 +789,7 @@ object DiscourseImageBridge {
      * and nothing about the body has to be rebuilt when the bytes arrive - see
      * {@link #applyEmojiArtwork}.</p>
      */
-    private fun seedEmojiDocument(image: PostImage) {
-        val file = if (emojiCached(image)) localFiles(image).firstOrNull { it.exists() && it.length() > 0 } else null
+    private fun seedEmojiDocument(image: PostImage, file: File?) {
         val document = TLRPC.TL_document().apply {
             id = image.id
             dc_id = 0
@@ -838,14 +842,22 @@ object DiscourseImageBridge {
      * message is rebuilt - a failed or still-missing picture simply keeps the placeholder, and the
      * readable shortcode stays the span's covered text for copy and selection.</p>
      */
-    fun applyEmojiArtwork(image: PostImage) {
-        if (!emojiCached(image)) {
-            return
-        }
-        val file = localFiles(image).firstOrNull { it.exists() && it.length() > 0 } ?: return
+    fun applyEmojiArtwork(image: PostImage, file: File?) {
         val drawable = AnimatedEmojiDrawable.make(
             UserConfig.selectedAccount, AnimatedEmojiDrawable.CACHE_TYPE_MESSAGES, image.id, null,
         )
+        if (file == null) {
+            // Keep the same upstream path and span, without the loading gradient.
+            val thumb = SvgHelper.getDrawableByPath(emojiPlaceholderThumb(image).svgPath, image.width, image.height)
+            thumb.setColorKey(-1)
+            thumb.setPaint(android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = org.telegram.ui.ActionBar.Theme.getColor(org.telegram.ui.ActionBar.Theme.key_windowBackgroundWhiteGrayIcon)
+                alpha = 90
+            })
+            drawable.imageReceiver?.setImageBitmap(thumb)
+            return
+        }
+        seedEmojiDocument(image, file)
         // Theme/lite-mode changes can reinitialize this drawable from its retained document.
         drawable.document?.apply {
             thumbs = arrayListOf<TLRPC.PhotoSize>(emojiFileSize(image, true), emojiPlaceholderThumb(image))
@@ -901,8 +913,8 @@ object DiscourseImageBridge {
                 }
                 val label = ":$name:"
                 val image = PostImage(idOf(url), url, EMOJI_PX, EMOJI_PX, extensionOf(url))
-                if (!emojiCached(image)) out += image
-                seedEmojiDocument(image)
+                out += image
+                seedEmojiDocument(image, null)
                 pieces += animatedEmojiElement(EmojiAsset(label, image))
                 last = match.range.last + 1
             }
@@ -1201,27 +1213,24 @@ object DiscourseImageBridge {
      * through a temporary name so a transfer cut short cannot leave a file that the cell would
      * happily "find".
      */
-    suspend fun cache(client: OkHttpClient, image: PostImage): File? = withContext(Dispatchers.IO) {
+    suspend fun cacheEmoji(client: OkHttpClient, image: PostImage): File? = withContext(Dispatchers.IO) {
         val targets = localFiles(image)
-        if (targets.all { it.exists() && it.length() > 0 }) {
-            return@withContext targets.first()
+        emojiPermits.withPermit {
+            val outcome = transferPhoto(client, image.url, targets, null,
+                java.util.concurrent.atomic.AtomicReference(), AtomicBoolean(), emoji = true)
+            targets.first().takeIf { outcome == PhotoDownload.Stored }
         }
-        runCatching {
-            client.newCall(Request.Builder().url(image.url).build()).execute().use { response ->
-                check(response.isSuccessful) { "GET ${image.url} answered ${response.code}" }
-                val body = response.body ?: error("GET ${image.url} answered no body")
-                val bytes = body.bytes()
-                targets.forEach { target ->
-                    check(AtomicFileWrite.bytes(target, bytes)) {
-                        "cannot move ${target.name} into place"
-                    }
-                }
-            }
-            targets.first()
-        }.getOrElse { error ->
-            error.printStackTrace()
-            null
-        }
+    }
+
+    private val emojiPermits = Semaphore(3)
+    private val retryAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    private fun rateLimited(key: String): PhotoDownload.Failed? {
+        val until = retryAt[key] ?: return null
+        val remaining = until - android.os.SystemClock.elapsedRealtime()
+        if (remaining > 0) return PhotoDownload.Failed("HTTP 429，请在 ${(remaining - 1) / 1000 + 1} 秒后重试")
+        retryAt.remove(key, until)
+        return null
     }
 
     /** What one post image's fetch ended as. */
@@ -1318,7 +1327,9 @@ object DiscourseImageBridge {
         try {
             if (existing != null) {
                 // A preview may have landed before this row joined the transfer.
-                withContext(Dispatchers.Main.immediate) { onBytes() }
+                if (previewLocalFiles(image).any(::decodablePhoto)) {
+                    withContext(Dispatchers.Main.immediate) { onBytes() }
+                }
                 transfer.result.await()
             } else {
                 val outcome = photoPermits.withPermit {
@@ -1410,9 +1421,17 @@ object DiscourseImageBridge {
         progressName: String?,
         call: java.util.concurrent.atomic.AtomicReference<Call?>,
         cancelled: java.util.concurrent.atomic.AtomicBoolean,
+        emoji: Boolean = false,
     ): PhotoDownload {
         if (cancelled.get()) return PhotoDownload.Cancelled
-        if (targets.all(::decodablePhoto)) return PhotoDownload.Stored
+        val valid = if (emoji) ::decodableEmoji else ::decodablePhoto
+        val broken = targets.filterNot(valid)
+        if (broken.isEmpty()) return PhotoDownload.Stored
+        broken.forEach { it.delete() }
+        // A burst of originals/previews shares the origin's quota. A single refused custom
+        // emoji must not suppress the rest of the line.
+        val key = if (emoji) idOf(url).toString() else url.toHttpUrlOrNull()?.let { "${it.host}:${it.port}" } ?: url
+        rateLimited(key)?.let { return it }
         var partial: File? = null
         return try {
             val staged = AtomicFileWrite.tempFor(targets.first()).also { partial = it }
@@ -1423,6 +1442,16 @@ object DiscourseImageBridge {
                 return PhotoDownload.Cancelled
             }
             request.execute().use { response ->
+                if (response.code == 429) {
+                    val wait = response.header("Retry-After")?.toLongOrNull()?.takeIf { it >= 0 }
+                        ?.let { java.util.concurrent.TimeUnit.SECONDS.toMillis(it) }
+                        ?: response.headers.getDate("Retry-After")?.let { it.time - System.currentTimeMillis() }
+                        ?: if (emoji) 2_000L else 30_000L
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    retryAt.entries.removeIf { it.value <= now }
+                    retryAt.merge(key, now + wait.coerceIn(1_000L, Long.MAX_VALUE - now), ::maxOf)
+                    return@use rateLimited(key) ?: PhotoDownload.Failed("HTTP 429")
+                }
                 if (!response.isSuccessful) {
                     return@use PhotoDownload.Failed("HTTP ${response.code}")
                 }
@@ -1450,7 +1479,7 @@ object DiscourseImageBridge {
                 }
                 when {
                     cancelled.get() -> PhotoDownload.Cancelled
-                    !decodablePhoto(staged) -> PhotoDownload.Failed("无法解码图片")
+                    !valid(staged) -> PhotoDownload.Failed("无法解码图片")
                     installPhoto(staged, targets) -> PhotoDownload.Stored
                     else -> PhotoDownload.Failed("无法保存图片")
                 }
@@ -1547,7 +1576,7 @@ class PreparedPostBody(
     val images: List<PostImage>,
     val attachments: List<PostAttachment> = emptyList(),
     val videos: List<PostVideo> = emptyList(),
-    /** Missing emoji pictures to fetch, then hand to the drawable already bound to their document. */
+    /** Emoji to resolve off the layout thread, then hand to their existing drawables. */
     val emojis: List<PostImage> = emptyList(),
     val audioUrls: Set<String> = emptySet(),
     val tablePhotos: Map<String, PostImage> = emptyMap(),

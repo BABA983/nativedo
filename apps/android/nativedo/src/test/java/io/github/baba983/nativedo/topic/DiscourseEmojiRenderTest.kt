@@ -174,8 +174,7 @@ internal class DiscourseEmojiRenderTest {
         val bytes = solidPng(slowColor, 40)
         try {
             openWith({ s ->
-                // The first emoji's picture is held mid-transfer; the second is served normally, so
-                // the loader reaches it only once the first completes.
+                // The first emoji must not hold up its neighbour in any of the twenty rows.
                 s.serveResponse(slow) {
                     entered.countDown()
                     check(release.await(60, TimeUnit.SECONDS))
@@ -200,14 +199,16 @@ internal class DiscourseEmojiRenderTest {
             assertEquals("test must start away from the first floor", 8, manager.findFirstVisibleItemPosition())
             assertTrue("nothing may navigate while the fetch waits", harness.topFragment() is TopicFragment)
 
-            // Cold: both emoji are already emoji spans that reserve the emoji-span square, but no
-            // artwork has arrived. The label stays the covered text, so copy/accessibility keep it.
-            harness.drawApp()
+            harness.await("quick artwork while the first request is still blocked") {
+                harness.drawApp()
+                emojiHolders().any { emojiCoveredText(it) == ":quick:" && it.drawable?.imageReceiver?.bitmap != null }
+            }
+            assertEquals(1, site.requestPaths.count { it == slow })
+            assertEquals(1, site.requestPaths.count { it == quick })
             val cold = emojiHolders()
             assertEquals("a cold emoji must already be an emoji span, not a literal label", 2,
                 cold.count { (it.span?.documentId ?: 0L) != 0L })
-            assertTrue("no artwork may exist before a picture is on disk",
-                cold.none { it.drawable?.imageReceiver?.bitmap != null })
+            assertTrue(cold.single { emojiCoveredText(it) == ":slow:" }.drawable?.imageReceiver?.bitmap == null)
             val coldBoxes = emojiBoxesByDocument()
             assertEquals("each cold emoji must reserve its own emoji-span box", 2, coldBoxes.size)
             assertTrue("the placeholder must occupy a real emoji-span square",
@@ -251,7 +252,7 @@ internal class DiscourseEmojiRenderTest {
             renderTo("emoji-cold-expanded-light")
 
             release.countDown()
-            harness.await("both blocked emoji to become artwork") {
+            harness.await("both emoji to become artwork") {
                 harness.drawApp()
                 emojiHolders().count { it.drawable?.imageReceiver?.bitmap != null } == 2
             }
@@ -310,7 +311,7 @@ internal class DiscourseEmojiRenderTest {
     }
 
     /**
-     * A picture the site refuses (404) or answers with something undecodable (a 200 that is not an
+     * A picture the site throttles (429) or answers with something undecodable (a 200 that is not an
      * image) is still a recognized, valid source: the emoji keeps the same stable, visible
      * placeholder its cold sibling had instead of tightening back into a literal `:shortcode:` or
      * blanking the run. The sources this client cannot even try - no `src`, or a scheme that is not
@@ -321,7 +322,7 @@ internal class DiscourseEmojiRenderTest {
         val absent = "emoji/" + runToken() + "-absent.png"
         val garbage = "emoji/" + runToken() + "-garbage.png"
         openWith({ s ->
-            // One path is never served (404); the other answers 200 with bytes that are not a picture.
+            s.serveResponse(absent) { MockResponse().setResponseCode(429).setHeader("Retry-After", "60") }
             s.serveResponse(garbage) {
                 MockResponse().setHeader("Content-Type", "image/png").setBody("this is not a png")
             }
@@ -354,6 +355,8 @@ internal class DiscourseEmojiRenderTest {
         assertEquals("a source-less or unsupported emoji must not become a span", setOf(":missing:", ":bad:"),
             holders.map { emojiCoveredText(it) }.toSet())
         val geometry = bodyGeometry()
+        val badFile = emojiFile(holders.single { emojiCoveredText(it) == ":bad:" }.span!!.documentId)
+        assertTrue("HTTP 200 garbage must not be published", !badFile.exists())
         renderTo("emoji-failure-light")
         switchTo(dark = true)
         rebindPosts()
@@ -366,13 +369,18 @@ internal class DiscourseEmojiRenderTest {
         // Warm reopen: the failure must not turn into a reflow on the next open.
         harness.topFragment()!!.finishFragment()
         harness.idleClock(600)
-        harness.present(TopicFragment.forTopic(TOPIC, "Emoji render"))
-        harness.await("the failed emoji to come back as placeholder spans") {
-            harness.drawApp()
-            cells().isNotEmpty() && emojiHolders().count { (it.span?.documentId ?: 0L) != 0L } == 2
+        badFile.writeText("legacy corrupt cache entry")
+        site.serveResponse(garbage) {
+            MockResponse().setHeader("Content-Type", "image/png").setBody(Buffer().write(solidPng(Color.CYAN, 40)))
         }
-        assertTrue("a failed fetch must not start drawing artwork on reopen",
-            emojiHolders().none { it.drawable?.imageReceiver?.bitmap != null })
+        harness.present(TopicFragment.forTopic(TOPIC, "Emoji render"))
+        harness.await("the corrupt emoji to recover independently of the throttled one") {
+            harness.drawApp()
+            cells().isNotEmpty() && emojiHolders().any { emojiCoveredText(it) == ":bad:" && it.drawable?.imageReceiver?.bitmap != null }
+        }
+        assertEquals(1, site.requestPaths.count { it == absent })
+        assertEquals(2, site.requestPaths.count { it == garbage })
+        assertTrue(emojiHolders().single { emojiCoveredText(it) == ":missing:" }.drawable?.imageReceiver?.bitmap == null)
         assertEquals("a failed fetch must reopen with the same stable geometry", geometry, bodyGeometry())
         assertTrue("the labels must survive the reopen",
             cell().messageObject.richLayout.joinedText.contains(":missing:") &&

@@ -751,6 +751,18 @@ internal class TopicImageTest {
             DiscourseImageBridge.localFiles(image).all { !it.exists() })
         harness.awaitNote("无法解码")
 
+        site.serveResponse(path) { MockResponse().setResponseCode(429).setHeader("Retry-After", "30") }
+        pressPhotoButton(cell)
+        harness.awaitNote("HTTP 429")
+        val throttled = site.requestPaths.count { it == path }
+        pressPhotoButton(cell)
+        harness.await("the throttled retry to restore the download button") {
+            harness.drawApp()
+            !NativeDoHooks.isFileLoading(name) && buttonStateOf(photoBlockOf(cell)) == 0
+        }
+        harness.idleClock(31_000)
+        assertEquals("neither a tap during backoff nor expiry issues a GET", throttled, site.requestPaths.count { it == path })
+
         fail.set(false)
         site.serveResponse(path) {
             MockResponse().setHeader("Content-Type", "image/png")

@@ -7595,16 +7595,7 @@ public class TopicFragment extends BaseFragment
         }
         List<PostImage> images = body.getImages();
         List<PostVideo> videos = body.getVideos();
-        List<PostImage> emojis = body.getEmojis();
-        Runnable onEmojisReady = () -> {
-            // The span and the box it fills were laid out from the body's first draw, so a picture
-            // that lands now only has to reach the drawable already bound to its document: the
-            // artwork replaces the placeholder the span is showing, and nothing about the row, the
-            // body or the message is rebuilt. A picture that never lands keeps the placeholder.
-            for (PostImage emoji : emojis) {
-                DiscourseImageBridge.INSTANCE.applyEmojiArtwork(emoji);
-            }
-        };
+        DiscourseLoader.INSTANCE.cacheEmojis(container, body.getEmojis());
         DiscourseLoader.INSTANCE.cachePostPhotos(container, images, photo -> {
             refreshPhotoRowsContaining(photo);
             return kotlin.Unit.INSTANCE;
@@ -7612,12 +7603,7 @@ public class TopicFragment extends BaseFragment
         for (PostImage image : images) {
             registerPhotoStarter(image);
         }
-        if (!emojis.isEmpty()) {
-            DiscourseLoader.INSTANCE.cacheImages(container, emojis, () -> {
-                onEmojisReady.run();
-                return kotlin.Unit.INSTANCE;
-            });
-        }
+        if (videos.isEmpty()) return;
         DiscourseLoader.INSTANCE.cacheVideoCovers(container, videos, () -> {
             DiscourseImageBridge.INSTANCE.refreshVideoCovers(message);
             onReady.run();

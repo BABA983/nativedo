@@ -523,25 +523,20 @@ object DiscourseLoader {
         }
     }
 
-    /**
-     * Fetches the images of the posts that have just been bound, then reports once they are on
-     * disk. The cells draw a media block that already exists in the cache and leave a placeholder
-     * for one that does not, so the caller only has to re-bind afterwards.
-     */
-    fun cacheImages(
-        container: AppContainer,
-        images: List<PostImage>,
-        onReady: () -> Unit,
-    ) {
-        if (images.isEmpty()) {
-            onReady()
-            return
-        }
-        scope.launch {
-            images.forEach { image ->
-                DiscourseImageBridge.cache(container.imageOkHttpClient, image)
+    // All occurrences share upstream's drawable by document id. Resolve and update it once.
+    private val loadingEmoji = mutableSetOf<Long>()
+
+    fun cacheEmojis(container: AppContainer, images: List<PostImage>) {
+        for (image in images) {
+            scope.launch {
+                if (!loadingEmoji.add(image.id)) return@launch
+                try {
+                    val file = DiscourseImageBridge.cacheEmoji(container.imageOkHttpClient, image)
+                    DiscourseImageBridge.applyEmojiArtwork(image, file)
+                } finally {
+                    loadingEmoji.remove(image.id)
+                }
             }
-            onReady()
         }
     }
 

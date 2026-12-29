@@ -1403,15 +1403,7 @@ public class ChatChannelFragment extends BaseFragment {
                 return kotlin.Unit.INSTANCE;
             });
         }
-        List<PostImage> emojis = body.getEmojis();
-        if (emojis != null && !emojis.isEmpty()) {
-            DiscourseLoader.INSTANCE.cacheImages(container, emojis, () -> {
-                for (PostImage emoji : emojis) {
-                    DiscourseImageBridge.INSTANCE.applyEmojiArtwork(emoji);
-                }
-                return kotlin.Unit.INSTANCE;
-            });
-        }
+        DiscourseLoader.INSTANCE.cacheEmojis(container, body.getEmojis());
         // A clip's cover travels with the message; the clip itself is fetched when it is played.
         List<PostVideo> videos = body.getVideos();
         if (videos != null && !videos.isEmpty()) {
