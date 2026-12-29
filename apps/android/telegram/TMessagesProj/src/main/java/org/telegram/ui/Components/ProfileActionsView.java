@@ -1246,6 +1246,7 @@ public class ProfileActionsView extends View {
                         info.setEnabled(true);
                         info.setVisibleToUser(true);
                         info.setClassName(android.widget.Button.class.getName());
+                        io.github.baba983.nativedo.hooks.NativeDoHooks.profileButtonAccessibility(ProfileActionsView.this, info, action.isLoading, action.isDeleting);
 
                         info.setText(action.text.getText());
 

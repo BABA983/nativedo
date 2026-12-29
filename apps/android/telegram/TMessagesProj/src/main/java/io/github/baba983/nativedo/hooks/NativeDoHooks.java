@@ -1861,6 +1861,14 @@ public final class NativeDoHooks {
         }
     }
 
+    public static void profileButtonAccessibility(org.telegram.ui.Components.ProfileActionsView view,
+            android.view.accessibility.AccessibilityNodeInfo info, boolean loading, boolean deleting) {
+        if (!(view instanceof ProfileActionsHost)) return;
+        info.setEnabled(!loading && !deleting);
+        info.setClickable(!loading && !deleting);
+        info.setVisibleToUser(!deleting);
+    }
+
     private NativeDoHooks() {
     }
 }
