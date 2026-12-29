@@ -8,6 +8,7 @@ import android.webkit.CookieManager
 import io.github.baba983.nativedo.core.di.AppContainer
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
+import io.github.baba983.nativedo.notifications.SystemNotifications
 import io.github.baba983.nativedo.harness.shadows.ShadowAnimatedFileNative
 import io.github.baba983.nativedo.harness.shadows.ShadowConnectionsManager
 import io.github.baba983.nativedo.harness.shadows.ShadowIntro
@@ -194,16 +195,48 @@ internal class DeeplinkRoutingTest {
     @Test
     fun onlyTheLastNotificationTappedDuringLoginOpensAfterAuthentication() {
         NativeDo.setContainerFactory { context -> AppContainer(context, site.baseUrl, null, null) }
-        fun tap(path: String) = Intent(io.github.baba983.nativedo.notifications.SystemNotifications.ACTION_OPEN,
-            Uri.parse(site.url(path))).putExtra(io.github.baba983.nativedo.notifications.SystemNotifications.EXTRA_READER, "baba")
         val shell = harness.bootApp(tap("chat/c/-/71/9002"))
         harness.await("login before a channel") { harness.visibleFragmentName() == "LoginWebViewFragment" }
         controllerOf(shell).newIntent(tap("t/1/3"))
+        recreateShell(shell)
+        harness.await("still waiting for login") { harness.visibleFragmentName() == "LoginWebViewFragment" }
         assertTrue(site.requestPaths.none { it.startsWith("chat/") || it.startsWith("t/") })
         completeLoginWithTheSite()
-        harness.await("last floor after login") { topicIdOf(shell) == 1L && topicFloorOf(shell) == 3 }
+        val restored = harness.activity as NativeDoActivity
+        harness.await("last floor after login") { topicIdOf(restored) == 1L && topicFloorOf(restored) == 3 }
+        harness.idleClock(500)
+        assertEquals(1, harness.fragmentStack().count { it.javaClass.simpleName == "TopicFragment" })
         assertTrue(site.requestPaths.none { it.startsWith("chat/api/channels/71") })
         harness.assertNoTelegramSideEffects()
+    }
+
+    private fun tap(path: String, reader: String = "baba") = Intent(SystemNotifications.ACTION_OPEN, Uri.parse(site.url(path)))
+        .putExtra(SystemNotifications.EXTRA_READER, reader)
+
+    @Test
+    fun aRestoredNotificationKeepsItsNonTopicAddress() {
+        site.serveFixture("categories.json", "categories.json")
+        site.serveFixture("c/domestic-lv1/99/l/latest.json", "category-latest.json")
+        NativeDo.setContainerFactory { context -> AppContainer(context, site.baseUrl, null, null) }
+        val shell = harness.bootApp(tap("c/domestic/domestic-lv1/99"))
+        harness.await("login") { harness.visibleFragmentName() == "LoginWebViewFragment" }
+        recreateShell(shell)
+        harness.await("login after recreation") { harness.visibleFragmentName() == "LoginWebViewFragment" }
+        assertTrue(site.requestPaths.none { it.startsWith("c/") })
+        completeLoginWithTheSite()
+        harness.await("the linked category") { harness.topFragment()?.actionBar?.title == "一号水区" }
+    }
+
+    @Test
+    fun aRestoredNotificationForAnotherReaderDropsItsTarget() {
+        NativeDo.setContainerFactory { context -> AppContainer(context, site.baseUrl, null, null) }
+        val shell = harness.bootApp(tap("t/1/3", "someone_else"))
+        harness.await("login") { harness.visibleFragmentName() == "LoginWebViewFragment" }
+        recreateShell(shell)
+        harness.await("login after recreation") { harness.visibleFragmentName() == "LoginWebViewFragment" }
+        completeLoginWithTheSite()
+        harness.await("current reader's notifications") { harness.visibleFragmentName() == "NotificationsFragment" }
+        assertTrue(site.requestPaths.none { it.startsWith("t/1") })
     }
 
     /** A recreation after a cold-start link comes back to exactly one copy of the topic. */

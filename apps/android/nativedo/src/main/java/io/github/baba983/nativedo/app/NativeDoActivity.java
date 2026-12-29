@@ -188,8 +188,9 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
      */
     private static int activeInstanceCount;
 
-    /** Saved-instance keys: the root tab and the nearest topic or channel. */
+    /** Saved-instance keys: the root tab and the pending notification or nearest topic/channel. */
     private static final String STATE_TAB = "nativedo_tab";
+    private static final String STATE_NOTIFICATION = "nativedo_notification";
     private static final String STATE_CHANNEL = "nativedo_channel";
     private static final String STATE_TOPIC_ID = "nativedo_topic_id";
     private static final String STATE_TOPIC_FLOOR = "nativedo_topic_floor";
@@ -1678,6 +1679,17 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
     private void restoreNavigation(Bundle state) {
         int tab = state.getInt(STATE_TAB, 0);
         restoredTabPosition = tab >= 0 ? tab : 0;
+        Bundle notification = state.getBundle(STATE_NOTIFICATION);
+        if (notification != null) {
+            String reader = notification.getString("reader");
+            if (reader == null || reader.isEmpty()
+                    || !NativeDo.container(this).getBaseUrl().equals(notification.getString("site"))) return;
+            pendingReader = reader;
+            pendingLink = notification.getString("link");
+            pendingTopicId = notification.getLong(STATE_TOPIC_ID, 0);
+            pendingFloor = notification.getInt(STATE_TOPIC_FLOOR, 0);
+            return;
+        }
         restoredChannel = state.getBundle(STATE_CHANNEL);
         long topicId = state.getLong(STATE_TOPIC_ID, 0);
         if (topicId > 0) {
@@ -1698,6 +1710,17 @@ public class NativeDoActivity extends Activity implements NotificationCenter.Not
             if (fragment instanceof NativeDoMainTabsActivity) {
                 outState.putInt(STATE_TAB, ((NativeDoMainTabsActivity) fragment).getSelectedTabPosition());
             }
+        }
+        // A waiting tap supersedes the visible stack. Never restore its target as an unguarded topic.
+        if (pendingReader != null) {
+            Bundle notification = new Bundle();
+            notification.putString("site", NativeDo.container(this).getBaseUrl());
+            notification.putString("reader", pendingReader);
+            notification.putString("link", pendingLink);
+            notification.putLong(STATE_TOPIC_ID, pendingTopicId);
+            notification.putInt(STATE_TOPIC_FLOOR, pendingFloor);
+            outState.putBundle(STATE_NOTIFICATION, notification);
+            return;
         }
         // A channel opened from a topic wins over the topic underneath, and vice versa.
         for (int index = stack.size() - 1; index >= 0; index--) {
