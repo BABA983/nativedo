@@ -167,10 +167,21 @@ internal class NextTopicPullTest {
         println("next-topic: cancelled peak $peak")
         assertTrue("the pull grew past the threshold (peak=$peak)", peak > PULL_THRESHOLD_PX)
 
+        // A new tap during the rebound must not release the cancelled drag.
+        val list = postList()
+        val now = android.os.SystemClock.uptimeMillis()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(now, now, action, list.width / 2f, list.height * 0.7f, 0)
+            list.dispatchTouchEvent(event)
+            event.recycle()
+        }
         harness.idleClock(600)
         assertEquals("a cancel only puts the pull back", 0f, pullingOffset(), 0.5f)
         assertEquals("and never navigates", TOPIC_ID, topicIdOnTop())
         assertTrue("no topic was opened", site.requestPaths.none { it == "t/$NEXT_TOPIC_ID.json" })
+        dragUp(fingerPx = 1400f, release = MotionEvent.ACTION_UP)
+        harness.idleClock(900)
+        harness.await("a fresh pull still opens the suggestion") { topicIdOnTop() == NEXT_TOPIC_ID }
         harness.assertNoTelegramSideEffects()
     }
 

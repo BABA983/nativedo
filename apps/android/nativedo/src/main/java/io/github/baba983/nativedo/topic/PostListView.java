@@ -275,7 +275,9 @@ public class PostListView extends RecyclerListView {
 
     @Override
     public boolean dispatchTouchEvent(MotionEvent e) {
+        // During rebound the offset belongs to the animation. A fresh pull cancels it above.
         if (e != null && pullingDownOffset != 0
+                && (pullingDownBackAnimator == null || !pullingDownBackAnimator.isStarted())
                 && (e.getActionMasked() == MotionEvent.ACTION_UP
                 || e.getActionMasked() == MotionEvent.ACTION_CANCEL)) {
             onPullingDownGestureEnd(e.getActionMasked() == MotionEvent.ACTION_UP);
