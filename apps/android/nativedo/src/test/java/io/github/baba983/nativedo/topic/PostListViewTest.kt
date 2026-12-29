@@ -180,6 +180,60 @@ internal class PostListViewTest {
     }
 
     @Test
+    fun revokingReplyOrRecyclingTheRowAbortsTheDragImmediately() {
+        drag()
+        assertFalse(list.layoutManager!!.canScrollVertically())
+        list.setSwipeReplyListener(null)
+        assertEquals(0f, row.slidingOffsetX, 0f)
+        assertTrue(list.layoutManager!!.canScrollVertically())
+        list.setSwipeReplyListener { replies.add(it) }
+        touch(MotionEvent.ACTION_UP, 120)
+        drag()
+        assertFalse(list.layoutManager!!.canScrollVertically())
+        list.adapter = null
+        assertTrue(list.layoutManager!!.canScrollVertically())
+        assertEquals(0f, row.slidingOffsetX, 0f)
+        touch(MotionEvent.ACTION_UP, 120)
+        assertTrue(replies.isEmpty())
+    }
+
+    @Test
+    fun releasingAReboundCellCannotReplyToItsNewFloor() {
+        drag()
+        val other = cells().single { it !== row }.messageObject
+        row.setMessageObject(other, null, false, false, false)
+        assertEquals(other, row.messageObject)
+        touch(MotionEvent.ACTION_MOVE, 124)
+        touch(MotionEvent.ACTION_UP, 124)
+        assertTrue(replies.isEmpty())
+        assertTrue(list.layoutManager!!.canScrollVertically())
+        assertEquals(0f, row.slidingOffsetX, 0f)
+    }
+
+    @Test
+    fun cancelledSwipeSettlesBeforeTheNextShortDrag() {
+        drag()
+        harness.drawApp()
+        harness.idleClock(300)
+        harness.drawApp()
+        val dragged = row.slidingOffsetX
+        touch(MotionEvent.ACTION_CANCEL, 120)
+        harness.drawApp()
+        assertTrue(row.slidingOffsetX > dragged && row.slidingOffsetX < 0f)
+        harness.idleClock(200)
+        harness.drawApp()
+        assertEquals(0f, row.slidingOffsetX, 0f)
+        touch(MotionEvent.ACTION_DOWN, 0)
+        touch(MotionEvent.ACTION_MOVE, 48)
+        touch(MotionEvent.ACTION_MOVE, 83)
+        harness.drawApp()
+        harness.idleClock(300)
+        harness.renderAppFrame("post-list-short-swipe", 0)
+        touch(MotionEvent.ACTION_UP, 83)
+        assertTrue(replies.isEmpty())
+    }
+
+    @Test
     fun localNegativeIdsNeverSlideAndSelectionReleasesTheScrollLock() {
         drag()
         assertFalse(list.layoutManager!!.canScrollVertically())
