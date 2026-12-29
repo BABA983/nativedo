@@ -154,8 +154,8 @@ ccache entries, Gradle task outputs and dependency files for 30 days. It stops b
 packaging and signing. Never upload a developer's Gradle home or project build directories.
 
 Orb setup runs Gradle `help` to prepare public plugins without building the app. GitHub
-authentication is available only after setup. Before the first ARM64 CMake configuration,
-`scripts/tinydroid.sh run` downloads both caches in parallel using ranged requests.
+authentication is available only after setup. `scripts/tinydroid.sh run` downloads both caches
+in parallel with the first ARM64 CMake configuration. Compilation waits for both downloads.
 Each download uses `gh` and the latest successful manual `main` workflow in `BABA983/nativedo`.
 It checks GitHub's SHA-256 before installing selected entries atomically. Missing, expired or
 invalid downloads fall back to local work independently. Existing Ninja builds keep their objects.
