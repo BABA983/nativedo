@@ -22,6 +22,7 @@ import io.github.baba983.nativedo.harness.shadows.ShadowSQLiteCursor
 import io.github.baba983.nativedo.harness.shadows.ShadowSQLiteDatabase
 import io.github.baba983.nativedo.harness.shadows.ShadowSQLitePreparedStatement
 import io.github.baba983.nativedo.harness.shadows.ShadowUtilities
+import io.github.baba983.nativedo.harness.textsOf
 import io.github.baba983.nativedo.hooks.NativeDoHooks
 import io.github.baba983.nativedo.settings.BrowserSettingsFragment
 import io.github.baba983.nativedo.settings.LinkOpenSettings
@@ -865,7 +866,14 @@ internal class PostLinkBrowserTest {
         harness.idleClock(400)
         assertEquals(engine, org.telegram.ui.web.SearchEngine.getCurrent())
         assertNull(NativeDoHooks.browserSuggestionInput("draft"))
-        tap("地址栏搜索建议")
+        // The tapped switch must respond before the next layout, without a full list reload.
+        val suggestions = views(list).filterIsInstance<org.telegram.ui.Cells.TextCheckCell>()
+            .single { "地址栏搜索建议" in textsOf(it) }
+        assertFalse(suggestions.isChecked)
+        list.clickItem(suggestions, list.getChildAdapterPosition(suggestions))
+        assertTrue(suggestions.isChecked)
+        harness.idleClock(400)
+        harness.renderApp("browser-suggestions-on")
         LinkOpenSettings.load(harness.activity)
         assertEquals("draft", NativeDoHooks.browserSuggestionInput("draft"))
         val chatSize = org.telegram.messenger.SharedConfig.fontSize

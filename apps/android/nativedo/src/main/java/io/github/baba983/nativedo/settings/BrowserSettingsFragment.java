@@ -7,11 +7,14 @@ import android.view.ViewGroup;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.MessagesController;
+import org.telegram.messenger.R;
 import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.Utilities;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.ui.ActionBar.AlertDialog;
+import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ArticleViewer;
+import org.telegram.ui.Cells.TextCheckCell;
 import org.telegram.ui.Components.AlertsCreator;
 import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.RecyclerListView;
@@ -40,6 +43,7 @@ public class BrowserSettingsFragment extends UniversalFragment {
             SERIF = 12, COLORS = 13;
     private final LinkOpenSettings settings = LinkOpenSettings.INSTANCE;
     private final WeakReference<ArticleViewer> origin;
+    private UItem readingSize;
 
     public BrowserSettingsFragment() {
         origin = null;
@@ -91,7 +95,7 @@ public class BrowserSettingsFragment extends UniversalFragment {
     }
 
     private void refresh() {
-        if (listView != null && getContext() != null) listView.adapter.update(false);
+        if (listView != null && getContext() != null) listView.adapter.update(true);
     }
 
     @Override
@@ -130,19 +134,23 @@ public class BrowserSettingsFragment extends UniversalFragment {
         items.add(UItem.asShadow("开启后，输入的地址或关键词会在提交前发送给所选搜索引擎。"));
         items.add(UItem.asRippleCheck(COLORS, "跟随网页颜色").setChecked(SharedConfig.adaptableColorInBrowser));
         items.add(UItem.asHeader("阅读字号"));
-        items.add(UItem.asIntSlideView(0, 12, SharedConfig.ivFontSize, 30, String::valueOf, size -> {
-            SharedConfig.ivFontSize = size;
-            MessagesController.getGlobalMainSettings().edit().putInt("iv_font_size", size).apply();
-        }));
+        // The adapter compares slider options by identity. Unrelated toggles must not replace it.
+        if (readingSize == null || readingSize.intValue != SharedConfig.ivFontSize) {
+            readingSize = UItem.asIntSlideView(0, 12, SharedConfig.ivFontSize, 30, String::valueOf, size -> {
+                readingSize.intValue = SharedConfig.ivFontSize = size;
+                MessagesController.getGlobalMainSettings().edit().putInt("iv_font_size", size).apply();
+            });
+        }
+        items.add(readingSize);
         items.add(UItem.asRippleCheck(SERIF, "阅读时使用衬线字体").setChecked(serif(context)));
         items.add(UItem.asShadow("阅读模式仅在本机提取正文，字体设置在新打开的阅读页面生效。"));
 
         items.add(UItem.asHeader("隐私与存储"));
         items.add(UItem.asRippleCheck(SAVE, "保存浏览历史").setChecked(settings.savesHistory(context)));
-        items.add(UItem.asButton(HISTORY, "查看浏览历史", BrowserHistory.historyLoaded
+        items.add(UItem.asButton(HISTORY, R.drawable.menu_clear_recent, "查看浏览历史", BrowserHistory.historyLoaded
                 ? String.valueOf(BrowserHistory.getHistory().size()) : ""));
-        items.add(UItem.asButton(CLEAR_HISTORY, "清除浏览历史").red());
-        items.add(UItem.asButton(CACHE, "清除网站信息缓存"));
+        items.add(UItem.asButton(CLEAR_HISTORY, R.drawable.menu_clear_cache, "清除浏览历史").red());
+        items.add(UItem.asButton(CACHE, R.drawable.menu_clear_cache, "清除网站信息缓存"));
         items.add(UItem.asShadow("浏览历史包括访问的网页和地址栏搜索词。关闭保存不会删除已有历史。清除历史或网站信息缓存不会退出登录。"));
     }
 
@@ -156,7 +164,7 @@ public class BrowserSettingsFragment extends UniversalFragment {
         if (item.instanceOf(WebsiteView.Factory.class)) {
             String domain = item.text.toString();
             ItemOptions.makeOptions((ViewGroup) fragmentView, view).setDimAlpha(40)
-                    .add(org.telegram.messenger.R.drawable.menu_delete_old, "移除", () -> {
+                    .add(R.drawable.menu_delete_old, "移除", () -> {
                         settings.removeException(context, domain);
                         refresh();
                     }).show();
@@ -219,6 +227,13 @@ public class BrowserSettingsFragment extends UniversalFragment {
                 });
                 return;
             default: return;
+        }
+        if (item.viewType == UniversalAdapter.VIEW_TYPE_CHECKRIPPLE) {
+            TextCheckCell cell = (TextCheckCell) view;
+            boolean checked = !item.checked;
+            cell.setChecked(checked);
+            cell.setBackgroundColorAnimated(checked, getThemedColor(checked
+                    ? Theme.key_windowBackgroundChecked : Theme.key_windowBackgroundUnchecked));
         }
         refresh();
     }

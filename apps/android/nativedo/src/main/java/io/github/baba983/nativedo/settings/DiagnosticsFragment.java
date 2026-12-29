@@ -65,7 +65,7 @@ public class DiagnosticsFragment extends UniversalFragment {
 
     @Override
     protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
-        items.add(UItem.asRippleCheck(RECORD, "记录会话诊断")
+        items.add(UItem.asCheck(RECORD, "记录会话诊断")
                 .setEnabled(activeAction == 0)
                 .setChecked(SessionDiagnostics.isEnabled(getContext())));
         items.add(UItem.asShadow("默认关闭。仅记录会话事件、状态码、Cookie 是否存在及轮换标记，不记录 Cookie 值、账号、网址、正文或草稿。最多保留两份各 256 KiB 的日志，选择会在重启后保留。"));
@@ -111,6 +111,7 @@ public class DiagnosticsFragment extends UniversalFragment {
                         .setTitle("记录会话诊断")
                         .setMessage("开启后将保留脱敏的会话事件，帮助排查登录失效。不会记录凭据或正文，也不会自动上传。你可以随时关闭并清除日志。")
                         .setPositiveButton("开启", (dialog, which) -> {
+                            if (!canUpdate() || activeAction != 0) return;
                             SessionDiagnostics.setEnabled(getContext(), true);
                             listView.adapter.update(true);
                         }).setNegativeButton("取消", null).create());

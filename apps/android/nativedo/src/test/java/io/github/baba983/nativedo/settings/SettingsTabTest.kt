@@ -234,6 +234,13 @@ internal class SettingsTabTest {
         harness.layoutApp()
         harness.renderApp("diagnostics-off")
 
+        fun recording() = viewsUnder(checkNotNull(contentListOf(harness.activity)))
+            .filterIsInstance<org.telegram.ui.Cells.TextCheckCell>().single().isChecked
+        clickNamedRow("记录会话诊断")
+        confirmButton(ShadowDialog.getLatestDialog() as AlertDialog, "取消")
+        harness.layoutApp()
+        assertFalse(recording())
+
         // Before consent, even a real request leaves no recorded event in the export.
         kotlinx.coroutines.runBlocking { runCatching { container.discourseApiClient.fetchCurrentUser() } }
         clickNamedRow("分享诊断日志")
@@ -244,6 +251,8 @@ internal class SettingsTabTest {
         val consent = ShadowDialog.getLatestDialog() as AlertDialog
         confirmButton(consent, "开启")
         harness.layoutApp()
+        assertTrue(recording())
+        harness.idleClock(400)
         harness.renderApp("diagnostics-on")
 
         site.serveResponse("session/current.json") {
