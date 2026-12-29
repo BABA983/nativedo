@@ -88,12 +88,15 @@ jobs:
           kotlin.compiler.execution.strategy=in-process
           EOF
           app=apps/android/nativedo
-          src=$app/src/main/java/io/github/baba983/nativedo
-          sed -i 's#SITE_URL = "https://linux.do/"#SITE_URL = "http://127.0.0.1:18607/"#' $src/app/NativeDo.java
-          sed -i 's#val baseUrl: String = "https://linux.do/"#val baseUrl: String = "http://127.0.0.1:18607/"#' $src/core/di/AppContainer.kt
-          grep -q 18607 $src/app/NativeDo.java
-          grep -q 18607 $src/core/di/AppContainer.kt
-          ./apps/android/telegram/gradlew -p apps/android/telegram :nativedo:assembleDebug -PabiFilter=x86_64 --quiet
+          # Only the historical negative control predates the isolated fixture build.
+          if [ "${{ matrix.build }}" = broken ]; then
+            src=$app/src/main/java/io/github/baba983/nativedo
+            sed -i 's#SITE_URL = "https://linux.do/"#SITE_URL = "http://127.0.0.1:18607/"#' $src/app/NativeDo.java
+            sed -i 's#val baseUrl: String = "https://linux.do/"#val baseUrl: String = "http://127.0.0.1:18607/"#' $src/core/di/AppContainer.kt
+            grep -q 18607 $src/app/NativeDo.java
+            grep -q 18607 $src/core/di/AppContainer.kt
+          fi
+          ./apps/android/telegram/gradlew -p apps/android/telegram :nativedo:assembleDebug -Pnativedo.fakeSite=true -PabiFilter=x86_64 --quiet
           cp "$(find $app/build/outputs/apk/debug -name '*.apk' -print -quit)" "apks/${{ matrix.build }}.apk"
           ls -l apks
       - uses: actions/upload-artifact@v4
@@ -130,6 +133,8 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Run the flow
+        env:
+          NATIVEDO_LEGACY_CONTROL: ${{ matrix.build == 'broken' && '1' || '0' }}
         run: |
           sudo chown -R "$USER" "$ANDROID_HOME"
           scripts/emulator/run.sh out \

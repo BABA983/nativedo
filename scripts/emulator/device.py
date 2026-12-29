@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import struct
 import subprocess
@@ -9,7 +10,8 @@ import time
 import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 
-PACKAGE = "io.github.baba983.nativedo.debug"
+PACKAGE = ("io.github.baba983.nativedo.debug" if os.getenv("NATIVEDO_LEGACY_CONTROL") == "1"
+           else "io.github.baba983.nativedo.fixture")
 ACTIVITY = f"{PACKAGE}/io.github.baba983.nativedo.app.NativeDoActivity"
 EDIT_TEXT = "android.widget.EditText"
 HOME_KEY = "3"

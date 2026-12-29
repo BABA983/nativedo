@@ -2,6 +2,7 @@ package io.github.baba983.nativedo.core.di
 
 import android.content.Context
 import com.jakewharton.retrofit2.converter.kotlinx.serialization.asConverterFactory
+import io.github.baba983.nativedo.BuildConfig
 import io.github.baba983.nativedo.auth.device.DeviceAuthApi
 import io.github.baba983.nativedo.auth.device.DeviceKeyStore
 import io.github.baba983.nativedo.auth.device.DeviceLoginKey
@@ -63,7 +64,7 @@ import retrofit2.Retrofit
 
 class AppContainer @JvmOverloads constructor(
     context: Context? = null,
-    val baseUrl: String = "https://linux.do/",
+    val baseUrl: String = BuildConfig.SITE_URL,
     userAgent: String? = null,
     applicationScope: kotlinx.coroutines.CoroutineScope? = null,
     /** Test seam: host tests seed key-mode state without a real AndroidKeyStore. */

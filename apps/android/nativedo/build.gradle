@@ -139,6 +139,7 @@ android {
         versionCode gitCommitCount
         versionName appVersionName
         buildConfigField 'String', 'GIT_COMMIT', "\"${gitCommit}\""
+        buildConfigField 'String', 'SITE_URL', '"https://linux.do/"'
         ndk {
             // NativeDo: the APK splits below package these three. x86 is
             // intentionally absent; x86_64 covers the emulator the owner uses.
@@ -194,7 +195,12 @@ android {
     // with its own login, drafts and storage, and its own label from `src/debug/AndroidManifest.xml`.
     buildTypes {
         debug {
-            applicationIdSuffix '.debug'
+            // A fake-site run must never inherit or clear a developer's signed-in session.
+            def fixture = project.findProperty('nativedo.fakeSite') == 'true'
+            applicationIdSuffix fixture ? '.fixture' : '.debug'
+            if (fixture) {
+                buildConfigField 'String', 'SITE_URL', '"http://127.0.0.1:18607/"'
+            }
             if (sharedSigningFile != null) {
                 signingConfig signingConfigs.shared
             }
@@ -202,7 +208,7 @@ android {
             // unstripped libtmessages.49.so in the APK instead of moving the symbols out.
             jniDebuggable true
             ndk.debugSymbolLevel = 'FULL'
-            versionNameSuffix '-debug'
+            versionNameSuffix fixture ? '-fixture' : '-debug'
         }
         release {
             // The release key when CI provides it, else the shared developer key so a local release

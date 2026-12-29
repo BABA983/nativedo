@@ -2,6 +2,7 @@ package io.github.baba983.nativedo.app;
 
 import android.content.Context;
 
+import io.github.baba983.nativedo.BuildConfig;
 import io.github.baba983.nativedo.core.di.AppContainer;
 
 /**
@@ -16,7 +17,7 @@ import io.github.baba983.nativedo.core.di.AppContainer;
 public final class NativeDo {
 
     /** Where the app talks to by default. */
-    public static final String SITE_URL = "https://linux.do/";
+    public static final String SITE_URL = BuildConfig.SITE_URL;
 
     public interface ContainerFactory {
         AppContainer create(Context context);
