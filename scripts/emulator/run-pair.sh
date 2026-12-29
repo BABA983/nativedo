@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# run-pair.sh APK_DIR NEW_OUTPUT_DIR [SCENARIO.py]
+# run-pair.sh APK_DIR NEW_OUTPUT_DIR [--suite | SCENARIO.py]
 # Each scenario receives telegram, nativedo, then compare, with the same output root.
+# --suite also runs NativeDo's cold/warm journeys on the disposable fixture only.
 set -euo pipefail
 umask 077
 here=$(cd "$(dirname "$0")" && pwd)
 apks=${1:?Expected directory with telegram.apk and nativedo.apk}
 out=${2:?Expected a fresh output directory}
 scenario=${3:-$here/message_actions.py}
+if [[ $scenario == --suite ]]; then scenario=$here/message_actions.py; fi
 sdk=${ANDROID_HOME:-$HOME/Android/Sdk}
 export PATH="$sdk/platform-tools:$PATH" ANDROID_SERIAL=127.0.0.1:15555
 unset NATIVEDO_LEGACY_CONTROL
@@ -78,6 +80,19 @@ for side in telegram nativedo; do
         adb shell am start -W -n "$pkg/offline.FixtureActivity"
     fi
     python3 "$scenario" "$side" "$out"
+    if [[ $side == nativedo ]]; then
+        python3 "$here/telegram_probe.py" check
+        if [[ ${3:-} == --suite ]]; then
+            for flow in main_tabs topic_reader emoji-recovery selected-body; do
+                [[ $(adb shell cat /sdcard/pair-id) == "${data##*/}" ]] || exit 1
+                adb shell pm clear io.github.baba983.nativedo.fixture | grep -q Success
+                case $flow in
+                    main_tabs|topic_reader) python3 "$here/$flow.py" "$out/$flow" ;;
+                    *) python3 "$here/topic_reader.py" "$out/$flow" "--$flow" ;;
+                esac
+            done
+        fi
+    fi
     for shot in "$out/$side"/*.png; do
         if [[ -f $shot ]]; then identify "$shot" >/dev/null; fi
     done

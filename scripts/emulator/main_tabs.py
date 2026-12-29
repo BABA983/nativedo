@@ -14,6 +14,7 @@ from pathlib import Path
 from device import PACKAGE, Device, FlowError, adb, bounds, wait_for
 from fake_site import BASE, PORT, SHORT_TOPIC, FakeSite
 from flows import sign_in
+from telegram_probe import check, observe
 
 
 class TabSite(FakeSite):
@@ -148,6 +149,7 @@ if __name__ == "__main__":
             profile(device, site)
             settings(device)
             messages(device, site)
+            check(observe())
             print(f"{phase} pass complete", flush=True)
     finally:
         adb("reverse", "--remove", f"tcp:{PORT}", check=False)
