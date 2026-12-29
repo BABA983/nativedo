@@ -149,7 +149,9 @@ class DiscourseComposerTools(
         val gap = AndroidUtilities.dp(4f)
         val visible = inputViews.visibility == View.VISIBLE
         var bottom = gap + Math.round(if (visible) {
-            val height = maxOf(inputViews.inputBubbleHeight, composer.measuredHeight.toFloat())
+            // A restored history anchor can land before the field's first measure. Reserve its
+            // touch target now so the first layout doesn't look like the composer grew.
+            val height = maxOf(inputViews.inputBubbleHeight, maxOf(composer.minimumHeight, composer.measuredHeight).toFloat())
             inputViews.measuredHeight - inputViews.inputBubbleBottom + height
         } else inputInsets.animatedMaxBottomInset)
         strip?.takeIf { it.visibility == View.VISIBLE }?.let {

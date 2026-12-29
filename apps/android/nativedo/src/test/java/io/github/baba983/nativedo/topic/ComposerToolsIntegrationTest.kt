@@ -165,6 +165,32 @@ internal class ComposerToolsIntegrationTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    @Test fun rebuildingAShortTopicBindsThePanelToTheNewEditor() {
+        val fragment = open(false)
+        val old = composer(fragment)
+        old.setFieldText("重建前")
+        val layout = fragment.parentLayout
+        fragment.clearViews()
+        layout.showLastFragment()
+        harness.idleClock(500)
+        harness.drawApp()
+        val editor = composer(fragment)
+        assertTrue(editor !== old)
+        assertEquals("重建前", editor.editField!!.text.toString())
+        val list = contentListOf(harness.activity)!!
+        val firstTop = list.getChildAt(0).top
+        editor.emojiButton.performClick()
+        harness.idleClock(600)
+        harness.drawApp()
+        assertTrue(descendants(fragment.fragmentView).filterIsInstance<DiscourseEmojiPicker>().single().isShown)
+        assertEquals(firstTop, list.getChildAt(0).top)
+        harness.renderApp("topic-short-rebuilt-panel")
+        assertTrue(!fragment.onBackPressed(true))
+        harness.idleClock(500)
+        assertEquals("重建前", editor.editField!!.text.toString())
+        harness.assertNoTelegramSideEffects()
+    }
+
     @Test fun switchingFromDifferentKeyboardsKeepsTheDraftAtTheSameHeight() {
         val fragment = open(false)
         val composer = composer(fragment)

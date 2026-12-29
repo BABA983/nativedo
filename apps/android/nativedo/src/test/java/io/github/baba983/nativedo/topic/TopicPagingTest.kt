@@ -89,6 +89,39 @@ internal class TopicPagingTest {
     }
 
     @Test
+    fun theLastFloorStaysAboveTheDraftAndEmojiPanelAndReturnsWithBack() {
+        site.serveJson("t/$TOPIC_ID.json", topicJson(firstPage = TOTAL_POSTS))
+        harness.bootApp()
+        harness.await("the topic list") { rowCount() == 2 }
+        val fragment = TopicFragment.forTopic(TOPIC_ID, "Long topic")
+        harness.present(fragment)
+        harness.await("all floors") { rowCount() == TOTAL_POSTS }
+        harness.idleClock(500)
+        val list = listView()!!
+        val editor = composer(fragment)
+        val last = list.adapter!!.itemCount - 1
+        fun lastBottom() = checkNotNull(list.findViewHolderForAdapterPosition(last)).itemView.bottom
+        list.scrollBy(0, list.height * 4)
+        harness.drawApp()
+        val resting = lastBottom()
+        val gap = list.height - list.paddingBottom - resting
+        assertTrue(gap >= 0)
+        editor.setFieldText("留在末楼")
+        editor.emojiButton.performClick()
+        harness.idleClock(600)
+        harness.drawApp()
+        harness.renderApp("topic-tail-panel")
+        assertEquals("the composer must not cover the last floor", gap, list.height - list.paddingBottom - lastBottom())
+        assertTrue(!fragment.onBackPressed(true))
+        harness.idleClock(600)
+        editor.setFieldText("")
+        harness.drawApp()
+        assertEquals(resting, lastBottom())
+        harness.renderApp("topic-tail-restored")
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
     fun reachingTheEndOfTheFirstPageFetchesTheRest() {
         harness.bootApp()
         harness.await("the topic list to load") { rowCount() == 2 }
@@ -98,8 +131,7 @@ internal class TopicPagingTest {
         val fragment = harness.visibleFragment() as TopicFragment
         val toolsField = TopicFragment::class.java.getDeclaredField("composerTools").apply { isAccessible = true }
         val tools = toolsField.get(fragment) as DiscourseComposerTools
-        val composerField = TopicFragment::class.java.getDeclaredField("composer").apply { isAccessible = true }
-        val composer = composerField.get(fragment) as org.telegram.ui.Components.ChatActivityEnterView
+        val composer = composer(fragment)
         composer.setFieldText("@late")
         assertTrue("an author not yet loaded is not a local candidate", !tools.mentions.panel().isShowing)
         val list = listView()!!
@@ -454,6 +486,9 @@ internal class TopicPagingTest {
 
     private fun listView(): RecyclerListView? =
         contentListOf(harness.activity)
+
+    private fun composer(fragment: TopicFragment) = TopicFragment::class.java.getDeclaredField("composer")
+        .apply { isAccessible = true }.get(fragment) as org.telegram.ui.Components.ChatActivityEnterView
 
     private companion object {
         const val TOPIC_ID = 303L

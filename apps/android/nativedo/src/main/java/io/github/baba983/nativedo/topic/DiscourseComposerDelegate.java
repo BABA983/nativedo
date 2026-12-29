@@ -16,11 +16,15 @@ import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.MediaActionDrawable;
 import org.telegram.ui.Components.RadialProgress2;
 import org.telegram.ui.Components.SizeNotifierFrameLayout;
+import org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundProvider;
+import org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundProviderImpl;
 import org.telegram.ui.Components.chat.ChatInputViewsContainer;
 import org.telegram.ui.Components.inset.WindowInsetsStateHolder;
 
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
+import io.github.baba983.nativedo.app.GlassPanelHost;
 import io.github.baba983.nativedo.app.NativeDoActivity;
 import io.github.baba983.nativedo.hooks.NativeDoHooks;
 
@@ -48,6 +52,51 @@ public abstract class DiscourseComposerDelegate
 
     /** The recording host bound to the owning screen, or null when none is bound. */
     private NativeDoHooks.ComposerRecordHost recordHost;
+
+    public static BlurredBackgroundProvider prepareIsland(ChatInputViewsContainer input, GlassPanelHost glass,
+            Theme.ResourcesProvider resources) {
+        input.setClipChildren(false);
+        input.getInputIslandBubbleContainer().setClipChildren(false);
+        BlurredBackgroundProvider provider = BlurredBackgroundProviderImpl.bottomPanelChatActivity(resources);
+        input.setInputIslandBubbleDrawable(glass.createPanel(input, provider));
+        input.setUnderKeyboardBackgroundDrawable(glass.createPanel(input, provider));
+        return provider;
+    }
+
+    public final void bindEditor(ChatActivityEnterView view, ChatInputViewsContainer input,
+            WindowInsetsStateHolder insets, Runnable updateActions, Runnable positionList) {
+        view.shouldDrawBackground = false;
+        view.setMinimumHeight(AndroidUtilities.dp(51));
+        view.setInAppInsetsController(insets);
+        view.setViewParentForEmoji(input.getInAppKeyboardBubbleContainer());
+        view.setAllowStickersAndGifs(false, false, false);
+        view.setDelegate(this);
+        view.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            updateActions.run();
+            // The field's touch bounds can extend past the animated island.
+            if (bottom - top != oldBottom - oldTop) positionList.run();
+        });
+        input.getInputIslandBubbleContainer().addView(view, LayoutHelper.createFrame(
+                LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.LEFT | Gravity.BOTTOM, 7, 0, 7, 0));
+    }
+
+    /** ChatActivityEnterView.createDoneButton's slot, without a Telegram message to edit. */
+    public static ChatActivityEnterView.SendButton installEditDone(ChatActivityEnterView view,
+            Theme.ResourcesProvider resources, BooleanSupplier editing) {
+        ChatActivityEnterView.SendButton done = new ChatActivityEnterView.SendButton(view.getContext(),
+                org.telegram.messenger.R.drawable.input_done, resources, true) {
+            @Override public boolean isOpen() { return true; }
+            @Override public boolean isInactive() { return !isEnabled(); }
+        };
+        done.setVisibility(View.GONE);
+        done.setContentDescription("提交修改");
+        done.setOnClickListener(v -> {
+            if (editing.getAsBoolean() && v.isEnabled()) view.sendMessage();
+        });
+        int side = ChatActivityEnterView.DEFAULT_HEIGHT;
+        view.textFieldContainer.addView(done, LayoutHelper.createFrame(side, side, Gravity.BOTTOM | Gravity.RIGHT));
+        return done;
+    }
 
     /** ChatActivity.getChatWindowInsets: the attachment window owns its IME, including animation frames. */
     public static WindowInsetsStateHolder installPageInsets(BaseFragment page, SizeNotifierFrameLayout root,

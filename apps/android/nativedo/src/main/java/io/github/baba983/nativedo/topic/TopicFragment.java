@@ -1059,23 +1059,7 @@ public class TopicFragment extends BaseFragment
         // 7797).
         contentView.setClipChildren(false);
         listView = new PostListView(context);
-        // ChatActivity:6421 - the list's top padding is the floating bar's own, and a post scrolled
-        // up is drawn through it to the frame's top edge (under the capsules and the status bar)
-        // instead of being cut off in a line at the bar's bottom edge.
-        listView.setClipToPadding(false);
         listView.setAvatarSource(senderId -> users.get(senderId));
-        // Upstream's own chat-list manager: it is the one whose vertical scroll the swipe gesture
-        // switches off while a post is being dragged (the ported processTouchEvent). The list makes
-        // it, so it can carry the pull the reader makes once the stream is at its end.
-        androidx.recyclerview.widget.GridLayoutManagerFixed layoutManager =
-                listView.createChatLayoutManager(context);
-        layoutManager.setSpanSizeLookup(new androidx.recyclerview.widget.GridLayoutManager.SpanSizeLookup() {
-            @Override
-            public int getSpanSize(int position) {
-                return 1000;
-            }
-        });
-        listView.setLayoutManager(layoutManager);
         // The pull from the end of the stream: the list owns the gesture, this screen owns the site's
         // candidate and the states that forbid the pull (see canPullNextTopic).
         listView.setNextTopicPullHost(new PostListView.NextTopicPullHost() {
@@ -1090,10 +1074,9 @@ public class TopicFragment extends BaseFragment
             }
         });
         listView.setAdapter(new PostAdapter());
-        floorScroll = new org.telegram.ui.Components.RecyclerAnimationScrollHelper(listView, layoutManager);
+        floorScroll = listView.scrollHelper;
         // One leftward drag on a post is the menu's 回复: the composer opens on that floor.
         listView.setSwipeReplyListener(!inPreviewMode && editFloor < 0 ? this::onSwipeReply : null);
-        listView.setVerticalScrollBarEnabled(false);
         listView.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
             public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
@@ -1323,23 +1306,13 @@ public class TopicFragment extends BaseFragment
         // between the full-width strip this screen used to draw and the chat's floating capsule.
         inputViews = new org.telegram.ui.Components.chat.ChatInputViewsContainer(context);
         if (inPreviewMode) inputViews.setVisibility(View.GONE);
-        inputViews.setClipChildren(false);
         inputInsets = DiscourseComposerDelegate.installPageInsets(
                 this, contentView, inputViews, () -> attachSheet, this::applyListPadding);
-        inputViews.getInputIslandBubbleContainer().setClipChildren(false);
-        org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundProvider inputProvider =
-                org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundProviderImpl
-                        .bottomPanelChatActivity(resourceProvider);
-        inputViews.setInputIslandBubbleDrawable(glassHost.createPanel(inputViews, inputProvider));
-        inputViews.setUnderKeyboardBackgroundDrawable(glassHost.createPanel(inputViews, inputProvider));
+        DiscourseComposerDelegate.prepareIsland(inputViews, glassHost, resourceProvider);
         contentView.addView(inputViews, org.telegram.ui.Components.LayoutHelper.createFrame(
                 org.telegram.ui.Components.LayoutHelper.MATCH_PARENT,
                 org.telegram.ui.Components.LayoutHelper.MATCH_PARENT));
-        inputViews.getInputIslandBubbleContainer().addView(createComposer(contentView),
-                org.telegram.ui.Components.LayoutHelper.createFrame(
-                        org.telegram.ui.Components.LayoutHelper.MATCH_PARENT,
-                        org.telegram.ui.Components.LayoutHelper.WRAP_CONTENT,
-                        Gravity.LEFT | Gravity.BOTTOM, 7, 0, 7, 0));
+        createComposer(contentView);
         // The affordance floats on the island's own measured height, which is only known after a
         // layout: reposition it whenever the island's size changes, not only on an inset change.
         inputViews.getInputIslandBubbleContainer().addOnLayoutChangeListener(
@@ -1594,7 +1567,7 @@ public class TopicFragment extends BaseFragment
      * none. What is left is the field, the emoji panel and the send button, and the send button
      * reports to the delegate — which is where the post goes to Discourse.
      */
-    private android.view.View createComposer(SizeNotifierFrameLayout contentView) {
+    private void createComposer(SizeNotifierFrameLayout contentView) {
         ChatActivityEnterView view = new ChatActivityEnterView(
                 getParentActivity(), contentView, null, true, resourceProvider) {
             @Override
@@ -1619,37 +1592,12 @@ public class TopicFragment extends BaseFragment
                 }
             }
         };
-        view.shouldDrawBackground = false;
-        view.setMinimumHeight(AndroidUtilities.dp(51));
-        view.setInAppInsetsController(inputInsets);
-        view.setViewParentForEmoji(inputViews.getInAppKeyboardBubbleContainer());
-        view.setAllowStickersAndGifs(false, false, false);
         composerDelegate = new ReplyDelegate();
-        view.setDelegate(composerDelegate);
         if (uploadProgress != null) uploadProgress.cancel();
         uploadProgress = DiscourseComposerDelegate.installUploadProgress(view);
-        // Same slot as ChatActivityEnterView.createDoneButton, without a Telegram MessageObject.
-        editDone = new ChatActivityEnterView.SendButton(view.getContext(),
-                org.telegram.messenger.R.drawable.input_done, resourceProvider, true) {
-            @Override public boolean isOpen() { return true; }
-            @Override public boolean isInactive() { return !isEnabled(); }
-        };
-        editDone.setVisibility(View.GONE);
-        editDone.setContentDescription("提交修改");
-        editDone.setOnClickListener(v -> {
-            if (editFloor >= 0 && v.isEnabled()) view.sendMessage();
-        });
-        int side = ChatActivityEnterView.DEFAULT_HEIGHT;
-        view.textFieldContainer.addView(editDone, LayoutHelper.createFrame(side, side, Gravity.BOTTOM | Gravity.RIGHT));
-        // The composer decides the button again whenever it is laid out (a keyboard, an emoji panel,
-        // a first layout), so the decision is repeated there too.
-        view.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
-            updateComposerActions();
-            // The field's touch bounds can extend past the animated island.
-            if (bottom - top != oldBottom - oldTop) applyListPadding();
-        });
+        editDone = DiscourseComposerDelegate.installEditDone(view, resourceProvider, () -> editFloor >= 0);
         composer = view;
-        return view;
+        composerDelegate.bindEditor(view, inputViews, inputInsets, this::updateComposerActions, this::applyListPadding);
     }
 
     /**
@@ -1857,15 +1805,16 @@ public class TopicFragment extends BaseFragment
             return;
         }
         if (inPreviewMode) {
-            listView.setPadding(0, listPaddingTop, 0, AndroidUtilities.dp(4));
+            listView.setChatPaddings(listPaddingTop, AndroidUtilities.dp(4), false);
         } else if (topicSearch != null) {
             int bottom = inputInsets == null ? bottomInset
                     : Math.max(bottomInset, Math.round(inputInsets.getAnimatedMaxBottomInset()));
-            listView.setPadding(0, listPaddingTop, 0, AndroidUtilities.dp(64) + bottom);
+            listView.setChatPaddings(listPaddingTop, AndroidUtilities.dp(64) + bottom, false);
             topicSearch.updateInsets(listPaddingTop, bottom);
         } else {
-            listView.setPadding(0, listPaddingTop, 0, composerTools == null
-                    ? bottomInset : composerTools.updatePosition());
+            // Follow the last floor, but never advance a reader through the topic by opening a panel.
+            listView.setChatPaddings(listPaddingTop, composerTools == null ? bottomInset : composerTools.updatePosition(),
+                    !listView.canScrollVertically(1));
             placeThreadStatus();
         }
         if (fadeView != null) fadeView.setFadeZoneBottom(listView.getPaddingBottom());
@@ -4090,7 +4039,27 @@ public class TopicFragment extends BaseFragment
     }
 
     @Override
+    public void clearViews() {
+        // ActionBarLayout can replace a page without pausing or destroying its fragment.
+        if (fragmentView != null) {
+            if (attachSheet != null) {
+                attachSheet.dismissForHostRecreation();
+                attachSheet = null;
+            }
+            releaseTopicViews(false);
+        }
+        super.clearViews();
+    }
+
+    @Override
     public void onFragmentDestroy() {
+        releaseTopicViews(true);
+        // A view rebuild keeps the outstanding edit. Only leaving invalidates its result.
+        editGeneration++;
+        super.onFragmentDestroy();
+    }
+
+    private void releaseTopicViews(boolean leaving) {
         if (uploadProgress != null) uploadProgress.cancel();
         postCellDelegate.cancelLoading();
         if (inputInsets != null) {
@@ -4134,7 +4103,7 @@ public class TopicFragment extends BaseFragment
             listView.stopScroll();
         }
         saveDraft();
-        if (editFloor >= 0 && !sendingEdit && container.getTopicReplyDraftStore().loadEdit(editDraftKey()) != null) {
+        if (leaving && editFloor >= 0 && !sendingEdit && container.getTopicReplyDraftStore().loadEdit(editDraftKey()) != null) {
             // Said once this screen is off the stack, on the one the reader went back to.
             final android.app.Activity host = getParentActivity();
             AndroidUtilities.runOnUIThread(() -> noteReplyOutcome(
@@ -4143,6 +4112,7 @@ public class TopicFragment extends BaseFragment
         stopReplyPresence(true);
         if (newReplies != null) {
             newReplies.close();
+            newReplies = null;
         }
         if (composerTools != null) {
             composerTools.onDestroy();
@@ -4153,7 +4123,10 @@ public class TopicFragment extends BaseFragment
             // this from ChatActivity.onFragmentDestroy (3359-3360) and leaking it outlives the
             // screen (a rebuilt composer would then double every observer it adds).
             composer.onDestroy();
+            composer.setDelegate(null);
             composer = null;
+            composerDelegate = null;
+            replyPanel = null;
             editDone = null;
             uploadProgress = null;
         }
@@ -4166,12 +4139,12 @@ public class TopicFragment extends BaseFragment
                 themeObserver, NotificationCenter.didSetNewTheme);
         if (avatarContainer != null) {
             avatarContainer.onDestroy();
+            avatarContainer = null;
         }
         leaveTopic();
+        reporter = null;
         // The screen is gone: any reply target still being read must not call back into it.
         bindGeneration++;
-        // And any edit write or post read still in flight belongs to the screen that left.
-        editGeneration++;
         // And any stream page or window read still in flight belongs to the screen that left.
         reading.supersedeWindow();
         // The post menu is its own window; leaving the screen with it open would leave a stale menu
@@ -4183,7 +4156,6 @@ public class TopicFragment extends BaseFragment
         // A replies read still in flight belongs to the page that is gone; bumping the generation
         // makes its callback a no-op instead of a write into a dead view.
         threadGeneration++;
-        super.onFragmentDestroy();
     }
 
     private void leaveTopic() {

@@ -28,7 +28,9 @@ import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.ChatMessageCell;
 import org.telegram.ui.Cells.TextSelectionHelper;
+import org.telegram.ui.Components.RecyclerAnimationScrollHelper;
 import org.telegram.ui.Components.RecyclerListView;
+import org.telegram.ui.Components.chat.ChatListViewPaddingsAnimator;
 
 /**
  * The list a topic's posts are drawn in.
@@ -168,13 +170,26 @@ public class PostListView extends RecyclerListView {
         animatePullingDownBack();
     }
 
-    /**
-     * The list's manager: upstream's chat-list manager, plus the pull from the end of the topic's
-     * stream. Mirrors {@code ChatActivity.ChatLayoutManager.scrollVerticallyBy} for the end of the
-     * list instead of the top of a channel.
-     */
-    public androidx.recyclerview.widget.GridLayoutManagerFixed createChatLayoutManager(Context context) {
-        return new EndOfListPullLayoutManager(context);
+    private final ChatListViewPaddingsAnimator paddings = new ChatListViewPaddingsAnimator(this);
+    private final EndOfListPullLayoutManager manager;
+    public final RecyclerAnimationScrollHelper scrollHelper;
+
+    /** ChatActivity.saveScrollPosition, anchored from the bottom of our chronological list. */
+    public void setChatPaddings(int top, int bottom, boolean followComposer) {
+        if (top == getPaddingTop() && bottom == getPaddingBottom()) return;
+        boolean keepPosition = !fastScrollAnimationRunning && !manager.hasPendingScrollPosition()
+                && !hasPendingAdapterUpdates();
+        if (keepPosition && followComposer && bottom != getPaddingBottom()) {
+            int position = manager.findLastVisibleItemPosition();
+            View row = manager.findViewByPosition(position);
+            if (row != null) {
+                // Preserve a partially visible row. A short list consumes its empty space first.
+                int gap = getHeight() - getPaddingBottom() - manager.getDecoratedBottom(row);
+                manager.scrollToPositionWithOffset(position, Math.min(0, gap), true);
+            }
+        }
+        paddings.setPaddings(top, bottom, keepPosition && !manager.hasPendingScrollPosition()
+                && canScrollVertically(-1));
     }
 
     private class EndOfListPullLayoutManager
@@ -182,6 +197,9 @@ public class PostListView extends RecyclerListView {
 
         EndOfListPullLayoutManager(Context context) {
             super(context, 1000, androidx.recyclerview.widget.LinearLayoutManager.VERTICAL, false);
+            setSpanSizeLookup(new SpanSizeLookup() {
+                @Override public int getSpanSize(int position) { return getSpanCount(); }
+            });
         }
 
         // RecyclerView's delegate populates the node *after* the view. Its 1000 internal spans
@@ -331,6 +349,12 @@ public class PostListView extends RecyclerListView {
 
     public PostListView(Context context) {
         super(context);
+        manager = new EndOfListPullLayoutManager(context);
+        setLayoutManager(manager);
+        scrollHelper = new RecyclerAnimationScrollHelper(this, manager);
+        setVerticalScrollBarEnabled(false);
+        setClipToPadding(false);
+        setScrollBarStyle(SCROLLBARS_OUTSIDE_OVERLAY);
         DefaultItemAnimator animator = new DefaultItemAnimator() {
             @Override
             protected void onAddAnimationUpdate(RecyclerView.ViewHolder holder) {

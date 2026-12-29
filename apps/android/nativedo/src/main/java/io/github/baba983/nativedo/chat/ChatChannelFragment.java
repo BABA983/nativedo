@@ -207,8 +207,6 @@ public class ChatChannelFragment extends BaseFragment {
     private boolean joining;
     private int loadEpoch;
     private int navigationBarHeight;
-    /** The list is moving with the composer, not under the reader's finger. */
-    private boolean followingComposer;
 
     /** The site's own emoji / @mention tools over the composer; null until the screen is built. */
     private DiscourseComposerTools composerTools;
@@ -440,17 +438,7 @@ public class ChatChannelFragment extends BaseFragment {
                 if (selected) listView.cancelSlidingView();
             }
         });
-        // PostListView's swipe lockout acts on the chat layout manager (upstream's own), so a
-        // plain LinearLayoutManager would silently disable it here.
-        androidx.recyclerview.widget.GridLayoutManagerFixed chatLayoutManager = listView.createChatLayoutManager(context);
-        chatLayoutManager.setSpanSizeLookup(new androidx.recyclerview.widget.GridLayoutManager.SpanSizeLookup() {
-            @Override
-            public int getSpanSize(int position) {
-                return 1000;
-            }
-        });
-        listView.setLayoutManager(chatLayoutManager);
-        newestScroll = new RecyclerAnimationScrollHelper(listView, chatLayoutManager);
+        newestScroll = listView.scrollHelper;
         newestScroll.forceUseStableId = true;
         newestScroll.setAnimationCallback(new RecyclerAnimationScrollHelper.AnimationCallback() {
             @Override
@@ -504,8 +492,6 @@ public class ChatChannelFragment extends BaseFragment {
                 canvas.restore();
             }
         });
-        listView.setVerticalScrollBarEnabled(false);
-        listView.setClipToPadding(false);
         listView.setAvatarSource(senderId -> users.get(senderId));
         listView.addOnLayoutChangeListener((view, l, t, r, b, oldL, oldT, oldR, oldB) -> {
             if (creditAfterLayout && view == listView && b - t > view.getPaddingTop() + view.getPaddingBottom()) {
@@ -541,7 +527,7 @@ public class ChatChannelFragment extends BaseFragment {
                     markNewestReadIfSeen();
                 }
                 updatePendingVisibility();
-                if (dy != 0 && !followingComposer) {
+                if (dy != 0) {
                     // ChatActivity:6876-6881: while the reader scrolls, the floating capsule carries
                     // the chat date of the message now at the top of the viewport.
                     updateFloatingDate();
@@ -599,15 +585,10 @@ public class ChatChannelFragment extends BaseFragment {
 
         // The composer rides in upstream's floating island the way the reply box does.
         inputViews = new ChatInputViewsContainer(context);
-        inputViews.setClipChildren(false);
         inputInsets = DiscourseComposerDelegate.installPageInsets(
                 this, contentView, inputViews, () -> attachSheet, this::applyListPadding);
-        inputViews.getInputIslandBubbleContainer().setClipChildren(false);
         org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundProvider inputProvider =
-                org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundProviderImpl
-                        .bottomPanelChatActivity(resourceProvider);
-        inputViews.setInputIslandBubbleDrawable(glassHost.createPanel(inputViews, inputProvider));
-        inputViews.setUnderKeyboardBackgroundDrawable(glassHost.createPanel(inputViews, inputProvider));
+                DiscourseComposerDelegate.prepareIsland(inputViews, glassHost, resourceProvider);
         pendingButtons = new org.telegram.ui.Components.chat.layouts.ChatActivitySideControlsButtonsLayout(
                 context, resourceProvider, inputProvider, glassHost.getFactory());
         pendingButtons.setClipChildren(false);
@@ -631,10 +612,7 @@ public class ChatChannelFragment extends BaseFragment {
                 LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
         contentView.addView(inputViews, LayoutHelper.createFrame(
                 LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
-        inputViews.getInputIslandBubbleContainer().addView(createComposer(contentView, recordGuard),
-                LayoutHelper.createFrame(
-                        LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT,
-                        Gravity.LEFT | Gravity.BOTTOM, 7, 0, 7, 0));
+        createComposer(contentView, recordGuard);
         // The site's own input tools over the composer: the linux.do emoji catalog, the @mention
         // panel and their Back/lifecycle - the same tools a topic reply and a new topic install.
         // A channel has no topic, so the tools are given a null topic (an @mention carries no
@@ -740,7 +718,7 @@ public class ChatChannelFragment extends BaseFragment {
         return fragmentView;
     }
 
-    private View createComposer(SizeNotifierFrameLayout parent, View recordGuard) {
+    private void createComposer(SizeNotifierFrameLayout parent, View recordGuard) {
         ChatActivityEnterView view = new ChatActivityEnterView(
                 getParentActivity(), parent, null, true, resourceProvider) {
             @Override
@@ -771,32 +749,10 @@ public class ChatChannelFragment extends BaseFragment {
                 }
             }
         };
-        view.shouldDrawBackground = false;
-        view.setMinimumHeight(AndroidUtilities.dp(51));
-        view.setInAppInsetsController(inputInsets);
-        view.setViewParentForEmoji(inputViews.getInAppKeyboardBubbleContainer());
-        view.setAllowStickersAndGifs(false, false, false);
         composerDelegate = new SendDelegate();
-        view.setDelegate(composerDelegate);
-        // ChatActivityEnterView.createDoneButton's slot, without a Telegram message to edit.
-        editDone = new ChatActivityEnterView.SendButton(view.getContext(),
-                org.telegram.messenger.R.drawable.input_done, resourceProvider, true) {
-            @Override public boolean isOpen() { return true; }
-            @Override public boolean isInactive() { return !isEnabled(); }
-        };
-        editDone.setVisibility(View.GONE);
-        editDone.setContentDescription("提交修改");
-        editDone.setOnClickListener(v -> {
-            if (editingMessage != null && v.isEnabled()) view.sendMessage();
-        });
-        int side = ChatActivityEnterView.DEFAULT_HEIGHT;
-        view.textFieldContainer.addView(editDone, LayoutHelper.createFrame(side, side, Gravity.BOTTOM | Gravity.RIGHT));
-        view.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
-            updateComposerActions();
-            if (bottom - top != oldBottom - oldTop) applyListPadding();
-        });
+        editDone = DiscourseComposerDelegate.installEditDone(view, resourceProvider, () -> editingMessage != null);
         composer = view;
-        return view;
+        composerDelegate.bindEditor(view, inputViews, inputInsets, this::updateComposerActions, this::applyListPadding);
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -1832,22 +1788,6 @@ public class ChatChannelFragment extends BaseFragment {
         scrollToNewest(true);
         clearPending();
         creditAfterLayout = true;
-    }
-
-    /** The arrivals button floats over the composer at the trailing edge, lifted by its band. */
-    private void placePending() {
-        if (pendingButtons == null) {
-            return;
-        }
-        int bottom = bottomInputHeight();
-        ViewGroup.LayoutParams params = pendingButtons.getLayoutParams();
-        if (params instanceof android.widget.FrameLayout.LayoutParams) {
-            android.widget.FrameLayout.LayoutParams frame = (android.widget.FrameLayout.LayoutParams) params;
-            if (frame.bottomMargin != bottom) {
-                frame.bottomMargin = bottom;
-                pendingButtons.setLayoutParams(frame);
-            }
-        }
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -3293,7 +3233,7 @@ public class ChatChannelFragment extends BaseFragment {
             header += audioBar.occupiedHeight();
         }
         int top = AndroidUtilities.dp(4) + header;
-        padListBottom(top, composerTools == null ? bottomInset() : composerTools.updatePosition());
+        listView.setChatPaddings(top, composerTools == null ? bottomInset() : composerTools.updatePosition(), true);
         if (fadeView != null) {
             fadeView.setFadeZoneTop(header + AndroidUtilities.dp(7 - 6));
             fadeView.setFadeZoneBottom(listView.getPaddingBottom());
@@ -3303,27 +3243,14 @@ public class ChatChannelFragment extends BaseFragment {
         if (floatingDateView != null) {
             floatingDateView.setTranslationY(header);
         }
-        placePending();
+        // ChatActivity.updatePagedownButtonsPosition moves the stack without a layout pass per frame.
+        if (pendingButtons != null) pendingButtons.setTranslationY(-listView.getPaddingBottom());
     }
 
     /** What takes the bottom of the screen under the composer: the keyboard, or the navigation bar. */
     private int bottomInset() {
         return inputInsets == null ? navigationBarHeight
                 : Math.max(navigationBarHeight, Math.round(inputInsets.getAnimatedMaxBottomInset()));
-    }
-
-    /**
-     * The rows move with the composer, so the message above it stays above it. Upstream's list is
-     * laid out from the bottom and does this by itself; this one is laid out from the top. The rows
-     * go down before the space closes, or the layout would close it a second time.
-     */
-    private void padListBottom(int top, int bottom) {
-        int grown = bottom - listView.getPaddingBottom();
-        followingComposer = true;
-        if (grown < 0) listView.scrollBy(0, grown);
-        listView.setPadding(0, top, 0, bottom);
-        if (grown > 0) listView.scrollBy(0, grown);
-        followingComposer = false;
     }
 
     /** The bar's measured height; before the first layout its resting one, as upstream reads it. */
