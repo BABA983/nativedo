@@ -1,20 +1,18 @@
 package io.github.baba983.nativedo.core.network
 
-import io.github.baba983.nativedo.core.di.AppContainer
-import io.github.baba983.nativedo.harness.FakeDiscourseSite
+import io.github.baba983.nativedo.feature.chat.data.ChatRepository
 import java.io.File
 import java.net.URLDecoder
 import kotlinx.coroutines.runBlocking
-import org.junit.After
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
-import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.RuntimeEnvironment
+import org.junit.rules.TemporaryFolder
 
 /**
  * The audio upload/send transport, driven through the real client against a local site.
@@ -30,53 +28,52 @@ import org.robolectric.RuntimeEnvironment
  *       dropped today if the client throws the attachment away).</li>
  * </ul>
  */
-@RunWith(RobolectricTestRunner::class)
 internal class VoiceUploadTransportTest {
 
-    private val site = FakeDiscourseSite()
-    private val context get() = RuntimeEnvironment.getApplication()
+    @get:Rule val site = MockWebServer()
+    @get:Rule val recordings = TemporaryFolder()
+    private val api by lazy { site.discourseClient() }
 
-    @Before
-    fun setUp() {
-        site.start()
-        site.serveFixture("uploads.json", "upload-response.json")
-        site.serveJson("chat/71.json", """{"success":"OK","message_id":4711}""")
-    }
-
-    @After
-    fun tearDown() {
-        site.stop()
+    private fun write(path: String): RecordedRequest {
+        assertEquals(2, site.requestCount)
+        assertEquals("/session/csrf", site.takeRequest().path)
+        val request = site.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals(path, request.path)
+        assertEquals("csrf-token-demo", request.getHeader("X-CSRF-Token"))
+        return request
     }
 
     @Test
     fun uploadProgressMeasuresTheFileNotMultipartOverheadAndFinishesOnce() {
-        val container = authenticated()
+        site.enqueueFixture("csrf.json")
+        site.enqueueFixture("upload-response.json")
         val file = tempRecording("progress.m4a")
         file.writeBytes(ByteArray(256 * 1024))
         val fractions = mutableListOf<Float>()
         runBlocking {
-            container.discourseApiClient.uploadFile(file, "audio/mp4", { fractions.add(it) })
+            api.uploadFile(file, "audio/mp4", { fractions.add(it) })
         }
         assertTrue(fractions.any { it > 0f && it < 1f })
         assertTrue(fractions.zipWithNext().all { (a, b) -> a < b })
         assertEquals(1f, fractions.last(), 0f)
-        assertEquals(1, site.requestPaths.count { it == "uploads.json" })
+        write("/uploads.json")
     }
 
     @Test
     fun aChatUploadIsSentAsTheSitesChatComposerKind() {
-        val container = authenticated()
+        site.enqueueFixture("csrf.json")
+        site.enqueueFixture("upload-response.json")
         val recording = tempRecording("voice-1.m4a")
 
-        val uploaded = runBlocking { container.chatRepository.upload(recording, "audio/mp4") }
+        val uploaded = runBlocking { ChatRepository(api).upload(recording, "audio/mp4") }
         assertTrue("the upload is accepted", uploaded.isSuccess)
         assertEquals("the id the site answered", 4211L, uploaded.getOrNull()?.id)
 
-        val body = site.requestBodyFor("uploads.json")
-        assertNotNull("the upload carried a body", body)
+        val body = write("/uploads.json").body.readUtf8()
         assertTrue(
             "sent as the site's chat-composer kind, not a post composer",
-            body!!.contains("name=\"upload_type\"") && body.contains("chat-composer"),
+            body.contains("name=\"upload_type\"") && body.contains("chat-composer"),
         )
         assertFalse("an upload carries no channel_id; the message carries the channel", body.contains("channel_id"))
         assertTrue("with the file as its own part", body.contains("name=\"file\""))
@@ -84,39 +81,38 @@ internal class VoiceUploadTransportTest {
             "and asked for a synchronous answer, the one that carries the id",
             body.contains("name=\"synchronous\"") && body.contains("true"),
         )
-        assertEquals("with the token the site asks writes for", "csrf-token-demo", site.csrfHeaderFor("uploads.json"))
     }
 
     @Test
     fun sendingAnUploadCarriesTheIdsAndAllowsABlankMessage() {
-        val container = authenticated()
+        site.enqueueFixture("csrf.json")
+        site.enqueue(MockResponse().setBody("""{"success":"OK","message_id":4711}"""))
 
         val accepted = runBlocking {
-            container.chatRepository.send(channelId = 71L, message = "", uploadIds = listOf(42L))
+            ChatRepository(api).send(channelId = 71L, message = "", uploadIds = listOf(42L))
         }
         assertEquals("the site accepted the write", 4711L, accepted.getOrNull())
 
-        val fields = formFields(site.requestBodyFor("chat/71.json"))
+        val fields = formFields(write("/chat/71.json").body.readUtf8())
         assertEquals("the message may be blank when uploads are attached", "", fields["message"]?.single())
         assertEquals("the upload is referenced by id", "42", fields["upload_ids[]"]?.single())
-        assertEquals("with the token the site asks writes for", "csrf-token-demo", site.csrfHeaderFor("chat/71.json"))
     }
 
     @Test
     fun aTextOnlySendIsUnchanged() {
-        val container = authenticated()
+        site.enqueueFixture("csrf.json")
+        site.enqueue(MockResponse().setBody("""{"success":"OK","message_id":4711}"""))
 
-        runBlocking { container.chatRepository.send(channelId = 71L, message = "hello") }
+        runBlocking { ChatRepository(api).send(channelId = 71L, message = "hello").getOrThrow() }
 
-        val fields = formFields(site.requestBodyFor("chat/71.json"))
+        val fields = formFields(write("/chat/71.json").body.readUtf8())
         assertEquals("the text is still the message field", "hello", fields["message"]?.single())
         assertFalse("a text-only send invents no upload_ids", fields.containsKey("upload_ids[]"))
     }
 
     @Test
     fun aReceivedMessagesAudioUploadSurvivesTheMapping() {
-        site.serveJson(
-            "chat/api/channels/71/messages.json",
+        site.enqueue(MockResponse().setBody(
             """
             {"messages":[{
               "id":9001,
@@ -135,24 +131,17 @@ internal class VoiceUploadTransportTest {
               }]
             }],"meta":{"can_load_more_past":false,"can_load_more_future":false}}
             """.trimIndent(),
-        )
-        val container = authenticated()
-
-        val page = runBlocking { container.discourseApiClient.fetchChatMessages(71L) }
+        ))
+        val page = runBlocking { api.fetchChatMessages(71L) }
+        assertEquals("/chat/api/channels/71/messages.json", site.takeRequest().requestUrl!!.encodedPath)
         val upload = page.messages.single().uploads.single()
         assertEquals("the audio upload is carried, not dropped", "voice-1.m4a", upload.filename)
         assertEquals("by its extension, which is how the site classifies audio", "m4a", upload.extension)
         assertEquals("pointing at the site's own URL", "https://linux.do/uploads/default/original/2X/9/9d5a.m4a", upload.url)
     }
 
-    private fun authenticated(): AppContainer {
-        val container = site.authenticatedContainer(context)
-        runBlocking { container.sessionCoordinator.completeLoginFromWebViewStaged("baba") }
-        return container
-    }
-
     private fun tempRecording(name: String): File {
-        val file = File(context.cacheDir, name)
+        val file = recordings.newFile(name)
         file.writeBytes(ByteArray(2048) { 0x11 })
         return file
     }

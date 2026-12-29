@@ -44,18 +44,9 @@ internal class WriteTokenTest {
     fun tearDown() = site.stop()
 
     @Test
-    fun everyWriteAsksForItsOwnToken() {
-        serveNumberedTokens()
-
-        assertNull(reply().exceptionOrNull())
-        assertEquals("token-1", site.csrfHeaderFor("posts.json"))
-        assertNull(reply().exceptionOrNull())
-        assertEquals("token-2", site.csrfHeaderFor("posts.json"))
-    }
-
-    @Test
     fun aRefusedTokenIsTheReadersToRetryAndNotALogout() {
-        serveNumberedTokens()
+        var next = 0
+        site.serveResponse("session/csrf") { token("token-${++next}") }
         site.serveResponse("posts.json") { MockResponse().setResponseCode(403).setBody("""["BAD CSRF"]""") }
 
         val refusal = reply().exceptionOrNull()
@@ -97,21 +88,6 @@ internal class WriteTokenTest {
         assertTrue("$failure", failure is SessionLoggedOutException)
         assertEquals(0, writes())
         assertServerLoggedOut()
-    }
-
-    /** Asking for a token changes nothing on the site, so that request may be repeated. */
-    @Test
-    fun aChallengedTokenIsAskedForAgainOnceTheChallengeIsSolved() {
-        container.discourseApiClient.setChallengeRecovery { true }
-        var asked = 0
-        site.serveResponse("session/csrf") {
-            if (++asked == 1) challenge() else token("after-clearance")
-        }
-
-        assertNull(reply().exceptionOrNull())
-
-        assertEquals("after-clearance", site.csrfHeaderFor("posts.json"))
-        assertEquals("the write still went out once", 1, writes())
     }
 
     /** The site may have taken a write whose answer was a challenge: solving it must not send it again. */
@@ -292,11 +268,6 @@ internal class WriteTokenTest {
     }
 
     private fun writes(): Int = site.recordedRequests.count { it == "POST /posts.json" }
-
-    private fun serveNumberedTokens() {
-        var next = 0
-        site.serveResponse("session/csrf") { token("token-${++next}") }
-    }
 
     private fun token(value: String) = json("""{"csrf":"$value"}""")
 

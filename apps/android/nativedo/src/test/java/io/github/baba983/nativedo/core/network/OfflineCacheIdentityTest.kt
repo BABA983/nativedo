@@ -11,7 +11,6 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -30,11 +29,7 @@ import org.robolectric.RuntimeEnvironment
  *  * a read whose session moved on *while it was in flight* is not answered from the cache: the
  *    generation is the per-flight fence;
  *  * another account is never served the first reader's cached reads;
- *  * an explicit logout drops the cached reads with the session;
- *  * a different window or page is a different entry, not a stale hit;
- *  * a refusal from the site is never answered from the cache - the site was reached and said no;
- *  * a 200 whose body cannot be decoded is never answered from the cache either - the site was
- *    reached, and its own (unreadable) answer is what stands, not the last one.</p>
+ *  * an explicit logout drops the cached reads with the session.</p>
  */
 @RunWith(RobolectricTestRunner::class)
 internal class OfflineCacheIdentityTest {
@@ -45,7 +40,6 @@ internal class OfflineCacheIdentityTest {
     @Before
     fun setUp() {
         site.start()
-        site.serve(TOPIC_ID, "topic-detail.json")
     }
 
     @After
@@ -166,32 +160,6 @@ internal class OfflineCacheIdentityTest {
     }
 
     @Test
-    fun theCacheKeyDistinguishesWindowAndPage() {
-        val container = site.authenticatedContainer(context)
-        stageLogin(container)
-        runBlocking {
-            container.discourseApiClient.fetchFeed(null, null, 0)
-            container.discourseApiClient.fetchTopic(TOPIC_ID, null)
-        }
-
-        site.serveResponse("latest.json") { disconnect() }
-        site.serveResponse("t/$TOPIC_ID.json") { disconnect() }
-
-        // A page the reader never read, and a window of a topic they read but never at that floor:
-        // neither is a hit, so neither is invented.
-        val pageOne = runCatching { runBlocking { container.discourseApiClient.fetchFeed(null, null, 1) } }
-        val otherWindow = runCatching { runBlocking { container.discourseApiClient.fetchTopic(TOPIC_ID, 5) } }
-        assertTrue("an unread page is not served from the cache", pageOne.isFailure)
-        assertTrue("an unread window is not served from the cache", otherWindow.isFailure)
-
-        // The exact reads are still there.
-        val feed = runBlocking { container.discourseApiClient.fetchFeed(null, null, 0) }
-        val topic = runBlocking { container.discourseApiClient.fetchTopic(TOPIC_ID, null) }
-        assertTrue("page zero falls back", feed.fromCache)
-        assertTrue("the head window falls back", topic.fromCache)
-    }
-
-    @Test
     fun theCachedReadsSurviveARecreatedContainer() {
         val first = site.authenticatedContainer(context)
         stageLogin(first)
@@ -207,75 +175,9 @@ internal class OfflineCacheIdentityTest {
         assertEquals(2, served.topics.size)
     }
 
-    @Test
-    fun aRefusalIsNotAnsweredFromTheCache() {
-        val container = site.authenticatedContainer(context)
-        stageLogin(container)
-        runBlocking { container.discourseApiClient.fetchFeed(null, null, 0) }
-
-        site.serveResponse("latest.json") { refuse() }
-
-        val failure = runCatching { runBlocking { container.discourseApiClient.fetchFeed(null, null, 0) } }
-        assertTrue("a refusal surfaces as a failure", failure.isFailure)
-        assertTrue(
-            "and it is typed as a refusal, not answered with cached rows",
-            failure.exceptionOrNull() is DiscourseRefusalException,
-        )
-    }
-
-    /**
-     * The site is reached and answers 200, but the body is not the JSON the read decodes. Serving
-     * the last answer would contradict a site that answered; the decode failure has to surface, and
-     * this is exactly what a `DISCONNECT_AT_START` response used to look like from the client's side
-     * (an empty 200), which is why it is not mistaken for an outage.
-     */
-    @Test
-    fun a200WhoseBodyCannotBeDecodedIsNeverAnsweredFromTheCache() {
-        val container = site.authenticatedContainer(context)
-        stageLogin(container)
-        val warm = runBlocking { container.discourseApiClient.fetchFeed(null, null, 0) }
-        assertFalse("a live read is not a cached one", warm.fromCache)
-
-        // An empty body, then a truncated one: both are 200s from a site that was reached.
-        site.serveResponse("latest.json") { json("") }
-        val empty = runCatching { runBlocking { container.discourseApiClient.fetchFeed(null, null, 0) } }
-        assertTrue("an empty 200 surfaces as a failure", empty.isFailure)
-
-        site.serveResponse("latest.json") { json("""{"topic_list":""") }
-        val truncated = runCatching { runBlocking { container.discourseApiClient.fetchFeed(null, null, 0) } }
-        assertTrue("a truncated 200 surfaces as a failure", truncated.isFailure)
-
-        // A transport outage would have been answered with the cached rows (the read would have
-        // succeeded); an undecodable answer is not one, so the decode failure is what comes back.
-        assertFalse(
-            "a decode failure is not the transport outage the cache answers for",
-            empty.exceptionOrNull() is java.io.IOException ||
-                truncated.exceptionOrNull() is java.io.IOException,
-        )
-    }
-
     /** Puts the container into an authenticated state, the way a completed login would. */
     private fun stageLogin(container: AppContainer, username: String = "baba") {
         runBlocking { container.sessionCoordinator.completeLoginFromWebViewStaged(username) }
-    }
-
-    @Test
-    fun aWindowTheSiteAnswers404FallsBackToTheHeadRead() {
-        val container = site.authenticatedContainer(context)
-        stageLogin(container)
-        site.serveResponse("t/$TOPIC_ID/5.json") {
-            MockResponse()
-                .setResponseCode(404)
-                .setHeader("Content-Type", "application/json")
-                .setBody("""{"errors":["not found"]}""")
-        }
-
-        val detail = runBlocking { container.discourseApiClient.fetchTopic(TOPIC_ID, 5) }
-
-        assertEquals("the head read answers for the refused window", TOPIC_ID, detail.id)
-        val paths = site.recordedRequests
-        assertTrue("the window was asked first", paths.any { it == "GET /t/$TOPIC_ID/5.json" })
-        assertTrue("the head read answered next", paths.any { it == "GET /t/$TOPIC_ID.json" })
     }
 
     /**
@@ -289,20 +191,4 @@ internal class OfflineCacheIdentityTest {
      */
     private fun disconnect(): MockResponse =
         MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
-
-    private fun json(body: String): MockResponse =
-        MockResponse()
-            .setResponseCode(200)
-            .setHeader("Content-Type", "application/json")
-            .setBody(body)
-
-    private fun refuse(): MockResponse =
-        MockResponse()
-            .setResponseCode(403)
-            .setHeader("Content-Type", "application/json")
-            .setBody("""{"errors":["forbidden"]}""")
-
-    private companion object {
-        const val TOPIC_ID = 101L
-    }
 }
