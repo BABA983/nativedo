@@ -151,7 +151,11 @@ object DiscourseReactionUi {
         }
 
         override fun onViewAttachedToWindow(view: View) = Unit
-        override fun onViewDetachedFromWindow(view: View) = dismiss()
+        override fun onViewDetachedFromWindow(view: View) {
+            // A resend can recycle the anchor while FrameLayout is walking the dim's siblings.
+            if (view is ChatMessageCell) AndroidUtilities.runOnUIThread { dismiss() }
+            else dismiss()
+        }
     }
 
     /**
