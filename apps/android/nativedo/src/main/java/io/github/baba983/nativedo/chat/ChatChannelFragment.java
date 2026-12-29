@@ -41,6 +41,7 @@ import org.telegram.ui.Cells.ChatMessageCell;
 import org.telegram.ui.Cells.TextInfoPrivacyCell;
 import org.telegram.ui.Components.ChatActivityEnterView;
 import org.telegram.ui.Components.LayoutHelper;
+import org.telegram.ui.Components.RecyclerAnimationScrollHelper;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.SizeNotifierFrameLayout;
 import org.telegram.ui.Components.chat.ChatInputViewsContainer;
@@ -154,6 +155,7 @@ public class ChatChannelFragment extends BaseFragment {
     private ChatChannel channel;
     private SizeNotifierFrameLayout contentView;
     private PostListView listView;
+    private RecyclerAnimationScrollHelper newestScroll;
     private ChatActivityEnterView composer;
     private ChatInputViewsContainer inputViews;
     private WindowInsetsStateHolder inputInsets;
@@ -438,6 +440,14 @@ public class ChatChannelFragment extends BaseFragment {
             }
         });
         listView.setLayoutManager(chatLayoutManager);
+        newestScroll = new RecyclerAnimationScrollHelper(listView, chatLayoutManager);
+        newestScroll.forceUseStableId = true;
+        newestScroll.setAnimationCallback(new RecyclerAnimationScrollHelper.AnimationCallback() {
+            @Override
+            public void onEndAnimation() {
+                if (listView != null) listView.setVerticalScrollBarEnabled(false);
+            }
+        });
         listView.setAdapter(new MessageAdapter());
         var unreadDivider = new org.telegram.ui.Cells.ChatUnreadCell(context, getResourceProvider());
         unreadDivider.setText("未读消息");
@@ -951,6 +961,10 @@ public class ChatChannelFragment extends BaseFragment {
     }
 
     private void releaseChannelViews() {
+        if (newestScroll != null) {
+            newestScroll.cancel();
+            newestScroll = null;
+        }
         if (container != null) setDraftOwner(null);
         org.telegram.ui.Components.Bulletin.removeDelegate(this);
         closeAttachmentSheet();
@@ -1201,16 +1215,14 @@ public class ChatChannelFragment extends BaseFragment {
         }
     }
 
+    /** Only an explicit page-down animates, even when it has to fetch the latest window first. */
+    private enum Landing { AUTO, NEWEST, PAGE_DOWN }
+
     private void loadMessages(Long targetMessageId, String direction, boolean replace) {
-        loadMessages(targetMessageId, direction, replace, false);
+        loadMessages(targetMessageId, direction, replace, Landing.AUTO);
     }
 
-    /**
-     * Reads one window. [landOnTarget] asks the list to land on the newest message when the window
-     * arrives - a send's own readback and an explicit jump want that; a plain refresh keeps the
-     * reader's place instead, and the initial entry lands on the newest because it starts there.
-     */
-    private void loadMessages(Long targetMessageId, String direction, boolean replace, boolean landOnTarget) {
+    private void loadMessages(Long targetMessageId, String direction, boolean replace, Landing landing) {
         if (container == null || loading || sending) {
             return;
         }
@@ -1239,7 +1251,7 @@ public class ChatChannelFragment extends BaseFragment {
                     loadingOlder = false;
                     loadingNewer = false;
                     stateUi = null;
-                    applyPage(loaded, askedReplace, newer, landOnTarget);
+                    applyPage(loaded, askedReplace, newer, landing);
                     return kotlin.Unit.INSTANCE;
                 }, error -> {
                     if (epoch != loadEpoch) {
@@ -1256,7 +1268,7 @@ public class ChatChannelFragment extends BaseFragment {
                         stateUi = SessionUi.stateForLoadFailure(error);
                         clearFloatingDate();
                     } else {
-                        showPagingFailure(error, targetMessageId, direction, askedReplace, landOnTarget);
+                        showPagingFailure(error, targetMessageId, direction, askedReplace, landing);
                     }
                     notifyRowsChanged();
                     return kotlin.Unit.INSTANCE;
@@ -1272,7 +1284,7 @@ public class ChatChannelFragment extends BaseFragment {
      * would load older history, and a failed readback would never show the message just sent.
      */
     private void showPagingFailure(Throwable error, Long targetMessageId, String direction,
-            boolean replace, boolean landOnTarget) {
+            boolean replace, Landing landing) {
         final io.github.baba983.nativedo.topic.TopicLoadFailure reason =
                 io.github.baba983.nativedo.topic.TopicLoadFailure.of(error);
         final boolean session = reason == io.github.baba983.nativedo.topic.TopicLoadFailure.Challenge
@@ -1298,7 +1310,7 @@ public class ChatChannelFragment extends BaseFragment {
                             openRecovery(
                                     reason == io.github.baba983.nativedo.topic.TopicLoadFailure.Challenge);
                         } else {
-                            retryFailedRead(targetMessageId, direction, replace, landOnTarget);
+                            retryFailedRead(targetMessageId, direction, replace, landing);
                         }
                     }).show();
         } catch (Exception bulletinError) {
@@ -1308,14 +1320,15 @@ public class ChatChannelFragment extends BaseFragment {
 
     /** Asks for the read that failed again, with the same target, direction and landing. */
     private void retryFailedRead(Long targetMessageId, String direction, boolean replace,
-            boolean landOnTarget) {
+            Landing landing) {
         if (loading || loadingOlder || loadingNewer || sending) {
             return;
         }
-        loadMessages(targetMessageId, direction, replace, landOnTarget);
+        loadMessages(targetMessageId, direction, replace, landing);
     }
 
-    private void applyPage(ChatMessagePage page, boolean replace, boolean newer, boolean landOnTarget) {
+    private void applyPage(ChatMessagePage page, boolean replace, boolean newer, Landing landing) {
+        boolean landOnTarget = landing != Landing.AUTO;
         LinearLayoutManager manager = (LinearLayoutManager) listView.getLayoutManager();
         int anchor = manager == null ? -1 : manager.findFirstVisibleItemPosition();
         View anchorView = manager == null ? null : manager.findViewByPosition(anchor);
@@ -1393,7 +1406,7 @@ public class ChatChannelFragment extends BaseFragment {
                 // ChatActivity opens on its unread bar; a short unread run still ends at the newest.
                 manager.scrollToPositionWithOffset(unreadRow, 0);
             } else if (follow) {
-                scrollToNewest();
+                scrollToNewest(landing == Landing.PAGE_DOWN);
             }
             // A fresh full window supersedes whatever arrivals the button was counting.
             clearPending();
@@ -1714,9 +1727,16 @@ public class ChatChannelFragment extends BaseFragment {
                 io.github.baba983.nativedo.core.network.DiscourseApiClientKt.CHAT_DIRECTION_FUTURE, false);
     }
 
-    private void scrollToNewest() {
+    private void scrollToNewest(boolean animated) {
         if (listView != null && listView.getAdapter() != null && chatMessages.size() > 0) {
             final int target = messageRowOffset() + chatMessages.size() - 1;
+            if (animated && listView.getHeight() > 0) {
+                listView.stopScroll();
+                if (listView.getItemAnimator() != null) listView.getItemAnimator().endAnimations();
+                newestScroll.setScrollDirection(RecyclerAnimationScrollHelper.SCROLL_DIRECTION_DOWN);
+                newestScroll.scrollToPosition(target, 0, true, true);
+                return;
+            }
             listView.scrollToPosition(target);
             if (listView.getHeight() == 0) {
                 // The window landed before the list had a size: RecyclerView consumes the pending
@@ -1811,7 +1831,7 @@ public class ChatChannelFragment extends BaseFragment {
 
     /** The reader's tap on the arrivals: to the newest, which is then seen. */
     private void onPendingTap() {
-        if (listView == null) {
+        if (listView == null || listView.fastScrollAnimationRunning) {
             return;
         }
         Long back = returnToMessageId;
@@ -1823,11 +1843,10 @@ public class ChatChannelFragment extends BaseFragment {
             return;
         }
         if (canLoadMoreFuture) {
-            // The tail is not loaded: read it, and land on the newest like an entry does.
-            loadMessages(null, null, true, true);
+            loadMessages(null, null, true, Landing.PAGE_DOWN);
             return;
         }
-        scrollToNewest();
+        scrollToNewest(true);
         clearPending();
         creditAfterLayout = true;
     }
@@ -2298,7 +2317,7 @@ public class ChatChannelFragment extends BaseFragment {
             setSendingEdit(true);
             writeChange(id, "edit", message, false, () -> {
                 endEdit();
-                loadMessages(id, null, true, true);
+                loadMessages(id, null, true, Landing.NEWEST);
             });
             return;
         }
@@ -2382,7 +2401,7 @@ public class ChatChannelFragment extends BaseFragment {
             // Read the cooked result around the accepted id; a past cursor excludes its anchor.
             clearReplyTarget();
             saveDraft();
-            loadMessages(acceptedId, null, true, true);
+            loadMessages(acceptedId, null, true, Landing.NEWEST);
             return kotlin.Unit.INSTANCE;
         }, error -> {
             if (epoch != loadEpoch) return kotlin.Unit.INSTANCE;
@@ -2425,7 +2444,7 @@ public class ChatChannelFragment extends BaseFragment {
     private void dispatchOutgoing(ChatOutgoing item) {
         final android.app.Activity host = getParentActivity();
         if (canLoadMoreFuture) {
-            loadMessages(null, null, true, true);
+            loadMessages(null, null, true, Landing.NEWEST);
         } else {
             appendLiveMessage(outgoingRow(item));
         }
@@ -2575,7 +2594,7 @@ public class ChatChannelFragment extends BaseFragment {
             invalidateRow(messageRowOffset() + index);
             markNewestReadIfSeen();
         }
-        if (index >= 0 && liveHolder == null) loadMessages(acceptedId, null, true, true);
+        if (index >= 0 && liveHolder == null) loadMessages(acceptedId, null, true, Landing.NEWEST);
     }
 
     /**
@@ -2711,7 +2730,7 @@ public class ChatChannelFragment extends BaseFragment {
             return;
         }
         landOnMessageId = id;
-        loadMessages(id, null, true, false);
+        loadMessages(id, null, true);
     }
 
     /** Scrolls a loaded message into view below the top edge and flashes it. */
@@ -2840,7 +2859,7 @@ public class ChatChannelFragment extends BaseFragment {
             }
             if (kind.equals("edit")) setSendingEdit(false);
             if (done != null) done.run();
-            else loadMessages(id, null, true, false);
+            else loadMessages(id, null, true);
             return kotlin.Unit.INSTANCE;
         }, error -> {
             if (epoch != loadEpoch || isFinished) return kotlin.Unit.INSTANCE;
@@ -3164,10 +3183,10 @@ public class ChatChannelFragment extends BaseFragment {
         refreshLocalCandidates();
         if (message.getId() < 0) {
             // The reader's own message being sent: they follow it wherever they were reading.
-            scrollToNewest();
+            scrollToNewest(false);
             clearPending();
         } else if (wasAtBottom) {
-            scrollToNewest();
+            scrollToNewest(false);
             creditAfterLayout = true;
             clearPending();
         } else {
@@ -3615,6 +3634,12 @@ public class ChatChannelFragment extends BaseFragment {
 
     private class MessageAdapter extends RecyclerListView.SelectionAdapter {
 
+        @Override
+        public long getItemId(int position) {
+            int index = position - messageRowOffset();
+            return index >= 0 && index < chatMessages.size() ? chatMessages.get(index).getId() : RecyclerView.NO_ID;
+        }
+
         @NonNull
         @Override
         public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
@@ -4001,7 +4026,7 @@ public class ChatChannelFragment extends BaseFragment {
             clearReplyTarget();
             saveDraft();
             updateComposerVisibility();
-            loadMessages(messageId, null, true, true);
+            loadMessages(messageId, null, true, Landing.NEWEST);
         }
 
         @Override

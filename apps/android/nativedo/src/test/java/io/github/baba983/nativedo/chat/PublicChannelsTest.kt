@@ -84,6 +84,46 @@ internal class PublicChannelsTest {
     }
 
     @Test
+    fun theFirstPageShowsDialogSkeletonsThenSlidesBackFromDistantChannels() {
+        val held = java.util.concurrent.CountDownLatch(1)
+        site.serveResponse("chat/api/channels.json") {
+            held.await(60, java.util.concurrent.TimeUnit.SECONDS)
+            okhttp3.mockwebserver.MockResponse().setBody(manyChannels(40))
+        }
+        val page = PublicChannelsFragment.create()
+        try {
+            harness.bootApp()
+            harness.await("home") { harness.visibleFragmentName() == "TopicListFragment" }
+            harness.present(page)
+            harness.await("the first request") { "chat/api/channels.json" in site.requestPaths }
+            harness.idleClock(400)
+            harness.layoutApp()
+            val skeleton = findView(page.fragmentView, org.telegram.ui.Components.FlickerLoadingView::class.java)!!
+            assertTrue(skeleton.isShown && skeleton.height > 0 && skeleton.alpha > 0f)
+            harness.renderApp("channels-loading")
+        } finally {
+            held.countDown()
+        }
+        harness.await("the channels") { page.channelCount() == 40 }
+        val list = page.listViewForTest()!!
+        list.scrollToPosition(39)
+        harness.layoutApp()
+        harness.idleClock(500)
+        assertTrue(list.canScrollVertically(-1))
+        page.onParentScrollToTop()
+        assertTrue(list.fastScrollAnimationRunning)
+        harness.layoutApp()
+        harness.idleClock(100)
+        harness.renderAppFrame("channels-top-moving", 0)
+        harness.idleClock(700)
+        assertFalse(list.fastScrollAnimationRunning)
+        assertFalse(list.canScrollVertically(-1))
+        assertEquals("频道 0", rowNames(list).first())
+        harness.renderApp("channels-top")
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
     fun failedChannelPageKeepsRowsUntilAnExplicitRetryAtTheSameOffset() {
         val path = "chat/api/channels.json"
         val failed = java.util.concurrent.atomic.AtomicBoolean(false)

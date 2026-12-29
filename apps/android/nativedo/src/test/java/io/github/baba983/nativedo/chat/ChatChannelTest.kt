@@ -1185,10 +1185,42 @@ internal class ChatChannelTest {
         harness.renderApp("chat-page-down")
 
         pageDownButton(fragment).performClick()
+        assertTrue(fragment.listViewForTest().fastScrollAnimationRunning)
         harness.layoutApp()
-        harness.idleClock(400)
+        harness.idleClock(100)
+        harness.renderAppFrame("chat-page-down-moving", 0)
+        harness.idleClock(700)
+        assertFalse(fragment.listViewForTest().fastScrollAnimationRunning)
         assertFalse("the reader is there", fragment.listViewForTest().canScrollVertically(1))
         assertFalse("and is offered nothing more", fragment.isPendingShownForTest())
+        harness.renderApp("chat-page-down-landed")
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun pageDownFromAnOlderLinkSlidesOnlyWhenTheLatestWindowArrives() {
+        serveJoinedChannel()
+        site.serveResponseByQuery("chat/api/channels/71/messages.json") { path ->
+            MockResponse().setBody(if ("target_message_id=9010" in path) {
+                window(9000, 40, past = false, future = true)
+            } else {
+                window(9101, 25, past = false, future = false)
+            })
+        }
+        harness.bootApp()
+        harness.await("home") { harness.visibleFragmentName() == "TopicListFragment" }
+        val fragment = ChatChannelFragment.forMessage(71L, "站点反馈", 9010L)
+        harness.present(fragment)
+        harness.await("linked message") { cellOf(fragment, 9010L) != null }
+        val list = fragment.listViewForTest()
+        assertFalse(list.fastScrollAnimationRunning)
+        pageDownButton(fragment).performClick()
+        harness.await("latest window") { fragment.messageCount() == 25 }
+        assertTrue(list.fastScrollAnimationRunning)
+        harness.layoutApp()
+        harness.idleClock(700)
+        assertFalse(list.canScrollVertically(1))
+        assertTrue(cellOf(fragment, 9125L) != null)
         harness.assertNoTelegramSideEffects()
     }
 

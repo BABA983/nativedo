@@ -4,6 +4,7 @@ import android.content.Context;
 import android.os.Bundle;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.FrameLayout;
 
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.LinearLayoutManager;
@@ -22,6 +23,7 @@ import org.telegram.ui.Cells.DialogCell;
 import org.telegram.ui.Cells.TextInfoPrivacyCell;
 import org.telegram.ui.Components.FlickerLoadingView;
 import org.telegram.ui.Components.ItemOptions;
+import org.telegram.ui.Components.RecyclerAnimationScrollHelper;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.DialogsActivity;
 
@@ -85,6 +87,7 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
     private static final int CHANNELS_PAGE = 25;
 
     private RecyclerListView listView;
+    private RecyclerAnimationScrollHelper topScroll;
     private FlickerLoadingView progressView;
     private ActionBarMenuItem optionsItem;
 
@@ -194,7 +197,17 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
         }
 
         listView = new RecyclerListView(context);
-        listView.setLayoutManager(new LinearLayoutManager(context));
+        LinearLayoutManager manager = new LinearLayoutManager(context);
+        listView.setLayoutManager(manager);
+        topScroll = new RecyclerAnimationScrollHelper(listView, manager);
+        topScroll.isDialogs = true;
+        topScroll.forceUseStableId = true;
+        topScroll.setAnimationCallback(new RecyclerAnimationScrollHelper.AnimationCallback() {
+            @Override
+            public void onEndAnimation() {
+                if (listView != null) listView.setVerticalScrollBarEnabled(false);
+            }
+        });
         listView.setAdapter(new ChannelAdapter());
         DiscourseRows.enableRowActions(listView, true);
         progressView = new FlickerLoadingView(context);
@@ -235,8 +248,11 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
             }
         });
 
-        fragmentView = listView;
-        // The list takes its own window insets: presented on its own the shell wires this for the
+        FrameLayout page = new FrameLayout(context);
+        page.addView(progressView);
+        page.addView(listView);
+        fragmentView = page;
+        // The page takes its own window insets: presented on its own the shell wires this for the
         // fragment, but hosted as a page of the message center it is this listener that hands it its
         // insets (NotificationsFragment wires the very same one for the same reason).
         androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(fragmentView, this::onInsetsInternal);
@@ -253,6 +269,7 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
 
     @Override
     public void clearViews() {
+        releaseList();
         stopSessionObservation();
         loadEpoch++;
         loading = false;
@@ -267,10 +284,16 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
         stopSessionObservation();
         closeLiveList();
         loadEpoch++;
-        if (progressView != null && listView != null) {
-            listView.setEmptyView(null);
-        }
+        releaseList();
         super.onFragmentDestroy();
+    }
+
+    private void releaseList() {
+        if (topScroll != null) topScroll.cancel();
+        if (listView != null) listView.setEmptyView(null);
+        topScroll = null;
+        listView = null;
+        progressView = null;
     }
 
     private void observeSession() {
@@ -777,13 +800,17 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
         if (listView != null) {
             listView.setPadding(0, AndroidUtilities.dp(4) + messageCenterTopInset, 0,
                     AndroidUtilities.dp(4) + navigationBarHeight + additionNavigationBarHeight);
+            progressView.setPaddingTop(listView.getPaddingTop());
         }
     }
 
     @Override
     public void onParentScrollToTop() {
-        if (listView != null && listView.canScrollVertically(-1)) {
-            listView.smoothScrollToPosition(0);
+        if (listView != null && !listView.fastScrollAnimationRunning && listView.canScrollVertically(-1)) {
+            listView.stopScroll();
+            if (listView.getItemAnimator() != null) listView.getItemAnimator().endAnimations();
+            topScroll.setScrollDirection(RecyclerAnimationScrollHelper.SCROLL_DIRECTION_UP);
+            topScroll.scrollToPosition(0, 0, false, true);
         }
     }
 
@@ -832,6 +859,11 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
     }
 
     private class ChannelAdapter extends RecyclerListView.SelectionAdapter {
+
+        @Override
+        public long getItemId(int position) {
+            return getItemViewType(position) == TYPE_CHANNEL ? channels.get(position).getId() : RecyclerView.NO_ID;
+        }
 
         @NonNull
         @Override
