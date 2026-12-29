@@ -10,10 +10,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          persist-credentials: false
+      # The subtree's .gitmodules is not at the root. Avoid checkout's recursive
+      # credential cleanup and keep full history for scripts/telegram-deps.sh.
+      - name: Fetch the public source without credentials
+        run: |
+          sudo mkdir -p /home/user/{workspace,Android}
+          sudo chown "$USER" /home/user/{workspace,Android}
+          git clone --no-checkout --single-branch --branch main "https://github.com/$GITHUB_REPOSITORY.git" /home/user/workspace/repo
+          git -C /home/user/workspace/repo checkout --detach "$GITHUB_SHA"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -23,9 +27,6 @@ jobs:
           packages: 'platforms;android-36 build-tools;36.0.0 ndk;27.2.12479018 ndk;28.2.13676358 cmake;3.22.1 platform-tools'
       - name: Match the orb paths embedded in Debug information
         run: |
-          sudo mkdir -p /home/user/{workspace,Android}
-          sudo chown "$USER" /home/user/{workspace,Android}
-          cp -a . /home/user/workspace/repo
           sudo mv "$ANDROID_HOME" /home/user/Android/Sdk
           echo 'ANDROID_HOME=/home/user/Android/Sdk' >> "$GITHUB_ENV"
           echo 'ANDROID_SDK_ROOT=/home/user/Android/Sdk' >> "$GITHUB_ENV"
