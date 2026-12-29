@@ -41,7 +41,7 @@ import org.robolectric.shadows.ShadowToast
 import org.telegram.messenger.ApplicationLoader
 import org.telegram.ui.ActionBar.AlertDialog
 import org.telegram.ui.Cells.SettingsSearchCell
-import org.telegram.ui.Components.FragmentSearchField
+import org.telegram.ui.Components.ProfileGooeyView
 import org.telegram.ui.MainTabsLayout
 
 /**
@@ -101,6 +101,7 @@ internal class SettingsTabTest {
     }
 
     @Test
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
     fun settingsSearchShowsLivePathsAndLocatesActionsWithoutRunningThem() {
         val shell = harness.bootApp()
         harness.await("the topic list") { currentFragmentName(shell) == "TopicListFragment" }
@@ -113,15 +114,20 @@ internal class SettingsTabTest {
         fun results() = viewsUnder(list()).filterIsInstance<SettingsSearchCell>()
         fun settleResults() {
             harness.layoutApp()
-            harness.idleClock(400) // UniversalRecyclerView animates removed rows after layout.
+            harness.idleClock(600) // Let the header transition and removed rows settle.
             harness.layoutApp()
         }
+        val settings = harness.visibleFragment() as SettingsFragment
+        val bar = checkNotNull(settings.simpleActionBar)
+        val avatar = viewsUnder(settings.fragmentView).filterIsInstance<ProfileGooeyView>().single()
         fun query(text: String) {
-            list().scrollToPosition(0)
-            harness.layoutApp()
-            val field = viewsUnder(list()).filterIsInstance<FragmentSearchField>().single()
-            field.editText.requestFocus()
-            field.editText.setText(text)
+            if (!bar.isSearchFieldVisible) {
+                tapCenter(viewsUnder(bar).single { it.contentDescription == "搜索设置" })
+                settleResults()
+                assertTrue("the search button opens the editor", bar.isSearchFieldVisible)
+                assertTrue("the editor takes focus on opening", bar.searchField.isFocused)
+            }
+            bar.setSearchFieldText(text)
             settleResults()
         }
         fun select(label: String) {
@@ -130,8 +136,28 @@ internal class SettingsTabTest {
             settleResults()
         }
 
+        harness.renderApp("settings-search-start")
+        for (word in listOf("linux", "linux.do settings search across the entire title bar")) {
+            query(word)
+            assertFalse(avatar.isShown)
+            assertEquals(word, bar.searchField.text.toString())
+            if (word == "linux") assertTrue(results().isNotEmpty())
+            harness.renderApp(if (word == "linux") "settings-search-linux" else "settings-search-long")
+            val clear = org.telegram.messenger.LocaleController.getString(org.telegram.messenger.R.string.ClearButton)
+            tapCenter(viewsUnder(bar).single { it.contentDescription == clear && it.isShown })
+            settleResults()
+            assertEquals("", bar.searchField.text.toString())
+            assertTrue(bar.isSearchFieldVisible && bar.searchField.isFocused)
+            assertTrue(results().isEmpty() && "外观" in rowTexts())
+        }
+        harness.renderApp("settings-search-cleared")
+        tapCenter(bar.backButton)
+        settleResults()
+        assertSame(settings, harness.visibleFragment())
+        assertFalse(bar.isSearchFieldVisible || bar.searchField.isFocused)
+        assertTrue(avatar.isShown)
         query("d")
-        val editor = viewsUnder(list()).filterIsInstance<FragmentSearchField>().single().editText
+        val editor = bar.searchField
         assertTrue("the first result refresh keeps keyboard focus", editor.isFocused)
         editor.append("oh")
         settleResults()
@@ -149,11 +175,14 @@ internal class SettingsTabTest {
         settleResults()
         assertFalse(list().canScrollVertically(-1))
         assertTrue(results().isEmpty() && "外观" in rowTexts())
-        val settings = harness.visibleFragment() as SettingsFragment
         assertFalse(settings.onBackPressed(false))
         assertTrue(editor.isFocused)
-        assertFalse(settings.onBackPressed(true))
+        back()
+        settleResults()
+        assertSame(settings, harness.visibleFragment())
+        assertFalse(bar.isSearchFieldVisible)
         assertFalse(editor.isFocused)
+        assertTrue(avatar.isShown && !list().canScrollVertically(-1))
         harness.renderApp("settings-search-restored")
         query("doh")
         select("DoH 解析")
@@ -718,8 +747,10 @@ internal class SettingsTabTest {
         harness.idleClock(600)
         harness.layoutApp()
         val settings = currentFragment(shell) as SettingsFragment
-        val editor = viewsUnder(settings.fragmentView).filterIsInstance<FragmentSearchField>().single().editText
-        editor.requestFocus()
+        val bar = checkNotNull(settings.simpleActionBar)
+        tapCenter(viewsUnder(bar).single { it.contentDescription == "搜索设置" })
+        harness.await("the standalone search editor") { bar.isSearchFieldVisible && bar.searchField.isFocused }
+        val editor = bar.searchField
         editor.setText("doh")
         harness.layoutApp()
         harness.idleClock(400)
@@ -728,6 +759,8 @@ internal class SettingsTabTest {
         assertTrue(editor.isFocused)
         harness.renderApp("settings-standalone-search-preview")
         back()
+        harness.idleClock(500)
+        harness.layoutApp()
         assertSame(settings, currentFragment(shell))
         assertTrue(editor.text.isNullOrEmpty())
         assertFalse(editor.isFocused)
@@ -906,6 +939,21 @@ internal class SettingsTabTest {
     private fun back() {
         (harness.activity as NativeDoActivity).onBackPressed()
         harness.idle()
+    }
+
+    private fun tapCenter(view: View) {
+        harness.drawApp()
+        assertTrue("the tapped control is visible", view.isShown && view.width > 0 && view.height > 0)
+        val location = IntArray(2)
+        view.getLocationInWindow(location)
+        val start = android.os.SystemClock.uptimeMillis()
+        for (action in intArrayOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP)) {
+            val event = android.view.MotionEvent.obtain(start, android.os.SystemClock.uptimeMillis(), action,
+                location[0] + view.width / 2f, location[1] + view.height / 2f, 0)
+            harness.activity.dispatchTouchEvent(event)
+            event.recycle()
+            harness.idle()
+        }
     }
 
     private fun tapTab(index: Int) {

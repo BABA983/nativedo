@@ -5,12 +5,13 @@ import android.content.Context;
 import android.content.pm.PackageInfo;
 import android.graphics.Canvas;
 import android.os.Bundle;
-import android.text.Editable;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
@@ -26,9 +27,9 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.ImageLocation;
 import org.telegram.messenger.browser.Browser;
-import org.telegram.messenger.utils.TextWatcherImpl;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.ActionBar;
+import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
@@ -38,7 +39,6 @@ import org.telegram.ui.Components.AlertsCreator;
 import org.telegram.ui.Components.AvatarDrawable;
 import org.telegram.ui.Components.BackupImageView;
 import org.telegram.ui.Components.CubicBezierInterpolator;
-import org.telegram.ui.Components.FragmentSearchField;
 import org.telegram.ui.Components.IconBackgroundColors;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.ProfileGooeyView;
@@ -164,7 +164,7 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
 
     private FrameLayout contentView;
     private UniversalRecyclerView listView;
-    private FragmentSearchField searchField;
+    private ActionBarMenuItem searchItem;
     /** Upstream's fading band under the header, made from the fragment's own glass factory. */
     private View actionBarFadeView;
     private FrameLayout topView;
@@ -201,8 +201,8 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
                 if (contentView != null) {
                     contentView.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundGray));
                 }
-                if (searchField != null) {
-                    searchField.updateColors();
+                if (searchItem != null) {
+                    searchItem.updateColor();
                 }
                 if (listView != null && listView.adapter != null) {
                     listView.adapter.update(false);
@@ -319,15 +319,29 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
         contentView.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
 
         if (!networkOnly) {
-            searchField = new FragmentSearchField(context, resourceProvider);
-            searchField.editText.setHint("搜索设置");
-            searchField.editText.addTextChangedListener(new TextWatcherImpl() {
+            searchItem = simpleActionBar.createMenu().addItem(0,
+                    org.telegram.messenger.R.drawable.outline_header_search, resourceProvider).setIsSearchField(true);
+            searchItem.setSearchFieldHint("搜索设置");
+            searchItem.setActionBarMenuItemSearchListener(new ActionBarMenuItem.ActionBarMenuItemSearchListener() {
                 @Override
-                public void afterTextChanged(Editable s) {
-                    if (!viewsAlive || searchField == null || searchField.editText.getText() != s) return;
-                    // Diff the rows so the focused editor stays attached between keystrokes.
+                public void onSearchExpand() {
+                    avatarGooey.setVisibility(View.GONE);
+                    updateProfileQrButton();
+                    updateActionBarVisible(false, true);
+                }
+
+                @Override
+                public void onSearchCollapse() {
+                    avatarGooey.setVisibility(View.VISIBLE);
+                    updateProfileQrButton();
+                    simpleActionBar.setSearchFieldText("");
+                }
+
+                @Override
+                public void onTextChanged(EditText editText) {
+                    if (!viewsAlive || editText != simpleActionBar.getSearchField()) return;
                     listView.stopScroll();
-                    listView.adapter.update(true);
+                    listView.adapter.update(false);
                     listView.layoutManager.scrollToPositionWithOffset(0, 0);
                 }
             });
@@ -462,7 +476,7 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
     public void clearViews() {
         viewsAlive = false;
         updateCheck = null;
-        searchField = null;
+        searchItem = null;
         AndroidUtilities.cancelRunOnUIThread(refreshDohStatus);
         stopSessionObservation();
         super.clearViews();
@@ -558,7 +572,7 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
         if (simpleActionBar == null) {
             return;
         }
-        if (!hasMainTabs) {
+        if (!hasMainTabs || simpleActionBar.isSearchFieldVisible()) {
             simpleActionBar.setBackButtonImage(org.telegram.messenger.R.drawable.ic_ab_back);
             simpleActionBar.setBackButtonContentDescription(
                     org.telegram.messenger.LocaleController.getString(
@@ -639,7 +653,12 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
                 120, 120, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 0, 23 - 12, 0, 0));
         topView.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> updateAvatarHide());
 
-        avatarGooey = new ProfileGooeyView(context);
+        avatarGooey = new ProfileGooeyView(context) {
+            @Override
+            public boolean dispatchTouchEvent(MotionEvent event) {
+                return false;
+            }
+        };
         avatarContainer = new FrameLayout(context);
         avatarContainer.setPivotX(0);
         avatarContainer.setPivotY(0);
@@ -692,7 +711,7 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
      * the list scrolls it up, the way upstream's SettingsActivity does.
      */
     private void updateAvatarHide() {
-        if (avatarGooey == null || avatarContainer == null || avatarTouchView == null) {
+        if (simpleActionBar == null || avatarGooey == null || avatarContainer == null || avatarTouchView == null) {
             return;
         }
         float y = avatarTouchView.getHeight() / 2f;
@@ -740,7 +759,7 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
 
     /** The list does not stop with the avatar half hidden: it scrolls on to the shown or hidden avatar. */
     private void snapAvatarHide() {
-        if (avatarGooey == null || avatarHideShown <= 0 || avatarHideShown >= 1) {
+        if (!viewsAlive || simpleActionBar.isSearchFieldVisible() || avatarHideShown <= 0 || avatarHideShown >= 1) {
             return;
         }
         if (avatarHideShown >= 0.5f) {
@@ -858,18 +877,18 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
                     + "或返回后改用“浏览器授权登录”。"));
             return;
         }
-        if (searchField == null) return; // The detached adapter may still receive a theme refresh.
-        String query = searchField.editText.getText().toString().trim().toLowerCase(Locale.ROOT);
-        items.add(query.isEmpty() ? UItem.asCustomShadow(topView, HEADER_HEIGHT_DP)
-                : UItem.asSpace(ActionBar.getCurrentActionBarHeight()));
-        items.add(UItem.asCustom(searchField, 48));
-        items.add(UItem.asShadow(null));
-
-        if (!query.isEmpty()) {
-            ArrayList<UItem> rows = new ArrayList<>();
-            fillSettingsRows(rows, context);
-            addSearchResults(items, rows, query);
-            return;
+        if (searchItem == null) return; // The detached adapter may still receive a theme refresh.
+        if (simpleActionBar.isSearchFieldVisible()) {
+            items.add(UItem.asSpace(ActionBar.getCurrentActionBarHeight()));
+            String query = simpleActionBar.getSearchField().getText().toString().trim().toLowerCase(Locale.ROOT);
+            if (!query.isEmpty()) {
+                ArrayList<UItem> rows = new ArrayList<>();
+                fillSettingsRows(rows, context);
+                addSearchResults(items, rows, query);
+                return;
+            }
+        } else {
+            items.add(UItem.asCustomShadow(topView, HEADER_HEIGHT_DP));
         }
         fillSettingsRows(items, context);
         if (debugTools != null && debugTools.isAvailable()) {
@@ -1009,23 +1028,21 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
 
     @Override
     public boolean onBackPressed(boolean invoked) {
-        if (viewsAlive && searchField != null
-                && (searchField.editText.length() > 0 || searchField.editText.isFocused())) {
-            if (invoked) clearSearch();
+        if (viewsAlive && simpleActionBar.isSearchFieldVisible()) {
+            if (invoked) simpleActionBar.closeSearchField();
             return false;
         }
         return super.onBackPressed(invoked);
     }
 
-    private void clearSearch() {
-        AndroidUtilities.hideKeyboard(searchField.editText);
-        searchField.editText.clearFocus();
-        searchField.editText.setText("");
+    @Override
+    public boolean isSwipeBackEnabled(MotionEvent event) {
+        return (!viewsAlive || !simpleActionBar.isSearchFieldVisible()) && super.isSwipeBackEnabled(event);
     }
 
     private void selectResult(SearchResult result) {
-        if (!viewsAlive || searchField == null) return;
-        clearSearch();
+        if (!viewsAlive || !simpleActionBar.isSearchFieldVisible()) return;
+        simpleActionBar.closeSearchField();
         int position = listView.findPositionByItemId(result.guid);
         if (position < 0) return;
         UItem row = listView.adapter.getItem(position);
@@ -1244,7 +1261,7 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
      */
     private void updateActionBarVisible(boolean force, boolean animated) {
         final boolean visible;
-        if (networkOnly) {
+        if (networkOnly || simpleActionBar.isSearchFieldVisible()) {
             visible = true;
         } else if (listView.getChildCount() > 0) {
             final View firstChild = listView.getChildAt(0);
