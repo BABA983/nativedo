@@ -430,12 +430,11 @@ internal class BookmarksTest {
         val shifted = list.findViewHolderForAdapterPosition(1)!!.itemView
         assertTrue(shifted.createAccessibilityNodeInfo().contentDescription.toString().startsWith("书签 3"))
 
-        harness.await("every other bookmark") {
+        harness.await("every other bookmark and the empty final page") {
             list.scrollToPosition(rowCount() - 1)
             harness.layoutApp()
-            rowCount() == 24
+            site.queriesFor("u/baba/bookmarks.json").any { "page=2" in it } && rowCount() == 24
         }
-        harness.idleClock(300)
         assertEquals("the list ends there", 24, rowCount())
         list.scrollToPosition(23)
         harness.layoutApp()
