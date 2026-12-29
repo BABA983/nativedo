@@ -190,10 +190,7 @@ jobs:
         # `.so` is copied from anywhere.
         run: scripts/telegram-deps.sh
 
-      - name: Hook guard (upstream stays pristine)
-        # Fails on any non-hook edit under apps/android/telegram, so a render,
-        # measurement or gesture change shows up here instead of silently
-        # entering the subtree.
+      - name: Check UI reuse against the pinned Telegram source
         run: scripts/telegram-hook-guard.sh
 
       - name: NativeDo lint (layering, cookies, licences, contracts, links)

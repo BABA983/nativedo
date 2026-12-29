@@ -2,10 +2,15 @@
 
 A native linux.do (Discourse) client that runs Telegram's Android UI without Telegram's service.
 
-- Our code is `apps/android/nativedo`. `apps/android/telegram` is pinned upstream: the only edits allowed
-  there are one-line `NativeDoHooks` calls.
-- Before building UI, find how upstream does it in the pinned source and reuse that component, with its
-  lifecycle. Do not redraw or wrap it.
+- In `apps/android/telegram`, find the largest UI unit that works without Telegram services. Reuse its
+  layout, gestures, animations and lifecycle instead of redrawing it or copying a page.
+- Compose public components directly in `apps/android/nativedo`. Use one-line `NativeDoHooks` calls for host access.
+- If neither works, expose only the needed private UI method as `protected final` or `public final`
+  (`static` stays static). Append `// NativeDo: reuse <reason>` to its declaration. Keep its body unchanged.
+- Keep business logic outside the pinned subtree. Never bypass access with reflection or require a Telegram
+  account, network stack or database.
+- Isolate each upstream change in a reversible commit. Run the hook guard and affected tests; check the
+  upstream canary before upgrading the pin.
 - linux.do decides permissions and content. A Cloudflare challenge is not a logout. Never replay a write
   automatically, and never log cookies, tokens or request and response bodies.
 - Test the shipped screen with `UpstreamUiHarness` and `FakeDiscourseSite`. Name the failure modes before

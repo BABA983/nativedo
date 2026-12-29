@@ -62,13 +62,12 @@ jobs:
           set -euo pipefail
           old_pin="$(PYTHONPATH=scripts python3 -c 'from pathlib import Path; from telegramlib import subtree_pin; print(subtree_pin(Path(".")))')"
           branch="$(git ls-remote --symref https://github.com/DrKLO/Telegram.git HEAD \
-            | awk '/^ref:/ { sub("refs/heads/", "", $2); print $2; exit }')"
+            | awk '/^ref:/ { sub("refs/heads/", "", $2); print $2 }')"
           test -n "$branch"
           # Upstream stopped tagging releases after 11.4.2; each release is a commit
           # on the default branch whose subject is `update to <version> (<build>)`.
           release="$(gh api "repos/DrKLO/Telegram/commits?sha=$branch&per_page=100" \
-            --jq '.[] | select(.commit.message | test("^update to [0-9]+\\.[0-9]+")) | [.sha, (.commit.message | split("\n")[0])] | @tsv' \
-            | head -n 1)"
+            --jq '[.[] | select(.commit.message | test("^update to [0-9]+\\.[0-9]+"))][0] // empty | [.sha, (.commit.message | split("\n")[0])] | @tsv')"
           if [ -z "$release" ]; then
             echo "::error::no 'update to <version>' release commit in the last 100 upstream commits"
             exit 1
@@ -134,20 +133,9 @@ jobs:
           NEW_SHA: ${{ steps.upstream.outputs.sha }}
         run: |
           set -euo pipefail
-          # The canary merge is now the pin, and its tree already carries our hooks,
-          # so a diff against it is empty. Build the pure upstream tree under the
-          # prefix and diff against that: every remaining difference must be an
-          # allowed one-line hook callsite.
-          export GIT_INDEX_FILE="$RUNNER_TEMP/canary-index"
-          rm -f "$GIT_INDEX_FILE"
-          git read-tree --empty
-          git read-tree --prefix=apps/android/telegram/ "$NEW_SHA^{tree}"
-          tree="$(git write-tree)"
-          base="$(printf 'canary base: upstream %s\n' "$NEW_SHA" | git commit-tree "$tree")"
-          rm -f "$GIT_INDEX_FILE"
-          unset GIT_INDEX_FILE
-          echo "base=$base" >> "$GITHUB_OUTPUT"
-          scripts/telegram-hook-guard.sh --base "$base" | tee guard.log
+          # Check that the guard's squash snapshot is exactly the candidate tree.
+          test "$(git rev-parse HEAD^2^{tree})" = "$(git rev-parse "$NEW_SHA^{tree}")"
+          scripts/telegram-hook-guard.sh | tee guard.log
 
       - name: Materialize the new pin's dependency trees
         if: steps.merge.outputs.result == 'clean' && steps.guard.outcome == 'success'
@@ -191,6 +179,19 @@ jobs:
             :nativedo:extractDebugUnitTestJavaRes \
             --console=plain 2>&1 | tee compile.log
 
+      - name: Exercise Telegram UI integration
+        id: behavior
+        if: steps.compile.outcome == 'success'
+        run: |
+          ./apps/android/telegram/gradlew -p apps/android/telegram :nativedo:testDebugUnitTest \
+            -Pnativedo.test.maxHeapSize=3g --console=plain \
+            --tests '*ReadProgressTest.avatarPreview*' \
+            --tests '*PostListViewTest' \
+            --tests '*PostMenuTest.severalPostsArePickedAndCopiedInTheTopicsOrder' \
+            --tests '*ComposerToolsIntegrationTest.theReplyCapsuleOpensSiteEmojiAndBackKeepsTheTopic' \
+            --tests '*ProfileTransitionTest.aCancelledFlightDrawsTheTopicsHeaderAgain' \
+            --tests '*ProfileScreenTest.tappingTheAvatarExpandsThenOpensAndLandscapeUsesTheSmallSource'
+
       - uses: actions/cache/save@v4
         if: success() && steps.compile.outcome == 'success' && steps.gradle-cache.outputs.cache-hit != 'true'
         with:
@@ -210,6 +211,7 @@ jobs:
           BRANCH: ${{ steps.merge.outputs.branch }}
           GUARD: ${{ steps.guard.outcome }}
           COMPILE: ${{ steps.compile.outcome }}
+          BEHAVIOR: ${{ steps.behavior.outcome }}
         run: |
           {
             echo "## Upstream Telegram canary"
@@ -223,6 +225,7 @@ jobs:
             echo "| Test-merge | ${MERGE:-not run}${BRANCH:+ (\`$BRANCH\`)} |"
             echo "| Hook guard | ${GUARD:-not run} |"
             echo "| Compile gate | ${COMPILE:-not run} |"
+            echo "| UI integration | ${BEHAVIOR:-not run} |"
             echo
             echo "The canary only reports: no branch was pushed and \`main\` was not touched."
           } >> "$GITHUB_STEP_SUMMARY"

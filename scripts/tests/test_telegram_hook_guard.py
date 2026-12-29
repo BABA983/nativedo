@@ -37,6 +37,27 @@ requires_history = unittest.skipUnless(
 class JavaHunkAnalysisTest(unittest.TestCase):
     """Every allowed shape, and the render edit that must not pass."""
 
+    def test_ui_reuse_only_opens_the_existing_method(self) -> None:
+        old = "private void drawReply(Canvas c) {"
+        marker = " // NativeDo: reuse the reply indicator"
+        opened = "protected final void drawReply(Canvas c) {"
+        self.assertEqual([], guard.analyze_java_hunks(CHAT, [([opened + marker], [old])]))
+        static = (["public static int size() {" + marker], ["private static int size() {"])
+        self.assertEqual([], guard.analyze_java_hunks(CHAT, [static]))
+        # A separate edit deeper in the method cannot strip a condition.
+        hunks = [([opened + marker], [old]), ([], ["if (hidden) return;"])]
+        self.assertTrue(guard.analyze_java_hunks(CHAT, hunks))
+        for path, before, after in [
+            (CHAT, old, opened),
+            (CHAT, old, "public void drawReply(Canvas c) {" + marker),
+            (CHAT, old, "public final void drawReply() {" + marker),
+            (CHAT, old, opened + " invalidate();" + marker),
+            (CHAT, "private int x;", "public final int x;" + marker),
+            (CHAT.replace("/ui/", "/messenger/"), old, opened + marker),
+        ]:
+            with self.subTest(path=path, after=after):
+                self.assertTrue(guard.analyze_java_hunks(path, [([after], [before])]))
+
     def test_hook_import_is_allowed(self) -> None:
         hunks = [(["import " + HOOK + ";"], [])]
         self.assertEqual([], guard.analyze_java_hunks("X.java", hunks))
@@ -282,6 +303,21 @@ class GuardEndToEndTest(unittest.TestCase):
         self._inject_after_method("        canvas.drawRect(0, 0, 1, 1, null);\n")
         report = guard.check(self.tmp)
         self.assertTrue(report.errors, "guard must reject a raw render edit")
+
+    def test_subtree_merge_cannot_hide_a_render_edit(self) -> None:
+        # A clean worktree after an upgrade can still contain a bad conflict resolution.
+        self._inject_after_method("        invalidate();\n")
+        git = ["git", "-C", str(self.tmp), "-c", "user.name=Test", "-c", "user.email=test@example.com"]
+        subprocess.run([*git, "add", CHAT], check=True)
+        tree = subprocess.check_output([*git, "write-tree"], text=True).strip()
+        pin = telegramlib.subtree_base_commit(self.tmp)
+        squash = subprocess.check_output([*git, "rev-parse", pin + "^2"], text=True).strip()
+        merge = subprocess.check_output([
+            *git, "commit-tree", tree, "-p", "HEAD", "-p", squash,
+            "-m", f"Merge commit '{squash}' as '{telegramlib.SUBTREE_PREFIX}'",
+        ], text=True).strip()
+        subprocess.run([*git, "update-ref", "HEAD", merge], check=True)
+        self.assertTrue(any("invalidate();" in e for e in guard.check(self.tmp).errors))
 
     def test_allowed_hook_line_passes_the_guard(self) -> None:
         self._inject_after_method(

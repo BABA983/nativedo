@@ -25,8 +25,7 @@ from typing import List, NamedTuple, Optional
 
 # Repo-relative prefix the upstream subtree lives at.
 SUBTREE_PREFIX = "apps/android/telegram"
-# Upstream's house package for the one-line hooks; every allowed upstream edit
-# mentions it.
+# NativeDo's host hooks inside the upstream build.
 HOOKS_PACKAGE = "io.github.baba983.nativedo.hooks"
 # A per-dependency stamp written next to the materialized tree, so a warm
 # checkout proves it already has the pinned content without touching the

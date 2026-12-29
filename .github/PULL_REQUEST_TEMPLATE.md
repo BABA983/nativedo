@@ -13,7 +13,7 @@
 ## Checklist
 
 - [ ] I read `AGENTS.md`.
-- [ ] Our code stays in `apps/android/nativedo`; the Telegram subtree is unchanged except for allowed `NativeDoHooks` call sites.
+- [ ] Any Telegram subtree changes follow `AGENTS.md` and can be reverted independently.
 - [ ] No credentials, cookies, tokens, signing keys or real personal data are included.
 - [ ] Fixtures are synthetic and contracts are updated with the behavior they describe.
 - [ ] I ran the affected checks and reported the result above.

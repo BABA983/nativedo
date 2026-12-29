@@ -1,16 +1,8 @@
 #!/usr/bin/env python3
-"""telegram-hook-guard: keep `apps/android/telegram` pristine except for hooks.
+"""Check NativeDo's changes against the pure Telegram squash snapshot.
 
-`apps/android/telegram` is a `git subtree` of upstream Telegram. Our client
-talks to upstream through exactly one seam, the class
-`io.github.baba983.nativedo.hooks.NativeDoHooks`; each upstream file touches it
-with a single call (and `RichEditor` also carries the one import). Rendering,
-gesture, measurement, recycling and animation stay upstream's own code.
-
-This guard diffs the subtree against its pinned `git subtree` merge commit
-(found in git history, never assumed from the README or a committed manifest)
-and fails when an upstream file changed in any other way. Allowed, exactly:
-
+  * a marked access change to an existing UI method without changing its
+    signature, implementation or ability to be overridden;
   * upstream Java under `TMessagesProj/src/main/java/**` where every added line is
     a *minimal* hook callsite — importing the hooks class, a bare call, a call
     returned or assigned, or an `if` whose condition is the hook call and whose
@@ -188,7 +180,7 @@ def _removal_explained(code: str, hook_codes: List[str]) -> bool:
     """
     stripped = code.strip()
     if stripped in _SCAFFOLD or _IF_LINE_RE.match(stripped):
-        return True
+        return bool(hook_codes)
     identifiers = _identifiers(code)
     if not identifiers:
         kind = re.match(r"(return|break|continue)\b", stripped)
@@ -226,6 +218,24 @@ def parse_hunks(diff_text: str) -> List[Tuple[List[str], List[str]]]:
     return [(a, r) for a, r in hunks if a or r]
 
 
+def _ui_access_change(path: str, added: List[str], removed: List[str]) -> bool:
+    if not path.startswith(JAVA_ROOT + "org/telegram/ui/") or len(added) != 1 or len(removed) != 1:
+        return False
+    # Only a complete declaration, never a field, constructor or inline body.
+    method = re.fullmatch(
+        r"(\s*)private (static )?(final )?([\w$.<>\[\],?]+ [\w$]+\([^;{}]*\) \{)",
+        removed[0],
+    )
+    if not method:
+        return False
+    indent, static, final, signature = method.groups()
+    modifiers = (static + (final or "")) if static else "final "
+    declaration, _, reason = added[0].partition(" // NativeDo: reuse ")
+    return bool(reason.strip()) and "\\" not in reason and declaration in (
+        f"{indent}{access} {modifiers}{signature}" for access in ("protected", "public")
+    )
+
+
 def analyze_java_hunks(
     path: str,
     hunks: List[Tuple[List[str], List[str]]],
@@ -233,6 +243,8 @@ def analyze_java_hunks(
 ) -> List[str]:
     problems: List[str] = []
     for index, (added, removed) in enumerate(hunks):
+        if _ui_access_change(path, added, removed):
+            continue
         added_norm = {_normalize(ln) for ln in added}
         removed_norm = {_normalize(ln) for ln in removed}
         hook_codes = [_code(ln) for ln in added if HOOK_CALL_RE.search(ln)]
@@ -308,9 +320,10 @@ def analyze_build_hunks(path: str, hunks: List[Tuple[List[str], List[str]]]) -> 
     return problems
 
 
-def _git(root: Path, args: List[str]) -> str:
+def _git(root: Path, args: List[str], *, stdin: Optional[str] = None) -> str:
     proc = subprocess.run(
         ["git", "-C", str(root), *args],
+        input=stdin,
         capture_output=True,
         text=True,
     )
@@ -325,13 +338,20 @@ def _single_file_diff(root: Path, base: str, path: str) -> str:
 
 def check(root: Path, base: Optional[str] = None) -> Report:
     report = Report()
-    commit = base or subtree_base_commit(root)
-    # Validates the commit actually carries the subtree (a wrong pin fails here).
-    gitlinks = {path for path, _sha in pinned_gitlinks(root, commit)}
+    pin = base or subtree_base_commit(root)
+    gitlinks = {path for path, _sha in pinned_gitlinks(root, pin)}
+    baseline = pin
+    if base is None:
+        # The merge already includes local edits. Its second parent is the pure
+        # squash; prefix that tree without touching the checkout or Git index.
+        baseline = _git(root, ["rev-parse", f"{pin}^2^{{tree}}"]).strip()
+        for name in reversed(SUBTREE_PREFIX.split("/")):
+            baseline = _git(root, ["mktree"], stdin=f"040000 tree {baseline}\t{name}\n").strip()
 
     name_status = _git(
-        root, ["diff", "--name-status", "--no-renames", commit, "--", SUBTREE_PREFIX]
+        root, ["diff", "--name-status", "--no-renames", baseline, "--", SUBTREE_PREFIX]
     )
+    report.info(f"{len(name_status.splitlines())} tracked differences from the upstream baseline")
     for line in name_status.splitlines():
         parts = line.split("\t")
         if len(parts) < 2:
@@ -353,13 +373,13 @@ def check(root: Path, base: Optional[str] = None) -> Report:
         if _is_ours(path):
             continue
         if _is_build_file(path):
-            hunks = parse_hunks(_single_file_diff(root, commit, path))
+            hunks = parse_hunks(_single_file_diff(root, baseline, path))
             report.errors.extend(analyze_build_hunks(path, hunks))
         elif _is_upstream_java(path):
-            hunks = parse_hunks(_single_file_diff(root, commit, path))
+            hunks = parse_hunks(_single_file_diff(root, baseline, path))
             # The pinned text names the methods a hook guard block may hand off
             # to; a file may only call a method it (upstream) declares.
-            file_text = _git(root, ["show", f"{commit}:{path}"])
+            file_text = _git(root, ["show", f"{baseline}:{path}"])
             report.errors.extend(analyze_java_hunks(path, hunks, file_text))
         else:
             report.error(f"upstream file changed outside the hook seam: {path}")

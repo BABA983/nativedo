@@ -6,9 +6,8 @@ target; iOS is a scaffold.
 ## Before you start
 
 - Read [AGENTS.md](AGENTS.md) and [docs/code-layout.md](docs/code-layout.md).
-- Keep our code in `apps/android/nativedo`. The `apps/android/telegram` subtree is
-  pinned upstream code: do not edit it except for the narrow `NativeDoHooks` call
-  sites described in AGENTS.md.
+- Keep our code in `apps/android/nativedo`. Follow [AGENTS.md](AGENTS.md) for the
+  allowed changes to the pinned `apps/android/telegram` subtree.
 - Never commit credentials, cookies, tokens, signing keys, real profile captures or
   other personal data. Fixtures must be synthetic; use `example.com` addresses and
   RFC 5737 documentation IP ranges.
