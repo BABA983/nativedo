@@ -124,6 +124,17 @@ class ArticleReader private constructor(
             // Resolve bare fragments against this post, not the site's home page. Telegram's
             // own # handler requires a ChatMessageCell and would otherwise consume the tap.
             for (link in doc.select("a[href^=#]")) link.attr("href", "/t/$topicId${link.attr("href")}")
+            if (!draftPreview) {
+                doc.select(".lightbox-wrapper .meta, a.lightbox .meta").remove()
+                val generic = Regex("(?i)image|图片|.*\\.(?:png|jpe?g|webp|gif|avif|svg)")
+                for ((index, link) in doc.select("a.lightbox").withIndex()) {
+                    val image = link.selectFirst("img") ?: continue
+                    val source = DiscourseImageBridge.originalSource(image, base) ?: continue
+                    val caption = sequenceOf(image.attr("alt"), link.attr("title"), image.attr("title"))
+                        .map { it.trim() }.firstOrNull { it.isNotEmpty() && !generic.matches(it) }
+                    link.attr("href", source).text("［${caption ?: "图 ${index + 1}"} · 查看原图］")
+                }
+            }
             for (image in doc.select("img")) image.replaceWith(TextNode(image.attr("alt").ifBlank { "［图片］" }))
             if (!draftPreview) DiscourseDates.localize(doc.body())
             for (wrapper in doc.select("span, div")) {

@@ -141,6 +141,25 @@ internal class ArticleReaderHostTest {
             part.y + (part.layout.getLineTop(line) + part.layout.getLineBottom(line)) / 2f)
     }
 
+    @Test fun readerLinksEachChartOnceWithoutLightboxFileDetails() {
+        openReader(topic("""
+            <p>年度统计</p>
+            <div class="lightbox-wrapper"><a class="lightbox" href="/uploads/chart.png">
+            <img src="/small.png" alt="image"><div class="meta"><span class="filename">image</span>2770×1400 232 KB</div></a></div>
+            <div class="lightbox-wrapper"><a class="lightbox" href="/uploads/chart2.png">
+            <img src="/small2.png" alt="八月访问量"></a><div class="meta">八月访问量 232 KB</div></div>
+            <p>${"本月统计按日汇总，图中包含每日访问量和新增用户数。".repeat(24)}</p>
+        """.trimIndent()))
+        harness.renderApp("reader-charts")
+        val text = layout().joinedText.toString()
+        assertFalse(listOf("image", "2770", "232 KB").any { it in text })
+        assertEquals(1, Regex("八月访问量").findAll(text).count())
+        val links = layout().textBlocks.mapNotNull { it.layout.text as? Spanned }.flatMap {
+            it.getSpans(0, it.length, URLSpan::class.java).map { link -> link.url }
+        }
+        assertEquals(listOf(site.url("uploads/chart.png"), site.url("uploads/chart2.png")), links)
+    }
+
     @Test fun readerLocalizesDatesAndKeepsOnlySafeCodeLanguagesAfterCleaning() {
         openReader(topic("<p><span class='discourse-local-date' data-date='2030-03-04' data-format='YYYY/MM/DD'>fallback</span></p>" +
             "<pre lang='kotlin'><code class='lang-java'>val x = 1\n  next()</code></pre>" +

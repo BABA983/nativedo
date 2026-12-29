@@ -934,7 +934,7 @@ object DiscourseImageBridge {
     private val VERBATIM_TAGS = setOf("pre", "code", "tt", "textarea")
 
     /** Explicit download targets, then responsive candidates; ordinary image links are navigation. */
-    private fun originalSource(image: Element, baseUrl: String): String? {
+    internal fun originalSource(image: Element, baseUrl: String): String? {
         val lightbox = image.parents().firstOrNull { it.tagName() == "a" && it.hasClass("lightbox") }
         val hints = listOf(image.attr("data-download-href"),
             lightbox?.attr("data-download-href").orEmpty(), lightbox?.attr("href").orEmpty())
@@ -1225,15 +1225,15 @@ object DiscourseImageBridge {
     }
 
     /** What one post image's fetch ended as. */
-    enum class PhotoDownload {
+    sealed interface PhotoDownload {
         /** The picture the block draws is on disk. */
-        Stored,
+        data object Stored : PhotoDownload
 
-        /** The site refused the request, or the transfer broke, with nothing left to draw. */
-        Failed,
+        /** Never forward a response body, URL or exception message to the screen. */
+        data class Failed(val reason: String) : PhotoDownload
 
         /** The reader stopped it: no half-written file is left, and the block goes back to its button. */
-        Cancelled,
+        data object Cancelled : PhotoDownload
     }
 
     /** All rows sharing a file observe one transfer, including its preview and failed outcome. */
@@ -1392,7 +1392,7 @@ object DiscourseImageBridge {
 
             PhotoDownload.Cancelled -> postPhotoNotification(NotificationCenter.fileLoadFailed, name, 1)
 
-            PhotoDownload.Failed -> postPhotoNotification(NotificationCenter.fileLoadFailed, name, 0)
+            is PhotoDownload.Failed -> postPhotoNotification(NotificationCenter.fileLoadFailed, name, 0)
         }
         return outcome
     }
@@ -1424,9 +1424,9 @@ object DiscourseImageBridge {
             }
             request.execute().use { response ->
                 if (!response.isSuccessful) {
-                    return@use PhotoDownload.Failed
+                    return@use PhotoDownload.Failed("HTTP ${response.code}")
                 }
-                val body = response.body ?: return@use PhotoDownload.Failed
+                val body = response.body ?: return@use PhotoDownload.Failed("响应为空")
                 val total = body.contentLength()
                 body.byteStream().use { input ->
                     staged.outputStream().use { output ->
@@ -1450,9 +1450,9 @@ object DiscourseImageBridge {
                 }
                 when {
                     cancelled.get() -> PhotoDownload.Cancelled
-                    !decodablePhoto(staged) -> PhotoDownload.Failed
+                    !decodablePhoto(staged) -> PhotoDownload.Failed("无法解码图片")
                     installPhoto(staged, targets) -> PhotoDownload.Stored
-                    else -> PhotoDownload.Failed
+                    else -> PhotoDownload.Failed("无法保存图片")
                 }
             }
         } catch (error: Throwable) {
@@ -1460,7 +1460,7 @@ object DiscourseImageBridge {
                 PhotoDownload.Cancelled
             } else {
                 FileLog.e("nativedo: photo transfer failed (${error.javaClass.simpleName})")
-                PhotoDownload.Failed
+                PhotoDownload.Failed("请检查网络和存储空间")
             }
         } finally {
             // A successful install moved this name; every other path removes the private partial.

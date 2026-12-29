@@ -7716,8 +7716,13 @@ public class TopicFragment extends BaseFragment
     private void registerPhotoStarter(PostImage image) {
         String name = DiscourseImageBridge.INSTANCE.photoFileName(image);
         if (photoStarters.containsKey(name)) return;
-        Runnable starter =
-                () -> DiscourseLoader.INSTANCE.fetchPostPhoto(container, image, this::onPhotoBytes);
+        Runnable starter = () -> DiscourseLoader.INSTANCE.fetchPostPhoto(container, image, this::onPhotoBytes, reason -> {
+            if (isFinished || isPaused() || !isLastFragment() || getParentActivity() == null) return;
+            org.telegram.ui.Components.BulletinFactory.of(this).createSimpleBulletin(
+                    org.telegram.messenger.R.raw.chats_infotip, "原图下载失败：" + reason, "重试",
+                    org.telegram.ui.Components.Bulletin.DURATION_PROLONG,
+                    () -> DiscourseImageBridge.INSTANCE.startPhoto(name)).show();
+        });
         DiscourseImageBridge.INSTANCE.registerPhotoStarter(name, starter);
         photoStarters.put(name, starter);
     }

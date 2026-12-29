@@ -10,6 +10,7 @@ import android.view.ViewGroup
 import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
+import io.github.baba983.nativedo.harness.awaitNote
 import io.github.baba983.nativedo.harness.clickMenuItem
 import io.github.baba983.nativedo.harness.contentListOf
 import io.github.baba983.nativedo.harness.contentRowCount
@@ -731,6 +732,7 @@ internal class TopicImageTest {
             harness.drawApp()
             !NativeDoHooks.isFileLoading(name) && buttonStateOf(photoBlockOf(cell)) == 0
         }
+        harness.awaitNote("HTTP 500")
         assertFalse("a Discourse retry must not queue a Telegram datacenter download",
             org.telegram.messenger.FileLoader.getInstance(0).isLoadingFile(name))
 
@@ -747,6 +749,7 @@ internal class TopicImageTest {
         }
         assertTrue("an HTML response must not become a permanently cached broken photo",
             DiscourseImageBridge.localFiles(image).all { !it.exists() })
+        harness.awaitNote("无法解码")
 
         fail.set(false)
         site.serveResponse(path) {
@@ -932,6 +935,48 @@ internal class TopicImageTest {
 
         // Opening the picture asks to see it properly, so that fetches the original as well.
         assertTrue("the preview opens in the viewer", openTheFirstImage())
+        val viewer = PhotoViewer.getInstance()
+        harness.await("the original in the viewer", iterations = 18_000) {
+            harness.drawApp()
+            (field(viewer, "centerImage") as ImageReceiver).bitmap
+                ?.let { it.getPixel(it.width / 2, it.height / 2) == Color.CYAN } == true
+        }
+        viewer.closePhoto(false, false)
+        harness.idleClock(400)
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun aMeteredOriginalRefusalKeepsThePreviewAndOffersRetry() {
+        io.github.baba983.nativedo.settings.MediaDataSettings.setPreviewsOnMobile(ApplicationLoader.applicationContext, true)
+        useNetwork(android.net.ConnectivityManager.TYPE_MOBILE)
+        site.serveResponse(ORIGINAL_PATH) { MockResponse().setResponseCode(403) }
+        harness.bootApp()
+        harness.await("home") { rowCount() == 2 }
+        harness.present(TopicFragment.forTopic(TOPIC_ID, "图表"))
+        harness.await("preview only") {
+            harness.drawApp()
+            laidOutCells().firstOrNull()?.let { photoBlockOf(it).imageReceiver.bitmap } != null
+        }
+        val cell = laidOutCells().first()
+        assertFalse(ORIGINAL_PATH in site.requestPaths)
+        pressPhotoButton(cell)
+        val note = harness.awaitNote("HTTP 403")
+        repeat(40) { harness.frame(); harness.drawApp() }
+        harness.renderApp("photo-metered-refused")
+        assertEquals(0, buttonStateOf(photoBlockOf(cell)))
+        assertEquals(Color.MAGENTA, photoBlockOf(cell).imageReceiver.bitmap.getPixel(10, 10))
+        site.serveResponse(ORIGINAL_PATH) { MockResponse().setHeader("Content-Type", "image/png")
+            .setBody(Buffer().write(solidPng(1600, 900, Color.CYAN))) }
+        (note.layout as org.telegram.ui.Components.Bulletin.ButtonLayout).button.performClick()
+        harness.await("the retry replaces the preview") {
+            harness.drawApp()
+            buttonStateOf(photoBlockOf(cell)) == -1 && photoBlockOf(cell).imageReceiver.bitmap?.getPixel(10, 10) == Color.CYAN
+        }
+        assertEquals(2, site.requestPaths.count { it == ORIGINAL_PATH })
+        repeat(30) { harness.frame(); harness.drawApp() }
+        harness.renderApp("photo-metered-recovered")
+        pressPhotoButton(cell)
         val viewer = PhotoViewer.getInstance()
         harness.await("the original in the viewer", iterations = 18_000) {
             harness.drawApp()

@@ -570,13 +570,16 @@ object DiscourseLoader {
     }
 
     /** One picture again, for a press on the block's own download button (a retry after a failure). */
+    @JvmOverloads
     fun fetchPostPhoto(
         container: AppContainer,
         image: PostImage,
         onImageReady: (PostImage) -> Unit,
+        onFailure: java.util.function.Consumer<String>? = null,
     ) {
         scope.launch {
-            fetchPhoto(container, image, true, onImageReady)
+            val result = fetchPhoto(container, image, true, onImageReady)
+            if (result is DiscourseImageBridge.PhotoDownload.Failed) onFailure?.accept(result.reason)
         }
     }
 
@@ -585,9 +588,10 @@ object DiscourseLoader {
         image: PostImage,
         original: Boolean,
         onImageReady: (PostImage) -> Unit,
-    ) {
-        DiscourseImageBridge.downloadPhoto(container.imageOkHttpClient, image, original) { onImageReady(image) }
+    ): DiscourseImageBridge.PhotoDownload {
+        val result = DiscourseImageBridge.downloadPhoto(container.imageOkHttpClient, image, original) { onImageReady(image) }
         onImageReady(image)
+        return result
     }
 
     /**
