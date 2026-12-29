@@ -34,8 +34,6 @@ import androidx.annotation.NonNull;
 import androidx.core.graphics.ColorUtils;
 import androidx.core.math.MathUtils;
 import androidx.core.text.HtmlCompat;
-import androidx.core.view.NestedScrollingParent3;
-import androidx.core.view.NestedScrollingParentHelper;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.recyclerview.widget.LinearLayoutManager;
@@ -68,6 +66,7 @@ import org.telegram.ui.Components.EmptyTextProgressView;
 import org.telegram.ui.Components.FlickerLoadingView;
 import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.LayoutHelper;
+import org.telegram.ui.Components.NestedRecyclerCoordinatorLayout;
 import org.telegram.ui.Components.ProfileButtonsGlass;
 import org.telegram.ui.Components.ProfileGooeyView;
 import org.telegram.ui.Components.RecyclerItemsEnterAnimator;
@@ -185,7 +184,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
     /** How close a page's list comes to its end before the next page is asked for. */
     private static final int LOAD_MORE_THRESHOLD = 3;
 
-    private FrameLayout frameLayout;
+    private NestedRecyclerCoordinatorLayout frameLayout;
     private RecyclerListView listView;
     /**
      * DialogsActivity's own shimmer (4059-4064): the row this list draws - the reader's activity
@@ -520,10 +519,17 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
 
         extraHeight = getHeaderExtraHeight();
 
-        // The root of the screen is upstream's NestedFrameLayout (ProfileActivity.java:1710-1810):
-        // the outer list is its child, and while the media row is pinned to the list's top an
-        // upward drag the list cannot take continues into the page's own list.
-        frameLayout = new NestedFrameLayout(context);
+        // ProfileActivity's nested parent is private. Telegram's reusable coordinator owns both
+        // scroll directions; the profile only seeds its header before laying out the first row.
+        frameLayout = new NestedRecyclerCoordinatorLayout(context) {
+            @Override
+            protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+                settleHeaderInList();
+                super.onLayout(changed, left, top, right, bottom);
+                checkListViewScroll();
+                if (!openAnimationInProgress) needLayout(false);
+            }
+        };
         // ProfileActivity's content view lets the rows continue under the collapsed header; the
         // list itself is clipped at its top margin, so both levels must allow children outside.
         frameLayout.setClipChildren(false);
@@ -603,6 +609,8 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
                 + ActionBar.getCurrentActionBarHeight());
         // The scroll clamp is upstream's (ProfileActivity.java:4283-4312): the stretch is damped
         // while the finger drags it, and a scroll toward the rows gives the pull-down its rest.
+        // The media row is last and fills the viewport, so the list's own end already clamps
+        // the upward scroll at the pin. Keep ProfileActivity's pull-down at the opposite end.
         layoutManager = new LinearLayoutManager(context) {
             @Override
             protected void calculateExtraLayoutSpace(@NonNull RecyclerView.State state, @NonNull int[] extraLayoutSpace) {
@@ -666,16 +674,11 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
             @Override
             public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
                 checkListViewScroll();
-                // ProfileActivity.java:5783: the tab area's own pinned state, which upstream hands
-                // to its SharedMediaLayout (it drives the fast-scroll halo there; here it is the
-                // state the harness pins and the strip's own bookkeeping).
-                if (mediaView != null) {
-                    mediaView.setPinnedToTop(mediaView.getTop() <= 0);
-                }
             }
         });
         frameLayout.addView(listView, LayoutHelper.createFrame(
                 LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.TOP | Gravity.LEFT));
+        frameLayout.setOuterRecyclerView(listView);
         // DialogsActivity's own first-load view (4059-4062): the row this list is about to draw,
         // standing in for it while the profile has not answered. It rides behind the header, so
         // the screen still shows what it already knows; settleHeaderInList anchors it at the
@@ -1362,6 +1365,12 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
                 buildRows(loaded);
                 buildActions(loaded);
                 buildMedia();
+                frameLayout.setSection(new NestedRecyclerCoordinatorLayout.Section() {
+                    @Override public View getViewportView() { return mediaView; }
+                    @Override public RecyclerView getCurrentInnerRecyclerView() { return currentPageList(); }
+                    @Override public float getPinnedTop(NestedRecyclerCoordinatorLayout parent) { return listView.getY(); }
+                    @Override public void onPinnedChanged(boolean pinned) { mediaView.setPinnedToTop(pinned); }
+                });
                 notifyRowsChanged();
                 bindAvatar();
                 fetchAvatar();
@@ -2120,6 +2129,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
                     @Override
                     public void onPageSelected(int index) {
                         stopPageEntrances();
+                        frameLayout.onSectionChanged();
                         pageState(tabAt(index)).loadFirstIfNeeded();
                         updateHeaderSubtitle(true);
                         // The pager added the incoming page inside its own touch of the tree; the
@@ -2231,15 +2241,12 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         }
     }
 
-    /** The strip's current page list, which is where a pinned scroll goes (see NestedFrameLayout). */
+    /** Other profiles omit bookmarks, so the strip position is not always the page ID. */
     private RecyclerListView currentPageList() {
-        if (mediaView == null) {
-            return null;
-        }
-        int tab = mediaView.getCurrentTab();
-        return tab >= 0 && tab < tabPages.length && tabPages[tab] != null
-                ? tabPages[tab].listView
-                : null;
+        int index = mediaView == null ? -1 : mediaView.getCurrentTab();
+        if (index < 0 || index >= pageCount()) return null;
+        TabPageState page = tabPages[tabAt(index)];
+        return page == null ? null : page.listView;
     }
 
     private ProfileTabFeed feedFor(int tab) {
@@ -4292,95 +4299,6 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
             if (y1 != 0) {
                 paint.setColor(transitionColor != 0 ? transitionColor : getThemedColor(Theme.key_windowBackgroundGray));
                 canvas.drawRect(0, 0, getMeasuredWidth(), y1, paint);
-            }
-        }
-    }
-
-    /**
-     * The root of the screen, upstream's {@code NestedFrameLayout}
-     * (ProfileActivity.java:1710-1810): while the tab area is pinned to the list's top, a drag the
-     * outer list cannot take is handed to the visible page's own list, so the pages scroll the way
-     * SharedMediaLayout's do.
-     */
-    private class NestedFrameLayout extends FrameLayout implements NestedScrollingParent3 {
-
-        private final NestedScrollingParentHelper nestedScrollingParentHelper =
-                new NestedScrollingParentHelper(this);
-
-        NestedFrameLayout(Context context) {
-            super(context);
-        }
-
-        @Override
-        protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
-            // The head room is settled before the children lay out, so the seeded offset is
-            // what this very pass places the first row with.
-            settleHeaderInList();
-            super.onLayout(changed, left, top, right, bottom);
-            checkListViewScroll();
-            // Root tabs can lay out again without a scroll or another onResume/pre-draw hook.
-            // Header translations depend on the children's measured bounds, not just extraHeight.
-            if (!openAnimationInProgress) {
-                needLayout(false);
-            }
-        }
-
-        @Override
-        public boolean onStartNestedScroll(@NonNull View child, @NonNull View target, int axes, int type) {
-            return mediaView != null && axes == ViewCompat.SCROLL_AXIS_VERTICAL;
-        }
-
-        @Override
-        public void onNestedScrollAccepted(@NonNull View child, @NonNull View target, int axes, int type) {
-            nestedScrollingParentHelper.onNestedScrollAccepted(child, target, axes, type);
-        }
-
-        @Override
-        public void onStopNestedScroll(@NonNull View target, int type) {
-            nestedScrollingParentHelper.onStopNestedScroll(target, type);
-        }
-
-        @Override
-        public void onNestedScroll(@NonNull View target, int dxConsumed, int dyConsumed,
-                                   int dxUnconsumed, int dyUnconsumed, int type, @NonNull int[] consumed) {
-            // ProfileActivity.NestedFrameLayout.onNestedScroll: an upward drag the outer list
-            // cannot take continues into the page's list while the tab area is pinned.
-            RecyclerListView pageList = currentPageList();
-            if (target == listView && pageList != null && mediaView != null && mediaView.getTop() == 0) {
-                consumed[1] = dyUnconsumed;
-                pageList.scrollBy(0, dyUnconsumed);
-            }
-        }
-
-        @Override
-        public void onNestedScroll(@NonNull View target, int dxConsumed, int dyConsumed,
-                                   int dxUnconsumed, int dyUnconsumed, int type) {
-            // The Parent3 overload above is the one the platform calls.
-        }
-
-        @Override
-        public void onNestedPreScroll(@NonNull View target, int dx, int dy, @NonNull int[] consumed, int type) {
-            // ProfileActivity.NestedFrameLayout.onNestedPreScroll: a drag down the pinned tab area
-            // returns its page to the top before the outer list scrolls back up.
-            if (target != listView || mediaView == null || listView == null) {
-                return;
-            }
-            int top = mediaView.getTop();
-            if (dy < 0 && top <= 0) {
-                RecyclerListView pageList = currentPageList();
-                if (pageList != null) {
-                    LinearLayoutManager manager = (LinearLayoutManager) pageList.getLayoutManager();
-                    int pos = manager == null ? RecyclerView.NO_POSITION : manager.findFirstVisibleItemPosition();
-                    if (pos != RecyclerView.NO_POSITION) {
-                        View holder = manager.findViewByPosition(pos);
-                        int childTop = holder != null ? holder.getTop() : -1;
-                        int paddingTop = pageList.getPaddingTop();
-                        if (childTop != paddingTop || pos != 0) {
-                            consumed[1] = pos != 0 ? dy : Math.max(dy, childTop - paddingTop);
-                            pageList.scrollBy(0, dy);
-                        }
-                    }
-                }
             }
         }
     }

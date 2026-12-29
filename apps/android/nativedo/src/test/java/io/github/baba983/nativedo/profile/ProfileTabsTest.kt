@@ -821,6 +821,40 @@ internal class ProfileTabsTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    @Test
+    fun anotherUsersFourthTabScrollsTheirBadges() {
+        site.serveJson("u/carol.json", harness.fixture("user-profile.json").replace("baba", "carol"))
+        site.serveFixture("user-badges/carol.json", "user-badges.json")
+        site.serveJson("user_actions.json", """{"user_actions":[]}""")
+        harness.bootApp()
+        harness.await("home") { listRowCount() == 2 }
+        val profile = ProfileFragment.forUser("carol", "Carol")
+        harness.present(profile)
+        val media = awaitMedia(profile)
+        val outer = listView()!!
+        outer.scrollToPosition(field<Int>(profile, "mediaRow"))
+        harness.layoutApp()
+        assertEquals(4, media.tabStrip.tabsContainer.childCount)
+        media.tabStrip.tabsContainer.getChildAt(3).performClick()
+        harness.idleClock(500)
+        outer.requestLayout()
+        harness.await("visible badge rows") {
+            harness.layoutApp()
+            val page = media.pager.viewPages[0] as? ViewGroup
+            val list = page?.getChildAt(0) as? RecyclerListView
+            val row = list?.findViewHolderForAdapterPosition(0)?.itemView
+            media.currentTab == 3 && row != null && row.isShown && row.width > 0 && row.height > 0
+        }
+        val badges = (media.pager.viewPages[0] as ViewGroup).getChildAt(0) as RecyclerListView
+        harness.idleClock(600)
+        harness.renderApp("profile-other-badges")
+        assertTrue(badges.performAccessibilityAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD, null))
+        harness.idleClock(1200)
+        assertTrue("the fourth page can return to the profile", media.top > 0)
+        assertFalse("u/carol/bookmarks.json" in site.requestPaths)
+        harness.assertNoTelegramSideEffects()
+    }
+
     /** Downward deltas unwind the page before the profile; inner deltas must not feed back to itself. */
     @Test
     fun pinnedActivityScrollingUnwindsTheInnerListBeforeTheProfile() {
@@ -856,13 +890,24 @@ internal class ProfileTabsTest {
         assertEquals("the profile stays pinned", pinnedTop, media.top)
         assertTrue("the activity page moved toward its beginning",
             innerManager.findFirstVisibleItemPosition() < before)
+        outer.dispatchNestedPreScroll(0, -AndroidUtilities.dp(400f), consumed, null)
+        assertEquals("only the remaining page offset belongs to the page",
+            -AndroidUtilities.dp(120f), consumed[1])
+        assertFalse(inner.canScrollVertically(-1))
+        outer.scrollBy(0, -AndroidUtilities.dp(60f))
+        assertTrue(media.top > pinnedTop)
         outer.stopNestedScroll()
 
         consumed.fill(0)
         inner.startNestedScroll(androidx.core.view.ViewCompat.SCROLL_AXIS_VERTICAL)
         inner.dispatchNestedPreScroll(0, AndroidUtilities.dp(80f), consumed, null)
+        assertEquals("dragging the page pins the profile first", AndroidUtilities.dp(60f), consumed[1])
+        assertEquals(pinnedTop, media.top)
+        inner.scrollBy(0, AndroidUtilities.dp(120f))
+        inner.dispatchNestedPreScroll(0, AndroidUtilities.dp(80f), consumed, null)
         assertEquals("an inner scroll is not re-consumed by that same list", 0, consumed[1])
         inner.stopNestedScroll()
+        harness.idleClock(600)
         harness.renderApp("profile-activity-scroll")
 
         val backward = AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
