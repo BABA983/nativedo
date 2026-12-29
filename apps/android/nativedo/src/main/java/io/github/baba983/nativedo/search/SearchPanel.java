@@ -56,10 +56,14 @@ import io.github.baba983.nativedo.core.model.SearchResult;
 import io.github.baba983.nativedo.core.model.SearchUserSummary;
 import io.github.baba983.nativedo.core.model.Tag;
 import io.github.baba983.nativedo.core.model.TopicSummary;
+import io.github.baba983.nativedo.sessionui.SessionUi;
+import io.github.baba983.nativedo.sessionui.SessionUiAction;
+import io.github.baba983.nativedo.sessionui.SessionUiState;
 import io.github.baba983.nativedo.topic.CategoryLabels;
 import io.github.baba983.nativedo.topic.DiscourseAvatars;
 import io.github.baba983.nativedo.topic.DiscourseLoader;
 import io.github.baba983.nativedo.topic.DiscourseRows;
+import io.github.baba983.nativedo.topic.TopicLoadFailure;
 
 /**
  * The site's search, as upstream's own search panel: a {@link ViewPagerFixed} whose pill
@@ -101,6 +105,8 @@ public class SearchPanel extends FrameLayout {
         void confirmClearHistory(Runnable confirmed);
 
         void clearingHistoryFailed(Throwable error);
+
+        void recoverSearch(boolean verification, Runnable retry);
     }
 
     static final int PAGE_TOPICS = 0;
@@ -147,7 +153,7 @@ public class SearchPanel extends FrameLayout {
     private int nextPage = 1;
     private boolean hasMore;
     private boolean loadingMore;
-    private boolean moreFailed;
+    private SearchFailure moreFailure;
     /** The site answers no page past this one. */
     private static final int LAST_PAGE = 10;
     /** The reader's last searches, shown while nothing is asked. */
@@ -287,7 +293,7 @@ public class SearchPanel extends FrameLayout {
         requestGeneration++;
         hasMore = false;
         loadingMore = false;
-        moreFailed = false;
+        moreFailure = null;
         if (pendingSearch != null) {
             AndroidUtilities.cancelRunOnUIThread(pendingSearch);
             pendingSearch = null;
@@ -422,10 +428,36 @@ public class SearchPanel extends FrameLayout {
         }
     }
 
-    /** Retries the query in the field, for the empty state's own tap. */
-    public void retry() {
-        if (!asked().isEmpty()) {
-            askTheSite();
+    /** Keep the action with the failed read: other tabs can receive different answers. */
+    private final class SearchFailure {
+        final String text;
+        final SessionUiAction action;
+        final int generation = requestGeneration;
+
+        SearchFailure(Throwable error, boolean footer) {
+            SessionUiState state = SessionUi.stateForLoadFailure(error);
+            action = SessionUi.action(state);
+            switch (TopicLoadFailure.of(error)) {
+                case RateLimited:
+                    text = getContext().getString(R.string.topic_failed_rate_limited);
+                    break;
+                case Unknown:
+                    text = footer ? "加载失败，点击重试" : getContext().getString(R.string.search_failed);
+                    break;
+                default:
+                    text = SessionUi.text(getContext(), state).toString();
+            }
+        }
+
+        void resolve(Runnable retry) {
+            if (destroyed || generation != requestGeneration) return;
+            if (action == SessionUiAction.Retry) {
+                retry.run();
+            } else {
+                delegate.recoverSearch(action == SessionUiAction.OpenVerification, () -> {
+                    if (!destroyed && generation == requestGeneration) retry.run();
+                });
+            }
         }
     }
 
@@ -470,7 +502,7 @@ public class SearchPanel extends FrameLayout {
         final int generation = ++requestGeneration;
         hasMore = false;
         loadingMore = false;
-        moreFailed = false;
+        moreFailure = null;
         ensureSiteLists();
         pages.get(PAGE_TOPICS).showLoading();
         pages.get(PAGE_POSTS).showLoading();
@@ -493,8 +525,8 @@ public class SearchPanel extends FrameLayout {
         }, error -> {
             FileLog.e("search failed", error);
             if (!destroyed && generation == requestGeneration) {
-                pages.get(PAGE_TOPICS).showFailure();
-                pages.get(PAGE_POSTS).showFailure();
+                pages.get(PAGE_TOPICS).showFailure(error);
+                pages.get(PAGE_POSTS).showFailure(error);
             }
             return kotlin.Unit.INSTANCE;
         });
@@ -521,7 +553,7 @@ public class SearchPanel extends FrameLayout {
         }, error -> {
             FileLog.e("people search failed", error);
             if (!destroyed && generation == requestGeneration) {
-                pages.get(PAGE_USERS).showFailure();
+                pages.get(PAGE_USERS).showFailure(error);
             }
             return kotlin.Unit.INSTANCE;
         });
@@ -565,7 +597,7 @@ public class SearchPanel extends FrameLayout {
         }
         final int generation = requestGeneration;
         loadingMore = true;
-        moreFailed = false;
+        moreFailure = null;
         notifyHits();
         DiscourseLoader.INSTANCE.search(container, asked(), nextPage, result -> {
             if (!destroyed && generation == requestGeneration) {
@@ -578,7 +610,7 @@ public class SearchPanel extends FrameLayout {
             FileLog.e("search page failed", error);
             if (!destroyed && generation == requestGeneration) {
                 loadingMore = false;
-                moreFailed = true;
+                moreFailure = new SearchFailure(error, true);
                 notifyHits();
             }
             return kotlin.Unit.INSTANCE;
@@ -618,7 +650,7 @@ public class SearchPanel extends FrameLayout {
                         categoriesRequested = false;
                         FileLog.e("search categories failed", error);
                         if (!asked().isEmpty() && !categoriesLoaded) {
-                            pages.get(PAGE_CATEGORIES).showFailure();
+                            pages.get(PAGE_CATEGORIES).showFailure(error);
                         }
                         return kotlin.Unit.INSTANCE;
                     });
@@ -643,7 +675,7 @@ public class SearchPanel extends FrameLayout {
                         tagsRequested = false;
                         FileLog.e("search tags failed", error);
                         if (!asked().isEmpty() && !tagsLoaded) {
-                            pages.get(PAGE_TAGS).showFailure();
+                            pages.get(PAGE_TAGS).showFailure(error);
                         }
                         return kotlin.Unit.INSTANCE;
                     });
@@ -815,7 +847,6 @@ public class SearchPanel extends FrameLayout {
             emptyView.subtitle.setVisibility(View.GONE);
             emptyView.addView(loadingView, 0);
             emptyView.showProgress(true, false);
-            emptyView.setOnClickListener(view -> retry());
             container.addView(emptyView, LayoutHelper.createFrame(
                     LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
             container.addView(listView, LayoutHelper.createFrame(
@@ -840,13 +871,13 @@ public class SearchPanel extends FrameLayout {
                         onScrolled.run();
                     }
                     // The next page is asked for ten rows ahead, as the home list does it.
-                    if ((kind == PAGE_TOPICS || kind == PAGE_POSTS) && !moreFailed
+                    if ((kind == PAGE_TOPICS || kind == PAGE_POSTS) && moreFailure == null
                             && ((LinearLayoutManager) listView.getLayoutManager()).findLastVisibleItemPosition()
                             >= adapter.getItemCount() - 10) {
                         // Posted, because a list cannot change while it scrolls; by then the page
                         // may have failed, and a failed one waits for a tap.
                         listView.post(() -> {
-                            if (!moreFailed) {
+                            if (moreFailure == null) {
                                 loadMore();
                             }
                         });
@@ -876,33 +907,36 @@ public class SearchPanel extends FrameLayout {
         }
 
         /** The rows changed: the list is told, and the empty view follows what is there now. */
-        private void refresh(boolean loading, int emptyTitle) {
+        private void refresh(boolean loading, String emptyTitle, OnClickListener onClick) {
             itemsEnterAnimator.cancel();
-            emptyView.title.setText(getContext().getString(emptyTitle));
+            emptyView.setOnClickListener(onClick);
+            emptyView.setClickable(onClick != null);
+            emptyView.title.setText(emptyTitle);
             emptyView.showProgress(loading, listView.isAttachedToWindow());
             adapter.notifyDataSetChanged();
         }
 
         /** Nothing asked yet: the empty view says how to start. */
         void showIdle() {
-            refresh(false, R.string.search_idle);
+            refresh(false, getContext().getString(R.string.search_idle), null);
         }
 
         /** The site is being asked: upstream's flicker skeleton runs while the answer is on its way. */
         void showLoading() {
-            refresh(true, R.string.search_idle);
+            refresh(true, getContext().getString(R.string.search_idle), null);
         }
 
         /** An answer arrived; the empty view only remains if it has nothing for this page. */
         void showResults() {
-            refresh(false, R.string.search_no_results);
+            refresh(false, getContext().getString(R.string.search_no_results), view -> askTheSite());
             if (listView.isAttachedToWindow() && adapter.getItemCount() > 0) {
                 itemsEnterAnimator.showItemsAnimated(0);
             }
         }
 
-        void showFailure() {
-            refresh(false, R.string.search_failed);
+        void showFailure(Throwable error) {
+            SearchFailure failure = new SearchFailure(error, false);
+            refresh(false, failure.text, view -> failure.resolve(SearchPanel.this::askTheSite));
         }
 
         /** The day/night switch keeps these pages; their colours are re-applied in place. */
@@ -956,7 +990,7 @@ public class SearchPanel extends FrameLayout {
                 return;
             }
             if (type == VIEW_TYPE_MORE) {
-                if (moreFailed) loadMore();
+                if (moreFailure != null) moreFailure.resolve(SearchPanel.this::loadMore);
                 return;
             }
             switch (kind) {
@@ -1048,7 +1082,7 @@ public class SearchPanel extends FrameLayout {
                 case VIEW_TYPE_MORE:
                     holder.itemView.setEnabled(isEnabled(holder));
                     ((TextSettingsCell) holder.itemView).setText(
-                            moreFailed ? "加载失败，点击重试" : "正在加载…", false);
+                            moreFailure == null ? "正在加载…" : moreFailure.text.replace('\n', '，'), false);
                     return;
                 case VIEW_TYPE_RECENT_HEADER:
                     ((GraySectionCell) holder.itemView).setText("最近搜索", "清除", view -> confirmClearRecent());
@@ -1126,7 +1160,7 @@ public class SearchPanel extends FrameLayout {
 
         @Override
         public boolean isEnabled(RecyclerView.ViewHolder holder) {
-            if (holder.getItemViewType() == VIEW_TYPE_MORE) return hasMore && moreFailed && !loadingMore;
+            if (holder.getItemViewType() == VIEW_TYPE_MORE) return hasMore && moreFailure != null && !loadingMore;
             return holder.getItemViewType() != VIEW_TYPE_RECENT_HEADER;
         }
     }

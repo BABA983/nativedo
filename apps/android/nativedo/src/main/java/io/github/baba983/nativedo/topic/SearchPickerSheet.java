@@ -208,7 +208,10 @@ public class SearchPickerSheet extends BottomSheetWithRecyclerListView {
     }
 
     protected UItem createRow(int index, Option option) {
-        UItem row = UItem.asRadio(index, option.label, option.value);
+        // UniversalAdapter switches DialogRadioCell's radio to the opposite side for empty
+        // values. Keep the value column even when this option has nothing to show there.
+        String value = option.value == null || option.value.isEmpty() ? " " : option.value;
+        UItem row = UItem.asRadio(index, option.label, value);
         row.checked = index == selected;
         return row;
     }

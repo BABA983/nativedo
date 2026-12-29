@@ -3132,6 +3132,10 @@ public class TopicListFragment extends BaseFragment
      * account already signed in does not leave the state showing.
      */
     private void openRecovery(boolean verification) {
+        openRecovery(verification, null);
+    }
+
+    private void openRecovery(boolean verification, Runnable retrySearch) {
         if (getParentActivity() == null) {
             return;
         }
@@ -3139,12 +3143,12 @@ public class TopicListFragment extends BaseFragment
         LoginWebViewFragment[] holder = new LoginWebViewFragment[1];
         holder[0] = new LoginWebViewFragment(() -> {
             holder[0].finishFragment();
-            onRecoveryCompleted(identityAtStart);
+            onRecoveryCompleted(identityAtStart, retrySearch);
         }, verification);
         presentFragment(holder[0]);
     }
 
-    private void onRecoveryCompleted(String identityAtStart) {
+    private void onRecoveryCompleted(String identityAtStart, Runnable retrySearch) {
         if (container == null) {
             return;
         }
@@ -3156,6 +3160,10 @@ public class TopicListFragment extends BaseFragment
         }
         lastSessionState = now;
         sessionStateUi = null;
+        if (retrySearch != null) {
+            if (searching) retrySearch.run();
+            return;
+        }
         invalidateFeeds();
         loadCurrentFeedAndExtras();
     }
@@ -3520,6 +3528,11 @@ public class TopicListFragment extends BaseFragment
         @Override
         public void clearingHistoryFailed(Throwable error) {
             if (searching) showRowWriteFailure("没能清除最近搜索", error);
+        }
+
+        @Override
+        public void recoverSearch(boolean verification, Runnable retry) {
+            if (searching && !isFinished) openRecovery(verification, retry);
         }
     }
 

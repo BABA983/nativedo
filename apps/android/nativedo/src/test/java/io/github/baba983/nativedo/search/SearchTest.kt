@@ -7,7 +7,9 @@ import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.recyclerview.widget.LinearLayoutManager
 import io.github.baba983.nativedo.app.NativeDo
+import io.github.baba983.nativedo.core.model.CategorySummary
 import io.github.baba983.nativedo.core.model.Tag
+import io.github.baba983.nativedo.core.session.AppSessionState
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
 import io.github.baba983.nativedo.harness.awaitNote
@@ -609,6 +611,130 @@ internal class SearchTest {
             harness.renderApp("search-query-cleared")
             harness.assertNoTelegramSideEffects()
         } finally { release.countDown() }
+    }
+
+    @Test
+    fun mixedPickerValuesStayVisibleWithRadiosInOneColumn() {
+        site.serveJson("u/search/users", """{"users":[{"username":"baba","name":null},
+            {"username":"bar","name":"Bar Lee"}]}""")
+        harness.bootApp()
+        harness.await("feed") { rowCount() == 2 }
+        val host = harness.visibleFragment()!!
+        fun checkRows(name: String, value: String) {
+            val sheet = host.visibleDialog as SearchPickerSheet
+            val list = walk(sheet.window!!.decorView) { it is RecyclerListView } as RecyclerListView
+            harness.await("two options") { list.adapter!!.itemCount == 5 }
+            harness.idleClock(500)
+            harness.renderComposite(".amp/in/artifacts/nativedo/picker-$name.png")
+            val first = list.findViewHolderForAdapterPosition(2)!!.itemView
+            val second = list.findViewHolderForAdapterPosition(3)!!.itemView
+            assertTrue(walk(second) { it is android.widget.TextView && it.isShown && it.text.toString() == value } != null)
+            assertEquals(walk(first) { it is org.telegram.ui.Components.RadioButton }!!.left,
+                walk(second) { it is org.telegram.ui.Components.RadioButton }!!.left)
+            sheet.dismiss()
+            harness.idleClock(500)
+        }
+        val tags = listOf(Tag(1, "linux", "linux"), Tag(2, "forum", "forum", 37))
+        host.showDialog(SearchPickerSheet.forTags(host, tags, tags.first()) {})
+        checkRows("tags", "37")
+        val categories = listOf(CategorySummary(1, "技术"), CategorySummary(2, "开发", parentCategoryId = 1))
+        host.showDialog(SearchPickerSheet.forCategories(host, categories, categories.last()) {})
+        checkRows("categories", "技术")
+        openSearch()
+        clickFilter("作者")
+        val root = host.visibleDialog!!.window!!.decorView
+        (walk(root) { it is FragmentSearchField } as FragmentSearchField).editText.setText("ba")
+        checkRows("authors", "Bar Lee")
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun searchChallengeKeepsFilteredPostsAndRetriesOnlyAfterVerification() {
+        site.serveResponse("search.json") {
+            MockResponse().setResponseCode(403).setHeader("cf-mitigated", "challenge")
+                .setHeader("Content-Type", "text/html").setBody("<html>Just a moment...</html>")
+        }
+        harness.bootApp()
+        harness.await("feed") { rowCount() == 2 }
+        openSearch()
+        pickAge("最近一周")
+        type(QUERY)
+        selectPage(SearchPanel.PAGE_POSTS)
+        val panel = searchPanel()!!
+        val posts = panel.pageList(SearchPanel.PAGE_POSTS)
+        val empty = walk(posts.parent as View) { it is org.telegram.ui.Components.StickerEmptyView }
+            as org.telegram.ui.Components.StickerEmptyView
+        harness.await("search failure") { empty.title.text.contains("点一下") }
+        harness.idleClock(500)
+        harness.renderApp("search-challenge")
+        assertTrue(empty.title.text.contains("打开验证页"))
+        val before = asked()
+        assertTrue(empty.performClick())
+        harness.await("verification") { harness.visibleFragmentName() == "LoginWebViewFragment" }
+        harness.idleClock(500)
+        val web = firstView(android.R.id.content) { it is android.webkit.WebView } as android.webkit.WebView
+        assertEquals(site.url("/challenge"), org.robolectric.Shadows.shadowOf(web).lastLoadedUrl)
+        harness.activity.onBackPressed()
+        harness.idleClock(500)
+        assertEquals(before, asked())
+        assertEquals(QUERY, searchField()!!.editText.text.toString())
+        assertEquals(1, chips().size)
+        assertEquals(SearchPanel.PAGE_POSTS, (panel.resultsView() as ViewPagerFixed).currentPosition)
+        assertTrue(empty.isShown && searchPanel() === panel)
+        assertTrue(NativeDo.container(harness.activity).sessionCoordinator.sessionState.value is AppSessionState.Authenticated)
+
+        site.serveResponse("search.json") { MockResponse().setBody(harness.fixture("search.json")) }
+        assertTrue(empty.performClick())
+        harness.await("verify again") { harness.visibleFragmentName() == "LoginWebViewFragment" }
+        val page = firstView(android.R.id.content) { it is android.webkit.WebView } as android.webkit.WebView
+        val shadow = org.robolectric.Shadows.shadowOf(page)
+        page.loadUrl(site.baseUrl)
+        shadow.webViewClient.onPageStarted(page, site.baseUrl, null)
+        shadow.webViewClient.onPageFinished(page, site.baseUrl)
+        harness.idle()
+        val finish = walk(harness.visibleFragment()!!.actionBar) {
+            it is org.telegram.ui.ActionBar.ActionBarMenuItem && textOf(it) == "完成验证"
+        }!!
+        assertTrue(finish.performClick())
+        harness.idle()
+        shadow.lastEvaluatedJavascriptCallback!!.onReceiveValue(JSONObject.quote("""{"username":"baba","name":"Baba"}"""))
+        harness.await("filtered posts restored") { posts.adapter!!.itemCount == 1 && posts.isShown }
+        assertEquals(before + before.last(), asked())
+        assertTrue(asked().last().contains("q=$QUERY after:7"))
+        assertEquals(SearchPanel.PAGE_POSTS, (panel.resultsView() as ViewPagerFixed).currentPosition)
+        harness.idleClock(500)
+        harness.renderApp("search-verified")
+        harness.assertNoTelegramSideEffects()
+    }
+
+    @Test
+    fun searchRefusalAndBrokenConnectionRetryWithoutOpeningVerification() {
+        site.serveResponse("search.json") {
+            MockResponse().setResponseCode(403).setHeader("Content-Type", "application/json")
+                .setBody("""{"errors":["Forbidden"],"error_type":"invalid_access"}""")
+        }
+        harness.bootApp()
+        harness.await("feed") { rowCount() == 2 }
+        openSearch()
+        type(QUERY)
+        val topics = searchPanel()!!.pageList(SearchPanel.PAGE_TOPICS)
+        val empty = walk(topics.parent as View) { it is org.telegram.ui.Components.StickerEmptyView }
+            as org.telegram.ui.Components.StickerEmptyView
+        harness.await("permission refusal") { empty.title.text.contains("拒绝") }
+        harness.idleClock(500)
+        harness.renderApp("search-forbidden")
+        site.serveResponse("search.json") {
+            MockResponse().setBody(harness.fixture("search.json"))
+                .setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY)
+        }
+        assertTrue(empty.performClick())
+        harness.await("broken connection") { empty.title.text.contains("网络") }
+        harness.idleClock(500)
+        harness.renderApp("search-network")
+        site.serveResponse("search.json") { MockResponse().setBody(harness.fixture("search.json")) }
+        assertTrue(empty.performClick())
+        harness.await("search recovered") { topics.adapter!!.itemCount == 1 }
+        harness.assertNoTelegramSideEffects()
     }
 
     /** Same text is not the same request: an older A must not overwrite a later A after B. */
