@@ -35,11 +35,11 @@ import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.ActionBarPopupWindow.ActionBarPopupWindowLayout;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.ActionBar.ThemeDescription;
 import org.telegram.ui.Cells.ChatActionCell;
 import org.telegram.ui.Cells.DialogCell;
 import org.telegram.ui.Components.CubicBezierInterpolator;
+import org.telegram.ui.Components.ViewPagerFixed;
 import org.telegram.ui.Components.EmptyTextProgressView;
 import org.telegram.ui.Components.FeedRefreshLayout;
 import org.telegram.ui.Components.FilterTabsView;
@@ -151,30 +151,9 @@ public class TopicListFragment extends BaseFragment
     private static final int ANIMATOR_ID_SHADOW_VISIBLE = 4;
     private static final int ANIMATOR_ID_SEARCH_BUTTON_VISIBLE = 5;
 
-    private FrameLayout contentStack;
-    /**
-     * DialogsActivity's own pair of pages (500, 4052-4110): the page in front and the one that
-     * slides in. Only these two views move; the feed itself lives in {@link #feedCache}, so a
-     * category that comes back finds its items and the reader's place in them.
-     */
-    private ViewPage[] viewPages;
-    /** DialogsActivity's own tab-slide state and constants (722-737). */
-    private AnimatorSet tabsAnimation;
-    private boolean tabsAnimationInProgress;
-    private boolean animatingForward;
-    private float additionalOffset;
-    private boolean backAnimation;
-    private int maximumVelocity;
-    private boolean startedTracking;
-    private boolean maybeStartTracking;
-    /**
-     * DialogsActivity's own page-settle interpolator (730-733): the quintic ease-out the chat
-     * list's filter pages come to rest on.
-     */
-    private static final android.view.animation.Interpolator PAGES_INTERPOLATOR = t -> {
-        --t;
-        return t * t * t * t * t + 1.0F;
-    };
+    private ViewPagerFixed contentStack;
+    // Include the detached page in theme, session and inset updates while the pager caches it.
+    private List<ViewPage> createdPages;
     /** One feed per category tab, as the reader left it: its items, its place, its state. */
     private final android.util.SparseArray<CategoryFeed> feedCache = new android.util.SparseArray<>();
     private FilterTabsView tabsView;
@@ -249,8 +228,8 @@ public class TopicListFragment extends BaseFragment
         updateTagIcon();
         // DialogsActivity's theme delegate rebinds its attached DialogCells
         // (12022-12033); the same rows live here, so the same rebind.
-        if (viewPages != null) {
-            for (ViewPage page : viewPages) {
+        if (createdPages != null) {
+            for (ViewPage page : createdPages) {
                 refreshPageRows(page);
                 // The shimmer reads the theme colours at draw time (FlickerLoadingView's
                 // updateColors is its own onDraw); a redraw is its recolor.
@@ -283,7 +262,7 @@ public class TopicListFragment extends BaseFragment
     private org.telegram.ui.ActionBar.ActionBarMenuItem optionsItem;
     /** The bar's search icon, shown while the field is collapsed (checkUi_itemSearchVisibility, 14119). */
     private org.telegram.ui.ActionBar.ActionBarMenuItem searchBarItem;
-    /** The page in front's list; the working alias of {@code viewPages[0].listView}. */
+    /** The page in front's list; the working alias of {@code currentPage().listView}. */
     private RecyclerListView listView;
     /**
      * The "N new topics" pill: the chat's own floating date view, a {@link ChatActionCell} with
@@ -313,13 +292,6 @@ public class TopicListFragment extends BaseFragment
     private float scrollYOffset;
     /** DialogsActivity's invalidateScrollY (348): recompute the offset once per draw after a scroll. */
     private boolean invalidateScrollY = true;
-    /**
-     * The offset the current category slide started from. The slide's own progress moves the
-     * header from it to the offset the page coming to the front keeps (see
-     * {@link #followSlideWithPanelOffset()}), so the field and the strip travel with the swipe
-     * instead of jumping when the pair swaps at the end.
-     */
-    private float slideStartScrollYOffset;
     /** DialogsActivity's animatorShadowVisible (313, 4605-4606): the shadow under the header's edge. */
     private final BoolAnimator animatorShadowVisible = new BoolAnimator(ANIMATOR_ID_SHADOW_VISIBLE,
             this, CubicBezierInterpolator.EASE_OUT_QUINT, 350);
@@ -472,35 +444,103 @@ public class TopicListFragment extends BaseFragment
         // there (DialogsActivity lays its children against actionBar.getMeasuredHeight(), 1148).
         final int barHeight = headerBarHeight();
         final int searchFieldHeight = AndroidUtilities.dp(org.telegram.ui.DialogsActivity.SEARCH_FIELD_HEIGHT);
-        // DialogsActivity reads its fling ceiling off the ViewConfiguration (3208); the settle of
-        // a category swipe does the same.
-        maximumVelocity = android.view.ViewConfiguration.get(context).getScaledMaximumFlingVelocity();
+        createdPages = new ArrayList<>(2);
+        contentStack = new ViewPagerFixed(context, resourceProvider) {
+            @Override
+            protected long getManualScrollDuration() {
+                return 320; // FilterTabsView's tap animation
+            }
 
-        // The two pages the list slides between (DialogsActivity's own pair, 4052-4110): each
-        // carries its own list, its own adapter and its own empty state; the feed cache behind
-        // them keeps every category's items and the reader's place in them.
-        contentStack = new FrameLayout(context);
-        viewPages = new ViewPage[2];
-        for (int index = 0; index < viewPages.length; index++) {
-            viewPages[index] = createViewPage(context);
-            contentStack.addView(viewPages[index], LayoutHelper.createFrame(
-                    LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
-            viewPages[index].setVisibility(index == 0 ? View.VISIBLE : View.GONE);
-        }
+            @Override
+            protected boolean canScroll(MotionEvent event) {
+                ContentView frame = (ContentView) getParent();
+                return stripHasTabs && !searching && !tabsView.isEditing() && !tabsView.isAnimatingIndicator()
+                        && getParentLayout() != null && !getParentLayout().checkTransitionAnimation()
+                        && !getParentLayout().isInPreviewMode() && !getParentLayout().isPreviewOpenAnimationInProgress()
+                        && (isTouch() || event.getY() > frame.getActionBarTop() + frame.getActionBarFullHeight());
+            }
+
+            @Override
+            public boolean onTouchEvent(MotionEvent event) {
+                boolean dragging = isTouch();
+                boolean handled = super.onTouchEvent(event);
+                // Reversing past an end drops tracking without a settle or onScrollEnd.
+                // Return the abandoned neighbour to the pager's cache so taps work again.
+                if (dragging && !isTouch() && event != null && event.getActionMasked() == MotionEvent.ACTION_MOVE) {
+                    setPosition(currentPosition);
+                }
+                return handled;
+            }
+
+            @Override
+            public void onTabAnimationUpdate(boolean manual) {
+                if (this != contentStack || viewPages[1] == null || getWidth() == 0) return;
+                ViewPage incoming = (ViewPage) viewPages[1];
+                float progress = Math.min(1f, Math.abs(viewPages[0].getTranslationX()) / getWidth());
+                if (!isManualScrolling()) {
+                    tabsView.selectTabWithId(incoming.selectedType, progress);
+                }
+                if (!searching) {
+                    TopicListFragment.this.setScrollY(AndroidUtilities.lerp(
+                            pagePanelOffset(currentPage()), pagePanelOffset(incoming), progress));
+                }
+            }
+
+            @Override
+            protected void onItemSelected(View current, View old, int position, int oldPosition) {
+                if (this != contentStack) return;
+                savePageScroll((ViewPage) old);
+                ((ViewPage) old).adapter.stopAnimations();
+                selectCurrentPage((ViewPage) current);
+                if (tabsView.getCurrentTabId() != selectedTabId) {
+                    tabsView.selectTabWithId(selectedTabId, 1f);
+                }
+                updateTitle();
+                updateNewTopicsPill();
+            }
+
+            @Override
+            protected void onScrollEnd() {
+                if (this != contentStack) return;
+                currentPosition = categoryTabPosition(selectedTabId);
+                updateScrollYOffsetFromList();
+                checkListLoad(currentPage());
+            }
+        };
+        contentStack.setAdapter(new ViewPagerFixed.Adapter() {
+            @Override
+            public int getItemCount() {
+                return stripHasTabs ? tabsView.getTabsCount() : 1;
+            }
+
+            @Override
+            public View createView(int type) {
+                ViewPage page = createViewPage(context);
+                createdPages.add(page);
+                applyTopMargin(page.emptyView, headerBarHeight());
+                return page;
+            }
+
+            @Override
+            public void bindView(View view, int position, int type) {
+                // setAdapter creates the first page before the strip and session gate are ready.
+                if (view != currentPage()) {
+                    preparePage((ViewPage) view, tabsView.getTab(position).id, true);
+                }
+            }
+        });
         if (FEED_TOP.equals(feedMode)) {
-            viewPages[0].selectedType = TOP_FIRST_TAB_ID;
+            currentPage().selectedType = TOP_FIRST_TAB_ID;
         } else if (linkedCategory != null) {
             // Known by its address alone until the categories are read, which is enough to ask for it.
             if (categoryOf(linkedCategory.getId()) == null) {
                 categories.add(linkedCategory);
             }
-            viewPages[0].selectedType = linkedCategory.getId();
+            currentPage().selectedType = linkedCategory.getId();
         }
-        selectCurrentPage(viewPages[0]);
-        viewPages[1].selectedType = viewPages[0].selectedType;
+        selectCurrentPage(currentPage());
 
-        // The frame, and the pages on their own: the pair is what leaves while search is open
-        // (showSearch's viewPages[0] animators) and it is what the panels' blur source records.
+        // Search animates the whole pager, which is also the panels' blur source.
         ContentView frame = new ContentView(context);
         frame.addView(contentStack, LayoutHelper.createFrame(
                 LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
@@ -799,7 +839,7 @@ public class TopicListFragment extends BaseFragment
         }
         // Bind the page in front to its feed without reading it: the page shows its shimmer and
         // holds it until the session answers (the observer below loads it then).
-        bindPage(viewPages[0], viewPages[0].selectedType, false);
+        bindPage(currentPage(), currentPage().selectedType, false);
         // A confirmed reader loads at once; a session still being restored (or expired) shows its
         // own state instead of the previous account's feed.
         // The answer is taken here, not from the observer: a list opened by the session's own answer
@@ -872,26 +912,6 @@ public class TopicListFragment extends BaseFragment
 
         public ViewPage(Context context) {
             super(context);
-        }
-
-        /**
-         * DialogsActivity.ViewPage.setTranslationX (434-455): a page's own movement is where the
-         * slide is noticed. Upstream re-points the strip's indicator from here while the release
-         * settle is animating the pair (446-453); this screen's header offset is what follows the
-         * same progress, so the field and the strip travel with the pair instead of jumping when
-         * it swaps. Without the indicator re-point the strip only moves while the finger is down
-         * and freezes at the release point for the whole settle, then jumps on its last frame.
-         */
-        @Override
-        public void setTranslationX(float translationX) {
-            if (getTranslationX() != translationX) {
-                super.setTranslationX(translationX);
-                if (tabsAnimationInProgress && viewPages[0] == this) {
-                    float scrollProgress = Math.abs(viewPages[0].getTranslationX()) / (float) viewPages[0].getMeasuredWidth();
-                    tabsView.selectTabWithId(viewPages[1].selectedType, scrollProgress);
-                }
-                followSlideWithPanelOffset();
-            }
         }
     }
 
@@ -1171,12 +1191,11 @@ public class TopicListFragment extends BaseFragment
 
     /** The page in front; the pair's other page is the one a slide is bringing in. */
     private ViewPage currentPage() {
-        return viewPages == null || viewPages.length == 0 ? null : viewPages[0];
+        return contentStack == null ? null : (ViewPage) contentStack.getCurrentView();
     }
 
     /** The front page changed: the alias the rest of the screen reads and the tab follow it. */
     private void selectCurrentPage(ViewPage page) {
-        viewPages[0] = page;
         listView = page.listView;
         selectedTabId = page.selectedType;
     }
@@ -1652,8 +1671,8 @@ public class TopicListFragment extends BaseFragment
             DiscourseLoader.INSTANCE.cacheAvatar(container, url, author, () -> {
                 // The download can outlive the list it was for: a feed invalidated by a change of
                 // identity must not re-bind a row of the reader it no longer belongs to.
-                if (feed.generation == generation && viewPages != null) {
-                    for (ViewPage bound : viewPages) {
+                if (feed.generation == generation && createdPages != null) {
+                    for (ViewPage bound : createdPages) {
                         if (bound.feed == feed && bound.adapter != null) {
                             bound.adapter.redrawRow(topicId);
                         }
@@ -1687,306 +1706,6 @@ public class TopicListFragment extends BaseFragment
             return (int) (scrollYOffset * (1f - searchAnimationProgress));
         }
 
-        /* DialogsActivity.ContentView's own tab swipe (1308-1355, 1380-1580): a horizontal drag
-         * on the list side moves between the category pages, the strip's indicator following the
-         * finger, and the pair settling on the page the gesture pointed at. */
-
-        private int startedTrackingPointerId;
-        private int startedTrackingX;
-        private int startedTrackingY;
-        private android.view.VelocityTracker velocityTracker;
-
-        /**
-         * DialogsActivity.ContentView.prepareForMoving (797-825): the incoming page is pointed at
-         * the neighbour in that direction and put off the edge the drag is coming from.
-         */
-        private boolean prepareForMoving(MotionEvent ev, boolean forward) {
-            int id = tabsView.getNextPageId(forward);
-            if (id < 0) {
-                return false;
-            }
-            getParent().requestDisallowInterceptTouchEvent(true);
-            maybeStartTracking = false;
-            startedTracking = true;
-            // The slide starts where the header stands; its frames move it to the incoming page.
-            slideStartScrollYOffset = scrollYOffset;
-            startedTrackingX = (int) (ev.getX() + additionalOffset);
-            actionBar.setEnabled(false);
-            tabsView.setEnabled(false);
-            viewPages[1].selectedType = id;
-            preparePage(viewPages[1], id, true);
-            viewPages[1].setVisibility(View.VISIBLE);
-            animatingForward = forward;
-            if (forward) {
-                viewPages[1].setTranslationX(viewPages[0].getMeasuredWidth());
-            } else {
-                viewPages[1].setTranslationX(-viewPages[0].getMeasuredWidth());
-            }
-            return true;
-        }
-
-        /** DialogsActivity.ContentView.checkTabsAnimationInProgress (827-856), scrollbars aside. */
-        public boolean checkTabsAnimationInProgress() {
-            if (tabsAnimationInProgress) {
-                boolean cancel = false;
-                if (backAnimation) {
-                    if (Math.abs(viewPages[0].getTranslationX()) < 1) {
-                        viewPages[0].setTranslationX(0);
-                        viewPages[1].setTranslationX(viewPages[0].getMeasuredWidth() * (animatingForward ? 1 : -1));
-                        cancel = true;
-                    }
-                } else if (Math.abs(viewPages[1].getTranslationX()) < 1) {
-                    viewPages[0].setTranslationX(viewPages[0].getMeasuredWidth() * (animatingForward ? -1 : 1));
-                    viewPages[1].setTranslationX(0);
-                    cancel = true;
-                }
-                if (cancel) {
-                    if (tabsAnimation != null) {
-                        tabsAnimation.cancel();
-                        tabsAnimation = null;
-                    }
-                    tabsAnimationInProgress = false;
-                }
-                return tabsAnimationInProgress;
-            }
-            return false;
-        }
-
-        @Override
-        public boolean onInterceptTouchEvent(MotionEvent ev) {
-            return checkTabsAnimationInProgress()
-                    || tabsView != null && tabsView.isAnimatingIndicator()
-                    || onTouchEvent(ev);
-        }
-
-        @Override
-        public void requestDisallowInterceptTouchEvent(boolean disallowIntercept) {
-            if (maybeStartTracking && !startedTracking) {
-                onTouchEvent(null);
-            }
-            super.requestDisallowInterceptTouchEvent(disallowIntercept);
-        }
-
-        /**
-         * DialogsActivity.ContentView.onTouchEvent (1363-1583): the drag itself, with upstream's
-         * own slop (0.3 cm), pointing (the list's own width), velocity thresholds (3000 to start
-         * a fling, 1500 to decide its direction, 3500 to ignore it), the third-of-a-width
-         * back-swipe rule and the 150-600 ms settle.
-         */
-        @Override
-        public boolean onTouchEvent(MotionEvent ev) {
-            if (getParentLayout() != null
-                    && tabsView != null && !tabsView.isEditing()
-                    && !searching
-                    && !getParentLayout().checkTransitionAnimation()
-                    && !getParentLayout().isInPreviewMode()
-                    && !getParentLayout().isPreviewOpenAnimationInProgress()
-                    && (ev == null || startedTracking
-                            || ev.getY() > getActionBarTop() + getActionBarFullHeight())
-                    // This client has no Telegram account, so there is no chat-swipe setting to
-                    // read: the category pages are always the list's own horizontal gesture, the
-                    // half upstream's "swipe to folders" option is set to.
-                    && stripHasTabs) {
-                if (ev != null) {
-                    if (velocityTracker == null) {
-                        velocityTracker = android.view.VelocityTracker.obtain();
-                    }
-                    velocityTracker.addMovement(ev);
-                }
-                if (ev != null && ev.getAction() == MotionEvent.ACTION_DOWN && checkTabsAnimationInProgress()) {
-                    startedTracking = true;
-                    startedTrackingPointerId = ev.getPointerId(0);
-                    startedTrackingX = (int) ev.getX();
-                    // A hand on a pair that is still moving: the header continues from where it is.
-                    slideStartScrollYOffset = scrollYOffset;
-                    if (animatingForward) {
-                        if (startedTrackingX < viewPages[0].getMeasuredWidth() + viewPages[0].getTranslationX()) {
-                            additionalOffset = viewPages[0].getTranslationX();
-                        } else {
-                            ViewPage page = viewPages[0];
-                            viewPages[0] = viewPages[1];
-                            viewPages[1] = page;
-                            animatingForward = false;
-                            additionalOffset = viewPages[0].getTranslationX();
-                            tabsView.selectTabWithId(viewPages[0].selectedType, 1f);
-                            tabsView.selectTabWithId(viewPages[1].selectedType, additionalOffset / viewPages[0].getMeasuredWidth());
-                            preparePage(viewPages[1], viewPages[1].selectedType, true);
-                        }
-                    } else {
-                        if (startedTrackingX < viewPages[1].getMeasuredWidth() + viewPages[1].getTranslationX()) {
-                            ViewPage page = viewPages[0];
-                            viewPages[0] = viewPages[1];
-                            viewPages[1] = page;
-                            animatingForward = true;
-                            additionalOffset = viewPages[0].getTranslationX();
-                            tabsView.selectTabWithId(viewPages[0].selectedType, 1f);
-                            tabsView.selectTabWithId(viewPages[1].selectedType, -additionalOffset / viewPages[0].getMeasuredWidth());
-                            preparePage(viewPages[1], viewPages[1].selectedType, true);
-                        } else {
-                            additionalOffset = viewPages[0].getTranslationX();
-                        }
-                    }
-                    tabsAnimation.removeAllListeners();
-                    tabsAnimation.cancel();
-                    tabsAnimationInProgress = false;
-                } else if (ev != null && ev.getAction() == MotionEvent.ACTION_DOWN) {
-                    additionalOffset = 0;
-                    // A fresh gesture starts the header where it stands.
-                    slideStartScrollYOffset = scrollYOffset;
-                }
-                if (ev != null && ev.getAction() == MotionEvent.ACTION_DOWN && !startedTracking && !maybeStartTracking && tabsView.getVisibility() == View.VISIBLE) {
-                    startedTrackingPointerId = ev.getPointerId(0);
-                    maybeStartTracking = true;
-                    startedTrackingX = (int) ev.getX();
-                    startedTrackingY = (int) ev.getY();
-                    velocityTracker.clear();
-                } else if (ev != null && ev.getAction() == MotionEvent.ACTION_MOVE && ev.getPointerId(0) == startedTrackingPointerId) {
-                    int dx = (int) (ev.getX() - startedTrackingX + additionalOffset);
-                    int dy = Math.abs((int) ev.getY() - startedTrackingY);
-                    if (startedTracking && (animatingForward && dx > 0 || !animatingForward && dx < 0)) {
-                        if (!prepareForMoving(ev, dx < 0)) {
-                            maybeStartTracking = true;
-                            startedTracking = false;
-                            viewPages[0].setTranslationX(0);
-                            viewPages[1].setTranslationX(animatingForward ? viewPages[0].getMeasuredWidth() : -viewPages[0].getMeasuredWidth());
-                            tabsView.selectTabWithId(viewPages[1].selectedType, 0);
-                        }
-                    }
-                    if (maybeStartTracking && !startedTracking) {
-                        float touchSlop = AndroidUtilities.getPixelsInCM(0.3f, true);
-                        int dxLocal = (int) (ev.getX() - startedTrackingX);
-                        if (Math.abs(dxLocal) >= touchSlop && Math.abs(dxLocal) > dy) {
-                            prepareForMoving(ev, dx < 0);
-                        }
-                    } else if (startedTracking) {
-                        viewPages[0].setTranslationX(dx);
-                        if (animatingForward) {
-                            viewPages[1].setTranslationX(viewPages[0].getMeasuredWidth() + dx);
-                        } else {
-                            viewPages[1].setTranslationX(dx - viewPages[0].getMeasuredWidth());
-                        }
-                        float scrollProgress = Math.abs(dx) / (float) viewPages[0].getMeasuredWidth();
-                        tabsView.selectTabWithId(viewPages[1].selectedType, scrollProgress);
-                    }
-                } else if (ev == null || ev.getPointerId(0) == startedTrackingPointerId
-                        && (ev.getAction() == MotionEvent.ACTION_CANCEL || ev.getAction() == MotionEvent.ACTION_UP || ev.getAction() == MotionEvent.ACTION_POINTER_UP)) {
-                    velocityTracker.computeCurrentVelocity(1000, maximumVelocity);
-                    float velX;
-                    float velY;
-                    if (ev != null && ev.getAction() != MotionEvent.ACTION_CANCEL) {
-                        velX = velocityTracker.getXVelocity();
-                        velY = velocityTracker.getYVelocity();
-                        if (!startedTracking) {
-                            if (Math.abs(velX) >= 3000 && Math.abs(velX) > Math.abs(velY)) {
-                                prepareForMoving(ev, velX < 0);
-                            }
-                        }
-                    } else {
-                        velX = 0;
-                        velY = 0;
-                    }
-                    if (startedTracking) {
-                        float x = viewPages[0].getX();
-                        tabsAnimation = new AnimatorSet();
-                        if (additionalOffset != 0) {
-                            if (Math.abs(velX) > 1500) {
-                                backAnimation = animatingForward ? velX > 0 : velX < 0;
-                            } else {
-                                if (animatingForward) {
-                                    backAnimation = (viewPages[1].getX() > (viewPages[0].getMeasuredWidth() >> 1));
-                                } else {
-                                    backAnimation = (viewPages[0].getX() < (viewPages[0].getMeasuredWidth() >> 1));
-                                }
-                            }
-                        } else {
-                            backAnimation = Math.abs(x) < viewPages[0].getMeasuredWidth() / 3.0f
-                                    && (Math.abs(velX) < 3500 || Math.abs(velX) < Math.abs(velY));
-                        }
-                        float dx;
-                        if (backAnimation) {
-                            dx = Math.abs(x);
-                            if (animatingForward) {
-                                tabsAnimation.playTogether(
-                                        ObjectAnimator.ofFloat(viewPages[0], View.TRANSLATION_X, 0),
-                                        ObjectAnimator.ofFloat(viewPages[1], View.TRANSLATION_X, viewPages[1].getMeasuredWidth())
-                                );
-                            } else {
-                                tabsAnimation.playTogether(
-                                        ObjectAnimator.ofFloat(viewPages[0], View.TRANSLATION_X, 0),
-                                        ObjectAnimator.ofFloat(viewPages[1], View.TRANSLATION_X, -viewPages[1].getMeasuredWidth())
-                                );
-                            }
-                        } else {
-                            dx = viewPages[0].getMeasuredWidth() - Math.abs(x);
-                            if (animatingForward) {
-                                tabsAnimation.playTogether(
-                                        ObjectAnimator.ofFloat(viewPages[0], View.TRANSLATION_X, -viewPages[0].getMeasuredWidth()),
-                                        ObjectAnimator.ofFloat(viewPages[1], View.TRANSLATION_X, 0)
-                                );
-                            } else {
-                                tabsAnimation.playTogether(
-                                        ObjectAnimator.ofFloat(viewPages[0], View.TRANSLATION_X, viewPages[0].getMeasuredWidth()),
-                                        ObjectAnimator.ofFloat(viewPages[1], View.TRANSLATION_X, 0)
-                                );
-                            }
-                        }
-                        tabsAnimation.setInterpolator(PAGES_INTERPOLATOR);
-
-                        int width = getMeasuredWidth();
-                        int halfWidth = width / 2;
-                        float distanceRatio = Math.min(1.0f, 1.0f * dx / (float) width);
-                        float distance = (float) halfWidth + (float) halfWidth * AndroidUtilities.distanceInfluenceForSnapDuration(distanceRatio);
-                        velX = Math.abs(velX);
-                        int duration;
-                        if (velX > 0) {
-                            duration = 4 * Math.round(1000.0f * Math.abs(distance / velX));
-                        } else {
-                            float pageDelta = dx / getMeasuredWidth();
-                            duration = (int) ((pageDelta + 1.0f) * 100.0f);
-                        }
-                        duration = Math.max(150, Math.min(duration, 600));
-
-                        tabsAnimation.setDuration(duration);
-                        tabsAnimation.addListener(new android.animation.AnimatorListenerAdapter() {
-                            @Override
-                            public void onAnimationEnd(android.animation.Animator animator) {
-                                tabsAnimation = null;
-                                if (!backAnimation) {
-                                    swapPagesAtRest();
-                                    if (tabsView != null) {
-                                        tabsView.selectTabWithId(viewPages[0].selectedType, 1.0f);
-                                    }
-                                }
-                                viewPages[1].adapter.stopAnimations();
-                                viewPages[1].setVisibility(View.GONE);
-                                // The pair has come to rest: the header takes the offset of the
-                                // page that stayed in front (the one that just took it, when the
-                                // slide landed).
-                                updateScrollYOffsetFromList();
-                                tabsAnimationInProgress = false;
-                                maybeStartTracking = false;
-                                actionBar.setEnabled(true);
-                                tabsView.setEnabled(true);
-                            }
-                        });
-                        tabsAnimation.start();
-                        tabsAnimationInProgress = true;
-                        startedTracking = false;
-                    } else {
-                        maybeStartTracking = false;
-                        actionBar.setEnabled(true);
-                        tabsView.setEnabled(true);
-                    }
-                    if (velocityTracker != null) {
-                        velocityTracker.recycle();
-                        velocityTracker = null;
-                    }
-                }
-                return startedTracking;
-            }
-            return false;
-        }
-
         @Override
         protected void dispatchDraw(Canvas canvas) {
             // 1012-1045: the frame paints the header's glass behind the bar and the field; the
@@ -2003,7 +1722,7 @@ public class TopicListFragment extends BaseFragment
             // DialogsActivity.ContentView.dispatchDraw (957-1006): the offset the top panel follows
             // is recomputed from the list itself, once per draw after a scroll. The search takes
             // the list's place, so the panel rests while it is up (onSearchExpand, 3343-3345), and
-            // a pair that is sliding owns the offset frame by frame (followSlideWithPanelOffset).
+            // a pair that is sliding owns the offset frame by frame (onTabAnimationUpdate).
             if (invalidateScrollY && !searching && !isPageSlideInProgress()) {
                 invalidateScrollY = false;
                 updateScrollYOffsetFromList();
@@ -2149,34 +1868,7 @@ public class TopicListFragment extends BaseFragment
 
     /** Whether the pair is moving between pages right now. */
     private boolean isPageSlideInProgress() {
-        return startedTracking || tabsAnimationInProgress
-                || (tabsView != null && tabsView.isAnimatingIndicator());
-    }
-
-    /**
-     * The header follows the page coming to the front while the pair slides: at the slide's
-     * progress the offset sits between where the slide started and the offset that page keeps.
-     * The field, the strip and the pill read {@link #scrollYOffset}, so they travel with the swipe
-     * - the field fades in when the incoming page is at its top - and the swap at the end has
-     * nothing left to change.
-     *
-     * <p>DialogsActivity's switchToCurrentSelectedMode (6827) instead puts the incoming page's
-     * list at the offset the header already has, because its lists are in memory when a tab is
-     * tapped; a feed here is read over the network and may land at the top after the tap, so the
-     * offset is what moves to meet the page instead of the page being moved to meet the offset.</p>
-     */
-    private void followSlideWithPanelOffset() {
-        if (viewPages == null || viewPages[1] == null || viewPages[1].getVisibility() != View.VISIBLE
-                || searching || !isPageSlideInProgress()) {
-            return;
-        }
-        final float width = viewPages[0].getMeasuredWidth();
-        if (width <= 0) {
-            return;
-        }
-        final float progress = 1f - Math.min(1f, Math.abs(viewPages[1].getTranslationX()) / width);
-        setScrollY(AndroidUtilities.lerp(
-                slideStartScrollYOffset, pagePanelOffset(viewPages[1]), progress));
+        return contentStack != null && contentStack.getViewPages()[1] != null;
     }
 
     /** DialogsActivity.setScrollY (8918-8940): the one value the header's views read. */
@@ -2439,8 +2131,8 @@ public class TopicListFragment extends BaseFragment
     }
 
     private void stopListAnimations() {
-        if (viewPages == null) return;
-        for (ViewPage page : viewPages) {
+        if (createdPages == null) return;
+        for (ViewPage page : createdPages) {
             if (page != null && page.adapter != null) page.adapter.stopAnimations();
         }
     }
@@ -2506,8 +2198,8 @@ public class TopicListFragment extends BaseFragment
     }
 
     private void checkUi_listPadding() {
-        if (viewPages != null) {
-            for (ViewPage page : viewPages) {
+        if (createdPages != null) {
+            for (ViewPage page : createdPages) {
                 checkUi_listPadding(page);
             }
         }
@@ -2584,8 +2276,8 @@ public class TopicListFragment extends BaseFragment
         if (top <= 0) {
             return;
         }
-        if (viewPages != null) {
-            for (ViewPage page : viewPages) {
+        if (createdPages != null) {
+            for (ViewPage page : createdPages) {
                 applyTopMargin(page != null ? page.emptyView : null, top);
             }
         }
@@ -2950,7 +2642,8 @@ public class TopicListFragment extends BaseFragment
         builder.setMessage("现有的新话题都不再算作新话题，包括还没加载出来的。话题本身仍在「最新」里。");
         builder.setPositiveButton("清除", (dialog, which) -> dismissNew());
         builder.setNegativeButton("取消", null);
-        showDialog(builder.create());
+        AlertDialog alert = builder.create();
+        if (showDialog(alert) != null) alert.redPositive();
     }
 
     /** The site drops them all at once, so the list is read again rather than emptied by hand. */
@@ -3063,10 +2756,10 @@ public class TopicListFragment extends BaseFragment
 
     /** Re-binds the pages' adapters after the feeds were invalidated, so the rows leave at once. */
     private void notifyFeedsChanged() {
-        if (viewPages == null) {
+        if (createdPages == null) {
             return;
         }
-        for (ViewPage page : viewPages) {
+        for (ViewPage page : createdPages) {
             if (page != null && page.adapter != null) {
                 page.adapter.notifyDataSetChanged();
             }
@@ -3101,7 +2794,7 @@ public class TopicListFragment extends BaseFragment
      */
     private void showSessionState(SessionUiState ui) {
         sessionStateUi = ui;
-        for (ViewPage page : viewPages) {
+        for (ViewPage page : createdPages) {
             updatePageState(page);
         }
     }
@@ -3531,9 +3224,7 @@ public class TopicListFragment extends BaseFragment
                     })
                     .setNegativeButton("取消", null)
                     .create();
-            if (showDialog(dialog) == null) return;
-            android.widget.TextView button = (android.widget.TextView) dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
-            if (button != null) ThemeBind.textColor(button, Theme.key_text_RedBold, getResourceProvider());
+            if (showDialog(dialog) != null) dialog.redPositive();
         }
 
         @Override
@@ -3618,6 +3309,7 @@ public class TopicListFragment extends BaseFragment
                     category.getId(), category.getId(), CategoryLabels.of(category), false, false, false);
         }
         tabsView.finishAddingTabs(false);
+        if (!isPageSlideInProgress()) contentStack.currentPosition = categoryTabPosition(selectedTabId);
         if (tabsView.getCurrentTabId() != selectedTabId) {
             tabsView.selectTabWithId(selectedTabId, 1f);
         }
@@ -3686,8 +3378,8 @@ public class TopicListFragment extends BaseFragment
             if (!identity.equals(SessionUi.identity(lastSessionState))) return kotlin.Unit.INSTANCE;
             for (int i = 0; i < feedCache.size(); i++) {
                 CategoryFeed feed = feedCache.valueAt(i);
-                if (DiscourseLoader.INSTANCE.applyTopicMute(feed.topics, topicId, mute) && viewPages != null) {
-                    for (ViewPage page : viewPages) {
+                if (DiscourseLoader.INSTANCE.applyTopicMute(feed.topics, topicId, mute) && createdPages != null) {
+                    for (ViewPage page : createdPages) {
                         if (page.feed == feed && page.adapter != null) page.adapter.rowsChanged(false);
                     }
                 }
@@ -3883,7 +3575,7 @@ public class TopicListFragment extends BaseFragment
             categories.add(category);
             buildTabs();
         }
-        if (viewPages[0].selectedType == category.getId()) {
+        if (currentPage().selectedType == category.getId()) {
             refreshCurrentFeed();
             return;
         }
@@ -3902,15 +3594,10 @@ public class TopicListFragment extends BaseFragment
         return null;
     }
 
-    /** The strip's own position of a tab: the all-topics tab is first, then the site's order. */
+    /** The strip owns the order, including Top's periods before the all-time tab. */
     private int categoryTabPosition(int tabId) {
-        if (tabId == ALL_TAB_ID) {
-            return 0;
-        }
-        for (int index = 0; index < categories.size(); index++) {
-            if (categories.get(index).getId() == tabId) {
-                return index + 1;
-            }
+        for (int index = 0; index < tabsView.getTabsCount(); index++) {
+            if (tabsView.getTab(index).id == tabId) return index;
         }
         return -1;
     }
@@ -4071,13 +3758,12 @@ public class TopicListFragment extends BaseFragment
 
         @Override
         public void onPageSelected(FilterTabsView.Tab tab, boolean forward) {
-            if (tab == null || viewPages == null || viewPages[0].selectedType == tab.id) {
-                return;
+            int position = tab == null ? -1 : categoryTabPosition(tab.id);
+            if (position >= 0 && contentStack.scrollToPosition(position)) {
+                selectedTabId = tab.id;
+                updateTitle();
+                updateNewTopicsPill();
             }
-            // DialogsActivity's own tap path (3614-3634): the incoming page is pointed at the
-            // tab's feed and put just off the edge; the strip's indicator animation then drives
-            // onPageScrolled until the pair swaps.
-            selectCategoryTab(tab.id, forward);
         }
 
         /** A second tap on the tab in front of the reader: the list goes back to its top. */
@@ -4130,7 +3816,7 @@ public class TopicListFragment extends BaseFragment
             } else if (overLeft < 0) {
                 strip.scrollBy(overLeft, 0);
             }
-            int shown = viewPages[0].selectedType;
+            int shown = currentPage().selectedType;
             org.telegram.ui.Components.ItemOptions options =
                     org.telegram.ui.Components.ItemOptions.makeOptions(TopicListFragment.this, tabView);
             if (!children.isEmpty()) {
@@ -4155,26 +3841,11 @@ public class TopicListFragment extends BaseFragment
         @Override
         public boolean canPerformActions() {
             // Upstream's own answer (3636-3639): the strip is inert while the search is up.
-            return !searching;
+            return !searching && !isPageSlideInProgress();
         }
 
         @Override
         public void onPageScrolled(float progress) {
-            // DialogsActivity's own slide (3641-3667): the strip's indicator progress moves both
-            // pages; at its end the incoming page takes the front.
-            if (progress == 1f && viewPages[1].getVisibility() != View.VISIBLE && !searching) {
-                return;
-            }
-            if (animatingForward) {
-                viewPages[0].setTranslationX(-progress * viewPages[0].getMeasuredWidth());
-                viewPages[1].setTranslationX(viewPages[0].getMeasuredWidth() - progress * viewPages[0].getMeasuredWidth());
-            } else {
-                viewPages[0].setTranslationX(progress * viewPages[0].getMeasuredWidth());
-                viewPages[1].setTranslationX(progress * viewPages[0].getMeasuredWidth() - viewPages[0].getMeasuredWidth());
-            }
-            if (progress == 1f) {
-                swapPagesAtRest();
-            }
         }
 
         @Override
@@ -4188,61 +3859,8 @@ public class TopicListFragment extends BaseFragment
 
         @Override
         public void onPageReorder(int fromId, int toId) {
+            contentStack.currentPosition = categoryTabPosition(selectedTabId);
         }
-    }
-
-    /**
-     * DialogsActivity's own tab tap (3614-3634): the incoming page is pointed at the tab's feed,
-     * put off the edge the slide comes from, and the strip's indicator animation runs (started by
-     * the strip itself when the tab was tapped) with each of its frames landing in
-     * {@link CategoryTabsDelegate#onPageScrolled}.
-     */
-    private void selectCategoryTab(int tabId, boolean forward) {
-        if (viewPages == null || viewPages[0].selectedType == tabId) {
-            return;
-        }
-        final ViewPage incoming = viewPages[1];
-        incoming.selectedType = tabId;
-        preparePage(incoming, tabId, true);
-        incoming.setVisibility(View.VISIBLE);
-        incoming.setTranslationX(viewPages[0].getMeasuredWidth());
-        animatingForward = forward;
-        // The header travels from where it stands to the incoming page's own offset while the
-        // strip's indicator animation runs (followSlideWithPanelOffset).
-        slideStartScrollYOffset = scrollYOffset;
-        // The tab and the count in front of the reader change with the tap, before the new feed
-        // lands; the slide's end re-says them from the page that took the front.
-        selectedTabId = tabId;
-        updateTitle();
-        updateNewTopicsPill();
-    }
-
-    /** The slide landed: the incoming page takes the front, the outgoing one goes back to GONE. */
-    private void swapPagesAtRest() {
-        savePageScroll(viewPages[0]);
-        final ViewPage temp = viewPages[0];
-        viewPages[0] = viewPages[1];
-        viewPages[1] = temp;
-        temp.adapter.stopAnimations();
-        viewPages[1].setVisibility(View.GONE);
-        viewPages[1].setTranslationX(0);
-        if (tabsView != null) {
-            tabsView.stopAnimatingIndicator();
-        }
-        selectCurrentPage(viewPages[0]);
-        animatingForward = true;
-        // The header reads its offset from the page in front, which is the page that just arrived:
-        // the slide's own end is that page's offset, so nothing moves at the swap. The page that
-        // arrived may already stand at its feed's end, so the next page is asked for as upstream
-        // does when a filter switch lands (3661).
-        updateScrollYOffsetFromList();
-        checkListLoad(viewPages[0]);
-        invalidateScrollY = true;
-        if (fragmentView != null) {
-            fragmentView.invalidate();
-        }
-        updateTitle();
-        updateNewTopicsPill();
     }
 
     /**

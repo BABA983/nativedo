@@ -284,6 +284,8 @@ internal class HomeFeedModesTest {
         openHomeMenu()
         clickPopupRow("清除全部新话题")
         assertTrue("nothing is written before the reader confirms", "topics/reset-new" !in site.requestPaths)
+        harness.idleClock(400)
+        harness.renderComposite(".amp/in/artifacts/nativedo/home-new-confirm.png")
         pressDialogButton("清除")
         harness.await("the refused write") { site.requestPaths.count { it == "topics/reset-new" } == 1 }
         harness.idle()

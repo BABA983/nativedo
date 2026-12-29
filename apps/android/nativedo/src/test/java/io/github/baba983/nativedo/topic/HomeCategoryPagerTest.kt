@@ -34,6 +34,7 @@ import org.telegram.messenger.NotificationCenter
 import org.telegram.ui.ActionBar.Theme
 import org.telegram.ui.Components.FilterTabsView
 import org.telegram.ui.Components.RecyclerListView
+import org.telegram.ui.Components.ViewPagerFixed
 import org.telegram.ui.DialogsActivity
 import okhttp3.mockwebserver.MockResponse
 
@@ -151,6 +152,37 @@ internal class HomeCategoryPagerTest {
             release.countDown()
             harness.await("the site's categories") { tabIds().size == 5 }
             assertEquals("the site's answer keeps the initial folder selected", 0, tabs.currentTabId)
+        } finally {
+            release.countDown()
+        }
+    }
+
+    @Test
+    fun refreshingTheStripKeepsTheSelectedCategoryAndChangesItsSwipeNeighbour() {
+        val cached = org.json.JSONObject(harness.fixture("categories.json"))
+        cached.getJSONObject("category_list").getJSONArray("categories").remove(0)
+        site.serveJson("categories.json", cached.toString())
+        val container = NativeDo.container(harness.context)
+        kotlinx.coroutines.runBlocking { container.categoryStore.refresh().getOrThrow() }
+        val release = java.util.concurrent.CountDownLatch(1)
+        site.serveJsonFor("categories.json") {
+            release.await(10, java.util.concurrent.TimeUnit.SECONDS)
+            harness.fixture("categories.json")
+        }
+        try {
+            harness.bootApp()
+            harness.await("cached categories") { rowCount() == 30 && tabIds().getOrNull(1) == 4 }
+            tapTab(4)
+            harness.idleClock(400)
+            harness.await("development") { rowCount() == 40 }
+            release.countDown()
+            harness.await("feedback inserted before development") { tabIds().take(3) == listOf(0, 2, 4) }
+            assertEquals(4, strip()!!.currentTabId)
+            drag(fragment().fragmentView, harness.width * 0.2f, harness.width * 0.85f)
+            harness.idleClock(700)
+            harness.await("feedback rather than all topics") { rowCount() == 20 }
+            assertEquals(2, strip()!!.currentTabId)
+            harness.assertNoTelegramSideEffects()
         } finally {
             release.countDown()
         }
@@ -547,12 +579,29 @@ internal class HomeCategoryPagerTest {
         }
     }
 
-    /**
-     * A short, slow drag that does not cross the commit threshold comes back: the release settle
-     * drives the pair home, and the indicator has to be driven home with it. The failure: the
-     * indicator freezes at the release point and stays half-way between the two tabs, because the
-     * bounce's own animation never re-points it.
-     */
+    @Test
+    fun reversingPastTheFirstTabLeavesTheStripUsable() {
+        harness.bootApp()
+        harness.await("categories and rows") { tabIds().size == 5 && rowCount() == 30 }
+        val frame = fragment().fragmentView
+        swipe(frame, pageWidth() * .6f, pageWidth() * .3f, release = false)
+        assertTrue(frontTranslation() < 0f)
+        for (action in listOf(MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(0L, if (action == MotionEvent.ACTION_MOVE) 160L else 240L,
+                action, pageWidth() * .8f, harness.height * .45f, 0)
+            frame.dispatchTouchEvent(event)
+            event.recycle()
+        }
+        harness.idleClock(700)
+        assertEquals(0, strip()!!.currentTabId)
+        tapTab(4)
+        harness.idleClock(400)
+        assertEquals(4, strip()!!.currentTabId)
+        harness.await("the tapped category") { rowCount() == 40 }
+        harness.assertNoTelegramSideEffects()
+    }
+
+    /** A short drag bounces back. The indicator must travel back with the page. */
     @Test
     fun aCancelledReleaseReturnsTheStripIndicatorToTheTabInFront() {
         harness.bootApp()
@@ -613,7 +662,7 @@ internal class HomeCategoryPagerTest {
             frame.dispatchTouchEvent(event(MotionEvent.ACTION_MOVE, x, 10_000L + step * 16L))
             harness.idle()
         }
-        assertEquals("the hand takes the settle over and keeps tracking", true, fragmentField("startedTracking"))
+        assertTrue("the hand takes the settle over and keeps tracking", pager().isTouch)
         assertTrue("the reversal drag keeps the pair on the tracked side", frontTranslation() < 0f)
         frame.dispatchTouchEvent(event(MotionEvent.ACTION_UP, grabX + width * 0.15f, 10_000L + steps * 16L + 16L))
 
@@ -768,22 +817,15 @@ internal class HomeCategoryPagerTest {
         return field.get(fragment())
     }
 
-    /** Both pages' first-load shimmers, shown page and waiting page alike. */
-    private fun progressViews(): List<View> {
-        val listFragment = harness.visibleFragment() as? TopicListFragment ?: return emptyList()
-        val field = TopicListFragment::class.java.getDeclaredField("viewPages").apply { isAccessible = true }
-        val pages = field.get(listFragment) as Array<*>
-        return pages.mapNotNull { page ->
-            val pageField = page!!.javaClass.getField("progressView")
-            pageField.get(page) as? View
-        }
+    private fun pager() = fragmentField("contentStack") as ViewPagerFixed
+
+    private fun progressViews(): List<View> = pager().viewPages.mapNotNull {
+        (it as? TopicListFragment.ViewPage)?.progressView
     }
 
     /** The page pair's own frames that are on screen; a page whose shimmer is up is still one. */
     private fun visiblePages(): Int {
-        val field = TopicListFragment::class.java.getDeclaredField("viewPages").apply { isAccessible = true }
-        val pages = field.get(fragment()) as Array<*>
-        return pages.count { (it as? View)?.visibility == View.VISIBLE }
+        return pager().viewPages.count { it?.visibility == View.VISIBLE }
     }
 
     // ----------------------------------------------------- release-settle observables
@@ -791,19 +833,14 @@ internal class HomeCategoryPagerTest {
     /** One frame of the release settle: whether it is running and where page and indicator sit. */
     private data class SettleFrame(val running: Boolean, val frontPx: Float, val progress: Float)
 
-    private fun viewPages(): Array<*> {
-        val field = TopicListFragment::class.java.getDeclaredField("viewPages").apply { isAccessible = true }
-        return field.get(fragment()) as Array<*>
-    }
-
-    private fun pageWidth(): Int = (viewPages()[0] as View).measuredWidth
+    private fun pageWidth(): Int = pager().currentView.measuredWidth
 
     /** The front page's own slide position: the geometry the strip's indicator is drawn under. */
-    private fun frontTranslation(): Float = (viewPages()[0] as View).translationX
+    private fun frontTranslation(): Float = pager().currentView.translationX
 
     private fun tabsAnimationInProgress(): Boolean {
-        val field = TopicListFragment::class.java.getDeclaredField("tabsAnimationInProgress").apply { isAccessible = true }
-        return field.getBoolean(fragment())
+        val pager = pager()
+        return pager.viewPages[1] != null && !pager.isManualScrolling && !pager.isTouch
     }
 
     /** FilterTabsView's own indicator position, the value its draw pass reads. */
