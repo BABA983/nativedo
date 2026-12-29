@@ -126,7 +126,6 @@ internal class MessageCenterTest {
         val strip = stripOf(center)
         assertEquals("upstream's capsule strip, not a second kind", ScrollSlidingTextTabStrip::class.java, strip.javaClass)
         assertEquals("with the three pages", 3, strip.tabsCount)
-        assertEquals("通知/私信/聊天", setOf("通知", "私信", "聊天"), tabLabels(strip))
         harness.await("notification rows") { listRowCount() == 4 }
         capture("message-center")
         val original = org.telegram.ui.ActionBar.Theme.getCurrentTheme()
@@ -793,8 +792,6 @@ internal class MessageCenterTest {
 
         openOptions(center)
         harness.layoutApp()
-        val labels = menuItemLabels(latestItemOptionsMenu(harness.activity))
-        assertTrue("the center's menu keeps 刷新", labels.contains("刷新"))
         clickMenuItem(latestItemOptionsMenu(harness.activity), "刷新")
 
         harness.await("the channels read again") {
@@ -989,9 +986,6 @@ internal class MessageCenterTest {
         pager.onTouchEvent(MotionEvent.obtain(0, (steps + 1) * 16L, MotionEvent.ACTION_UP, startX - width * travelFraction, y, 0))
         harness.idle()
     }
-
-    private fun tabLabels(strip: ScrollSlidingTextTabStrip): Set<String> =
-        views(strip).filterIsInstance<TextView>().map { it.text.toString() }.toSet()
 
     private fun listRowCount(): Int = contentListOf(harness.activity)?.adapter?.itemCount ?: 0
 

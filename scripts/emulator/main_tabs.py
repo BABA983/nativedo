@@ -1,0 +1,153 @@
+"""Exercise all four tabs twice on a freshly installed, isolated fixture APK.
+
+    ANDROID_SERIAL=emulator-5554 python scripts/emulator/main_tabs.py OUT
+
+Start TinyDroid with --net and a WebView browser. Start each cold run with empty
+fixture data. The second pass revisits the same pages without clearing their state.
+"""
+
+import argparse
+import json
+import os
+from pathlib import Path
+
+from device import PACKAGE, Device, FlowError, adb, bounds, wait_for
+from fake_site import BASE, PORT, SHORT_TOPIC, FakeSite
+from flows import sign_in
+
+
+class TabSite(FakeSite):
+    def answer(self, request, body):
+        # A change of title alone must not pass if the pager still shows the global feed.
+        if request.path == "/c/feedback/2/l/latest.json?page=0" and request.command == "GET":
+            self.requests.append(f"GET {request.path}")
+            feed = self.feed(0)
+            row = feed["topic_list"]["topics"][0]
+            row.update(id=501, title="Feedback only", slug="feedback-only")
+            data = json.dumps(feed).encode()
+            request.send_response(200)
+            request.send_header("Content-Type", "application/json")
+            request.send_header("Content-Length", str(len(data)))
+            request.end_headers()
+            request.wfile.write(data)
+        else:
+            super().answer(request, body)
+
+
+def tab(device, label):
+    # Settings also appears in the profile action row. Use the bottommost button.
+    button = wait_for(label, lambda: max(
+        (n for n in device.screen() if n.get("package") == PACKAGE and n.get("content-desc") == label),
+        key=lambda n: bounds(n)[1], default=None), 15)
+    device.tap(button)
+
+
+def swipe_page(row, forward=True):
+    left, top, right, bottom = row
+    x, y = (right - left) // 6, str((top + bottom) // 2)
+    start, end = str(right - x), str(left + x)
+    if not forward:
+        start, end = end, start
+    adb("shell", "input", "swipe", start, y, end, y, "350")
+
+
+def home(device, site):
+    device.wait_part("开发调优")
+    swipe_page(bounds(device.wait_part("Topic 101，#ai #llm")))
+    device.wait_words("运营反馈")
+    row = device.wait_part("Feedback only")
+    device.shot("feedback")
+    swipe_page(bounds(row), forward=False)
+    device.wait_words("NativeDo")
+    device.wait_part("Topic 101，#ai #llm")
+    if site.count(r"GET /latest\.json\?page=0$") != 1:
+        raise FlowError("returning to all topics reloaded the feed")
+
+
+def profile(device, site):
+    tab(device, "我的")
+    device.wait_words("@baba")
+    device.wait_words("信任等级: 3")
+    if not site.count(r"GET /u/baba\.json$"):
+        raise FlowError("profile did not load the signed-in account")
+    device.tap(device.wait_words("二维码"))
+    device.wait_words(f"个人主页二维码 {BASE}/u/baba")
+    device.shot("profile-qr")
+    device.key("4")
+    device.wait_words("@baba")
+
+
+def settings(device):
+    tab(device, "设置")
+    device.wait_part("@baba · 信任等级 3")
+    device.wait_words("主题")
+    device.tap(device.wait_words("搜索设置"))
+    device.wait_words("返回")
+    device.type("doh")
+    device.wait_words("设置 > 网络")
+    device.wait_words("DoH 服务商")
+    device.tap(device.wait_words("DoH 解析"))
+    device.wait_words("IP 协议")
+    switch = device.wait_words("DoH 解析")
+    if switch.get("checkable") != "true" or switch.get("checked") != "false":
+        raise FlowError("search should locate DoH without enabling it")
+    device.shot("network")
+    tab(device, "设置")
+    device.wait_words("外观")
+
+
+def messages(device, site):
+    tab(device, "消息")
+    # A swipe on the notification itself marks it read instead of changing pages.
+    left, _, right, bottom = bounds(device.wait_part("Test reply"))
+    nodes = wait_for("the message center", lambda: device.screen() or None, 15)
+    for label in ("通知", "私信", "聊天"):
+        if device.find(label, nodes=nodes) is None:
+            raise FlowError(f"missing message tab: {label}")
+    swipe_page((left, bottom, right, bounds(device.wait_words("我的"))[1]))
+    device.wait_part("关于构建脚本的私信")
+    if not site.count(r"GET /topics/private-messages/baba\.json\?page=0"):
+        raise FlowError("swiping did not open the reader's inbox")
+    compose = device.wait_words("写私信")
+    if bounds(compose)[3] > bounds(device.wait_words("我的"))[1]:
+        raise FlowError("the tab strip covers the compose button")
+    device.tap(device.wait_words("聊天"))
+    device.wait_part("站点反馈")
+    channels = r"GET /chat/api/channels\.json\?.*offset=0\b"
+    reads = site.count(channels)
+    device.tap(device.wait_words("更多"))
+    device.tap(device.wait_words("刷新"))
+    wait_for("refresh to reload channels", lambda: site.count(channels) > reads, 15)
+    device.tap(device.wait_part("站点反馈"))
+    device.wait_part("Chat 3")
+    device.key("4")
+    device.wait_words("聊天")
+    device.wait_part("站点反馈")
+    device.shot("channels-after-back")
+    device.tap(device.wait_words("通知"))
+    device.wait_part("Test reply")
+    tab(device, "话题")
+    device.wait_part("Topic 101，#ai #llm")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path)
+    args = parser.parse_args()
+    if not os.getenv("ANDROID_SERIAL") or not PACKAGE.endswith(".fixture"):
+        parser.error("select an isolated ANDROID_SERIAL and disable the legacy control")
+    args.output.mkdir(parents=True, exist_ok=True)
+    device, site = Device(args.output), TabSite()
+    site.notify(SHORT_TOPIC, 3, "Test reply")
+    site.start()
+    adb("reverse", f"tcp:{PORT}", f"tcp:{PORT}")
+    try:
+        sign_in(device, site)
+        for phase in ("cold", "warm"):
+            home(device, site)
+            profile(device, site)
+            settings(device)
+            messages(device, site)
+            print(f"{phase} pass complete", flush=True)
+    finally:
+        adb("reverse", "--remove", f"tcp:{PORT}", check=False)
