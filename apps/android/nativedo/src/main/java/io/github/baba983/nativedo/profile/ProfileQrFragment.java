@@ -1,73 +1,57 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 package io.github.baba983.nativedo.profile;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.AnimatorSet;
+import android.animation.ValueAnimator;
+import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
-import android.graphics.PorterDuff;
-import android.graphics.PorterDuffColorFilter;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.net.Uri;
 import android.os.Bundle;
+import android.os.SystemClock;
+import android.text.TextPaint;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
+import android.view.animation.LinearInterpolator;
 import android.widget.FrameLayout;
 
-import androidx.core.graphics.Insets;
-import androidx.core.view.ViewCompat;
+import androidx.core.content.FileProvider;
 
 import org.telegram.messenger.AndroidUtilities;
-import org.telegram.messenger.FileLog;
-import org.telegram.messenger.ImageLocation;
-import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
-import org.telegram.tgnet.TLRPC;
+import org.telegram.messenger.Utilities;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.BaseFragment;
-import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.Components.BackupImageView;
+import org.telegram.ui.ActionBar.BottomSheet;
+import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.LayoutHelper;
+import org.telegram.ui.QrShare.QrShareView;
 
-import io.github.baba983.nativedo.app.NativeDo;
-import io.github.baba983.nativedo.core.di.AppContainer;
-import io.github.baba983.nativedo.topic.DiscourseAvatars;
-import io.github.baba983.nativedo.topic.DiscourseLoader;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
 
-/**
- * The QR screen the profile tab's QR button opens, ported from upstream's {@code QrActivity}
- * (QrActivity.java:193-660) for a link this client owns.
- *
- * <p>Upstream's screen cannot be reused as a fragment here: it resolves the link from a Telegram
- * user or chat ({@code MessagesController.getUser/chat}), themes it from the account's own emoji
- * themes and exports contact tokens through tgnet. What is reused is its drawing - the
- * {@code QrView} is ported to {@link ProfileQrView}, which still runs upstream's own
- * {@code TelegramQRCodeWriter} - and its layout: the round avatar above the white card, the card
- * with the QR and the {@code @username} line under it, the close button on top, and the same
- * background pair upstream paints under its motion gradient (QrActivity.java:311: dark
- * {@code 0xFF121A2A}, light {@code 0xFF9BC38F}). The current {@code QrShareActivity} resolves
- * account links and loads server backdrops. Share the forum link directly instead.</p>
- */
-public class ProfileQrFragment extends BaseFragment {
+/** QrShareActivity starts QrShareServer unconditionally. Its view accepts a local link directly. */
+public class ProfileQrFragment extends BaseFragment implements QrShareView.Delegate {
+    private static final int SAVE_REQUEST = 7824;
+    private QrShareView qr;
+    private boolean opened;
+    private boolean picking;
+    private boolean exporting;
+    private long readyAt;
 
-    private static final String ARG_USERNAME = "username";
-    private static final String ARG_DISPLAY_NAME = "displayName";
-    private static final String ARG_AVATAR_TEMPLATE = "avatarTemplate";
-    private static final String ARG_URL = "url";
-
-    /** QrActivity measures its card at dp(260) x dp(330) in portrait (QrActivity.java:257-262). */
-    private static final int CARD_WIDTH_DP = 260;
-    private static final int CARD_HEIGHT_DP = 330;
-
-    private AppContainer container;
-    private TLRPC.User avatarUser;
-    private BackupImageView avatarView;
-    private ProfileQrView qrView;
-    private Insets systemBars = Insets.NONE;
-
-    /** The QR screen for one profile: [url] is the link the QR encodes. */
     public static ProfileQrFragment forProfile(String username, String displayName, String avatarTemplate, String url) {
         Bundle args = new Bundle();
-        args.putString(ARG_USERNAME, username == null ? "" : username);
-        args.putString(ARG_DISPLAY_NAME, displayName == null ? "" : displayName);
-        args.putString(ARG_AVATAR_TEMPLATE, avatarTemplate);
-        args.putString(ARG_URL, url == null ? "" : url);
+        args.putString("username", username);
+        args.putString("url", url);
         return new ProfileQrFragment(args);
     }
 
@@ -75,141 +59,228 @@ public class ProfileQrFragment extends BaseFragment {
         super(args);
     }
 
-    private String username() {
-        return getArguments() == null ? "" : getArguments().getString(ARG_USERNAME, "");
-    }
-
-    private String displayName() {
-        String name = getArguments() == null ? "" : getArguments().getString(ARG_DISPLAY_NAME, "");
-        return name == null || name.isEmpty() ? username() : name;
-    }
-
-    /** The link the QR encodes: the profile's own site URL. */
     public String getLink() {
-        return getArguments() == null ? "" : getArguments().getString(ARG_URL, "");
+        return getArguments().getString("url", "");
     }
+
+    @Override public ActionBar createActionBar(Context context) { return null; }
+    @Override public boolean isSupportEdgeToEdge() { return true; }
+    @Override public boolean drawEdgeNavigationBar() { return false; }
+    @Override public boolean isLightStatusBar() { return false; }
+    @Override public int getNavigationBarColor() { return Color.BLACK; }
 
     @Override
     protected View createView(Context context) {
         setHasOwnBackground(true);
-
-        // QrActivity.java:199-205: no bar surface, white items, the close button a plain back arrow.
-        actionBar.setAddToContainer(false);
-        actionBar.setBackground(null);
-        actionBar.setItemsColor(0xffffffff, false);
-        actionBar.setBackButtonImage(R.drawable.ic_ab_back);
-        actionBar.backButtonImageView.setColorFilter(
-                new PorterDuffColorFilter(0xffffffff, PorterDuff.Mode.SRC_IN));
-        actionBar.createMenu().addItem(1, R.drawable.msg_share).setContentDescription("分享个人主页");
-        actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
+        String username = getArguments().getString("username", "");
+        TextPaint caption = new TextPaint();
+        caption.setTypeface(AndroidUtilities.getTypeface("fonts/rcondensedbold.ttf"));
+        caption.setTextSize(AndroidUtilities.dp(19));
+        FrameLayout frame = new FrameLayout(context) {
             @Override
-            public void onItemClick(int id) {
-                if (id == -1) {
-                    finishFragment();
-                } else if (id == 1 && getParentActivity() != null) {
-                    Intent share = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, getLink());
-                    try {
-                        getParentActivity().startActivity(Intent.createChooser(share, null));
-                    } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
-                        org.telegram.ui.Components.BulletinFactory.of(ProfileQrFragment.this)
-                                .createErrorBulletin("无法打开分享菜单").show();
-                    }
-                }
+            protected void onMeasure(int width, int height) {
+                // Upstream locks portrait. Its card height is 0.797 of the view width. Keep
+                // the entire scene between the controls in a short window instead of rotating it.
+                int w = MeasureSpec.getSize(width), h = MeasureSpec.getSize(height);
+                int gutter = Math.max(0, (w - Math.round(h * 0.72f)) / 2);
+                setPadding(gutter, 0, gutter, 0);
+                super.onMeasure(width, height);
             }
-        });
 
-        final boolean dark = Theme.isCurrentThemeDark();
-        qrView = new ProfileQrView(context, getLink(), username());
-        avatarView = new BackupImageView(context);
-        avatarView.setRoundRadius(AndroidUtilities.dp(42));
-        avatarView.setSize(AndroidUtilities.dp(84), AndroidUtilities.dp(84));
+            @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+                super.onSizeChanged(w, h, oldw, oldh);
+                // QrShareView.nameLayout wraps up to three lines even when they would cover
+                // the finder. Reserve its 20dp margins and @ glyph at the smallest type size.
+                int card = Math.round((w - getPaddingLeft() - getPaddingRight()) * 0.745f);
+                int lines = card < AndroidUtilities.dp(240) ? 1 : 2;
+                int available = (card - AndroidUtilities.dp(40)) * lines - AndroidUtilities.dp(44);
+                if (qr != null) qr.setLinks(getLink(), TextUtils.ellipsize(username.toUpperCase(), caption,
+                        Math.max(0, available), TextUtils.TruncateAt.MIDDLE).toString(), true);
+            }
 
-        // QrActivity's own portrait layout (QrActivity.java:255-285), without the theme chooser at
-        // the bottom: the card centred, the avatar dp(48) above it.
-        FrameLayout rootLayout = new FrameLayout(context) {
-            @Override
-            protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
-                super.onLayout(changed, left, top, right, bottom);
-                int width = getMeasuredWidth() - systemBars.left - systemBars.right;
-                int insetTop = Math.max(AndroidUtilities.statusBarHeight, systemBars.top);
-                int height = getMeasuredHeight() - insetTop - systemBars.bottom;
-                int cardWidth = qrView.getMeasuredWidth();
-                int cardHeight = qrView.getMeasuredHeight();
-                // Scale both around the card's top edge. Re-encoding at a smaller width would
-                // leave the fixed text and quiet zone competing with the code in short windows.
-                int overlap = AndroidUtilities.dp(48);
-                int gap = AndroidUtilities.dp(8);
-                float scale = Math.max(0f, Math.min(1f, Math.min((width - 2f * gap) / cardWidth,
-                        (height - 2f * gap) / (cardHeight + overlap))));
-                int center = systemBars.left + width / 2;
-                int cardLeft = center - cardWidth / 2;
-                int cardTop = insetTop + Math.round((height - (cardHeight - overlap) * scale) / 2f);
-                qrView.setPivotX(cardWidth / 2f);
-                qrView.setPivotY(0);
-                qrView.setScaleX(scale);
-                qrView.setScaleY(scale);
-                qrView.layout(cardLeft, cardTop, cardLeft + cardWidth, cardTop + cardHeight);
-                if (avatarView != null) {
-                    int avatarLeft = center - avatarView.getMeasuredWidth() / 2;
-                    int avatarTop = cardTop - overlap;
-                    avatarView.setPivotX(avatarView.getMeasuredWidth() / 2f);
-                    avatarView.setPivotY(overlap);
-                    avatarView.setScaleX(scale);
-                    avatarView.setScaleY(scale);
-                    avatarView.layout(avatarLeft, avatarTop,
-                            avatarLeft + avatarView.getMeasuredWidth(), avatarTop + avatarView.getMeasuredHeight());
-                }
+            @Override protected void dispatchDraw(Canvas canvas) {
+                super.dispatchDraw(canvas);
+                // renderShareImage draws the live code. RimTune.INTRO_MS runs from its first
+                // draw, and can outlast QrShareActivity's 860 ms transition.
+                if (readyAt == 0 && qr != null && qr.getAlpha() > 0) readyAt = SystemClock.uptimeMillis() + 920;
             }
         };
-        ViewCompat.setOnApplyWindowInsetsListener(rootLayout, (view, insets) -> {
-            systemBars = AndroidUtilities.getDefaultWindowInsets(insets, false);
-            view.requestLayout();
-            return insets;
-        });
-        // QrActivity.java:307-313: the colour the motion gradient is painted over.
-        rootLayout.setBackgroundColor(dark ? 0xFF121A2A : 0xFF9BC38F);
-        rootLayout.setContentDescription(LocaleController.getString(R.string.QrCode));
-
-        rootLayout.addView(qrView, LayoutHelper.createFrame(CARD_WIDTH_DP, CARD_HEIGHT_DP, Gravity.LEFT | Gravity.TOP));
-        rootLayout.addView(avatarView, LayoutHelper.createFrame(84, 84, Gravity.LEFT | Gravity.TOP));
-        rootLayout.addView(actionBar, LayoutHelper.createFrame(
-                LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP | Gravity.LEFT));
-
-        fragmentView = rootLayout;
-        loadAvatar();
-        return rootLayout;
+        qr = new QrShareView(context, currentAccount, getLink(), username, true, this);
+        qr.setThemeEditable(false);
+        qr.setScanHidden(true);
+        qr.setContentDescription("个人主页二维码 " + getLink());
+        frame.addView(qr, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.CENTER));
+        qr.setRevealOpening(true);
+        if (opened) {
+            qr.setReveal(1f);
+            frame.setBackgroundColor(Color.BLACK);
+        } else if (AndroidUtilities.isTablet()) qr.setRevealStatic();
+        else qr.setReveal(0f);
+        fragmentView = frame;
+        return frame;
     }
 
-    /** The avatar above the card, downloaded into the same cache the profile header draws from. */
-    private void loadAvatar() {
-        String template = getArguments() == null ? null : getArguments().getString(ARG_AVATAR_TEMPLATE);
-        if (template == null || template.isEmpty() || getParentActivity() == null) {
-            return;
+    @Override
+    public void onTransitionAnimationEnd(boolean isOpen, boolean backward) {
+        super.onTransitionAnimationEnd(isOpen, backward);
+        if (isOpen && qr != null) {
+            opened = true;
+            qr.setReveal(1f);
+            fragmentView.setBackgroundColor(Color.BLACK);
+        }
+    }
+
+    @Override
+    public AnimatorSet onCustomTransitionAnimation(boolean isOpen, Runnable callback) {
+        QrShareView view = qr;
+        if (view == null || AndroidUtilities.isTablet()) return null;
+        view.setRevealOpening(isOpen);
+        view.setReveal(isOpen ? 0f : 1f);
+        ValueAnimator reveal = ValueAnimator.ofFloat(isOpen ? 0f : 1f, isOpen ? 1f : 0f);
+        reveal.addUpdateListener(a -> view.setReveal((float) a.getAnimatedValue()));
+        AnimatorSet set = new AnimatorSet();
+        set.playTogether(reveal);
+        set.setDuration(isOpen ? 860 : 200);
+        set.setInterpolator(new LinearInterpolator()); // QrShareView applies the spring.
+        set.addListener(new AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(Animator animation) {
+                view.setReveal(isOpen ? 1f : 0f);
+                callback.run();
+            }
+        });
+        AndroidUtilities.runOnUIThread(set::start);
+        return set;
+    }
+
+    @Override public void onClose() { finishFragment(); }
+
+    @Override
+    public void onShare(String link) {
+        if (getParentActivity() == null || exporting || picking) return;
+        showDialog(new BottomSheet.Builder(getParentActivity(), false, getResourceProvider())
+                .setItems(new String[]{"分享二维码图片", "分享个人主页链接"}, new int[]{R.drawable.msg_share, R.drawable.msg_link},
+                        (dialog, which) -> {
+                            if (which == 0) export(null);
+                            else share(null);
+                        }).create());
+    }
+
+    private void share(Uri image) {
+        if (getParentActivity() == null || qr == null) return;
+        Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, getLink());
+        if (image != null) {
+            send.setType("image/png").putExtra(Intent.EXTRA_STREAM, image).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         }
         try {
-            container = NativeDo.container(getParentActivity());
-            avatarUser = DiscourseAvatars.INSTANCE.user(username(), displayName(), template, container.getBaseUrl());
-            bindAvatar();
-            String url = DiscourseAvatars.INSTANCE.url(template, container.getBaseUrl(), DiscourseAvatars.DEFAULT_SIZE);
-            if (url == null || avatarUser == null || DiscourseAvatars.INSTANCE.isCached(avatarUser)) {
-                return;
-            }
-            DiscourseLoader.INSTANCE.cacheAvatar(container, url, avatarUser, () -> {
-                bindAvatar();
-                return kotlin.Unit.INSTANCE;
-            });
-        } catch (Exception e) {
-            FileLog.e(e);
+            getParentActivity().startActivity(Intent.createChooser(send, null));
+        } catch (ActivityNotFoundException | SecurityException unavailable) {
+            BulletinFactory.of(this).createErrorBulletin("无法打开分享菜单").show();
         }
     }
 
-    private void bindAvatar() {
-        if (avatarView == null || avatarUser == null) {
-            return;
-        }
-        ImageLocation avatar = DiscourseAvatars.INSTANCE.imageLocation(avatarUser);
-        if (avatar != null) {
-            avatarView.setImage(avatar, "84_84", avatarView.getImageReceiver().getDrawable(), avatarUser);
+    @Override
+    public void onSave() {
+        if (getParentActivity() == null || picking || exporting) return;
+        picking = true;
+        try {
+            startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("image/png").putExtra(Intent.EXTRA_TITLE, "linux-do.png"), SAVE_REQUEST);
+        } catch (ActivityNotFoundException | SecurityException unavailable) {
+            picking = false;
+            BulletinFactory.of(this).createErrorBulletin("无法打开系统文件选择器").show();
         }
     }
+
+    @Override
+    public void onActivityResultFragment(int requestCode, int resultCode, Intent data) {
+        if (requestCode != SAVE_REQUEST || !picking) return;
+        picking = false;
+        if (resultCode != Activity.RESULT_OK || qr == null) return;
+        Uri destination = data == null ? null : data.getData();
+        if (destination == null || !"content".equals(destination.getScheme())) {
+            BulletinFactory.of(this).createErrorBulletin("保存失败").show();
+            return;
+        }
+        export(destination);
+    }
+
+    // Null destination means share. Keep the provider grant usable after leaving the page.
+    private void export(Uri destination) {
+        QrShareView view = qr;
+        if (view == null || exporting) return;
+        long remaining = readyAt - SystemClock.uptimeMillis();
+        if (remaining > 0) {
+            exporting = true;
+            AndroidUtilities.runOnUIThread(() -> {
+                exporting = false;
+                if (qr == view && isLastFragment()) export(destination);
+            }, remaining);
+            return;
+        }
+        Bitmap image = view.getCurrentLink() == null ? null : view.renderShareImage();
+        if (image == null) {
+            if (destination == null) share(null);
+            else BulletinFactory.of(this).createErrorBulletin("保存失败").show();
+            return;
+        }
+        exporting = true;
+        Context context = view.getContext().getApplicationContext();
+        Utilities.globalQueue.postRunnable(() -> {
+            File file = null;
+            Uri result = null;
+            try {
+                if (destination == null) {
+                    File cache = new File(context.getCacheDir(), "profile-qr");
+                    cache.mkdirs();
+                    File[] previous = cache.listFiles();
+                    if (previous != null) {
+                        long cutoff = System.currentTimeMillis() - 86400000L;
+                        for (File old : previous) if (old.lastModified() < cutoff) old.delete();
+                    }
+                    file = File.createTempFile("profile-", ".png", cache);
+                }
+                try (OutputStream out = file != null ? new FileOutputStream(file) : context.getContentResolver().openOutputStream(destination)) {
+                    if (out == null || !image.compress(Bitmap.CompressFormat.PNG, 100, out)) throw new IOException();
+                }
+                result = file == null ? destination : FileProvider.getUriForFile(context, context.getPackageName() + ".provider", file);
+            } catch (IOException | RuntimeException failed) {
+                if (file != null) file.delete();
+            } finally {
+                image.recycle();
+            }
+            Uri uri = result;
+            File cached = file;
+            AndroidUtilities.runOnUIThread(() -> {
+                exporting = false;
+                if (qr != view || isFinished || !isLastFragment()) {
+                    if (cached != null) Utilities.globalQueue.postRunnable(cached::delete);
+                    return;
+                }
+                if (destination == null) share(uri);
+                else if (uri == null) BulletinFactory.of(this).createErrorBulletin("保存失败").show();
+                else BulletinFactory.of(this).createSimpleBulletin(R.raw.contact_check, "已保存二维码").show();
+            });
+        });
+    }
+
+    private void release() {
+        if (qr != null) qr.release();
+        qr = null;
+        readyAt = 0;
+        picking = false;
+    }
+
+    @Override public void clearViews() { release(); super.clearViews(); }
+    @Override public void onFragmentDestroy() { release(); super.onFragmentDestroy(); }
+
+    // The read-only scene has no scanner, gift owner, paid code or theme editor.
+    @Override public void onScan() {}
+    @Override public void onBuyGifts() {}
+    @Override public void onPremiumSubscribe() {}
+    @Override public void onSceneLight(boolean light) {}
+    @Override public void onEmojiPanel(boolean visible, float top, float alpha) {}
+    @Override public void onEmojiPanelBounds(float l, float r, float b, float sl, float st, float sr, float sb, float radius) {}
+    @Override public void onFeeMode(int mode) {}
+    @Override public void onResetCode() {}
+    @Override public void onThemeChanged() {}
 }

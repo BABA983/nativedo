@@ -1,7 +1,11 @@
 package io.github.baba983.nativedo.profile
 
+import android.app.Activity
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.RectF
+import android.net.Uri
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -14,6 +18,7 @@ import com.google.zxing.qrcode.detector.Detector
 import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
+import io.github.baba983.nativedo.harness.awaitNote
 import io.github.baba983.nativedo.harness.clickMenuItem
 import io.github.baba983.nativedo.harness.contentListOf
 import io.github.baba983.nativedo.harness.latestItemOptionsMenu
@@ -40,6 +45,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.telegram.messenger.AndroidUtilities
 import org.telegram.messenger.ApplicationLoader
@@ -47,10 +53,24 @@ import org.telegram.messenger.LiteMode
 import org.telegram.messenger.LocaleController
 import org.telegram.messenger.R
 import org.telegram.messenger.SharedConfig
+import org.telegram.ui.ActionBar.BottomSheet
 import org.telegram.ui.ActionBar.SimpleTextView
 import org.telegram.ui.ActionBar.Theme
 import org.telegram.ui.Components.RecyclerListView
 import org.telegram.ui.Components.ViewPagerFixed
+import org.telegram.ui.QrShare.QrShareView
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import javax.xml.parsers.SAXParserFactory
+
+// Telegram's SvgHelper reads localName while parsing qr_logo. The JDK's default SAX
+// reader leaves it empty, so the writer gets a null logo and QrCodeLayer discards the code.
+internal class QrSvgParserFactory : SAXParserFactory() {
+    private val factory = SAXParserFactory::class.java.getMethod("newDefaultNSInstance").invoke(null) as SAXParserFactory
+    override fun newSAXParser() = factory.newSAXParser()
+    override fun getFeature(name: String) = factory.getFeature(name)
+    override fun setFeature(name: String, value: Boolean) = factory.setFeature(name, value)
+}
 
 /**
  * The profile tab's three complaints, pinned by failure mode:
@@ -293,6 +313,16 @@ internal class ProfileTabsTest {
      */
     @Test
     fun theOwnTabWearsTheQrButtonAndItOpensTheProfilesLink() {
+        val key = SAXParserFactory::class.java.name
+        val previous = System.setProperty(key, QrSvgParserFactory::class.java.name)
+        try {
+            checkProfileQr()
+        } finally {
+            if (previous == null) System.clearProperty(key) else System.setProperty(key, previous)
+        }
+    }
+
+    private fun checkProfileQr() {
         site.serveFixture("u/baba.json", "user-profile.json")
 
         harness.bootApp()
@@ -323,10 +353,11 @@ internal class ProfileTabsTest {
         )
         harness.layoutApp()
         harness.drawApp()
+        harness.idleClock(1200)
+        assertEquals(qr.getLink(), ((qr.fragmentView as ViewGroup).getChildAt(0) as QrShareView).currentLink)
 
         // Decode the screen, not just the card's input URL. A long name overflows version 3/M.
-        fun checkQr(name: String, url: String, version: Int) {
-            val bitmap = BitmapFactory.decodeFile(harness.renderApp(name).absolutePath)
+        fun checkQr(bitmap: Bitmap, url: String, version: Int) {
             val pixels = IntArray(bitmap.width * bitmap.height)
             bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
             val source = RGBLuminanceSource(bitmap.width, bitmap.height, pixels)
@@ -337,14 +368,48 @@ internal class ProfileTabsTest {
             assertEquals(url, decoded.text)
             assertEquals("M", decoded.ecLevel)
         }
-        checkQr("profile-qr", qr.getLink(), 3)
+        fun capture(name: String) = BitmapFactory.decodeFile(harness.renderApp(name).absolutePath)
+        checkQr(capture("profile-qr"), qr.getLink(), 3)
         val username = "reader_with_a_long_username_123"
         val link = "https://linux.do/u/$username"
         val longCard = ProfileQrFragment.forProfile(username, username, null, link)
         harness.present(longCard)
         harness.await("the long profile QR") { harness.topFragment() === longCard }
-        harness.layoutApp()
-        checkQr("profile-qr-long", link, 4)
+        harness.drawApp()
+        harness.idleClock(1200)
+        checkQr(capture("profile-qr-long"), link, 4)
+        val scene = (longCard.fragmentView as ViewGroup).getChildAt(0) as QrShareView
+        val activity = shadowOf(harness.activity)
+        fun tap(rect: String) {
+            val bounds = field<RectF>(scene, rect)
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val event = MotionEvent.obtain(0, 10, action, bounds.centerX(), bounds.centerY(), 0)
+                scene.dispatchTouchEvent(event)
+                event.recycle()
+            }
+            harness.idleClock(500)
+        }
+        fun share(index: Int): Intent {
+            tap("shareRect")
+            val sheet = longCard.visibleDialog as BottomSheet
+            assertEquals(listOf("分享二维码图片", "分享个人主页链接"), sheet.itemViews.map { it.textView.text.toString() })
+            if (index == 1) harness.renderComposite(".amp/in/artifacts/nativedo/profile-qr-share.png")
+            sheet.dismissWithButtonClick(index)
+            harness.idleClock(600)
+            harness.await("share chooser") { activity.peekNextStartedActivity() != null }
+            val chooser = activity.nextStartedActivity
+            assertEquals(Intent.ACTION_CHOOSER, chooser.action)
+            return chooser.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!
+        }
+        val text = share(1)
+        assertEquals("text/plain", text.type)
+        assertEquals(link, text.getStringExtra(Intent.EXTRA_TEXT))
+        val image = share(0)
+        assertEquals("image/png", image.type)
+        assertTrue(image.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+        val uri = image.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)!!
+        assertEquals("content", uri.scheme)
+        harness.context.contentResolver.openInputStream(uri).use { checkQr(BitmapFactory.decodeStream(it), link, 4) }
         val metrics = harness.context.resources.displayMetrics
         val width = metrics.widthPixels
         val height = metrics.heightPixels
@@ -352,12 +417,36 @@ internal class ProfileTabsTest {
             metrics.widthPixels = AndroidUtilities.dp(640f)
             metrics.heightPixels = AndroidUtilities.dp(360f)
             harness.layoutApp()
-            checkQr("profile-qr-landscape", link, 4)
-            val share = longCard.actionBar.createMenu().getItem(1)
-            assertTrue(share.isShown && share.performClick())
-            val chooser = org.robolectric.Shadows.shadowOf(harness.activity).nextStartedActivity
-            val send = chooser.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!
-            assertEquals(link, send.getStringExtra(Intent.EXTRA_TEXT))
+            checkQr(capture("profile-qr-landscape"), link, 4)
+            fun save(): Intent {
+                tap("saveRect")
+                val picker = activity.nextStartedActivityForResult.intent
+                assertEquals(Intent.ACTION_CREATE_DOCUMENT, picker.action)
+                assertEquals("image/png", picker.type)
+                return picker
+            }
+            val cancelled = Uri.parse("content://documents/cancelled.png")
+            val discarded = ByteArrayOutputStream()
+            shadowOf(harness.context.contentResolver).registerOutputStream(cancelled, discarded)
+            activity.receiveResult(save(), Activity.RESULT_CANCELED, Intent().setData(cancelled))
+            for (reject in listOf(true, false)) {
+                val picker = save()
+                val destination = Uri.parse("content://documents/qr-$reject.png")
+                val output = object : ByteArrayOutputStream() {
+                    override fun close() {
+                        if (reject) throw IOException()
+                        super.close()
+                    }
+                }
+                shadowOf(harness.context.contentResolver).registerOutputStream(destination, output)
+                activity.receiveResult(picker, Activity.RESULT_OK, Intent().setData(destination))
+                harness.awaitNote(if (reject) "保存失败" else "已保存二维码")
+                checkQr(BitmapFactory.decodeStream(output.toByteArray().inputStream()), link, 4)
+            }
+            assertEquals(0, discarded.size())
+            tap("closeRect")
+            harness.await("close returns to the previous code") { harness.topFragment() === qr }
+            assertFalse(scene.isAttachedToWindow)
         } finally {
             metrics.widthPixels = width
             metrics.heightPixels = height
