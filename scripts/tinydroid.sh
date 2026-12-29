@@ -24,23 +24,47 @@ case ${1:-desktop} in
     mv -T "$tmp/tinydroid-linux-x86_64" "$runtime"
     exit 0 ;;
   stop) exec amp orb service stop tinydroid ;;
-  run)
+  run|seed-cache)
     if [[ $# == 1 ]]; then
       project="$root/apps/android/telegram"
+      export CCACHE_DIR="$HOME/.cache/nativedo/ccache-4.14.4/arm64-debug"
+      export CCACHE_COMPILERCHECK=content
+      launcher="${CCACHE_DIR%/*}/ccache"
+      if [[ $1 == seed-cache ]]; then
+        "$root/scripts/tinydroid-cache.sh" prepare
+      elif ! compgen -G "$project/TMessagesProj/.cxx/Debug/*/arm64-v8a/build.ninja" >/dev/null; then
+        # CMake chooses launchers on first configure. Never invalidate a warm Ninja build.
+        if ! "$root/scripts/tinydroid-cache.sh" restore; then
+          echo 'No usable TinyDroid compiler cache; building locally.' >&2
+        fi
+      fi
+      if [[ -x $launcher ]]; then
+        export CMAKE_C_COMPILER_LAUNCHER="$launcher" CMAKE_CXX_COMPILER_LAUNCHER="$launcher"
+      fi
       # abiFilter alone still compiles Telegram's native code for all three ABIs.
       gradle=("$project/gradlew" -p "$project" --no-daemon --console=plain
               -PabiFilter=arm64-v8a -Pandroid.injected.build.abi=arm64-v8a)
-      if (( $(awk '/^MemTotal:/ {print $2}' /proc/meminfo) < 6000000 )); then
+      jobs=0
+      if [[ $1 == seed-cache ]]; then
+        gradle+=(--max-workers=2 '-Dorg.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8')
+        jobs=$(nproc)
+      elif (( $(awk '/^MemTotal:/ {print $2}' /proc/meminfo) < 6000000 )); then
         # A 4 GB orb gives builds and services 3 GiB together. Gradle's worker
         # limit doesn't reach Ninja, so let the JVM exit before compiling C++.
         if amp orb service list | grep -q '^amp-svc-tinydroid\.service '; then
           amp orb service stop tinydroid
         fi
         gradle+=(--max-workers=1 '-Dorg.gradle.jvmargs=-Xmx1536m -XX:+UseSerialGC -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8')
+        jobs=2
+      fi
+      if (( jobs )); then
         "${gradle[@]}" ':TMessagesProj:configureCMakeDebug[arm64-v8a]'
         native=("$project"/TMessagesProj/.cxx/Debug/*/arm64-v8a/build.ninja)
         [[ ${#native[@]} == 1 && -f ${native[0]} ]] || { echo 'Expected one ARM64 CMake configuration' >&2; exit 1; }
-        "$sdk/cmake/3.22.1/bin/ninja" -C "${native[0]%/*}" -j2 tmessages.49 twidget
+        "$sdk/cmake/3.22.1/bin/ninja" -C "${native[0]%/*}" -j "$jobs" tmessages.49 twidget
+        if [[ $1 == seed-cache ]]; then
+          exec "$launcher" --show-stats
+        fi
       fi
       "${gradle[@]}" :nativedo:assembleDebug
       out="$root/apps/android/nativedo/build/outputs/apk/debug"

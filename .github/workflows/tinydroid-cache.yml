@@ -1,0 +1,43 @@
+name: TinyDroid ARM64 Debug cache
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-36 build-tools;36.0.0 ndk;27.2.12479018 ndk;28.2.13676358 cmake;3.22.1 platform-tools'
+      - name: Match the orb paths embedded in Debug information
+        run: |
+          sudo mkdir -p /home/user/{workspace,Android}
+          sudo chown "$USER" /home/user/{workspace,Android}
+          cp -a . /home/user/workspace/repo
+          sudo mv "$ANDROID_HOME" /home/user/Android/Sdk
+          echo 'ANDROID_HOME=/home/user/Android/Sdk' >> "$GITHUB_ENV"
+          echo 'ANDROID_SDK_ROOT=/home/user/Android/Sdk' >> "$GITHUB_ENV"
+      - name: Compile the pinned native sources without signing or assembling an APK
+        working-directory: /home/user/workspace/repo
+        run: |
+          scripts/telegram-deps.sh
+          scripts/tinydroid.sh seed-cache
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tinydroid-arm64-debug-v1
+          path: ~/.cache/nativedo/ccache-4.14.4/arm64-debug/*/*/[0-9a-f]*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
