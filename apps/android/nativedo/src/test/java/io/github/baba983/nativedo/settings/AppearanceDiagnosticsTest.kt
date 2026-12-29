@@ -28,12 +28,14 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
 import org.telegram.messenger.ApplicationLoader
 import org.telegram.messenger.SharedConfig
 import org.telegram.messenger.Utilities
 import org.telegram.ui.ActionBar.Theme
 import org.telegram.ui.Cells.RadioColorCell
 import org.telegram.ui.Cells.SlideIntChooseView
+import org.telegram.ui.Cells.TextCell
 import org.telegram.ui.Cells.ThemePreviewMessagesCell
 import org.telegram.ui.Cells.ThemesHorizontalListCell
 import org.telegram.ui.Cells.WallpaperCell
@@ -113,6 +115,80 @@ internal class AppearanceDiagnosticsTest {
 
     private fun items() = (list.adapter as UniversalAdapter).let { adapter ->
         (0 until adapter.itemCount).map { adapter.getItem(it) }
+    }
+
+    // The upstream preview parser tries to download a missing WLS wallpaper even for a local file.
+    @Test
+    fun importedThemePreviewStaysOffline() {
+        val file = File(harness.context.cacheDir, "local.attheme")
+        file.writeText("WLS=https://example.invalid/bg?slug=missing\n")
+        val local = Theme.ThemeInfo(Theme.getCurrentTheme()).apply {
+            name = file.name
+            pathToFile = file.path
+            assetName = null
+            previewParsed = false
+        }
+        Theme.themes.add(local)
+        try {
+            val before = ShadowConnectionsManager.REQUEST_ATTEMPTS
+            click("主题")
+            harness.await("appearance") { harness.visibleFragment() is AppearanceFragment }
+            val themes = views(list).filterIsInstance<ThemesHorizontalListCell>().single()
+            themes.scrollToPosition(themes.adapter!!.itemCount - 1)
+            harness.layoutApp()
+            assertEquals("missing", local.slug)
+            assertEquals(before, ShadowConnectionsManager.REQUEST_ATTEMPTS)
+            harness.assertNoTelegramSideEffects()
+        } finally {
+            Theme.themes.remove(local)
+            file.delete()
+        }
+    }
+
+    // A long press must not apply a theme. A day/night switch must honor the saved local choice.
+    @Test
+    fun localThemeMenuAndDayNightSwitch() {
+        click("主题")
+        harness.await("appearance") { harness.visibleFragment() is AppearanceFragment }
+        harness.idleClock(500)
+        harness.layoutApp()
+        val themes = views(list).filterIsInstance<ThemesHorizontalListCell>().single()
+        val preview = views(list).filterIsInstance<ThemePreviewMessagesCell>().single()
+        assertTrue(list.findContainingItemView(preview)!!.bottom <= list.findContainingItemView(themes)!!.top)
+        harness.renderApp("appearance-local")
+        val original = Theme.getActiveTheme()
+        val night = Theme.getTheme("Night")
+        val position = Theme.themes.filter { it.info == null && it.pathToFile == null }
+            .sortedBy { it.sortIndex }.indexOf(night)
+        themes.scrollToPosition(position)
+        harness.layoutApp()
+        assertTrue(themes.longClickItem(themes.findViewHolderForAdapterPosition(position)!!.itemView, position))
+        harness.idleClock(400)
+        harness.renderComposite(".amp/in/artifacts/nativedo/appearance-options.png")
+        val menu = ShadowDialog.getLatestDialog().window!!.decorView
+        views(menu).filterIsInstance<org.telegram.ui.ActionBar.AlertDialog.AlertDialogCell>()
+            .single { "设为夜间切换主题" in textsOf(it) }.performClick()
+        harness.idleClock(400)
+        assertSame(original, Theme.getActiveTheme())
+        fun toggle(label: String) {
+            views(list).filterIsInstance<TextCell>().single { label in textsOf(it) }.performClick()
+            harness.idleClock(800)
+            harness.layoutApp()
+        }
+        toggle("切换到夜间模式")
+        assertSame(night, Theme.getActiveTheme())
+        harness.renderApp("appearance-night")
+        toggle("切换到日间模式")
+        assertFalse(Theme.isCurrentThemeDark())
+        click("浏览主题")
+        harness.idleClock(400)
+        harness.renderComposite(".amp/in/artifacts/nativedo/appearance-browser.png")
+        val options = views(ShadowDialog.getLatestDialog().window!!.decorView).filterIsInstance<RadioColorCell>()
+        assertTrue(Theme.getCurrentTheme().getName() in textsOf(options.single { it.isChecked }))
+        options.single { night.getName() in textsOf(it) }.performClick()
+        harness.idleClock(800)
+        assertSame(night, Theme.getActiveTheme())
+        harness.assertNoTelegramSideEffects()
     }
 
     // A persisted size alone used to leave no immediate example. Reuse the same two messages.
