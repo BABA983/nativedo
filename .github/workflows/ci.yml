@@ -237,7 +237,7 @@ jobs:
             ~/.gradle/wrapper
           key: gradle-nativedo-v2-${{ runner.os }}-${{ hashFiles('apps/android/telegram/build.gradle', 'apps/android/telegram/settings.gradle', 'apps/android/telegram/gradle.properties', 'apps/android/telegram/gradle/**', 'apps/android/telegram/buildSrc/**/*.gradle*', 'apps/android/telegram/TMessagesProj/build.gradle', 'apps/android/nativedo/build.gradle') }}
 
-  # The suite is 108 Robolectric classes, each in a fresh JVM. On the
+  # Each test class runs in a fresh JVM. On the
   # private-repository 2-core runner a single job is killed before it finishes,
   # so split the classes into two parallel shards that restore the build cache
   # published by `nativedo-build` instead of compiling again.
@@ -297,8 +297,8 @@ jobs:
         id: shard
         run: |
           mapfile -t classes < <(
-            find apps/android/nativedo/src/test/java -name '*Test.kt' \
-              | sed 's|apps/android/nativedo/src/test/java/||; s|/|.|g; s|\.kt$||' \
+            find apps/android/nativedo/src/{test,testDebug}/java -name '*Test.kt' \
+              | sed 's|^.*/java/||; s|/|.|g; s|\.kt$||' \
               | sort
           )
           args=()
@@ -307,7 +307,7 @@ jobs:
               args+=(--tests "${classes[$i]}")
             fi
           done
-          echo "shard ${{ matrix.shard }}: ${#args[@]} of ${#classes[@]} test classes"
+          echo "shard ${{ matrix.shard }}: $((${#args[@]} / 2)) of ${#classes[@]} test classes"
           printf 'args=%s\n' "${args[*]}" >> "$GITHUB_OUTPUT"
 
       - name: Unit tests (shard ${{ matrix.shard }})
@@ -334,13 +334,16 @@ jobs:
               ${{ steps.shard.outputs.args }} --console=plain 2>&1 | tee "$evidence/gradle.log"; then
               rm -rf "$evidence"
               exit 0
+            else
+              status=$?
             fi
-            status=$?
             echo "attempt $attempt failed (exit $status)"
             cp -a apps/android/nativedo/build/test-results "$evidence/" 2>/dev/null || true
             cp -a apps/android/nativedo/build/reports/tests "$evidence/reports-tests" 2>/dev/null || true
             cp -a apps/android/nativedo/build/outputs/logs "$evidence/outputs-logs" 2>/dev/null || true
-            if [ "$attempt" = 2 ]; then exit $status; fi
+            if [ "$attempt" = 2 ] || ! grep -Eq 'Could not resolve .* for configuration .*:buildSrc:' "$evidence/gradle.log"; then
+              exit "$status"
+            fi
             sleep 15
           done
 
