@@ -123,11 +123,37 @@ org.gradle.parallel=false
 kotlin.compiler.execution.strategy=in-process
 ```
 
-Orbs below 6 GiB use a smaller 1536 MiB Gradle heap; that does not establish that
-the full native build or test suite fits on such an orb. NativeDo tests separately
+Orbs below 6 GiB use a smaller 1536 MiB Gradle heap. NativeDo tests separately
 limit their heap to 3 GB, run one JVM at a time and restart it between classes to
 release native-graphics allocations. Full tests are slower, but do not keep
 accumulating those allocations in one process.
+
+## Preview NativeDo in an Amp orb
+
+On x86-64 orbs, setup caches a checksum-pinned [TinyDroid](https://github.com/zhinea/tinydroid)
+release. The first use retries a failed download. No app runs during setup or resume.
+
+```sh
+scripts/tinydroid.sh run                 # Build, install and launch ARM64 Debug
+scripts/tinydroid.sh run path/to.apk     # Or use an existing NativeDo ARM64 or universal APK
+scripts/tinydroid.sh screenshot          # Save the current frame under .amp/in/artifacts/
+scripts/tinydroid.sh stop                # Stop the service without uninstalling the app
+```
+
+On orbs below 6 GiB, `run` without an APK stops TinyDroid before building. Gradle configures
+CMake and exits, then Ninja compiles the two ARM64 targets with at most two jobs. This keeps
+the Gradle heap out of memory during C++ compilation. Gradle then assembles the APK and the
+script restarts TinyDroid. The first build can take tens of minutes. Keep the `.cxx` directory
+for incremental builds. This path applies only to the ARM64 Debug preview, not release builds
+or the full test suite.
+
+`scripts/tinydroid.sh start` starts only the runtime. To interact with it, launch
+`scripts/tinydroid.sh` without arguments from Amp Desktop. The service enables app networking
+and uses the orb's Chrome for WebView. Keep the screen and ADB local to the orb. For Debug,
+use `adb -s emulator-5554 shell input ...` after launch. Wait for the intended screen before
+capturing it. TinyDroid stores app data locally under `~/.local/share/nativedo/`; no login
+is imported into new orbs. Report compatibility-layer checks separately from host tests and
+real-device results.
 
 ## Releases
 

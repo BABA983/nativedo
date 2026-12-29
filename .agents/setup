@@ -215,6 +215,12 @@ if [[ -d "$REPO_ROOT/.githooks" ]]; then
   log "Installed repo git hooks (.githooks/pre-commit)"
 fi
 
+# Cache the compatibility layer only. Starting it here would snapshot app data.
+log "Preparing TinyDroid for optional UI checks"
+if ! "$REPO_ROOT/scripts/tinydroid.sh" setup; then
+  echo "WARNING: TinyDroid unavailable; scripts/tinydroid.sh start will retry."
+fi
+
 # --- Orb-specific agent notes -------------------------------------------------
 guidance="$HOME/.config/amp/AGENTS.md"
 guidance_marker="<!-- linuxdo-native orb toolchain (managed by .agents/setup) -->"
@@ -234,7 +240,7 @@ cat >>"$guidance" <<'EOF'
 <!-- linuxdo-native orb toolchain (managed by .agents/setup) -->
 ## Orb notes
 
-- The Android toolchain is installed. There is no emulator or device: verify with `:nativedo:testDebugUnitTest`.
+- Run `:nativedo:testDebugUnitTest` for host tests. For a UI check, `scripts/tinydroid.sh run` builds and launches ARM64 Debug; `scripts/tinydroid.sh screenshot` captures the screen. TinyDroid is a compatibility layer, not a device pass. See README.md.
 EOF
 
 log "Orb setup complete in ${SECONDS}s"
