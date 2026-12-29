@@ -255,8 +255,11 @@ internal class ProfileRedesignTest {
      * would make the reader press it twice.
      */
     @Test
+    @Config(qualifiers = "w320dp-h720dp-xxhdpi")
     fun aFollowWriteRoundTripsAndTheButtonFlips() {
-        site.serveJson("u/momo199412.json", otherUserProfileJson(canFollow = true, followed = false, canMute = true))
+        val payload = JSONObject(otherUserProfileJson(canFollow = true, followed = false, canMute = true))
+        payload.getJSONObject("user").put("can_chat_user", true)
+        site.serveJson("u/momo199412.json", payload.toString())
         val path = "follow/momo199412.json"
         val release = java.util.concurrent.CountDownLatch(1)
         site.serveFor(path) { method ->
@@ -284,7 +287,11 @@ internal class ProfileRedesignTest {
         fun enabled(key: Int) = checkNotNull(actions.accessibilityNodeProvider.createAccessibilityNodeInfo(key)).isEnabled
         awaitButton(ProfileActionsView.KEY_FOLLOW)
         try {
-            repeat(2) { profile.onActionClicked(ProfileActionsView.KEY_FOLLOW, 0f, 0f) }
+            repeat(2) {
+                actions.accessibilityNodeProvider.performAction(
+                    ProfileActionsView.KEY_FOLLOW, android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, null,
+                )
+            }
             harness.await("the follow write") { "PUT /$path" in site.recordedRequests }
             harness.idleClock(800)
             harness.renderApp("profile-follow-pending")
@@ -301,8 +308,23 @@ internal class ProfileRedesignTest {
             profile.hasAction(ProfileActionsView.KEY_UNFOLLOW) && !profile.hasAction(ProfileActionsView.KEY_FOLLOW)
         }
         awaitButton(ProfileActionsView.KEY_UNFOLLOW)
-        harness.idleClock(400)
+        repeat(20) { harness.idleClock(20); harness.drawApp() }
         harness.renderApp("profile-follow-saved")
+        assertFalse(actions.accessibilityNodeProvider.createAccessibilityNodeInfo(ProfileActionsView.KEY_FOLLOW)?.isVisibleToUser == true)
+        // All five actions must fit at 320dp, including the longer replacement label.
+        var right = 0
+        for ((key, label) in listOf(
+            ProfileActionsView.KEY_CHAT to "聊天", ProfileActionsView.KEY_MESSAGE to "私信",
+            ProfileActionsView.KEY_UNFOLLOW to "取消关注", ProfileActionsView.KEY_NOTIFICATION to "静音",
+            ProfileActionsView.KEY_SHARE to "分享",
+        )) {
+            val node = checkNotNull(actions.accessibilityNodeProvider.createAccessibilityNodeInfo(key))
+            assertEquals(label, node.text.toString())
+            val bounds = android.graphics.Rect().also { node.getBoundsInParent(it) }
+            assertTrue("$label: $bounds", bounds.left > right && bounds.right <= actions.width)
+            assertTrue("$label: $bounds", bounds.width() >= org.telegram.messenger.AndroidUtilities.dp(48f))
+            right = bounds.right
+        }
         profile.onActionClicked(ProfileActionsView.KEY_FOLLOW, 0f, 0f)
         repeat(2) { profile.onActionClicked(ProfileActionsView.KEY_UNFOLLOW, 0f, 0f) }
         assertFalse(enabled(ProfileActionsView.KEY_UNFOLLOW))

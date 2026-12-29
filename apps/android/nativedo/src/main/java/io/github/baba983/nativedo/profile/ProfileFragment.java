@@ -1763,27 +1763,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         if (actionsView == null) {
             return;
         }
-        actionsView.beginApplyingActions(ownProfile ? ProfileActionsView.MODE_MY_PROFILE : ProfileActionsView.MODE_USER);
-        if (ownProfile) {
-            if (!actionsView.hasAction(ProfileActionsView.KEY_BOOKMARKS)) {
-                actionsView.addBookmarks();
-                actionsView.addSettings();
-                actionsView.addShare();
-            }
-        } else {
-            actionsView.set(ProfileActionsView.KEY_CHAT, loaded.getCanChatUser());
-            actionsView.set(ProfileActionsView.KEY_MESSAGE, loaded.getCanSendPrivateMessage());
-            actionsView.set(ProfileActionsView.KEY_FOLLOW, loaded.getCanFollow() && !isFollowed);
-            actionsView.set(ProfileActionsView.KEY_UNFOLLOW, loaded.getCanFollow() && isFollowed);
-            // The mute action is only offered when the site says the reader may mute this user;
-            // setNotifications also gives it its Mute/Unmute label from the current state.
-            actionsView.set(ProfileActionsView.KEY_NOTIFICATION, loaded.getCanMuteUser() && !isIgnored);
-            if (loaded.getCanMuteUser() && !isIgnored) {
-                actionsView.setNotifications(!isMuted);
-            }
-            actionsView.set(ProfileActionsView.KEY_SHARE, true);
-        }
-        actionsView.commitActions();
+        actionsView.bind(loaded, ownProfile, isFollowed, isMuted, isIgnored);
         actionsView.setVisibility(View.VISIBLE);
     }
 
@@ -1794,6 +1774,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
      * button the view draws.
      */
     public void onActionClicked(int key, float x, float y) {
+        if (!hasAction(key) || actionsView.getVisibility() != View.VISIBLE) return;
         switch (key) {
             case ProfileActionsView.KEY_CHAT:
                 openChat();
