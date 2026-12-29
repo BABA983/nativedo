@@ -1,5 +1,6 @@
 package io.github.baba983.nativedo.topic
 
+import android.graphics.drawable.BitmapDrawable
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.ViewConfiguration
@@ -147,6 +148,51 @@ internal class ReadProgressTest {
         harness.assertNoTelegramSideEffects()
     }
 
+    private fun ViewGroup.descendants(): Sequence<View> = sequence {
+        for (i in 0 until childCount) {
+            val child = getChildAt(i)
+            yield(child)
+            if (child is ViewGroup) yieldAll(child.descendants())
+        }
+    }
+
+    private fun ViewGroup.previewSnapshot() = (0 until childCount).map(::getChildAt).singleOrNull {
+        it.background is BitmapDrawable && it.width == width && it.height == height
+    }
+
+    @Test
+    fun avatarPreviewReleasesItsSnapshotWhenTheHostIsDestroyed() {
+        site.serveJson("latest.json", latestFeedWithUnread(3, 3))
+        site.serveJson("t/$TOPIC_ID.json", topicJson(1, 3, 0))
+        harness.bootApp()
+        harness.await("feed") { rowCount() == 1 }
+        val feed = topicList()!!.fragmentView as ViewGroup
+        val host = harness.topFragment()!!
+        val topic = holdAvatar()
+        harness.idleClock(500)
+        harness.layoutApp()
+        val snapshot = feed.previewSnapshot()!!
+        topic.parentLayout.removeFragmentFromStack(host, true)
+        assertTrue(snapshot.parent == null && snapshot.background == null)
+    }
+
+    @Test
+    fun avatarPreviewDismissesWithoutAnimation() {
+        site.serveJson("latest.json", latestFeedWithUnread(3, 3))
+        site.serveJson("t/$TOPIC_ID.json", topicJson(1, 3, 0))
+        harness.bootApp()
+        harness.await("feed") { rowCount() == 1 }
+        val feed = topicList()!!.fragmentView as ViewGroup
+        val topic = holdAvatar()
+        harness.idleClock(500)
+        harness.layoutApp()
+        val snapshot = feed.previewSnapshot()!!
+        topic.parentLayout.closeLastFragment(false, true)
+        assertTrue(topicList()?.fragmentView === feed)
+        assertTrue(snapshot.parent == null && snapshot.background == null)
+        assertTrue(feed.descendants().single { it.contentDescription == "发新帖" }.isShown)
+    }
+
     @Test
     fun avatarPreviewDoesNotCatchUpOrCountDwellUntilTheCardIsOpened() {
         site.serveJson("latest.json", latestFeedWithUnread(3, 3))
@@ -157,11 +203,26 @@ internal class ReadProgressTest {
         val store = NativeDo.container(shell).topicReadPositionStore
         val key = TopicReadPositionKey(site.baseUrl, "baba", TOPIC_ID)
         store.save(key, 1)
+        val home = topicList()!!
+        val feed = home.fragmentView as ViewGroup
+        val tabs = (harness.topFragment()!!.fragmentView as ViewGroup).descendants()
+            .filterIsInstance<org.telegram.ui.MainTabsLayout>().single()
+        val compose = feed.descendants().single { it.contentDescription == "发新帖" }
+        fun checkHome() {
+            assertTrue(topicList() === home && home.fragmentView === feed)
+            assertTrue(tabs.isShown && compose.isShown)
+            assertTrue(feed.previewSnapshot() == null)
+        }
         fun preview(): TopicFragment {
             harness.renderApp("preview-feed")
+            checkHome()
             val topic = holdAvatar()
             harness.idleClock(6_000)
             harness.renderApp("preview-topic")
+            assertTrue("tabs and compose leave the preview", !tabs.isShown && !compose.isShown)
+            val snapshot = feed.previewSnapshot()!!
+            assertTrue(snapshot.isShown && snapshot.alpha == 1f)
+            assertEquals(feed.width / 9, (snapshot.background as BitmapDrawable).bitmap.width)
             assertTrue(topic.isInPreviewMode)
             assertEquals(1, store.load(key))
             assertTrue(site.requestPaths.none { it == "topics/timings" })
@@ -210,11 +271,16 @@ internal class ReadProgressTest {
         harness.idleClock(500)
         harness.renderApp("preview-expanded")
         assertTrue(harness.topFragment() === topic && !topic.isInPreviewMode)
+        assertTrue(feed.previewSnapshot() == null)
         assertTrue(promotedMenu.parent == null)
         assertEquals(3, site.requestPaths.count { it == "t/$TOPIC_ID.json" })
         awaitWithClock("reading after expansion") { reportedFloors() > 1 }
         assertTrue(store.load(key) > 1)
         assertTrue(site.requestBodiesFor("topics/timings").sumOf { fieldsOf(it).getValue("topic_time").toLong() } < 6_000)
+        leaveTheTopic()
+        harness.idleClock(500)
+        harness.renderApp("preview-return")
+        checkHome()
         harness.assertNoTelegramSideEffects()
     }
 

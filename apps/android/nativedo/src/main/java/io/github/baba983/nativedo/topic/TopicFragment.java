@@ -1582,6 +1582,8 @@ public class TopicFragment extends BaseFragment
         super.setInPreviewMode(value);
         if (!expanding || fragmentView == null) return;
 
+        // The preview card's elevation would keep the full page above sibling bulletins.
+        fragmentView.setElevation(0);
         if (previewMenu != null) {
             // ActionBarLayout removes the menu on dismissal but keeps it under a promoted page.
             clearPreviewDismissal();
@@ -1601,6 +1603,7 @@ public class TopicFragment extends BaseFragment
         inputViews.setVisibility(View.VISIBLE);
         loadDraft();
         updateListPadding();
+        if (showingCachedContent) showCachedTopicNotice();
         // ActionBarLayout promotes the existing fragment without a second onResume.
         reporter = DiscourseLoader.INSTANCE.readReporter(container, topicId);
         if (topicDetail != null) {
@@ -7486,7 +7489,8 @@ public class TopicFragment extends BaseFragment
             if (topicDetail != null) {
                 bindSubtitle(topicDetail);
             }
-            showCachedTopicNotice();
+            // The preview subtitle already says offline. A bulletin would cover the menu.
+            if (!inPreviewMode) showCachedTopicNotice();
         }
     }
 

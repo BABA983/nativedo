@@ -302,6 +302,21 @@ public class NativeDoMainTabsActivity extends ViewPagerActivity {
         updateTabsVisibility();
     }
 
+    // Keep the preview independent of the strip's search/browser animation and touch targets.
+    public void setPreviewOpen(boolean open) {
+        tabsViewWrapper.setVisibility(open ? View.INVISIBLE : View.VISIBLE);
+        fadeView.setVisibility(open ? View.INVISIBLE : View.VISIBLE);
+    }
+
+    @Override
+    public void onTransitionAnimationEnd(boolean isOpen, boolean backward) {
+        super.onTransitionAnimationEnd(isOpen, backward);
+        // ViewPagerActivity skips the child's transition callbacks for a direct 0 ↔ 1 jump.
+        if (getCurrentVisibleFragment() instanceof TopicListFragment home) {
+            home.finishPreviewTransition(isOpen);
+        }
+    }
+
     private void updateTabsVisibility() {
         showTabs(!searchOpen && !browserTabsExpanded, true);
     }

@@ -5,10 +5,12 @@ import android.animation.AnimatorSet;
 import android.animation.ObjectAnimator;
 import android.animation.ValueAnimator;
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Rect;
+import android.graphics.drawable.BitmapDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
@@ -27,6 +29,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.SharedConfig;
+import org.telegram.messenger.Utilities;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.ActionBarPopupWindow.ActionBarPopupWindowLayout;
@@ -272,6 +275,8 @@ public class TopicListFragment extends BaseFragment
     }
 
     private FragmentFloatingButton startTopicButton;
+    private View previewBlur;
+    private NativeDoMainTabsActivity previewHost;
     private boolean startTopicHiddenByScroll;
     private org.telegram.ui.ActionBar.ActionBarMenuItem tagItem;
     /** Upstream's overflow item: the three-dot menu this screen's actions live in. */
@@ -997,15 +1002,21 @@ public class TopicListFragment extends BaseFragment
                 // RecyclerListView.longClickItem sends (0, 0) for an accessibility row action.
                 if ((x != 0 || y != 0) && view instanceof DialogCell cell && cell.isPointInsideAvatar(x, y)
                         && !AndroidUtilities.isTablet() && (tabsView == null || !tabsView.isEditing())) {
+                    if (previewBlur != null) return false;
                     TopicFragment preview = TopicFragment.forTopic(topic);
+                    preparePreviewBlur();
                     if (AndroidUtilities.displaySize.x > AndroidUtilities.displaySize.y) {
                         passivePreview = presentFragmentAsPreview(preview);
+                        if (!passivePreview) clearPreviewBlur();
                         return passivePreview;
                     }
                     var options = topicOptions(cell, topic, false, true).setOnDismiss(preview::finishPreviewFragment);
                     getParentLayout().setHighlightActionButtons(true);
                     preview.previewMenu = (ActionBarPopupWindowLayout) options.getLayout();
-                    return presentFragmentAsPreviewWithMenu(preview, preview.previewMenu);
+                    if (presentFragmentAsPreviewWithMenu(preview, preview.previewMenu)) return true;
+                    getParentLayout().setHighlightActionButtons(false);
+                    clearPreviewBlur();
+                    return false;
                 }
                 topicOptions(view, topic, false, false).show();
                 return true;
@@ -2361,6 +2372,64 @@ public class TopicListFragment extends BaseFragment
         titles.setVisibility(containersAlpha > 0 ? android.view.View.VISIBLE : android.view.View.INVISIBLE);
     }
 
+    // DialogsActivity.prepareBlurBitmap: capture the list once, before the preview joins the stack.
+    private void preparePreviewBlur() {
+        int w = Math.max(1, fragmentView.getMeasuredWidth() / 9);
+        int h = Math.max(1, fragmentView.getMeasuredHeight() / 9);
+        previewBlur = new View(fragmentView.getContext());
+        updateStartTopicVisibility(false);
+        if (hasMainTabs && getParentLayout().getLastFragment() instanceof NativeDoMainTabsActivity host) {
+            previewHost = host;
+            host.setPreviewOpen(true);
+        }
+        Bitmap bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        bitmap.eraseColor(getThemedColor(Theme.key_windowBackgroundWhite));
+        Canvas canvas = new Canvas(bitmap);
+        canvas.scale(1f / 9, 1f / 9);
+        fragmentView.draw(canvas);
+        Utilities.stackBlurBitmap(bitmap, Math.max(9, Math.max(w, h) / 180));
+        previewBlur.setBackground(new BitmapDrawable(fragmentView.getResources(), bitmap));
+        previewBlur.setAlpha(0f);
+        ((ViewGroup) fragmentView).addView(previewBlur, LayoutHelper.createFrame(
+                LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+    }
+
+    @Override
+    public void onTransitionAnimationProgress(boolean isOpen, float progress) {
+        super.onTransitionAnimationProgress(isOpen, progress);
+        if (previewBlur != null) previewBlur.setAlpha(isOpen ? 1f - progress : progress);
+    }
+
+    @Override
+    public void onTransitionAnimationEnd(boolean isOpen, boolean backward) {
+        super.onTransitionAnimationEnd(isOpen, backward);
+        finishPreviewTransition(isOpen);
+    }
+
+    public void finishPreviewTransition(boolean isOpen) {
+        if (isOpen) clearPreviewBlur();
+        else if (previewBlur != null) previewBlur.setAlpha(1f);
+    }
+
+    @Override
+    public void onBecomeFullyHidden() {
+        super.onBecomeFullyHidden();
+        // Expansion removes the previous screen without a reverse preview transition.
+        clearPreviewBlur();
+    }
+
+    private void clearPreviewBlur() {
+        if (previewBlur == null) return;
+        previewBlur.setBackground(null);
+        AndroidUtilities.removeFromParent(previewBlur);
+        previewBlur = null;
+        if (previewHost != null) {
+            previewHost.setPreviewOpen(false);
+            previewHost = null;
+        }
+        updateStartTopicVisibility(false);
+    }
+
     private void stopListAnimations() {
         if (viewPages == null) return;
         for (ViewPage page : viewPages) {
@@ -2376,6 +2445,7 @@ public class TopicListFragment extends BaseFragment
 
     @Override
     public void onFragmentDestroy() {
+        clearPreviewBlur();
         stopListAnimations();
         // The pill's feed, the session observer, the strip's own theme listener and the reader's
         // read-mark listener do not outlive the screen: a destroyed page leaves no listener behind
@@ -2404,6 +2474,7 @@ public class TopicListFragment extends BaseFragment
      */
     @Override
     public void clearViews() {
+        clearPreviewBlur();
         stopListAnimations();
         stopSessionObservation();
         super.clearViews();
@@ -2998,7 +3069,7 @@ public class TopicListFragment extends BaseFragment
     /** DialogsActivity:8874. The button's animator owns its clickability as well as its appearance. */
     private void updateStartTopicVisibility(boolean animated) {
         if (startTopicButton != null) {
-            startTopicButton.setButtonVisible(sessionReady && !searching && !startTopicHiddenByScroll, animated);
+            startTopicButton.setButtonVisible(sessionReady && !searching && !startTopicHiddenByScroll && previewBlur == null, animated);
         }
     }
 
