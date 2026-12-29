@@ -2,17 +2,23 @@ package io.github.baba983.nativedo.settings;
 
 import android.content.Context;
 import android.content.DialogInterface;
+import android.graphics.drawable.ColorDrawable;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.FrameLayout;
 
 import org.telegram.messenger.FileLog;
+import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
+import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.Cells.ManageChatUserCell;
 import org.telegram.ui.Components.FlickerLoadingView;
+import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.UItem;
+import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalRecyclerView;
 
 import java.util.ArrayList;
@@ -23,6 +29,10 @@ import java.util.Map;
 import io.github.baba983.nativedo.app.NativeDo;
 import io.github.baba983.nativedo.core.di.AppContainer;
 import io.github.baba983.nativedo.core.model.UserPreferences;
+import io.github.baba983.nativedo.core.session.AppSessionState;
+import io.github.baba983.nativedo.core.session.SessionSnapshot;
+import io.github.baba983.nativedo.profile.ProfileFragment;
+import io.github.baba983.nativedo.sessionui.SessionUi;
 
 /**
  * A linux.do preference page drawn the way Telegram draws its own settings sub-pages: a
@@ -57,9 +67,8 @@ public class PreferencesFragment extends BaseFragment {
     private static final int ROW_ALLOW_PM = 21;
     private static final int ROW_ADD_MUTED = 40;
     private static final int ROW_ADD_IGNORED = 41;
-    /** One row per listed user; the username rides on {@code UItem.object2} ({@code object} would be read as a sticker). */
-    private static final int ROW_MUTED_USER = 1000;
-    private static final int ROW_IGNORED_USER = 5000;
+    private static final int ROW_MUTED_USER = 42;
+    private static final int ROW_IGNORED_USER = 43;
     private static final int ROW_DEVICE = 9000;
     private static final int ROW_EMAIL_LEVEL = 30;
     private static final int ROW_EMAIL_MESSAGES = 31;
@@ -95,6 +104,7 @@ public class PreferencesFragment extends BaseFragment {
     private final int mode;
     private AppContainer container;
     private String username = "";
+    private kotlinx.coroutines.Job sessionObserver;
     private UserPreferences preferences;
     private final Map<String, String> pendingFields = new LinkedHashMap<>();
     private boolean loading = true;
@@ -139,9 +149,13 @@ public class PreferencesFragment extends BaseFragment {
     protected View createView(Context context) {
         setHasOwnBackground(true);
         container = NativeDo.container(getParentActivity());
-        if (container != null && container.getSessionStore().snapshot() != null
-                && container.getSessionStore().snapshot().getUsername() != null) {
-            username = container.getSessionStore().snapshot().getUsername();
+        SessionSnapshot reader = container == null ? null : container.getSessionStore().snapshot();
+        if (username.isEmpty() && reader != null) {
+            username = reader.getUsername();
+            sessionObserver = SessionUi.observe(container, state -> {
+                if (state == AppSessionState.Anonymous.INSTANCE || !sameReader()) finishFragment();
+                return kotlin.Unit.INSTANCE;
+            });
         }
 
         simpleActionBar.setTitle(mode == MODE_NOTIFICATIONS ? "通知" : mode == MODE_DEVICES ? "登录设备" : "隐私");
@@ -159,7 +173,12 @@ public class PreferencesFragment extends BaseFragment {
         listView = new UniversalRecyclerView(this,
                 (items, adapter) -> fillItems(items),
                 (item, view, position, x, y) -> onClick(item),
-                (item, view, position, x, y) -> false);
+                (item, view, position, x, y) -> showUserMenu(item, view));
+        listView.setRecyclerListener(holder -> {
+            if (holder.itemView instanceof ManageChatUserCell) {
+                ((ManageChatUserCell) holder.itemView).recycle();
+            }
+        });
         listView.setSections();
         listView.setSectionsDrawBackground(true);
         listView.setCaptureSectionsDecoratorAllowed(true);
@@ -181,8 +200,13 @@ public class PreferencesFragment extends BaseFragment {
         return listView;
     }
 
+    private boolean sameReader() {
+        SessionSnapshot reader = container == null ? null : container.getSessionStore().snapshot();
+        return !isFinished && reader != null && !username.isEmpty() && username.equals(reader.getUsername());
+    }
+
     private void load() {
-        if (container == null || username.isEmpty()) {
+        if (!sameReader()) {
             loading = false;
             failed = true;
             notifyRowsChanged();
@@ -192,12 +216,14 @@ public class PreferencesFragment extends BaseFragment {
         failed = false;
         notifyRowsChanged();
         PreferencesLoader.INSTANCE.load(container, username, loaded -> {
+            if (!sameReader()) return kotlin.Unit.INSTANCE;
             preferences = loaded;
             loading = false;
             failed = false;
             notifyRowsChanged();
             return kotlin.Unit.INSTANCE;
         }, error -> {
+            if (!sameReader()) return kotlin.Unit.INSTANCE;
             FileLog.e("preferences load failed", error);
             loading = false;
             failed = true;
@@ -245,7 +271,7 @@ public class PreferencesFragment extends BaseFragment {
             }
             items.add(UItem.asShadow(others.isEmpty()
                     ? "没有其他登录中的设备。"
-                    : "点按一台设备可以让它退出登录。位置由 linux.do 根据网络粗略推断。"));
+                    : "点按查看详情或退出其他设备。位置由 linux.do 根据网络粗略推断。"));
             return;
         }
         if (mode == MODE_NOTIFICATIONS) {
@@ -287,7 +313,7 @@ public class PreferencesFragment extends BaseFragment {
             items.add(UItem.asHeader("已屏蔽的用户"));
             addUserRows(items, preferences.getMutedUsernames(), ROW_MUTED_USER);
             items.add(UItem.asButton(ROW_ADD_MUTED, org.telegram.messenger.R.drawable.msg_add, "屏蔽用户").accent());
-            items.add(UItem.asShadow("屏蔽后不再收到对方的通知和私信。点按名字可以取消屏蔽。"));
+            items.add(UItem.asShadow("屏蔽后不再收到对方的通知和私信。长按名字可以取消屏蔽。"));
 
             if (preferences.getCanIgnoreUsers() || !preferences.getIgnoredUsernames().isEmpty()) {
                 items.add(UItem.asHeader("已忽略的用户"));
@@ -295,17 +321,55 @@ public class PreferencesFragment extends BaseFragment {
                 if (preferences.getCanIgnoreUsers()) {
                     items.add(UItem.asButton(ROW_ADD_IGNORED, org.telegram.messenger.R.drawable.msg_add, "忽略用户").accent());
                 }
-                items.add(UItem.asShadow("忽略还会隐藏对方的帖子和回复，到期后自动解除。"));
+                items.add(UItem.asShadow("忽略还会隐藏对方的帖子和回复，到期后自动解除。长按名字可以取消忽略。"));
             }
         }
     }
 
-    private static void addUserRows(ArrayList<UItem> items, java.util.List<String> usernames, int baseId) {
-        for (int index = 0; index < usernames.size(); index++) {
-            UItem row = UItem.asButton(baseId + index, org.telegram.messenger.R.drawable.msg_block, usernames.get(index));
-            row.object2 = usernames.get(index);
-            items.add(row);
+    private void addUserRows(ArrayList<UItem> items, java.util.List<String> usernames, int id) {
+        for (String target : usernames) {
+            UItem row = PrivacyUserFactory.of(id, target);
+            items.add(row.setClickCallback(view -> showUserMenu(row, view)));
         }
+    }
+
+    public static class PrivacyUserFactory extends UItem.UItemFactory<ManageChatUserCell> {
+        static { setup(new PrivacyUserFactory()); }
+
+        static UItem of(int id, String target) {
+            UItem item = UItem.ofFactory(PrivacyUserFactory.class).setId(id);
+            item.text = target;
+            return item;
+        }
+
+        @Override
+        public ManageChatUserCell createView(Context context, RecyclerListView list, int account, int guid, Theme.ResourcesProvider resources) {
+            return new ManageChatUserCell(context, 7, 6, true, resources);
+        }
+
+        @Override
+        public void bindView(View view, UItem item, boolean divider, UniversalAdapter adapter, UniversalRecyclerView list) {
+            ManageChatUserCell cell = (ManageChatUserCell) view;
+            cell.setDelegate((anchor, click) -> {
+                if (click) item.clickCallback.onClick(anchor);
+                return true;
+            });
+            // The site supplies only usernames. Explicit status bypasses Telegram presence.
+            TLRPC.User user = new TLRPC.TL_user();
+            user.first_name = user.username = item.text.toString();
+            cell.setData(user, item.text, item.id == ROW_MUTED_USER ? "已屏蔽" : "已忽略", divider);
+        }
+    }
+
+    private boolean showUserMenu(UItem item, View view) {
+        if ((item.id != ROW_MUTED_USER && item.id != ROW_IGNORED_USER) || !sameReader() || getParentActivity() == null) return false;
+        String target = item.text.toString();
+        String action = item.id == ROW_MUTED_USER ? "取消屏蔽" : "取消忽略";
+        ItemOptions.makeOptions(this, view)
+                .setScrimViewBackground(new ColorDrawable(Theme.getColor(Theme.key_windowBackgroundWhite)))
+                .add(0, action, () -> confirmLift(this, target, action, () -> setUserLevel(target, "normal", null)))
+                .setMinWidth(190).show();
+        return true;
     }
 
     /** The label of the value a choice row currently has, for the row's right-hand side. */
@@ -323,21 +387,16 @@ public class PreferencesFragment extends BaseFragment {
             load();
             return;
         }
-        if (preferences == null) {
+        if (preferences == null || !sameReader()) {
             return;
         }
         if (item.id >= ROW_DEVICE && item.object instanceof io.github.baba983.nativedo.core.model.LoginDevice) {
-            confirmRevoke((io.github.baba983.nativedo.core.model.LoginDevice) item.object);
+            LoginDeviceCell.showDetails(this, (io.github.baba983.nativedo.core.model.LoginDevice) item.object);
             return;
         }
-        if (item.id >= ROW_IGNORED_USER && item.object2 instanceof String) {
-            String target = (String) item.object2;
-            confirmLift(this, target, "取消忽略", () -> setUserLevel(target, "normal", null));
-            return;
-        }
-        if (item.id >= ROW_MUTED_USER && item.object2 instanceof String) {
-            String target = (String) item.object2;
-            confirmLift(this, target, "取消屏蔽", () -> setUserLevel(target, "normal", null));
+        if (item.id == ROW_MUTED_USER || item.id == ROW_IGNORED_USER) {
+            String target = item.text.toString();
+            presentFragment(ProfileFragment.forUser(target, target));
             return;
         }
         switch (item.id) {
@@ -481,8 +540,8 @@ public class PreferencesFragment extends BaseFragment {
     }
 
     /** The site refuses to revoke this app's own session, so the current row asks nothing. */
-    private void confirmRevoke(io.github.baba983.nativedo.core.model.LoginDevice device) {
-        if (device.getCurrent() || getParentActivity() == null) {
+    void confirmRevoke(io.github.baba983.nativedo.core.model.LoginDevice device) {
+        if (device.getCurrent() || !sameReader() || getParentActivity() == null) {
             return;
         }
         String name = device.getBrowser().isEmpty() ? device.getDevice() : device.getBrowser() + " · " + device.getOs();
@@ -490,12 +549,14 @@ public class PreferencesFragment extends BaseFragment {
         builder.setTitle("退出这台设备");
         builder.setMessage("让「" + name + "」退出 linux.do 登录？");
         builder.setPositiveButton("退出登录", (dialog, which) -> {
+            if (!sameReader() || !preferences.getDevices().contains(device)) return;
             UserPreferences before = preferences;
             preferences = preferences.withoutDevice(device.getId());
             notifyRowsChanged();
             PreferencesLoader.INSTANCE.revokeDevice(container, username, device.getId(),
                     () -> kotlin.Unit.INSTANCE,
                     error -> {
+                        if (!sameReader()) return kotlin.Unit.INSTANCE;
                         preferences = before;
                         notifyRowsChanged();
                         showSaveFailure(error);
@@ -521,12 +582,14 @@ public class PreferencesFragment extends BaseFragment {
 
     /** Draws the lists as the site will hold them and puts them back when it refuses. */
     private void setUserLevel(String target, String level, String expiringAt) {
+        if (!sameReader()) return;
         UserPreferences before = preferences;
         preferences = preferences.withUserLevel(target, level);
         notifyRowsChanged();
         PreferencesLoader.INSTANCE.setUserLevel(container, target, level, expiringAt,
                 () -> kotlin.Unit.INSTANCE,
                 error -> {
+                    if (!sameReader()) return kotlin.Unit.INSTANCE;
                     preferences = before;
                     notifyRowsChanged();
                     showSaveFailure(error);
@@ -559,16 +622,18 @@ public class PreferencesFragment extends BaseFragment {
 
     /** Draw pending fields over the confirmed values. A refusal drops only this row's overlay. */
     private void write(Map<String, String> fields) {
-        if (!Collections.disjoint(pendingFields.keySet(), fields.keySet())) return;
+        if (!sameReader() || !Collections.disjoint(pendingFields.keySet(), fields.keySet())) return;
         pendingFields.putAll(fields);
         notifyRowsChanged();
         PreferencesLoader.INSTANCE.save(container, username, fields,
                 () -> {
+                    if (!sameReader()) return kotlin.Unit.INSTANCE;
                     preferences = withFields(fields);
                     pendingFields.keySet().removeAll(fields.keySet());
                     return kotlin.Unit.INSTANCE;
                 },
                 error -> {
+                    if (!sameReader()) return kotlin.Unit.INSTANCE;
                     pendingFields.keySet().removeAll(fields.keySet());
                     notifyRowsChanged();
                     showSaveFailure(error);
@@ -615,6 +680,7 @@ public class PreferencesFragment extends BaseFragment {
 
     @Override
     public void onFragmentDestroy() {
+        SessionUi.cancel(sessionObserver);
         org.telegram.messenger.NotificationCenter.getGlobalInstance().removeObserver(
                 themeObserver, org.telegram.messenger.NotificationCenter.needSetDayNightTheme);
         super.onFragmentDestroy();

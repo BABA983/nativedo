@@ -2,10 +2,16 @@ package io.github.baba983.nativedo.settings;
 
 import android.content.Context;
 import android.view.View;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
 
+import org.telegram.messenger.LocaleController;
+import org.telegram.messenger.R;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.SessionCell;
+import org.telegram.ui.Cells.TextDetailSettingsCell;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
@@ -39,6 +45,47 @@ final class LoginDeviceCell {
         auth.ip = "";
         auth.date_active = (int) device.getSeenAt();
         return auth;
+    }
+
+    // SessionBottomSheet always exposes calls or secret chats and writes those changes to
+    // Telegram. Its detail row is private, so use the public settings cells in a BottomSheet.
+    static void showDetails(PreferencesFragment host, LoginDevice device) {
+        Context context = host.getParentActivity();
+        if (context == null) return;
+        ScrollView scroll = new ScrollView(context);
+        LinearLayout rows = new LinearLayout(context);
+        rows.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(rows);
+        addDetail(rows, device.getBrowser(), "浏览器");
+        addDetail(rows, device.getDevice(), "设备");
+        addDetail(rows, device.getOs(), "操作系统");
+        addDetail(rows, device.getLocation(), "大致位置");
+        if (device.getSeenAt() > 0) {
+            addDetail(rows, LocaleController.formatDateTime(device.getSeenAt(), true), "上次活动");
+        }
+        BottomSheet sheet = new BottomSheet.Builder(context, false, host.getResourceProvider())
+                .setTitle(device.getCurrent() ? "当前设备" : "登录设备", true)
+                .setCustomView(scroll).create();
+        if (!device.getCurrent()) {
+            BottomSheet.BottomSheetCell revoke = new BottomSheet.BottomSheetCell(context, 0, host.getResourceProvider());
+            revoke.setTextAndIcon("退出这台设备", R.drawable.msg_leave);
+            int red = Theme.getColor(Theme.key_text_RedBold, host.getResourceProvider());
+            revoke.setTextColor(red);
+            revoke.setIconColor(red);
+            revoke.setOnClickListener(view -> {
+                sheet.dismiss();
+                host.confirmRevoke(device);
+            });
+            rows.addView(revoke);
+        }
+        host.showDialog(sheet);
+    }
+
+    private static void addDetail(LinearLayout rows, String value, String label) {
+        if (value.isEmpty()) return;
+        TextDetailSettingsCell detail = new TextDetailSettingsCell(rows.getContext());
+        detail.setTextAndValue(value, label, false);
+        rows.addView(detail);
     }
 
     public static class Factory extends UItem.UItemFactory<SessionCell> {

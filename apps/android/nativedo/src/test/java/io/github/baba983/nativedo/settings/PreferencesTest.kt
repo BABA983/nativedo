@@ -8,7 +8,9 @@ import io.github.baba983.nativedo.app.NativeDoActivity
 import io.github.baba983.nativedo.core.di.AppContainer
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.harness.UpstreamUiHarness
+import io.github.baba983.nativedo.harness.clickMenuItem
 import io.github.baba983.nativedo.harness.contentListOf
+import io.github.baba983.nativedo.harness.latestItemOptionsMenu
 import io.github.baba983.nativedo.harness.shadows.ShadowAnimatedFileNative
 import io.github.baba983.nativedo.harness.shadows.ShadowConnectionsManager
 import io.github.baba983.nativedo.harness.shadows.ShadowIntro
@@ -34,6 +36,8 @@ import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowLog
 import org.telegram.messenger.ApplicationLoader
 import org.telegram.ui.ActionBar.AlertDialog
+import org.telegram.ui.ActionBar.BottomSheet
+import org.telegram.ui.Cells.ManageChatUserCell
 import org.telegram.ui.Cells.TextCheckCell
 import org.telegram.ui.MainTabsLayout
 import java.util.concurrent.CountDownLatch
@@ -334,13 +338,23 @@ internal class PreferencesTest {
         assertTrue(site.requestBodiesFor("u/Spam_User/notification_level.json").isEmpty())
         assertEquals(2, site.requestBodiesFor("u/spam_user/notification_level.json").size)
 
-        clickRow("noisy_user")
+        val list = contentListOf(harness.activity)!!
+        val user = (0 until list.childCount).map { list.getChildAt(it) }.filterIsInstance<ManageChatUserCell>()
+            .single { "noisy_user" in textsOf(it) }
+        assertTrue(list.longClickItem(user, list.getChildAdapterPosition(user)))
+        harness.idleClock(500)
+        harness.renderComposite(".amp/in/artifacts/nativedo/preferences-menu.png")
+        clickMenuItem(latestItemOptionsMenu(harness.activity), "取消屏蔽")
         harness.await("the lift prompt") { (ShadowDialog.getLatestDialog() as? AlertDialog)?.isShowing == true }
+        assertTrue(site.requestBodiesFor("u/noisy_user/notification_level.json").isEmpty())
         (ShadowDialog.getLatestDialog() as AlertDialog).getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
         harness.await("the unmute") { site.requestBodiesFor("u/noisy_user/notification_level.json").size == 1 }
         assertEquals("notification_level=normal", site.requestBodyFor("u/noisy_user/notification_level.json"))
         harness.idleClock(500)
         assertFalse("and the row is gone", "noisy_user" in rowTexts())
+        clickRow("spam_user")
+        harness.await("tap opens the ignored user's profile") { currentFragmentName(shell) == "ProfileFragment" }
+        assertEquals(2, site.requestBodiesFor("u/spam_user/notification_level.json").size)
         harness.assertNoTelegramSideEffects()
     }
 
@@ -365,12 +379,24 @@ internal class PreferencesTest {
         assertFalse("no address reaches the screen", before.any { "203.0.113" in it || "198.51.100" in it })
 
         clickRow("Google Chrome")
-        harness.idle()
-        assertFalse("the current session asks nothing",
-            (ShadowDialog.getLatestDialog() as? AlertDialog)?.isShowing == true)
+        harness.idleClock(500)
+        val current = ShadowDialog.getLatestDialog() as BottomSheet
+        harness.renderComposite(".amp/in/artifacts/nativedo/preferences-current.png")
+        val details = textsOf(current.window!!.decorView)
+        assertTrue("Android 设备" in details && "当前设备" in details)
+        assertFalse("退出这台设备" in details)
+        current.dismiss()
+        harness.idleClock(500)
 
         clickRow("Safari")
+        harness.idleClock(500)
+        val sheet = (ShadowDialog.getLatestDialog() as BottomSheet).window!!.decorView
+        harness.renderComposite(".amp/in/artifacts/nativedo/preferences-other.png")
+        assertTrue(textsOf(sheet).containsAll(listOf("Safari", "Mac", "macOS", "示例城市", "上次活动")))
+        assertFalse(textsOf(sheet).any { "198.51.100" in it || "203.0.113" in it })
+        viewsUnder(sheet).filterIsInstance<BottomSheet.BottomSheetCell>().single { "退出这台设备" in textsOf(it) }.performClick()
         harness.await("the sign-out prompt") { (ShadowDialog.getLatestDialog() as? AlertDialog)?.isShowing == true }
+        assertTrue(site.requestBodiesFor("u/baba/preferences/revoke-auth-token").isEmpty())
         (ShadowDialog.getLatestDialog() as AlertDialog).getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
         harness.await("the revoke") { site.requestBodiesFor("u/baba/preferences/revoke-auth-token").size == 1 }
         assertEquals("exactly that device's token", "token_id=7002",
@@ -378,6 +404,14 @@ internal class PreferencesTest {
         assertEquals("csrf-token-demo", site.csrfHeaderFor("u/baba/preferences/revoke-auth-token"))
         harness.layoutApp()
         assertFalse("and its row is gone", "Safari" in rowTexts())
+        harness.idleClock(500)
+        clickRow("Firefox")
+        val other = (ShadowDialog.getLatestDialog() as BottomSheet).window!!.decorView
+        viewsUnder(other).filterIsInstance<BottomSheet.BottomSheetCell>().single { "退出这台设备" in textsOf(it) }.performClick()
+        container.sessionStore.save(container.sessionStore.snapshot()!!.copy(username = "another"))
+        (ShadowDialog.getLatestDialog() as AlertDialog).getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
+        harness.idleClock(500)
+        assertEquals(listOf("token_id=7002"), site.requestBodiesFor("u/baba/preferences/revoke-auth-token"))
         harness.assertNoTelegramSideEffects()
     }
 
