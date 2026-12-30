@@ -458,6 +458,17 @@ public final class NativeDoHooks {
                 || !clientMessages.contains(messageObject.messageOwner);
     }
 
+    /** Called only when PhotoViewer would secure its window. Keep protection for every other reason. */
+    public static int photoWindowFlags(int flags, int account, Object pageParent) {
+        if (pageParent instanceof org.telegram.messenger.MessageObject post
+                && !messageMaySecureWindow(post) && post.messageOwner.noforwards
+                && !org.telegram.messenger.MessagesController.getInstance(account).isPeerNoForwards(post.getDialogId())
+                && !post.hasRevealedExtendedMedia()) {
+            return flags;
+        }
+        return flags | android.view.WindowManager.LayoutParams.FLAG_SECURE;
+    }
+
     /**
      * NativeDo: the sender tag a chat draws beside the author's name.
      *

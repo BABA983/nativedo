@@ -17595,7 +17595,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                 (messageObject.messageOwner != null && messageObject.messageOwner.noforwards)) || messageObject != null && messageObject.hasRevealedExtendedMedia() ||
                 isPageBlocksNoForwards(pageBlocksAdapter)
             ) {
-                windowLayoutParams.flags |= WindowManager.LayoutParams.FLAG_SECURE;
+                windowLayoutParams.flags = io.github.baba983.nativedo.hooks.NativeDoHooks.photoWindowFlags(windowLayoutParams.flags, currentAccount, chatActivity == null && avatarsDialogId == 0 && messageObject == null && pageBlocksAdapter != null ? pageBlocksAdapter.getParentObject() : null); // NativeDo: synthetic noforwards only hides sharing
                 AndroidUtilities.logFlagSecure();
             } else {
                 windowLayoutParams.flags &=~ WindowManager.LayoutParams.FLAG_SECURE;
