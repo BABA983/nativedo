@@ -860,7 +860,8 @@ public class TopicFragment extends BaseFragment
                     ArticleReader.open(TopicFragment.this, topicDetail, first, topicBookmarked,
                             canReply() ? () -> replyTo(floorOfPost(first.getId())) : null,
                             signedIn ? TopicFragment.this::toggleTopicBookmark : null,
-                            topicDetail != null && topicDetail.getHighestPostNumber() > 1 ? () -> jumpToFloor(2) : null);
+                            topicDetail != null && topicDetail.getHighestPostNumber() > 1 ? () -> jumpToFloor(2) : null,
+                            () -> jumpToFloor(1));
                 } else if (id == MENU_ITEM_JUMP && topicDetail != null) {
                     TopicNavigation.jump(TopicFragment.this, firstVisibleFloorNumber(),
                             topicDetail.getHighestPostNumber(), TopicFragment.this::jumpToFloor);

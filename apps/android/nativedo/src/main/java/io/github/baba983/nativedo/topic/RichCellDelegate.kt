@@ -223,11 +223,12 @@ abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCe
         }
     }
 
-    // A table cell can carry an audio link but not a RichAudioBlock.
-    private fun playAudio(target: String) {
-        val activity = owner.parentActivity ?: return
+    // Neither a table link nor a reader link has a RichAudioBlock. The visible fragment
+    // owns the dialog so its normal pause/dismiss path releases the player.
+    internal fun playAudio(screen: BaseFragment, target: String, failed: () -> Unit) {
+        val activity = screen.parentActivity ?: return
         pausePlayback()
-        beforePlayback()
+        if (screen === owner) beforePlayback()
         val controls = LayoutInflater.from(activity).inflate(AppR.layout.post_audio, null) as PlayerControlView
         val accent = Theme.getColor(Theme.key_dialogButton)
         val gray = Theme.getColor(Theme.key_dialogTextGray)
@@ -245,7 +246,7 @@ abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCe
         controls.addView(speed, FrameLayout.LayoutParams(size, size, Gravity.END or Gravity.CENTER_VERTICAL))
         val dialog = AlertDialog.Builder(activity).setTitle("播放音频")
             .setView(controls, 56).setNegativeButton("关闭", null).create()
-        if (owner.showDialog(dialog) {
+        if (screen.showDialog(dialog) {
             speed.closeSubMenu()
             val player = controls.player
             controls.player = null
@@ -259,7 +260,7 @@ abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCe
         audio.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 dialog.dismiss()
-                notice("音频播放失败，可长按链接打开原地址")
+                failed()
             }
         })
         audio.setAudioAttributes(AudioAttributes.DEFAULT, true)
@@ -333,7 +334,7 @@ abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCe
             if (body != null) {
                 if (target in body.audioUrls) {
                     if (cell is PostMediaCell && cell.toggleAudio(target)) return
-                    return playAudio(target)
+                    return playAudio(owner, target) { notice("音频播放失败，可长按链接打开原地址") }
                 }
                 if (target in body.tableVideos) {
                     pausePlayback()

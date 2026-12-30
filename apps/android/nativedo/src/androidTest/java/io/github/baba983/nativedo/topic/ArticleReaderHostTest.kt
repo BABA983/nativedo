@@ -60,10 +60,27 @@ class ArticleReaderHostTest {
             }, Unit)
             instrumentation.runOnMainSync(task)
             task.get()
+            assertFalse(site.requestPaths.any { it.contains("reader-media/") })
         } finally {
             NativeDo.setContainerFactory { AppContainer(it, NativeDo.SITE_URL, null, null) }
             site.stop()
         }
+    }
+
+    @Test fun readerMediaSpansExposeOnlyThePostAfterReflow() = checkReader("""
+        <p>Before</p><video controlslist="nodownload" src="/reader-media/private.mp4"></video><p>After</p>
+        <p id="sound"><audio><source src="/reader-media/private.m4a"></audio></p>
+        <details><summary>Fold</summary><video src="/reader-media/hidden.mp4">private</video></details>
+        <audio hidden src="/reader-media/hidden.m4a">private</audio><iframe src="/reader-media/embed"></iframe>
+    """) { layout ->
+        assertFalse("private" in layout.joinedText)
+        val links = layout.textBlocks.mapNotNull { it.layout.text as? Spanned }.flatMap { text ->
+            text.getSpans(0, text.length, URLSpan::class.java).map { link ->
+                assertEquals("/t/12/1", android.net.Uri.parse(link.url).path)
+                text.subSequence(text.getSpanStart(link), text.getSpanEnd(link)).toString()
+            }
+        }
+        assertEquals(listOf("［播放视频］", "［播放音频］", "［回原帖查看嵌入内容］"), links)
     }
 
     @Test fun chartLinksUseTheOriginalsAndOmitFileDetails() = checkReader("""

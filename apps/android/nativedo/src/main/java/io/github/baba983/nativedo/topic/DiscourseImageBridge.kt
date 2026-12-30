@@ -306,7 +306,7 @@ object DiscourseImageBridge {
      * a ratio on the wrapper Discourse puts around it. Upstream's importer reads a video tag the
      * same way it reads a photo tag, so all this has to produce is the id its block will name.
      */
-    private fun postVideo(element: Element, baseUrl: String): PostVideo? {
+    internal fun postVideo(element: Element, baseUrl: String): PostVideo? {
         val source = element.attr("src").ifEmpty {
             element.selectFirst("source[src]")?.attr("src").orEmpty()
         }

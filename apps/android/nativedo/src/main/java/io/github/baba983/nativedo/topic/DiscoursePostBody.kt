@@ -37,8 +37,10 @@ object DiscoursePostBody {
      */
     @JvmStatic
     @JvmOverloads
-    fun segments(cookedHtml: String?, pollTitles: Map<String, String> = emptyMap()): List<Segment> {
-        val document = Jsoup.parseBodyFragment(cookedHtml ?: "")
+    fun segments(cookedHtml: String?, pollTitles: Map<String, String> = emptyMap()): List<Segment> =
+        segments(Jsoup.parseBodyFragment(cookedHtml ?: ""), pollTitles)
+
+    internal fun segments(document: org.jsoup.nodes.Document, pollTitles: Map<String, String>): List<Segment> {
         // The cell draws what upstream's importer reads, so the serializer must not touch the
         // markup: jsoup's pretty-printer injects a newline and indent after a <br>, which the
         // importer then turns into a second, blank line and a padded line start. Serialize
@@ -361,9 +363,9 @@ object DiscoursePostBody {
         if (after.text().isNotBlank() || after.select("img, a, video").isNotEmpty()) paragraph.after(after)
     }
 
-    private fun embedSource(element: Element): String = when (element.normalName()) {
+    internal fun embedSource(element: Element): String = when (element.normalName()) {
         "object" -> element.attr("data").ifBlank { element.attr("src") }
-        "audio" -> element.attr("src").ifBlank {
+        "audio", "video" -> element.attr("src").ifBlank {
             element.selectFirst("source[src]")?.attr("src").orEmpty()
         }
         else -> element.attr("src")

@@ -15,6 +15,41 @@ internal class TopicCookedSemanticsTest {
 
     private fun body(html: String) = Jsoup.parseBodyFragment(DiscoursePostBody.segments(html).single().html).body()
 
+    @Test fun readerKeepsMediaOrderAndDownloadRestrictionsWithoutExposingStreamLinks() {
+        val reader = ReaderMedia(base + "t/12/1")
+        val html = reader.prepare("""
+            <p>Before</p><video controlslist="NoDownload" poster="/private.png">
+            <source src="/clip.mp4?private=1"></video><p>After</p>
+            <audio><source src="sound.m4a"></audio><iframe src="/embed"></iframe>
+            <a data-reader-media="0" href="/ordinary">ordinary</a>
+        """, base)
+        val body = Jsoup.parse(html).body()
+        assertEquals(listOf("Before", "［播放视频］", "After", "［播放音频］", "［回原帖查看嵌入内容］", "ordinary"),
+            body.children().eachText())
+        assertEquals(3, body.select("a[data-reader-media]").size)
+        assertFalse("private" in html || "sound" in html)
+        val video = (reader.actions[0] as ReaderMedia.Action.Video).clip
+        assertEquals(base + "clip.mp4?private=1", video.url)
+        assertFalse(video.allowDownload)
+        assertNull(video.cover)
+        assertEquals(ReaderMedia.Action.Audio(base + "sound.m4a"), reader.actions[1])
+        assertEquals(ReaderMedia.Action.Original, reader.actions[2])
+    }
+
+    @Test fun readerDropsConcealedAndInvalidMediaBeforeExtractingFallbackText() {
+        val reader = ReaderMedia(base + "t/12/1")
+        val html = reader.prepare("""
+            <audio hidden src="/private.mp3">private</audio>
+            <div class="spoiler"><video src="/private.mp4"></video></div>
+            <details><summary>Fold</summary><audio src="/private.mp3"></audio>
+            <video src="/private.mp4"><a href="/private">private</a></video></details>
+            <audio src="javascript:private"></audio><video src="file:///private">private</video>
+            <video src="https://private@example.com/clip"></video><object data="data:text/plain,private"></object>
+        """, base)
+        assertFalse("private" in html)
+        assertTrue(reader.actions.isEmpty())
+    }
+
     @Test
     fun videoDownloadPolicyBelongsToThePostEvenWhenTheSameUrlAppearsInATable() {
         val restricted = DiscourseImageBridge.prepare(body("<video controlslist='nofullscreen NoDownload' src='/clip.mp4'></video>").html(), base)

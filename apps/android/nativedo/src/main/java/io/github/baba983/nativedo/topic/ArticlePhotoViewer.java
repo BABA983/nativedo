@@ -83,14 +83,14 @@ public final class ArticlePhotoViewer {
     }
 
     /** A table cell's clip, which upstream lays out as a link and not as a block of its own. */
-    static void openTableVideo(BaseFragment fragment, MessageObject message, PostVideo video, Runnable streamFailed) {
-        if (video.getConcealed()) return;
+    static boolean openTableVideo(BaseFragment fragment, MessageObject message, PostVideo video, Runnable streamFailed) {
+        if (video.getConcealed()) return false;
         TL_iv.pageBlockVideo block = new TL_iv.pageBlockVideo();
         block.video_id = video.getId();
         if (ArticleViewer.WebPageUtils.getDocumentWithId(message.messageOwner.rich_message, video.getId()) == null) {
             message.messageOwner.rich_message.documents.add(DiscourseImageBridge.INSTANCE.videoDocument(video));
         }
-        show(fragment, message, block, null, null, streamFailed, true);
+        return show(fragment, message, block, null, null, streamFailed, true);
     }
 
     public static boolean open(BaseFragment fragment, MessageObject message, TL_iv.PageBlock block) {

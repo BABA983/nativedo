@@ -44,6 +44,7 @@ import org.telegram.messenger.RichMessageLayout
 import org.telegram.messenger.SharedConfig
 import org.telegram.messenger.Utilities
 import org.telegram.messenger.browser.Browser
+import org.telegram.ui.ActionBar.AlertDialog
 import org.telegram.ui.ActionBar.BaseFragment
 import org.telegram.ui.ActionBar.BottomSheet
 import org.telegram.ui.ActionBar.Theme
@@ -57,7 +58,7 @@ import org.telegram.ui.web.WebActionBar
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
-/** A read-only rich page. No ArticleViewer account, media fetch or write path. */
+/** A read-only rich page. Only a tap can start a media request. */
 class ArticleReader private constructor(
     private val title: String,
     private val message: MessageObject,
@@ -78,15 +79,14 @@ class ArticleReader private constructor(
 
         @JvmStatic fun open(
             host: BaseFragment, topic: TopicDetail?, post: Post?, bookmarked: Boolean,
-            reply: Runnable?, bookmark: Runnable?, replies: Runnable?,
+            reply: Runnable?, bookmark: Runnable?, replies: Runnable?, original: Runnable? = null,
         ) {
             if (topic == null || post == null || !canRead(post)) return
             val container = NativeDo.container(host.fragmentView.context)
             val account = container.sessionStore.snapshot()?.username.orEmpty()
-            val html = DiscoursePostBody.segments(post.cookedHtml).joinToString("") {
-                if (it.isPoll) "<p>［投票 · 请返回主题参与］</p>" else it.html
-            }
-            val fragments = ReaderFragments(topic.id, container.baseUrl, post, (host as? ForumGallery.Host)?.galleryDelegate())
+            val fragments = ReaderFragments(topic.id, container.baseUrl, post, (host as? ForumGallery.Host)?.galleryDelegate(),
+                original, container.sessionCoordinator.currentRequestContext().generation)
+            val html = fragments.media.prepare(post.cookedHtml, container.baseUrl)
             host.presentFragment(ArticleReader(
                 topic.title, page(post, topic.id, container.baseUrl, html, fragments),
                 "${container.baseUrl}|$account|${topic.id}|${post.id}",
@@ -191,7 +191,7 @@ class ArticleReader private constructor(
                 .addAttributes("li", "data-checkbox", "data-checked")
                 .addAttributes("td", "colspan", "rowspan", "align", "valign")
                 .addAttributes("th", "colspan", "rowspan", "align", "valign")
-            if (!draftPreview) allowed.addAttributes(":all", "id").addAttributes("a", "name", "data-reader-photo")
+            if (!draftPreview) allowed.addAttributes(":all", "id").addAttributes("a", "name", "data-reader-photo", "data-reader-media")
             val clean = Cleaner(allowed).clean(doc)
             clean.outputSettings().prettyPrint(false)
             for (table in clean.select("table")) boundTable(table)
@@ -637,9 +637,12 @@ class ArticleReader private constructor(
 
     private data class Anchor(val block: Int, val fraction: Float)
 
-    private class ReaderFragments(private val topicId: Long, private val base: String, val post: Post, val delegate: RichCellDelegate?) {
+    private class ReaderFragments(private val topicId: Long, private val base: String, val post: Post,
+                                  val delegate: RichCellDelegate?, val original: Runnable?, val generation: Int) {
         val address = "${base}t/$topicId/1"
-        data class Marker(val names: List<String>, val href: String, val photo: PostImage? = null)
+        val media = ReaderMedia(address)
+        data class Marker(val names: List<String>, val href: String, val photo: PostImage? = null,
+                          val action: ReaderMedia.Action? = null)
         val markers = mutableMapOf<String, Marker>()
 
         fun localName(target: String): String? {
@@ -653,6 +656,12 @@ class ArticleReader private constructor(
         // importer, then replace it with Telegram's inert AnchorSpan in bindBlocks. No
         // sentinel characters in selection/search, and a footnote reference keeps its href.
         fun mark(body: Element, images: List<PostImage>) {
+            for (link in body.select("a[data-reader-media]")) {
+                val action = media.actions[link.attr("data-reader-media").toInt()]
+                val key = "reader-media:${markers.size}"
+                markers[key] = Marker(emptyList(), address, action = action)
+                link.removeAttr("data-reader-media").attr("href", key)
+            }
             for (link in body.select("a[data-reader-photo]")) {
                 val photo = images[link.attr("data-reader-photo").toInt()]
                 val key = "reader-photo:${markers.size}"
@@ -673,7 +682,7 @@ class ArticleReader private constructor(
                 val href = link.attr("href")
                 val previous = markers[href]
                 val key = if (previous == null) "reader-anchor:${markers.size}" else href
-                markers[key] = Marker(previous?.names.orEmpty() + names, previous?.href ?: href, previous?.photo)
+                markers[key] = (previous ?: Marker(emptyList(), href)).copy(names = previous?.names.orEmpty() + names)
                 link.attr("href", key)
             }
         }
@@ -694,6 +703,29 @@ class ArticleReader private constructor(
 
     private val photoStarters = mutableMapOf<String, Runnable>()
     private var gallery: PreparedPostBody? = null
+
+    private fun openMedia(action: ReaderMedia.Action) {
+        val page = fragments ?: return
+        val activity = parentActivity ?: return
+        if (isFinished || isPaused || !isLastFragment ||
+            NativeDo.container(activity).sessionCoordinator.currentRequestContext().generation != page.generation) return
+        fun failed() {
+            if (isFinished || isPaused || !isLastFragment) return
+            showDialog(AlertDialog.Builder(activity).setTitle("无法在线播放")
+                .setPositiveButton("回原帖查看") { _, _ -> openMedia(ReaderMedia.Action.Original) }
+                .setNegativeButton("取消", null).create())
+        }
+        when (action) {
+            ReaderMedia.Action.Original -> if (finishFragment(false)) page.original?.run()
+            is ReaderMedia.Action.Audio -> page.delegate?.playAudio(this, action.url, ::failed) ?: failed()
+            is ReaderMedia.Action.Video -> {
+                SiteAudio.get().pause()
+                val clips = page.media.actions.filterIsInstance<ReaderMedia.Action.Video>().map { it.clip }
+                gallery = PreparedPostBody("", emptyList(), emptyList(), videos = clips)
+                if (!ArticlePhotoViewer.openTableVideo(this, message, action.clip, ::failed)) failed()
+            }
+        }
+    }
 
     override fun galleryMessages() = listOf(message)
     override fun galleryBody(message: MessageObject) = gallery
@@ -892,6 +924,7 @@ class ArticleReader private constructor(
                 rich?.detach(body)
                 scale = nextScale
                 rich = RichMessageLayout(message, logical, null).also {
+                    message.richLayout = it
                     it.setResourcesProvider(resourceProvider)
                     it.checkQuoteLine(null, null)
                     it.setChatMessageCellDelegate(null, object : ChatMessageCell.ChatMessageCellDelegate {
@@ -946,9 +979,11 @@ class ArticleReader private constructor(
 
         private val photos = mutableListOf<ReaderLink>()
 
-        private inner class ReaderLink(private val source: URLSpan, target: String, val photo: PostImage?) : URLSpan(target) {
+        private inner class ReaderLink(private val source: URLSpan, target: String, val marker: ReaderFragments.Marker?) : URLSpan(target) {
+            val photo = marker?.photo
             override fun updateDrawState(ds: TextPaint) = source.updateDrawState(ds)
             override fun onClick(widget: View) {
+                marker?.action?.let { return openMedia(it) }
                 if (photo == null) return openLink(url)
                 if (isFinished || isPaused || parentActivity == null || this !in photos) return
                 val images = photos.mapNotNull { it.photo }
@@ -988,7 +1023,7 @@ class ArticleReader private constructor(
                     }
                     val href = marker?.href ?: link.url
                     if (positionKey != null && href.isNotEmpty()) {
-                        val readerLink = ReaderLink(link, href, marker?.photo)
+                        val readerLink = ReaderLink(link, href, marker)
                         text.setSpan(readerLink, start, end, flags)
                         if (readerLink.photo != null) photos += readerLink
                     }

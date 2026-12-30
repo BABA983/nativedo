@@ -31,6 +31,11 @@ class ReadingSite(ReaderSite):
             self.floors(105)[number - 1].update(reply_to_post_number=2)
         self.floors(107)[0].update(cooked=(
             '<p>Floor 1 Needle <spoiler>Private</spoiler></p>'
+            '<p>BEFORE VIDEO</p><video controlslist="nodownload"><source src="/reader/clip.mp4"></video>'
+            '<p>AFTER VIDEO</p><p><audio src="/reader/audio.m4a"></audio></p>'
+            '<p><iframe src="/reader/embed"></iframe></p>'
+            '<details><summary>Fold</summary><video src="/reader/hidden.mp4">Private</video></details>'
+            '<audio hidden src="/reader/hidden.m4a">Private</audio>'
             + ''.join(f'<p>Section {i} about reading a long article in the app.</p>' for i in range(22))
             + '<p>Needle end</p>'))
         self.floors(108)[1].update(action_code="closed.enabled", cooked="")
@@ -70,6 +75,18 @@ class ReadingSite(ReaderSite):
             request.end_headers()
             request.wfile.write(data)
 
+        if path in ("/reader/clip.mp4", "/reader/audio.m4a"):
+            self.requests.append(f"{request.command} {path}")
+            samples = Path(__file__).resolve().parents[2] / "apps/android/nativedo/src/test/resources/voice-editor"
+            video = path.endswith(".mp4")
+            data = (samples / ("silent-video.mp4" if video else "voice-alpha.m4a")).read_bytes()
+            request.send_response(200)
+            request.send_header("Content-Type", "video/mp4" if video else "audio/mp4")
+            request.send_header("Content-Length", str(len(data)))
+            request.end_headers()
+            if request.command != "HEAD":
+                request.wfile.write(data)
+            return
         if path == "/session/current.json":
             return respond({"current_user": {"id": 7, "username": "baba", "name": "Baba", "trust_level": 3,
                                              "avatar_template": "", "user_option": {"hide_presence": False}}})
@@ -193,9 +210,25 @@ def article(d, site):
     d.tap(d.wait_words("更多"))
     d.tap(d.wait_words("阅读模式"))
     d.wait_words("Floor 1 Needle ［隐藏内容］")
-    if d.find_part("Private") is not None:
-        raise FlowError("spoiler exposed to accessibility")
+    labels = ("BEFORE VIDEO", "［播放视频］", "AFTER VIDEO", "［播放音频］", "［回原帖查看嵌入内容］")
+    tops = [bounds(d.wait_words(label))[1] for label in labels]
+    if tops != sorted(set(tops)):
+        raise FlowError("reader lost the media's position between paragraphs")
+    if d.find_part("Private") is not None or d.find_part("/reader/") is not None or site.count("(GET|HEAD) /reader/"):
+        raise FlowError("reader exposed hidden content, a stream address or requested media before a tap")
+    d.shot("reader-media")
     before = site.count("GET /t/")
+    for label, path in (("［播放音频］", "audio.m4a"), ("［播放视频］", "clip.mp4")):
+        left, top, right, bottom = bounds(d.wait_words(label))
+        # The accessibility node covers the paragraph, but only the text is a link.
+        d.tap_at(left + (right - left) // 6, (top + bottom) // 2)
+        wait_for(label, lambda: site.count(f"GET /reader/{path}"), 12)
+        if path.endswith(".m4a"):
+            d.tap(d.wait_words("关闭"))
+        else:
+            d.key("BACK")
+        if bounds(d.wait_words(label))[1] != top or site.count("(GET|HEAD) /reader/(hidden|embed)"):
+            raise FlowError("player changed the reading position or requested concealed media")
     d.tap(d.wait_words("在文章中查找"))
     wait_for("article search field", d.field, 8)
     d.type("Needle")
