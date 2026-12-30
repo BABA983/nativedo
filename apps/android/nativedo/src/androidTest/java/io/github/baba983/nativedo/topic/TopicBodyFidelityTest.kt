@@ -186,6 +186,20 @@ internal class TopicBodyFidelityTest {
     }
 
     @Test
+    fun aNarrowLightboxIsAPhotoButItsInlineIconIsNot() {
+        val html = "<p>Before<br><div class='lightbox-wrapper'><a class='lightbox' " +
+            "href='/original/4X/long.jpeg' data-download-href='/uploads/short-url/long.jpeg?dl=1'>" +
+            "<img src='/optimized/long.jpeg' width='83' height='499'></a></div></p>" +
+            "<p>After<img src='/icon.png' width='83' height='83'></p>"
+        val body = DiscourseImageBridge.prepare(DiscoursePostBody.segments(html).single().html, base)
+        val photo = body.images.single()
+        assertEquals(base + "original/4X/long.jpeg", photo.url)
+        assertEquals(base + "optimized/long.jpeg", photo.previewUrl)
+        val block = DiscourseCookedHtml.richMessage(body).blocks.filterIsInstance<TL_iv.pageBlockPhoto>().single()
+        assertEquals(photo.id, block.photo_id)
+    }
+
+    @Test
     fun aParagraphWrappedLightboxDoesNotCreatePhantomTextLines() {
         val rich = importPost("<p>Before</p><p><div class='lightbox-wrapper'><a class='lightbox' href='/photo.png'>" +
             "<img src='/photo.png' width='320' height='180'></a></div></p><p>After</p>")

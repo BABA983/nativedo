@@ -51,10 +51,7 @@ object DiscourseImageBridge {
      */
     private const val ATTACHMENT_DIR = "nativedo"
 
-    /**
-     * Below this width an image is decoration rather than content — an emoji, an avatar, a onebox
-     * favicon — and it stays an inline picture in the text.
-     */
+    /** Only infer decoration from width when Discourse did not mark the image as a lightbox. */
     private const val MIN_MEDIA_WIDTH = 120
 
     /** Discourse's presentational wrappers; upstream's importer dispatches on the child tag. */
@@ -696,7 +693,7 @@ object DiscourseImageBridge {
         }
         val width = image.attr("width").toIntOrNull() ?: 0
         val height = image.attr("height").toIntOrNull() ?: 0
-        if (width < MIN_MEDIA_WIDTH) {
+        if (width <= 0 || (width < MIN_MEDIA_WIDTH && image.closest("a.lightbox") == null)) {
             return null
         }
         val url = originalSource(image, baseUrl) ?: return null
@@ -947,12 +944,15 @@ object DiscourseImageBridge {
 
     /** Explicit download targets, then responsive candidates; ordinary image links are navigation. */
     internal fun originalSource(image: Element, baseUrl: String): String? {
-        val lightbox = image.parents().firstOrNull { it.tagName() == "a" && it.hasClass("lightbox") }
-        val hints = listOf(image.attr("data-download-href"),
-            lightbox?.attr("data-download-href").orEmpty(), lightbox?.attr("href").orEmpty())
-        for (hint in hints) {
-            val url = resolve(hint, baseUrl) ?: continue
-            if (url.startsWith("https://") || url.startsWith("http://")) return url
+        fun Element.httpSource(name: String) = resolve(attr(name), baseUrl)?.takeIf { it.toHttpUrlOrNull() != null }
+        image.httpSource("data-download-href")?.let { return it }
+        image.closest("a.lightbox")?.let { link ->
+            val href = link.httpSource("href")
+            val download = link.httpSource("data-download-href")
+            // A short download link can return 404 even when the lightbox points at the original.
+            if (download != null && URI(download).path.startsWith("/uploads/short-url/") &&
+                href != null && URI(href).path.contains("/original/")) return href
+            (download ?: href)?.let { return it }
         }
         val candidates = image.attr("srcset").split(',').mapNotNull { candidate ->
             val parts = candidate.trim().split(Regex("\\s+"))
