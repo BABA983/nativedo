@@ -1349,6 +1349,8 @@ public final class NativeDoHooks {
     }
 
     public interface AttachSheetHost {
+        default boolean exportingVideo() { return false; }
+        default void onVideoPreview() { }
         org.telegram.ui.Components.ChatAttachAlert.AttachAlertLayout attachSheetPollLayout(org.telegram.ui.Components.ChatAttachAlert alert);
         boolean attachSheetIsPollLayout(org.telegram.ui.Components.ChatAttachAlert.AttachAlertLayout layout);
         String richAttachSeedHtml();
@@ -1561,6 +1563,10 @@ public final class NativeDoHooks {
     public static void applyHostedStillEditVisibility(org.telegram.ui.Components.ChatAttachAlert alert,
             int sendPhotoType, Object media, boolean documentsPicker,
             android.view.View paintItem, android.view.View tuneItem) {
+        if (!documentsPicker && alert instanceof AttachSheetHost host
+                && media instanceof org.telegram.messenger.MediaController.PhotoEntry entry && entry.isVideo) {
+            host.onVideoPreview();
+        }
         if (paintItem == null || tuneItem == null
                 || !hostedStillEditAvailable(alert, sendPhotoType, media, documentsPicker)) {
             return;
@@ -1573,6 +1579,15 @@ public final class NativeDoHooks {
 
     private static AttachSheetHost attachSheetHost(org.telegram.ui.Components.ChatAttachAlert alert) {
         return alert instanceof AttachSheetHost ? (AttachSheetHost) alert : null;
+    }
+
+    /** Keep the selection and its sheet alive until the pending local export succeeds. */
+    public static boolean deferVideoSend(org.telegram.ui.Components.ChatAttachAlert alert) {
+        if (!(alert instanceof AttachSheetHost host) || !host.exportingVideo()) return false;
+        PhotoViewer viewer = PhotoViewer.getInstance();
+        viewer.closePhoto(viewer.closePhotoAfterSelectWithAnimation, false);
+        viewer.doneButtonPressed = true;
+        return true;
     }
 
     public static int attachSheetRichTab(org.telegram.ui.Components.ChatAttachAlert alert, int index) {
