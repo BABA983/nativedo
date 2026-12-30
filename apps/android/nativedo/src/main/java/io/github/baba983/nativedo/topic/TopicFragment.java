@@ -6780,6 +6780,113 @@ public class TopicFragment extends BaseFragment
         }
     }
 
+    /** Called after upload confirmation. Takes ownership of the editor's disposable copy. */
+    public void replaceForumPhoto(MessageObject source, PostImage image, java.io.File edited) {
+        int floor = floorOf(source);
+        PreparedPostBody body = floor < 0 ? null : bubbleBodies.get(bubbles.indexOf(source));
+        if (container == null || composer == null || body == null || !body.getImages().contains(image)
+                || floor >= floors.size() || uploadingAttachment || editFloor >= 0 || sendingEdit
+                || inPreviewMode || showingCachedContent || !edited.isFile()) {
+            edited.delete();
+            photoEditError("当前无法替换图片，请先完成编辑或刷新帖子");
+            return;
+        }
+        Post post = floors.get(floor);
+        String account = draftAccount();
+        int session = sessionGeneration();
+        int window = bindGeneration;
+        int generation = ++editGeneration;
+        ChatActivityEnterView owner = composer;
+        PostEditDraftKey key = new PostEditDraftKey(container.getBaseUrl(), account, post.getId());
+        class Replacement implements DiscourseAttachmentUpload.Sink {
+            Post original;
+            ForumPhotoEdit match;
+
+            @Override public boolean isActive() {
+                return !isFinished && composer == owner;
+            }
+
+            boolean ready() {
+                int current = floorOf(source);
+                if (!isActive() || isPaused() || getParentActivity() == null || !isLastFragment()) return false;
+                if (window != bindGeneration || generation != editGeneration || !writeStillOwned(session, account)
+                        || showingCachedContent || current < 0 || current >= floors.size() || floors.get(current) != post
+                        || !post.getYours() || !post.getCanEdit() || post.isDeleted() || account.isEmpty()
+                        || !account.equalsIgnoreCase(post.getAuthorUsername()) || editFloor >= 0 || sendingEdit
+                        || picks.isActive() || topicSearch != null) {
+                    photoEditError("无法确认本人帖子或编辑权限，请刷新后再试");
+                    return false;
+                }
+                if (container.getTopicReplyDraftStore().loadEdit(key) != null) {
+                    photoEditError("这一楼已有编辑草稿，请先处理草稿");
+                    return false;
+                }
+                return true;
+            }
+
+            kotlin.Unit loaded(Post loaded) {
+                if (!ready() || uploadingAttachment) {
+                    edited.delete();
+                    return kotlin.Unit.INSTANCE;
+                }
+                if (loaded.getId() == post.getId() && java.util.Objects.equals(loaded.getPostNumber(), post.getPostNumber())) {
+                    match = ForumPhotoEdit.find(loaded, account, image.getUrl(), container.getBaseUrl());
+                }
+                if (match == null) {
+                    edited.delete();
+                    photoEditError("无法确认编辑权限或唯一原图，未上传图片");
+                    return kotlin.Unit.INSTANCE;
+                }
+                original = loaded;
+                DiscourseAttachmentUpload.upload(getParentActivity(), container,
+                        Collections.singletonList(android.net.Uri.fromFile(edited)), edited::delete, uploadProgress, this);
+                return kotlin.Unit.INSTANCE;
+            }
+
+            @Override public void onUploadingChanged(boolean uploading) {
+                setUploadingAttachment(uploading);
+            }
+
+            @Override public void onUploaded(String markup) {
+                if (!ready()) return;
+                String draft = match.replace(markup);
+                if (draft == null) {
+                    photoEditError("上传结果无法替换原图，帖子未修改");
+                    return;
+                }
+                // Keep the fetched raw as original_text for the site's conflict check on confirmation.
+                beginEditing(floorOf(source), original);
+                setFieldTextSilently(draft);
+                if (!draft.equals(fieldText())) {
+                    exitEditMode();
+                    photoEditError("编辑器无法完整保留原文，帖子未修改");
+                    return;
+                }
+                saveDraft();
+            }
+
+            @Override public void onUploadFailed(Throwable error) {
+                if (ready()) showError("图片上传失败", error);
+            }
+        }
+        Replacement replacement = new Replacement();
+        if (!replacement.ready()) {
+            edited.delete();
+            return;
+        }
+        DiscourseLoader.INSTANCE.fetchPost(container, post.getId(), replacement::loaded, error -> {
+            edited.delete();
+            if (replacement.ready()) showError("读取原帖失败", error);
+            return kotlin.Unit.INSTANCE;
+        });
+    }
+
+    private void photoEditError(String message) {
+        if (!isFinished && !isPaused() && getParentActivity() != null) {
+            org.telegram.ui.Components.BulletinFactory.of(this).createErrorBulletin(message).show();
+        }
+    }
+
     /**
      * The reader asked to edit one of their own posts. Only the site's own {@code can_edit} opens
      * this - a username is never enough. The markdown is not in the topic window (that carries
