@@ -58,6 +58,11 @@ class DiscourseComposerTools(
     private val picker = DiscourseEmojiPicker(composer.context, container, fragment.resourceProvider, ::panelHeightPx)
     private val gifPicker = DiscourseGifPicker(composer.context, container, fragment.resourceProvider, ::panelHeightPx)
     private val controls = FrameLayout(composer.context)
+    // Keep the keyboard mounted, but don't let a tap or backspace edit an invisible draft.
+    private val selectionGuard = View(composer.context).apply {
+        visibility = View.GONE
+        isClickable = true
+    }
     private val searchButton = ImageView(composer.context)
     private val pager = object : ViewPager(composer.context), InAppKeyboardInsetView {
         override fun applyNavigationBarHeight(height: Int) {
@@ -159,6 +164,7 @@ class DiscourseComposerTools(
         controls.addView(picker.backspace, LayoutHelper.createFrame(48, 48, Gravity.RIGHT))
         inputViews.inAppKeyboardBubbleContainer.addView(pager, LayoutHelper.createFrameMatchParent())
         inputViews.inAppKeyboardBubbleContainer.addView(controls, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, Gravity.BOTTOM))
+        inputViews.inAppKeyboardBubbleContainer.addView(selectionGuard, LayoutHelper.createFrameMatchParent())
         updateEmojiIcon()
         composer.emojiButton.setOnClickListener {
             if (picker.isOpen() || gifPicker.isOpen()) {
@@ -320,10 +326,18 @@ class DiscourseComposerTools(
         dismissPickers()
     }
 
-    fun enterSelection() {
-        mentions.dismiss()
-        dismissPickers()
-        composer.closeKeyboard()
+    fun setSelecting(active: Boolean) {
+        if (active == (selectionGuard.visibility == View.VISIBLE)) return
+        if (active) {
+            mentions.dismiss()
+            if (!pager.hasFocus()) composer.closeKeyboard()
+        }
+        selectionGuard.visibility = if (active) View.VISIBLE else View.GONE
+        inputViews.inAppKeyboardBubbleContainer.importantForAccessibility =
+            if (active) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        inputViews.inputIslandBubbleContainer.visibility = if (active) View.INVISIBLE else View.VISIBLE
+        inputViews.drawInputBackground = !active
+        preview?.visibility = if (active || !composer.hasText()) View.GONE else View.VISIBLE
     }
 
     private fun dismissPickers() {

@@ -242,6 +242,7 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
      * messages that arrived meanwhile, and its tap goes to them.
      */
     private org.telegram.ui.Components.chat.layouts.ChatActivitySideControlsButtonsLayout pendingButtons;
+    private org.telegram.ui.Components.chat.layouts.ChatActivityActionsButtonsLayout selectionActions;
     /** How many arrivals the reader has not seen yet. */
     private int pendingCount;
     private static final int PAGE_DOWN = org.telegram.ui.Components.chat.layouts.ChatActivitySideControlsButtonsLayout.BUTTON_PAGE_DOWN;
@@ -443,6 +444,7 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
         selection.setCallback(new TextSelectionHelper.Callback() {
             @Override public void onStateChanged(boolean selected) {
                 if (selected) listView.cancelSlidingView();
+                updatePendingVisibility();
             }
 
             @Override public void onTextCopied() {
@@ -588,6 +590,12 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
         // invented topic context).
         composerTools = new DiscourseComposerTools(
                 this, container, composer, inputViews, inputInsets, glassHost, null, composerDelegate);
+        selectionActions = picks.installActions(contentView, inputProvider, glassHost, v -> {
+            MessageObject target = selectedReplyTarget();
+            if (target == null || listView.hasTextSelection()) return;
+            picks.clear();
+            replyTo(target);
+        });
 
         attachmentStrip = new ComposerAttachmentStrip(context, resourceProvider);
         attachmentStrip.setVisibility(View.GONE);
@@ -622,8 +630,8 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
             cell.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
             toggleReaction(cell.getMessageObject(), reaction);
         }, () -> {
-            if (picks.isActive()) composerTools.enterSelection();
-            else if (listView.hasTextSelection()) selection.clear();
+            composerTools.setSelecting(picks.isActive());
+            if (!picks.isActive() && listView.hasTextSelection()) selection.clear();
             updateComposerVisibility();
             updatePendingVisibility();
         });
@@ -702,7 +710,7 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
 
             @Override
             public boolean sendMessage() {
-                if (composer != this) return false;
+                if (composer != this || picks.isActive()) return false;
                 if (editingMessage == null || hasVoiceTake()) return super.sendMessage();
                 // As in a topic edit, keep the field until acceptance. The ordinary delayed send
                 // clears it and would turn a cancelled edit into a new message if Back won the race.
@@ -824,21 +832,18 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
         return super.isSwipeBackEnabled(event) && canBeginSlide();
     }
 
-    /**
-     * Back means the site's input tools first (an open emoji catalog or @mention panel), the channel
-     * second - the same order a topic reply and a new topic keep.
-     */
+    /** The reader can select text inside a picked message above an open emoji panel. */
     @Override
     public boolean onBackPressed(boolean invoked) {
-        if (composerTools != null && composerTools.onBackPressed(invoked)) {
-            return false;
-        }
         if (selection != null && selection.isInSelectionMode()) {
             if (invoked) selection.clear();
             return false;
         }
         if (picks.isActive()) {
             if (invoked) picks.clear();
+            return false;
+        }
+        if (composerTools != null && composerTools.onBackPressed(invoked)) {
             return false;
         }
         if (editingMessage != null) {
@@ -1769,7 +1774,8 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
     /** The way down is offered wherever the newest message is not in front of the reader. */
     private void updatePendingVisibility() {
         if (pendingButtons != null) {
-            pendingButtons.showButton(PAGE_DOWN, !picks.isActive() && stateUi == null && !chatMessages.isEmpty()
+            pendingButtons.showButton(PAGE_DOWN, !picks.isActive() && !selection.isInSelectionMode()
+                    && stateUi == null && !chatMessages.isEmpty()
                     && (pendingCount > 0 || returnToMessageId != null || canLoadMoreFuture || !isAtBottom()), true);
         }
     }
@@ -2590,16 +2596,30 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
         return lastSessionState instanceof AppSessionState.Authenticated && channel != null && channel.getCanPost();
     }
 
+    private MessageObject selectedReplyTarget() {
+        long id = picks.singleId();
+        if (id <= 0 || !canPostToChannel() || channel.getUserSilenced()
+                || sending || editingMessage != null || hasVoiceTake()) return null;
+        int index = indexOfMessage(id);
+        return index >= 0 && pickableId(bubbles.get(index)) == id ? bubbles.get(index) : null;
+    }
+
     private void updateComposerVisibility() {
-        boolean canPost = !picks.isActive() && canPostToChannel() && (!sending || editingMessage != null);
+        boolean canPost = canPostToChannel() && (!sending || editingMessage != null);
         if (inputViews != null) {
             inputViews.setVisibility(canPost ? View.VISIBLE : View.GONE);
+        }
+        if (selectionActions != null) {
+            selectionActions.showReplyButton(selectedReplyTarget() != null, selectionActions.getVisibility() == View.VISIBLE);
+            selectionActions.setVisibility(picks.isActive() ? View.VISIBLE : View.GONE);
         }
         if (attachmentStrip != null) {
             if (picks.isActive()) attachmentStrip.setVisibility(View.GONE);
             else attachmentStrip.bind(stagedAttachments.items());
         }
-        if (listView != null) listView.setSwipeReplyListener(canPost && editingMessage == null ? this::onSwipeReply : null);
+        if (listView != null) {
+            listView.setSwipeReplyListener(canPost && !picks.isActive() && editingMessage == null ? this::onSwipeReply : null);
+        }
         applyListPadding();
     }
 
@@ -3284,7 +3304,13 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
             header += audioBar.occupiedHeight();
         }
         int top = AndroidUtilities.dp(4) + header;
-        listView.setChatPaddings(top, composerTools == null ? bottomInset() : composerTools.updatePosition(), true);
+        if (picks.isActive()) {
+            int bottom = bottomInset() + AndroidUtilities.dp(ChatInputViewsContainer.INPUT_BUBBLE_BOTTOM);
+            selectionActions.setTranslationY(-bottom);
+            listView.setChatPaddings(top, bottom + AndroidUtilities.dp(54), false);
+        } else {
+            listView.setChatPaddings(top, composerTools == null ? bottomInset() : composerTools.updatePosition(), true);
+        }
         if (fadeView != null) {
             fadeView.setFadeZoneTop(header + AndroidUtilities.dp(7 - 6));
             fadeView.setFadeZoneBottom(listView.getPaddingBottom());
@@ -3348,6 +3374,7 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
         if (fadeView != null) fadeView.updateColors();
         if (inputViews != null) inputViews.updateColors();
         if (pendingButtons != null) pendingButtons.updateColors();
+        if (selectionActions != null) selectionActions.updateColors();
         if (composer != null) {
             composer.updateColors();
             composer.getEditField().setTextColor(getThemedColor(Theme.key_chat_messagePanelText));
@@ -3378,7 +3405,7 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
     }
 
     boolean isComposerShown() {
-        return inputViews != null && inputViews.getVisibility() == View.VISIBLE;
+        return !picks.isActive() && inputViews != null && inputViews.getVisibility() == View.VISIBLE;
     }
 
     /** What the message menu must stay above: the composer island and what it rides on. */

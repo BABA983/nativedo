@@ -12,8 +12,8 @@ import re
 import time
 from pathlib import Path
 
-from device import PACKAGE, Device, FlowError, adb, bounds, wait_for
-from fake_site import LONG_FLOORS, LONG_READ, LONG_TOPIC, PORT, SHORT_TOPIC, FakeSite, load
+from device import PACKAGE, Device, FlowError, adb, bounds, wait_for, words_of
+from fake_site import CHANNEL, LONG_FLOORS, LONG_READ, LONG_TOPIC, PORT, SHORT_TOPIC, FakeSite, load
 from flows import emoji_recovery, go_home, open_topic, send, sign_in, type_into_field, visible_floors
 from telegram_probe import check, observe
 
@@ -186,6 +186,41 @@ def selected_body(device: Device, message: str):
     composer(device, "输入内容")
 
 
+def channel_actions(device: Device):
+    device.tap(device.wait_words("站点表情"))
+    device.wait_words("搜索表情")
+    time.sleep(0.7)
+    backspace = bounds(device.wait_words("退格"))
+    limit = bounds(device.wait_words("切换到键盘"))[1]
+    rows = [n for n in device.screen() if "Chat " in words_of(n)
+            and bounds(n)[1] > 160 and bounds(n)[3] <= limit]
+    if len(rows) < 2:
+        raise FlowError("need two messages above the emoji panel")
+    device.hold(rows[-1])
+    device.wait_words("已选 1 条", seconds=8)
+    device.wait_words("回复", "Reply", seconds=5)
+    device.wait_words("转发", "Forward", seconds=5)
+    device.shot("channel-panel-selection")
+    device.tap(rows[-2])
+    device.wait_words("已选 2 条", seconds=5)
+    time.sleep(0.5)
+    if device.find("回复", "Reply") is not None:
+        raise FlowError("multiple messages cannot have a single reply target")
+    device.key("4")
+    device.wait_words("搜索表情", seconds=5)
+    time.sleep(0.5)
+    if bounds(device.wait_words("退格")) != backspace:
+        raise FlowError("emoji panel moved after selection")
+    device.key("4")
+    device.wait_words("站点表情", seconds=5)
+    time.sleep(0.7)
+    device.hold(device.wait_part("Chat 7"))
+    device.wait_words("已选 1 条", seconds=8)
+    device.tap(device.wait_words("回复", "Reply", seconds=5))
+    device.tap(device.wait_words("取消回复", seconds=5))
+    composer(device, "输入内容")
+
+
 def selection_lifecycle(device: Device):
     open_topic(device, SHORT_TOPIC)
     selected_body(device, "Floor 4")
@@ -212,6 +247,7 @@ def selection_lifecycle(device: Device):
     device.tap(device.wait_words("聊天"))
     device.tap(device.wait_part("站点反馈"))
     selected_body(device, "Chat 7")
+    channel_actions(device)
     go_home(device)
     device.tap(device.wait_words("话题"))
 
@@ -238,6 +274,8 @@ def main():
                 pid = device.pid()
             if args.selected_body:
                 selection_lifecycle(device)
+                if site.count(rf"POST /chat/{CHANNEL}\.json"):
+                    raise FlowError("selecting or replying sent a channel message")
                 expected = 0
             elif args.emoji_recovery:
                 emoji_recovery(device, site)

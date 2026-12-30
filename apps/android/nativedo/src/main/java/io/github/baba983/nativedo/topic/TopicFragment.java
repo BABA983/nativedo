@@ -1312,20 +1312,12 @@ public class TopicFragment extends BaseFragment
                 org.telegram.ui.Components.LayoutHelper.MATCH_PARENT,
                 org.telegram.ui.Components.LayoutHelper.MATCH_PARENT));
         createComposer(contentView);
-        selectionActions = new org.telegram.ui.Components.chat.layouts.ChatActivityActionsButtonsLayout(
-                context, resourceProvider, buttonProvider, glassHost.getFactory());
-        selectionActions.setPadding(0, AndroidUtilities.dp(56), 0, 0);
-        selectionActions.setClipToPadding(false);
-        selectionActions.setVisibility(View.GONE);
-        selectionActions.setTotalVisibilityFactor(1f);
-        selectionActions.setForwardButtonOnClickListener(v -> picks.onItemClick(MessageSelection.MENU_ITEM_SHARE));
-        selectionActions.setReplyButtonOnClickListener(v -> {
+        selectionActions = picks.installActions(contentView, buttonProvider, glassHost, v -> {
             int floor = selectedReplyFloor();
-            if (floor < 0) return;
+            if (floor < 0 || listView.hasTextSelection()) return;
             picks.clear();
             replyTo(floor);
         });
-        contentView.addView(selectionActions, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 106, Gravity.BOTTOM));
         // The affordance floats on the island's own measured height, which is only known after a
         // layout: reposition it whenever the island's size changes, not only on an inset change.
         inputViews.getInputIslandBubbleContainer().addOnLayoutChangeListener(
@@ -1371,10 +1363,8 @@ public class TopicFragment extends BaseFragment
                     boolean entering = picks.isActive() && selectionActions.getVisibility() != View.VISIBLE;
                     selectionActions.showReplyButton(selectedReplyFloor() >= 0, !entering);
                     selectionActions.setVisibility(picks.isActive() ? View.VISIBLE : View.GONE);
-                    if (entering && composerTools != null) composerTools.enterSelection();
+                    if (composerTools != null) composerTools.setSelecting(picks.isActive());
                     if (!picks.isActive() && listView.hasTextSelection()) textSelectionHelper.clear();
-                    inputViews.setVisibility(picks.isActive() || inPreviewMode || topicSearch != null
-                            ? View.GONE : View.VISIBLE);
                     updateAttachStrip();
                     applyListPadding();
                 });
@@ -1456,6 +1446,8 @@ public class TopicFragment extends BaseFragment
                     // same: the two touches can never belong to one drag.
                     listView.cancelSlidingView();
                 }
+                applyPageDownTransform();
+                applyPageUpTransform();
             }
 
             @Override
@@ -1582,7 +1574,7 @@ public class TopicFragment extends BaseFragment
 
             @Override
             public boolean sendMessage() {
-                if (uploadingAttachment) return false;
+                if (picks.isActive() || uploadingAttachment) return false;
                 if (editFloor < 0) return super.sendMessage();
                 // Keyboard send and the checkmark must not clear the field like a new reply.
                 sendEdit(fieldText().trim());
@@ -2666,7 +2658,7 @@ public class TopicFragment extends BaseFragment
         if (threadPageDown == null) {
             return;
         }
-        float factor = picks.isActive() ? 0f : pageDownVisible.getFloatValue();
+        float factor = picks.isActive() || listView.hasTextSelection() ? 0f : pageDownVisible.getFloatValue();
         if (composer != null && (composer.isRecordingAudioVideo() || composer.hasAudioToSend())) {
             factor = 0f;
         }
@@ -2709,7 +2701,7 @@ public class TopicFragment extends BaseFragment
         if (threadPageUp == null) {
             return;
         }
-        float factor = picks.isActive() ? 0f : pageUpVisible.getFloatValue();
+        float factor = picks.isActive() || listView.hasTextSelection() ? 0f : pageUpVisible.getFloatValue();
         if (composer != null && (composer.isRecordingAudioVideo() || composer.hasAudioToSend())) {
             factor = 0f;
         }
@@ -3972,9 +3964,6 @@ public class TopicFragment extends BaseFragment
             }
             return false;
         }
-        if (composerTools != null && composerTools.onBackPressed(invoked)) {
-            return false;
-        }
         if (textSelectionHelper != null && textSelectionHelper.isInSelectionMode()) {
             if (invoked) {
                 textSelectionHelper.clear();
@@ -3985,6 +3974,9 @@ public class TopicFragment extends BaseFragment
             if (invoked) {
                 picks.clear();
             }
+            return false;
+        }
+        if (composerTools != null && composerTools.onBackPressed(invoked)) {
             return false;
         }
         return super.onBackPressed(invoked);
@@ -6517,7 +6509,7 @@ public class TopicFragment extends BaseFragment
     }
 
     private int selectedReplyFloor() {
-        long id = picks.singlePostId();
+        long id = picks.singleId();
         if (id <= 0 || !canReply()) return -1;
         int floor = floorOfPost(id);
         return floor >= 0 && floors.get(floor).getPostNumber() != null ? floor : -1;

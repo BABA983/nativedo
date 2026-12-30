@@ -1,7 +1,9 @@
 package io.github.baba983.nativedo.topic;
 
 import android.content.Intent;
+import android.view.Gravity;
 import android.view.View;
+import android.widget.FrameLayout;
 
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -18,6 +20,10 @@ import org.telegram.ui.Components.AnimatedTextView;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RecyclerListView;
+import org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundProvider;
+import org.telegram.ui.Components.chat.layouts.ChatActivityActionsButtonsLayout;
+
+import io.github.baba983.nativedo.app.GlassPanelHost;
 
 import java.util.LinkedHashSet;
 import java.util.function.ToLongFunction;
@@ -164,7 +170,21 @@ public final class MessageSelection {
         return !picked.isEmpty();
     }
 
-    long singlePostId() {
+    public ChatActivityActionsButtonsLayout installActions(FrameLayout root, BlurredBackgroundProvider provider,
+            GlassPanelHost glass, View.OnClickListener reply) {
+        ChatActivityActionsButtonsLayout actions = new ChatActivityActionsButtonsLayout(
+                root.getContext(), fragment.getResourceProvider(), provider, glass.getFactory());
+        actions.setPadding(0, AndroidUtilities.dp(56), 0, 0);
+        actions.setClipToPadding(false);
+        actions.setVisibility(View.GONE);
+        actions.setTotalVisibilityFactor(1f);
+        actions.setForwardButtonOnClickListener(v -> onItemClick(MENU_ITEM_SHARE));
+        actions.setReplyButtonOnClickListener(reply);
+        root.addView(actions, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 106, Gravity.BOTTOM));
+        return actions;
+    }
+
+    public long singleId() {
         return picked.size() == 1 ? picked.iterator().next() : 0;
     }
 
