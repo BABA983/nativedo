@@ -19,7 +19,22 @@ from telegram_probe import check, observe
 
 
 class TabSite(FakeSite):
+    fail_page = False
+
+    def topic(self, path, query):
+        detail = super().topic(path, query)
+        if self.fail_page and path == "/t/101.json":
+            # Keep all six IDs but only three rows so even a stationary card reaches the edge.
+            detail["post_stream"]["posts"] = detail["post_stream"]["posts"][:3]
+        return detail
+
     def answer(self, request, body):
+        if self.fail_page and request.path.startswith("/t/101/posts.json?"):
+            self.requests.append(f"GET {request.path}")
+            request.send_response(500)
+            request.send_header("Content-Length", "0")
+            request.end_headers()
+            return
         # A change of title alone must not pass if the pager still shows the global feed.
         if request.path == "/c/feedback/2/l/latest.json?page=0" and request.command == "GET":
             self.requests.append(f"GET {request.path}")
@@ -75,16 +90,28 @@ def avatar_preview(device, site):
         return device.wait_part("Floor 3")
 
     hold_avatar()
-    # Stay longer than the normal read-report delay, then dismiss via the menu.
-    time.sleep(6)
-    device.shot("preview")
     device.tap(device.wait_words("复制链接"))
     device.wait_words("发新帖")
+    site.fail_page = True
     card = hold_avatar()
+    page = r"GET /t/101/posts\.json\?"
+    wait_for("preview page request", lambda: site.count(page), 10)
+    device.wait_words("分享")
+    if device.find("重试") is not None:
+        raise FlowError("paging bulletin covers the preview menu")
+    # Outlast both the normal read-report delay and a bulletin shown too early.
+    time.sleep(6)
+    device.shot("preview")
     if site.count("POST /topics/timings"):
         raise FlowError("preview marked the topic as read")
     device.tap(card)
     wait_for("expanded topic", device.field, 10)
+    retry = device.wait_words("重试", seconds=5)
+    if site.count(page) != 1:
+        raise FlowError("promotion retried the failed page without a tap")
+    site.fail_page = False
+    device.tap(retry)
+    device.wait_part("Floor 6")
     wait_for("reading after promotion", lambda: site.count("POST /topics/timings"), 15)
     if site.count(r"GET /t/101\.json") != 2 or device.find("复制链接") is not None:
         raise FlowError("promotion reloaded the card or left its menu open")

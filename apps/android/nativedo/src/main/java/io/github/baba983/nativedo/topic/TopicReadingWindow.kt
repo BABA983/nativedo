@@ -39,9 +39,9 @@ class TopicReadingWindow {
         private set
 
     /** A page that failed latches its own direction until the reader leaves that edge. */
-    var isForwardPageFailed: Boolean = false
+    var forwardPageFailure: TopicLoadFailure? = null
         private set
-    var isBackwardPageFailed: Boolean = false
+    var backwardPageFailure: TopicLoadFailure? = null
         private set
 
     /** Whether the list carries only the original poster's floors. */
@@ -78,8 +78,8 @@ class TopicReadingWindow {
         isLoadingWindow = false
         isLoadingForwardPage = false
         isLoadingBackwardPage = false
-        isForwardPageFailed = false
-        isBackwardPageFailed = false
+        forwardPageFailure = null
+        backwardPageFailure = null
         return generation
     }
 
@@ -130,7 +130,7 @@ class TopicReadingWindow {
     // ---- stream paging ------------------------------------------------------
 
     fun canStartForwardPage(streamSize: Int): Boolean =
-        !isLoadingForwardPage && !isForwardPageFailed && nextPageStart < streamSize
+        !isLoadingForwardPage && forwardPageFailure == null && nextPageStart < streamSize
 
     fun startForwardPage() {
         isLoadingForwardPage = true
@@ -143,19 +143,19 @@ class TopicReadingWindow {
     fun finishForwardPage(generation: Int, cursor: Int): Boolean {
         if (!isCurrent(generation)) return false
         isLoadingForwardPage = false
-        isForwardPageFailed = false
+        forwardPageFailure = null
         nextPageStart = cursor
         return true
     }
 
-    fun failForwardPage(generation: Int) {
+    fun failForwardPage(generation: Int, reason: TopicLoadFailure) {
         if (!isCurrent(generation)) return
         isLoadingForwardPage = false
-        isForwardPageFailed = true
+        forwardPageFailure = reason
     }
 
     fun clearForwardPageFailure() {
-        isForwardPageFailed = false
+        forwardPageFailure = null
     }
 
     /**
@@ -167,7 +167,7 @@ class TopicReadingWindow {
     }
 
     fun canStartBackwardPage(streamSize: Int): Boolean =
-        !isLoadingBackwardPage && !isBackwardPageFailed &&
+        !isLoadingBackwardPage && backwardPageFailure == null &&
             windowStart > 0 && windowStart <= streamSize
 
     fun startBackwardPage() {
@@ -178,19 +178,19 @@ class TopicReadingWindow {
     fun finishBackwardPage(generation: Int, start: Int): Boolean {
         if (!isCurrent(generation)) return false
         isLoadingBackwardPage = false
-        isBackwardPageFailed = false
+        backwardPageFailure = null
         windowStart = start
         return true
     }
 
-    fun failBackwardPage(generation: Int) {
+    fun failBackwardPage(generation: Int, reason: TopicLoadFailure) {
         if (!isCurrent(generation)) return
         isLoadingBackwardPage = false
-        isBackwardPageFailed = true
+        backwardPageFailure = reason
     }
 
     fun clearBackwardPageFailure() {
-        isBackwardPageFailed = false
+        backwardPageFailure = null
     }
 
     /** The stream the window ends on: no page follows, so a read-on release may navigate. */

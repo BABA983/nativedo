@@ -1551,6 +1551,21 @@ public class TopicFragment extends BaseFragment
         startReplyPresence();
     }
 
+    @Override
+    public void onPreviewOpenAnimationEnd() {
+        super.onPreviewOpenAnimationEnd();
+        if (isFinished || isRemovingFromStack() || getParentActivity() == null) return;
+        // A short window can reach both edges. Only one bulletin fits; prefer session recovery.
+        TopicLoadFailure next = reading.getForwardPageFailure();
+        TopicLoadFailure previous = reading.getBackwardPageFailure();
+        if (previous != null && (next == null || previous == TopicLoadFailure.Challenge
+                || previous == TopicLoadFailure.LoginRequired)) {
+            showPageBulletin(previous, false);
+        } else if (next != null) {
+            showPageBulletin(next, true);
+        }
+    }
+
     /**
      * Upstream's own composer, the one a chat screen uses. It takes the chat it writes to as a
      * parameter, and this client has no chat: everything that reads it belongs to Telegram's send
@@ -3081,7 +3096,7 @@ public class TopicFragment extends BaseFragment
         // The real end of the stream, with no page or window still coming and no edge latched: a
         // topic with more pages, one still loading, or one whose page failed must not navigate.
         if (reading.hasPageInFlight() || !reading.isAtStreamEnd(streamPostIds.size())
-                || reading.isForwardPageFailed() || reading.isBackwardPageFailed()) {
+                || reading.getForwardPageFailure() != null || reading.getBackwardPageFailure() != null) {
             return false;
         }
         return true;
@@ -5374,7 +5389,6 @@ public class TopicFragment extends BaseFragment
             }
             // The topic is on screen, so the rows stay and the cursor does not move. The direction
             // is latched for this visit to the bottom edge; the hint carries the retry explicitly.
-            reading.failForwardPage(generation);
             showPagingFailure(error, true);
             return kotlin.Unit.INSTANCE;
         });
@@ -5424,7 +5438,6 @@ public class TopicFragment extends BaseFragment
             }
             // The rows already on screen stay and the cursor does not move. The direction is latched
             // for this visit to the top edge; the hint carries the retry explicitly.
-            reading.failBackwardPage(generation);
             requestedDay = 0;
             showPagingFailure(error, false);
             return kotlin.Unit.INSTANCE;
@@ -7409,6 +7422,9 @@ public class TopicFragment extends BaseFragment
      * read's retry - the two surfaces are independent.</p>
      */
     private void showPagingFailure(Throwable error, boolean forward) {
+        TopicLoadFailure reason = TopicLoadFailure.of(error);
+        if (forward) reading.failForwardPage(reading.getGeneration(), reason);
+        else reading.failBackwardPage(reading.getGeneration(), reason);
         showProgressView(false);
         if (bubbles.isEmpty()) {
             // No rows on screen: this is the whole screen's failure, not a page's. Paging does not run
@@ -7416,9 +7432,14 @@ public class TopicFragment extends BaseFragment
             showTopicFailure(error);
             return;
         }
-        final TopicLoadFailure reason = TopicLoadFailure.of(error);
         org.telegram.messenger.FileLog.e(
                 forward ? "topic next page failed" : "topic previous page failed", error);
+        // The card can scroll, but a bulletin here covers its share menu and expires before expansion.
+        if (inPreviewMode || (parentLayout != null && parentLayout.isPreviewOpenAnimationInProgress())) return;
+        showPageBulletin(reason, forward);
+    }
+
+    private void showPageBulletin(TopicLoadFailure reason, boolean forward) {
         final int generation = reading.getGeneration();
         final int cursor = forward ? reading.getNextPageStart() : reading.getWindowStart();
         // A page that needs the session is not an outage: the hint says which it is, and its own
