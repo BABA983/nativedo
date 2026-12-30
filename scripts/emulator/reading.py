@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import subprocess
 import threading
 import time
 from pathlib import Path
@@ -77,9 +78,9 @@ class ReadingSite(ReaderSite):
 
         if path in ("/reader/clip.mp4", "/reader/audio.m4a"):
             self.requests.append(f"{request.command} {path}")
-            samples = Path(__file__).resolve().parents[2] / "apps/android/nativedo/src/test/resources/voice-editor"
+            samples = Path(__file__).resolve().parents[2] / "apps/android/nativedo/src"
             video = path.endswith(".mp4")
-            data = (samples / ("silent-video.mp4" if video else "voice-alpha.m4a")).read_bytes()
+            data = (samples / ("androidTest/assets/trim.mp4" if video else "test/resources/voice-editor/voice-alpha.m4a")).read_bytes()
             request.send_response(200)
             request.send_header("Content-Type", "video/mp4" if video else "audio/mp4")
             request.send_header("Content-Length", str(len(data)))
@@ -226,6 +227,13 @@ def article(d, site):
         if path.endswith(".m4a"):
             d.tap(d.wait_words("关闭"))
         else:
+            # A black viewer can still advance its clock. trim.mp4 fills the frame with blue.
+            def blue_frame():
+                raw = subprocess.check_output(["adb", "exec-out", "screencap"], timeout=30)
+                return sum(raw.count(bytes((0, 0, b, 255))) for b in range(250, 256)) > 20000
+
+            wait_for("visible video frame", blue_frame, 6)
+            d.shot("reader-video")
             d.key("BACK")
         if bounds(d.wait_words(label))[1] != top or site.count("(GET|HEAD) /reader/(hidden|embed)"):
             raise FlowError("player changed the reading position or requested concealed media")

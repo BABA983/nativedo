@@ -37,6 +37,7 @@ import org.jsoup.safety.Safelist
 import org.telegram.messenger.AndroidUtilities
 import org.telegram.messenger.AndroidUtilities.dp
 import org.telegram.messenger.AndroidUtilities.addToClipboard
+import org.telegram.messenger.ImageReceiver
 import org.telegram.messenger.LocaleController
 import org.telegram.messenger.MessageObject
 import org.telegram.messenger.R
@@ -54,6 +55,7 @@ import org.telegram.ui.Components.AnimatedTextView
 import org.telegram.ui.Components.BulletinFactory
 import org.telegram.ui.Components.LinkPath
 import org.telegram.ui.Components.SeekBarView
+import org.telegram.ui.PhotoViewer
 import org.telegram.ui.web.WebActionBar
 import kotlin.math.ceil
 import kotlin.math.roundToInt
@@ -727,6 +729,8 @@ class ArticleReader private constructor(
         }
     }
 
+    fun videoPlace(id: Long) = article.videoPlace(id)
+
     override fun galleryMessages() = listOf(message)
     override fun galleryBody(message: MessageObject) = gallery
     override fun galleryPost(message: MessageObject) = fragments?.post
@@ -975,6 +979,39 @@ class ArticleReader private constructor(
                 scroll.scrollTo(0, ((part.y + part.layout.getLineTop(line)) * scale).roundToInt())
                 return
             }
+        }
+
+        // PhotoViewer's source-less fade can leave a playing video black. Give its normal
+        // opening transition the visible link's geometry, without loading a poster.
+        fun videoPlace(id: Long): PhotoViewer.PlaceProviderObject? {
+            val origin = IntArray(2)
+            body.getLocationInWindow(origin)
+            for (part in rich?.textBlocks.orEmpty()) {
+                val layout = part.layout
+                val text = layout.text as? Spannable ?: continue
+                for (link in text.getSpans(0, text.length, ReaderLink::class.java)) {
+                    val video = link.marker?.action as? ReaderMedia.Action.Video ?: continue
+                    if (video.clip.id != id) continue
+                    val start = text.getSpanStart(link)
+                    val line = layout.getLineForOffset(start)
+                    val top = (part.y + layout.getLineTop(line)) * scale
+                    val height = (layout.getLineBottom(line) - layout.getLineTop(line)) * scale
+                    if (top + height < scroll.scrollY || top > scroll.scrollY + scroll.height) continue
+                    val width = layout.paint.measureText(text, start, text.getSpanEnd(link)) * scale
+                    return PhotoViewer.PlaceProviderObject().apply {
+                        parentView = scroll
+                        viewX = origin[0] + ((part.x + layout.getPrimaryHorizontal(start)) * this@PageView.scale).roundToInt()
+                        viewY = origin[1] + top.roundToInt()
+                        imageReceiver = ImageReceiver(body).apply {
+                            setImageCoords(0f, 0f, width, height)
+                            drawRegion.set(0f, 0f, width, height)
+                        }
+                        fadeIn = true
+                        keepImageReceiverVisible = true
+                    }
+                }
+            }
+            return null
         }
 
         private val photos = mutableListOf<ReaderLink>()

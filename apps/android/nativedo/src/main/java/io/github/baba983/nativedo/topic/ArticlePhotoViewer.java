@@ -272,6 +272,10 @@ public final class ArticlePhotoViewer {
                 adapter.current = index;
                 if (changed && adapter.host != null) adapter.host.galleryLocate(message);
             }
+            if (needPreview && !closing && adapter.host instanceof ArticleReader reader
+                    && adapter.get(index) instanceof TL_iv.pageBlockVideo video) {
+                return reader.videoPlace(video.video_id);
+            }
             if (list == null || !list.isAttachedToWindow() || !list.isShown()) return null;
             int[] listCoords = new int[2];
             list.getLocationInWindow(listCoords);
