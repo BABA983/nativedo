@@ -166,13 +166,12 @@ def selection(device: Device, topic: int, handle: str | None = None):
     go_home(device)
 
 
-def selected_body(device: Device):
+def selected_body(device: Device, message: str):
     """Back should leave text selection first and message selection second."""
-    open_topic(device, SHORT_TOPIC)
-    device.hold(device.wait_part("Floor 4"))
+    device.hold(device.wait_part(message))
     device.wait_words("已选 1 条", seconds=8)
     time.sleep(0.7)
-    left, top, right, bottom = bounds(device.wait_part("Floor 4"))
+    left, top, right, bottom = bounds(device.wait_part(message))
     x = str(left + (right - left) // 4)
     y = str(top + (bottom - top) * 2 // 3)
     adb("shell", "input", "swipe", x, y, x, y, "900")
@@ -185,7 +184,36 @@ def selected_body(device: Device):
     device.wait_words("已选 1 条", seconds=5)
     device.key("4")
     composer(device, "输入内容")
+
+
+def selection_lifecycle(device: Device):
+    open_topic(device, SHORT_TOPIC)
+    selected_body(device, "Floor 4")
     go_home(device)
+
+    open_topic(device, LONG_TOPIC, LONG_READ)
+    row = f"Floor {LONG_READ + 6}"
+    original = bounds(device.wait_part(row))[0]
+    device.hold(device.wait_part(row))
+    device.wait_words("已选 1 条", seconds=8)
+    device.swipe(490, 840, 820)
+    wait_for("selected row off screen", lambda: device.find_part(row) is None, 5)
+    device.key("4")
+    composer(device, "输入内容")
+    device.swipe(850, 470, 820)
+    device.wait_part(row, seconds=5)
+    time.sleep(0.7)
+    device.shot("returned-row")
+    if bounds(device.wait_part(row))[0] != original:
+        raise FlowError("row still indented after leaving selection off screen")
+    go_home(device)
+
+    device.tap(device.wait_words("消息"))
+    device.tap(device.wait_words("聊天"))
+    device.tap(device.wait_part("站点反馈"))
+    selected_body(device, "Chat 7")
+    go_home(device)
+    device.tap(device.wait_words("话题"))
 
 
 def main():
@@ -209,7 +237,7 @@ def main():
                 sign_in(device, site)
                 pid = device.pid()
             if args.selected_body:
-                selected_body(device)
+                selection_lifecycle(device)
                 expected = 0
             elif args.emoji_recovery:
                 emoji_recovery(device, site)
