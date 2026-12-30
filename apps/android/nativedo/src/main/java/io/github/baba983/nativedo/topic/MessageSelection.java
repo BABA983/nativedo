@@ -3,6 +3,8 @@ package io.github.baba983.nativedo.topic;
 import android.content.Intent;
 import android.view.View;
 
+import androidx.recyclerview.widget.RecyclerView;
+
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.R;
@@ -56,6 +58,14 @@ public final class MessageSelection {
         this.list = list;
         this.header = header;
         this.modeChanged = modeChanged;
+        // A cached row can return without a bind after the selection changed off screen.
+        list.addOnChildAttachStateChangeListener(new RecyclerView.OnChildAttachStateChangeListener() {
+            @Override public void onChildViewAttachedToWindow(View view) {
+                if (view instanceof ChatMessageCell cell) bind(cell);
+            }
+
+            @Override public void onChildViewDetachedFromWindow(View view) {}
+        });
         // RecyclerListView asks the cell first. Only an unclaimed press reaches these listeners.
         list.setOnItemClickListener(new RecyclerListView.OnItemClickListenerExtended() {
             private MessageObject tapped;

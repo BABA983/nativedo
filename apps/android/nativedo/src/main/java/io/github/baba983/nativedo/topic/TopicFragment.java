@@ -8329,10 +8329,10 @@ public class TopicFragment extends BaseFragment
             return textSelectionHelper;
         }
 
-        /** Keep the cell's text selection, but suppress links, polls and reactions in action mode. */
+        /** Keep text handles active without opening links or reacting underneath them. */
         @Override
         public boolean canPerformActions() {
-            return !picks.isActive();
+            return !picks.isActive() && (textSelectionHelper == null || !textSelectionHelper.isInSelectionMode());
         }
 
         @Override

@@ -426,9 +426,11 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
         listView = new PostListView(context);
         selection = new SiteTextSelection(this, this::messageLink, null) {
             @Override protected boolean canShowQuote() {
-                if (getSelectedCell() == null || !isComposerShown() || sending || hasVoiceTake() || editingMessage != null) return false;
+                // Multi-select hides the composer without revoking permission to reply.
+                if (getSelectedCell() == null || composer == null || !canPostToChannel()
+                        || sending || hasVoiceTake() || editingMessage != null) return false;
                 MessageObject target = getSelectedCell().getMessageObject();
-                return bubbles.contains(target) && !isPending(target);
+                return pickableId(target) != 0;
             }
 
             @Override protected void onQuoteClick(MessageObject message, int start, int end, CharSequence text) {
@@ -436,6 +438,7 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
                 int cursor = Math.max(0, composer.getCursorPosition());
                 String quote = (cursor == 0 ? "" : "\n\n") + "> " + text.toString().replace("\n", "\n> ") + "\n\n";
                 clear(true);
+                picks.clear();
                 composer.replaceWithText(cursor, 0, quote, true);
                 replyTo(message);
             }
@@ -445,6 +448,10 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
         selection.setCallback(new TextSelectionHelper.Callback() {
             @Override public void onStateChanged(boolean selected) {
                 if (selected) listView.cancelSlidingView();
+            }
+
+            @Override public void onTextCopied() {
+                picks.clear();
             }
         });
         newestScroll = listView.scrollHelper;
@@ -627,6 +634,7 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
             toggleReaction(cell.getMessageObject(), reaction);
         }, () -> {
             if (picks.isActive()) composerTools.enterSelection();
+            else if (listView.hasTextSelection()) selection.clear();
             updateComposerVisibility();
             updatePendingVisibility();
         });
@@ -836,12 +844,12 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
         if (composerTools != null && composerTools.onBackPressed(invoked)) {
             return false;
         }
-        if (picks.isActive()) {
-            if (invoked) picks.clear();
-            return false;
-        }
         if (selection != null && selection.isInSelectionMode()) {
             if (invoked) selection.clear();
+            return false;
+        }
+        if (picks.isActive()) {
+            if (invoked) picks.clear();
             return false;
         }
         if (editingMessage != null) {
@@ -2583,9 +2591,12 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
         return object != null && object.messageOwner != null && object.messageOwner.id < 0;
     }
 
+    private boolean canPostToChannel() {
+        return lastSessionState instanceof AppSessionState.Authenticated && channel != null && channel.getCanPost();
+    }
+
     private void updateComposerVisibility() {
-        boolean canPost = !picks.isActive() && lastSessionState instanceof AppSessionState.Authenticated
-                && channel != null && channel.getCanPost() && (!sending || editingMessage != null);
+        boolean canPost = !picks.isActive() && canPostToChannel() && (!sending || editingMessage != null);
         if (inputViews != null) {
             inputViews.setVisibility(canPost ? View.VISIBLE : View.GONE);
         }
@@ -3824,10 +3835,10 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
             forceUpdate(cell, anchorScroll);
         }
 
-        /** During action mode the list owns the press, even over links and pictures. */
+        /** Selection owns the press, even over links and pictures. */
         @Override
         public boolean canPerformActions() {
-            return !isFinished && !picks.isActive();
+            return !isFinished && !picks.isActive() && !selection.isInSelectionMode();
         }
 
         /** Photos and the reader's explicit download fallback after a stream fails. */

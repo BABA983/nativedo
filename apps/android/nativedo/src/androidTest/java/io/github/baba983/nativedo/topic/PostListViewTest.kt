@@ -202,6 +202,18 @@ class PostListViewTest {
             list.setSwipeReplyListener { replies.add(it) }
             touch(MotionEvent.ACTION_UP, 120)
             assertTrue(replies.isEmpty())
+            val selection = row.delegate.textSelectionHelper
+            selection.select(row, 6, 11)
+            selection.finishOneTouchSelection()
+            touch(MotionEvent.ACTION_DOWN, 0)
+            touch(MotionEvent.ACTION_MOVE, 48)
+            touch(MotionEvent.ACTION_MOVE, 120)
+            touch(MotionEvent.ACTION_UP, 120)
+            assertTrue(list.hasTextSelection())
+            assertFalse(row.delegate.canPerformActions())
+            assertTrue(replies.isEmpty())
+            selection.clear()
+            assertTrue(row.delegate.canPerformActions())
             drag()
             touch(MotionEvent.ACTION_UP, 120)
             assertEquals(listOf(row), replies)
