@@ -1844,6 +1844,8 @@ public final class NativeDoHooks {
     public interface GalleryActions {
         String author(int index);
         int date(int index); // Unix seconds, zero when unknown
+        boolean canShareVideo(int index);
+        boolean canSaveVideo(int index);
         boolean canPaint(int index);
         void paint(int index, java.util.function.Consumer<LocalPhotoProvider> ready);
         void share(int index);
@@ -1887,12 +1889,15 @@ public final class NativeDoHooks {
             org.telegram.ui.ActionBar.ActionBarMenuItem menu, android.view.View save, android.view.View gap, int locate) {
         if (!(adapter instanceof GalleryActions actions)) return;
         boolean image = galleryImage(adapter, index);
+        boolean video = adapter.isVideo(index) && actions.canShareVideo(index);
+        // All hosted rows suppress Telegram forwarding. Only the site decides file access.
+        boolean saveVideo = adapter.isVideo(index) && actions.canSaveVideo(index);
         // ActionBar adds its menu behind the full-width title. Text padding does not limit hits.
         ((android.view.View) menu.getParent()).setTranslationZ(1f);
         visibility.set(edit, image && actions.canPaint(index), animated);
-        visibility.set(share, image, animated);
+        visibility.set(share, image || video, animated);
         share.setContentDescription(org.telegram.messenger.LocaleController.getString(org.telegram.messenger.R.string.ShareFile));
-        save.setVisibility(image ? android.view.View.VISIBLE : android.view.View.GONE);
+        save.setVisibility(image || saveVideo ? android.view.View.VISIBLE : android.view.View.GONE);
         gap.setVisibility(save.getVisibility());
         ((org.telegram.ui.ActionBar.ActionBarMenuSubItem) menu.getSubItem(locate)).setText("定位到原帖");
         menu.showSubItem(locate);
@@ -1918,6 +1923,9 @@ public final class NativeDoHooks {
         if (!active.getAsBoolean() || index < 0 || index >= adapter.getItemsCount()) return true;
         if (id == locate) {
             actions.locate(index);
+        } else if (adapter.isVideo(index)) {
+            if (id == share && actions.canShareVideo(index)) actions.share(index);
+            if (id == save && actions.canSaveVideo(index)) actions.save(index);
         } else if (!galleryImage(adapter, index)) {
             return true;
         } else if (id == paint) {
