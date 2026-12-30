@@ -1043,6 +1043,11 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
         return (!viewsAlive || !simpleActionBar.isSearchFieldVisible()) && super.isSwipeBackEnabled(event);
     }
 
+    @Override
+    public boolean canParentTabsSlide(MotionEvent event, boolean forward) {
+        return isSwipeBackEnabled(event);
+    }
+
     private void selectResult(SearchResult result) {
         if (!viewsAlive || !simpleActionBar.isSearchFieldVisible()) return;
         simpleActionBar.closeSearchField();

@@ -413,6 +413,7 @@ public class SearchPanel extends FrameLayout {
     /** The search is closing: drop what is pending and put the pages back to their idle state. */
     public void clear() {
         if (!clearingHistory) historyGeneration++;
+        filters = "";
         search("");
     }
 

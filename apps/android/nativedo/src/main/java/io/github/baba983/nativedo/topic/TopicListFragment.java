@@ -70,6 +70,7 @@ import io.github.baba983.nativedo.core.model.CategorySummary;
 import io.github.baba983.nativedo.core.model.Tag;
 import io.github.baba983.nativedo.core.model.TopicSummary;
 import io.github.baba983.nativedo.core.session.AppSessionState;
+import io.github.baba983.nativedo.core.web.DiscourseFeedLink;
 import io.github.baba983.nativedo.feature.topic.data.TopicReadMarks;
 import io.github.baba983.nativedo.sessionui.SessionUi;
 import io.github.baba983.nativedo.sessionui.SessionUiAction;
@@ -369,7 +370,7 @@ public class TopicListFragment extends BaseFragment
     }
 
     /** The list a link names, pushed over the screen the link is on. */
-    public static TopicListFragment forLink(io.github.baba983.nativedo.core.web.DiscourseFeedLink link) {
+    public static TopicListFragment forLink(DiscourseFeedLink link) {
         TopicListFragment list = new TopicListFragment(new Bundle());
         list.linkedCategory = link.getCategory();
         list.selectedTag = link.getTag();
@@ -3049,13 +3050,9 @@ public class TopicListFragment extends BaseFragment
             // drawn under the children and so would sit under those rows.
             actionBar.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
             actionBar.invalidate();
-            searchPanel.setFilters("");
             searchPanel.reset();
             if (sessionReady) {
                 searchPanel.loadRecent();
-            }
-            if (getParentActivity() instanceof io.github.baba983.nativedo.app.NativeDoActivity) {
-                ((io.github.baba983.nativedo.app.NativeDoActivity) getParentActivity()).setSearchOpen(true);
             }
             AndroidUtilities.runOnUIThread(() -> {
                 if (searching) {
@@ -3076,9 +3073,9 @@ public class TopicListFragment extends BaseFragment
             // The offset is read from the list again, so the panel comes back where the list
             // actually is (ContentView.dispatchDraw, 957-1006).
             invalidateScrollY = true;
-            if (getParentActivity() instanceof io.github.baba983.nativedo.app.NativeDoActivity) {
-                ((io.github.baba983.nativedo.app.NativeDoActivity) getParentActivity()).setSearchOpen(false);
-            }
+        }
+        if (hasMainTabs && getParentActivity() instanceof io.github.baba983.nativedo.app.NativeDoActivity) {
+            ((io.github.baba983.nativedo.app.NativeDoActivity) getParentActivity()).setSearchOpen(show);
         }
         animateSearch(show);
     }
@@ -3167,6 +3164,11 @@ public class TopicListFragment extends BaseFragment
     }
 
     @Override
+    public boolean isSwipeBackEnabled(MotionEvent event) {
+        return !searching && super.isSwipeBackEnabled(event);
+    }
+
+    @Override
     public boolean onBackPressed(boolean invoked) {
         // The search is closed by back before the screen behind it is left: true says the stack may
         // pop, false says this screen took the back.
@@ -3174,6 +3176,12 @@ public class TopicListFragment extends BaseFragment
             if (invoked) {
                 closeSearch();
             }
+            return false;
+        }
+        // DialogsActivity:7321. A pushed feed instead returns to the page that opened it.
+        if (hasMainTabs && tabsView != null && tabsView.getVisibility() == View.VISIBLE
+                && !tabsView.isAnimatingIndicator() && !isPageSlideInProgress() && !tabsView.isFirstTabSelected()) {
+            if (invoked) tabsView.selectFirstTab();
             return false;
         }
         return super.onBackPressed(invoked);
@@ -3207,13 +3215,16 @@ public class TopicListFragment extends BaseFragment
         @Override
         public void filterByCategory(CategorySummary category) {
             closeSearch();
-            openCategory(category);
+            // Top's tab IDs are period indexes, even when a category has the same ID.
+            if (isFilteredFeed()) openCategory(category);
+            else presentFragment(forLink(new DiscourseFeedLink(category, null)));
         }
 
         @Override
         public void filterByTag(Tag tag) {
             closeSearch();
-            selectTag(tag);
+            if (isFilteredFeed()) selectTag(tag);
+            else presentFragment(forLink(new DiscourseFeedLink(null, tag)));
         }
 
         @Override

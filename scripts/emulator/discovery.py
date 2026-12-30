@@ -7,13 +7,14 @@ import argparse
 import json
 import os
 import threading
+import time
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from device import PACKAGE, Device, FlowError, adb, bounds, wait_for
 from fake_site import PORT, load, make_post
 from flows import sign_in
-from main_tabs import TabSite, home, profile, settings
+from main_tabs import TabSite, home, profile, settings, swipe_page
 from telegram_probe import check, observe
 
 
@@ -105,6 +106,66 @@ class DiscoverySite(TabSite):
         finally:
             if url.path == '/search.json' and words == 'old':
                 self.old_answered.set()
+
+
+def weekly_search(device):
+    for label in ('搜索 linux.do', '筛选', '时间', '最近一周'):
+        device.tap(device.wait_words(label))
+    return device.wait_part('after:7 topic hit')
+
+
+def feeds(device, site):
+    weekly_search(device)
+    device.key('4')
+    device.wait_words('NativeDo')
+    time.sleep(0.6)  # Twice the search debounce, before opening another search can cancel it.
+    if site.searches.count(('after:7', None, 1)) != 1:
+        raise FlowError('closing a filter-only search repeated the query')
+
+    for label, feed in [('热门', 'hot'), ('新话题', 'new'), ('未读', 'unread'), ('排行', 'top')]:
+        device.tap(device.wait_words('更多'))
+        device.tap(device.wait_words(label))
+        row = feed + '.json only'
+        device.wait_part(row)
+        if feed == 'hot':
+            swipe_page(bounds(weekly_search(device)), forward=False)
+            device.wait_part('after:7 topic hit')
+            device.key('4')
+            device.wait_part(row)
+        if feed == 'top':
+            device.tap(device.wait_part('本周'))
+            row = 'Weekly page 0'
+            device.wait_part(row)
+            device.wait_part('Weekly page 1')
+            # IDs 2 and 4 collide with period indexes; 11 and 98 exceed the period table.
+            for title, path in [('运营反馈', 'feedback/2'), ('开发调优', 'develop/4'),
+                                ('搞七捻三', 'gossip/11'), ('国内吹水', 'domestic/98')]:
+                weekly_search(device)
+                device.tap(device.wait_words('分类'))
+                before = len(site.requests)
+                device.tap(device.wait_part(title))
+                device.wait_words(title)
+                device.wait_part('Feedback only' if path == 'feedback/2' else 'Topic 101，')
+                if f'GET /c/{path}/l/latest.json?page=0' not in site.requests[before:]:
+                    raise FlowError(f'wrong category feed: {path}')
+                device.key('4')
+                device.wait_part(row)
+        device.tap(device.wait_words('搜索 linux.do'))
+        device.wait_words('previous')
+        device.type('docker')
+        device.tap(device.wait_words('标签'))
+        before = len(site.requests)
+        device.tap(device.wait_words('#docker'))
+        device.wait_part('Topic 101，')
+        device.wait_words('#docker')
+        if 'GET /tag/docker/13/l/latest.json?page=0' not in site.requests[before:]:
+            raise FlowError(f'{feed} did not open the tag feed')
+        device.key('4')
+        device.wait_part(row)
+        device.key('4')
+        device.wait_words('NativeDo')
+        for tab in ('话题', '消息', '设置', '我的'):
+            device.wait_words(tab)
 
 
 def search(device, site):
@@ -265,16 +326,7 @@ if __name__ == '__main__':
     try:
         sign_in(device, site)
         home(device, site)
-        for label, feed in [('热门', 'hot'), ('新话题', 'new'), ('未读', 'unread'), ('排行', 'top')]:
-            device.tap(device.wait_words('更多'))
-            device.tap(device.wait_words(label))
-            device.wait_part(feed + '.json only')
-            if feed == 'top':
-                device.tap(device.wait_part('本周'))
-                device.wait_part('Weekly page 0')
-                device.wait_part('Weekly page 1')
-            device.key('4')
-            device.wait_words('NativeDo')
+        feeds(device, site)
         search(device, site)
         profile(device, site)
         bookmarks(device, site)
