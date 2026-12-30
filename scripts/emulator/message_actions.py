@@ -10,14 +10,23 @@ Use run-pair.sh APK_DIR NEW_OUTPUT_DIR to start both isolated fixtures in sequen
 import argparse
 import json
 import os
+import time
 from pathlib import Path
 
+from composing import WritingSite
 from device import PACKAGE, Device, FlowError, adb, bounds, wait_for
-from fake_site import PORT, SHORT_TOPIC, FakeSite
+from fake_site import PORT, SHORT_TOPIC
 from flows import open_topic, sign_in
 
 TEXT = "集合地点：图书馆"
 TELEGRAM = "org.telegram.messenger.beta"
+
+
+class MenuSite(WritingSite):
+    def topic(self, path, query):
+        topic = super().topic(path, query)
+        topic["valid_reactions"] = ["heart", "rocket", "+1", "laughing", "eyes", "tada"]
+        return topic
 
 
 def open_fixture_chat(device: Device) -> None:
@@ -83,6 +92,42 @@ def message_actions(device: Device, package: str) -> dict:
     return result
 
 
+def paired_actions(device: Device, package: str) -> dict:
+    result = message_actions(device, package)
+
+    def find(*labels):
+        return device.find(*labels, package=package)
+
+    def panel():
+        return find("搜索表情", "Search")
+
+    device.tap(wait_for("emoji button", lambda: find("站点表情", "Emoji, stickers, and GIFs"), 10))
+    wait_for("emoji panel", panel, 10)
+    time.sleep(0.7)  # Let the panel finish moving the message before tapping it.
+    row = wait_for("message above emoji panel", lambda: device.find_part(TEXT, package=package), 10)
+    left, top, right, bottom = bounds(row)
+    device.tap_at(left + (right - left) // 3, (top + bottom) // 2)
+    wait_for("menu over emoji panel", lambda: find("Copy", "复制"), 10)
+    time.sleep(0.5)
+    device.shot("panel-menu")
+    # Compare against a complete label on this device, not a hard-coded pixel height.
+    labels = ("Reply", "Copy", "Forward") if package == TELEGRAM else ("全部反应", "复制", "复制链接")
+    nodes = device.screen()
+    heights = []
+    for label in labels:
+        item = device.find(label, nodes=nodes, package=package)
+        if item is None:
+            raise FlowError(f"missing menu action above emoji panel: {label}")
+        _, top, _, bottom = bounds(item)
+        heights.append(bottom - top)
+    if min(heights) < max(heights) - 1:
+        raise FlowError(f"clipped menu action above emoji panel: {heights}")
+    device.key("4")
+    wait_for("Back leaves emoji panel open", panel, 10)
+    device.shot("panel-back")
+    return result
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("side", choices=("telegram", "nativedo", "compare"))
@@ -104,11 +149,12 @@ def main() -> None:
     report.unlink(missing_ok=True)
     if args.side == "telegram":
         open_fixture_chat(device)
-        report.write_text(json.dumps(message_actions(device, TELEGRAM)))
+        report.write_text(json.dumps(paired_actions(device, TELEGRAM)))
         return
 
-    site = FakeSite()
-    site.floors(SHORT_TOPIC)[1]["cooked"] = (
+    site = MenuSite()
+    # Keep the same target above the composer when the emoji panel opens.
+    site.floors(SHORT_TOPIC)[3]["cooked"] = (
         f"<p><strong>{TEXT}</strong><br>拍照后沿河边步道往南走，过桥再右转。如果明天下雨，就改去室内展厅。</p>"
     )
     site.start()
@@ -116,7 +162,7 @@ def main() -> None:
     try:
         sign_in(device, site)
         open_topic(device, SHORT_TOPIC)
-        report.write_text(json.dumps(message_actions(device, PACKAGE)))
+        report.write_text(json.dumps(paired_actions(device, PACKAGE)))
     finally:
         adb("reverse", "--remove", f"tcp:{PORT}", check=False)
 
