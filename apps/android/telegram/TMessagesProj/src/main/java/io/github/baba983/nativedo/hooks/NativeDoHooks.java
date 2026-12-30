@@ -1348,6 +1348,14 @@ public final class NativeDoHooks {
         return true;
     }
 
+    public interface LocalVideoListener extends org.telegram.messenger.MediaController.VideoConvertorListener { }
+
+    /** A previous-sync seek can expose audio before the cut. Use upstream's bounded audio decoder. */
+    public static boolean copyVideoAudio(org.telegram.messenger.MediaController.VideoConvertorListener listener,
+            long start, long end, boolean upstream) {
+        return upstream && (!(listener instanceof LocalVideoListener) || (start <= 0 && end <= 0));
+    }
+
     public interface AttachSheetHost {
         default boolean exportingVideo() { return false; }
         default void onVideoPreview() { }
