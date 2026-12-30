@@ -1,11 +1,15 @@
 package io.github.baba983.nativedo.topic
 
+import android.content.Context
 import android.text.InputType
 import android.text.Spanned
 import android.text.style.URLSpan
 import android.view.Gravity
+import android.view.View
 import android.widget.LinearLayout
+import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.core.model.Post
+import java.lang.ref.WeakReference
 import java.util.function.Consumer
 import java.util.function.IntConsumer
 import kotlinx.coroutines.MainScope
@@ -13,6 +17,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import org.telegram.messenger.AndroidUtilities.density
+import org.telegram.messenger.AndroidUtilities.displaySize
 import org.telegram.messenger.AndroidUtilities.dp
 import org.telegram.messenger.MessageObject
 import org.telegram.tgnet.TLRPC
@@ -21,12 +27,15 @@ import org.telegram.ui.ActionBar.BottomSheet
 import org.telegram.ui.ActionBar.Theme
 import org.telegram.ui.Cells.SharedLinkCell
 import org.telegram.ui.Cells.SharedMediaSectionCell
+import org.telegram.ui.Cells.SharedPhotoVideoCell2
 import org.telegram.ui.Cells.TextCell
 import org.telegram.ui.Components.EditTextBoldCursor
 import org.telegram.ui.Components.IntSeekBarAccessibilityDelegate
+import org.telegram.ui.Components.RecyclerListView
 import org.telegram.ui.Components.SeekBarView
 import org.telegram.ui.Components.TextStyleSpan
 import org.telegram.ui.Components.UItem
+import org.telegram.ui.Components.UniversalAdapter
 import org.telegram.ui.Components.UniversalRecyclerView
 
 object TopicNavigation {
@@ -77,8 +86,49 @@ object TopicNavigation {
         update()
     }
 
+    private const val COLUMNS = 3
+    private data class Photo(val source: MessageObject, val image: PostImage)
     private data class Entry(val section: String, val floor: Int, val label: String,
-                             val file: PostAttachment? = null, val thumbnail: String? = null, val url: String? = null)
+                             val file: PostAttachment? = null, val thumbnail: String? = null, val url: String? = null,
+                             val photo: Photo? = null)
+
+    private object PhotoFactory : UItem.UItemFactory<SharedPhotoVideoCell2>() {
+        init { setup(this) }
+
+        fun item(index: Int, entry: Entry) = UItem.ofFactory(javaClass).setId(index).setSpanCount(1).apply {
+            `object` = entry
+        }
+
+        override fun createView(context: Context, listView: RecyclerListView, currentAccount: Int, classGuid: Int,
+                                resourcesProvider: Theme.ResourcesProvider?) =
+            SharedPhotoVideoCell2(context, listView.tag as SharedPhotoVideoCell2.SharedResources, currentAccount)
+
+        override fun bindView(view: View, item: UItem, divider: Boolean, adapter: UniversalAdapter, listView: UniversalRecyclerView) {
+            val cell = view as SharedPhotoVideoCell2
+            val entry = item.`object` as Entry
+            val image = requireNotNull(entry.photo).image
+            // A local message gives the receiver its normal attach/detach lifecycle. Never hand
+            // Telegram a file location to download, even when the site preview is still missing.
+            val local = TLRPC.TL_message().apply { id = item.id + 1; message = "" }
+            val message = MessageObject(0, local, "", "", "", true, false, false, false)
+            cell.setMessageObject(message, COLUMNS)
+            cell.contentDescription = "#${entry.floor} ${entry.label}，长按定位"
+            val resources = listView.tag as SharedPhotoVideoCell2.SharedResources
+            val filter = resources.getFilterString((displaySize.x / COLUMNS / density).toInt())
+            val path = localThumbnail(image)
+            if (path != null) {
+                cell.imageReceiver.setImage(path, filter, null, null, 0)
+            } else {
+                val target = WeakReference(cell)
+                DiscourseLoader.cachePostPhotos(NativeDo.container(view.context), listOf(image)) { ready ->
+                    val bound = target.get() ?: return@cachePostPhotos
+                    if (bound.messageId == message.id) localThumbnail(ready)?.let {
+                        bound.imageReceiver.setImage(it, filter, null, null, 0)
+                    }
+                }
+            }
+        }
+    }
 
     // RichMessageLayout only puts visible blocks in textBlocks. Its joinedText drops the spans.
     private fun links(message: MessageObject, body: PreparedPostBody): Map<String, String> = buildMap {
@@ -101,7 +151,8 @@ object TopicNavigation {
             .firstOrNull { it.isFile && it.length() > 0 }?.absolutePath
 
     @JvmStatic fun media(host: TopicFragment, posts: List<Post>, rows: List<Int>, bodies: List<PreparedPostBody?>,
-                         bubbles: List<MessageObject>, delegate: RichCellDelegate, open: Consumer<String>, go: IntConsumer) {
+                         bubbles: List<MessageObject>, delegate: RichCellDelegate, open: Consumer<String>, go: IntConsumer,
+                         topicList: RecyclerListView) {
         val context = host.parentActivity ?: return
         val seen = mutableSetOf<Pair<Int, String>>()
         val entries = buildList {
@@ -111,8 +162,10 @@ object TopicNavigation {
                 val floor = post.postNumber ?: return@forEachIndexed
                 if (post.isDeleted || post.canRevealHidden) return@forEachIndexed
                 val photos = body.images + body.tablePhotos.values
-                if (photos.isNotEmpty()) add(Entry("图片与视频", floor, "图片 · ${photos.size} 张",
-                    thumbnail = photos.firstNotNullOfOrNull { if (it.concealed) null else localThumbnail(it) }))
+                photos.filterNot { it.concealed }.forEachIndexed { position, image ->
+                    add(Entry("图片", floor, "图片 ${position + 1}", photo = Photo(bubbles[index], image)))
+                }
+                if (photos.any { it.concealed }) add(Entry("图片与视频", floor, "折叠图片"))
                 for (video in body.videos) {
                     if (video.concealed) add(Entry("图片与视频", floor, "视频"))
                     else add(Entry("图片与视频", floor, "视频 · ${video.name}", thumbnail = video.cover?.let(::localThumbnail)))
@@ -131,6 +184,10 @@ object TopicNavigation {
         fun activate(entry: Entry) {
             val file = entry.file
             when {
+                entry.photo != null -> {
+                    sheet.dismiss()
+                    ArticlePhotoViewer.openPhoto(host, entry.photo.source, entry.photo.image, topicList)
+                }
                 entry.url != null -> { sheet.dismiss(); open.accept(entry.url) }
                 file == null -> jump(entry)
                 file.progress.value == 1f -> { sheet.dismiss(); delegate.saveDocument(DiscourseImageBridge.documentFor(file)) }
@@ -138,9 +195,11 @@ object TopicNavigation {
             }
         }
         // Keep stock cells and their receivers stable while file progress updates the buttons.
-        val sections = entries.withIndex().groupBy { it.value.section }.map { (section, group) ->
+        val grouped = entries.withIndex().groupBy { it.value.section }
+        val sections = grouped.entries.sortedByDescending { it.key == "图片" }.map { (section, group) ->
             val header = UItem.asCustom(-1, SharedMediaSectionCell(context).apply { setText(section) })
-            header to group.map { (index, entry) ->
+            header to group.map row@{ (index, entry) ->
+                if (entry.photo != null) return@row index to PhotoFactory.item(index, entry)
                 val title = "#${entry.floor}  ${entry.label}"
                 val cell = when {
                     entry.url != null -> SharedLinkCell(context, SharedLinkCell.VIEW_TYPE_DEFAULT, host.resourceProvider).apply {
@@ -185,10 +244,13 @@ object TopicNavigation {
             entries.getOrNull(item.id)?.let(::jump)
             true
         })
+        val resources = SharedPhotoVideoCell2.SharedResources(context, host.resourceProvider)
+        list.tag = resources
+        list.setSpanCount(COLUMNS)
         list.contentDescription = "本页媒体与文件"
         sheet.setCustomView(list)
         val scope = MainScope()
-        if (host.showDialog(sheet) { scope.cancel() } == null) return
+        if (host.showDialog(sheet) { scope.cancel(); resources.recycleAll() } == null) return
         entries.mapNotNull { it.file }.distinct().forEach { file ->
             scope.launch {
                 file.progress.map { it?.times(100)?.toInt() }.distinctUntilChanged().collect { list.adapter.update(false) }
