@@ -2,6 +2,8 @@ package io.github.baba983.nativedo.harness
 
 import android.app.Activity
 import android.graphics.Paint
+import android.view.WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+import android.view.WindowManager.LayoutParams.FLAG_SECURE
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.baba983.nativedo.hooks.NativeDoHooks
 import io.github.baba983.nativedo.topic.DiscourseRows
@@ -12,6 +14,7 @@ import org.junit.Test
 import org.telegram.messenger.FileLoader
 import org.telegram.messenger.ImageLocation
 import org.telegram.messenger.MediaDataController
+import org.telegram.messenger.MessagesController
 import org.telegram.tgnet.TLRPC
 import org.telegram.ui.ActionBar.BaseFragment
 import org.telegram.ui.ActionBar.BottomSheetTabs
@@ -57,8 +60,28 @@ class NativeDoHooksTest {
     @Test fun onlyClientBuiltMessagesSkipTheWindowSecureGate() = onMain {
         val local = DiscourseRows.localMessage(1, 0, 42L, 7L, TLRPC.TL_messageMediaEmpty())
         val foreign = TLRPC.TL_message().apply { id = 2; noforwards = true }
-        assertFalse(NativeDoHooks.messageMaySecureWindow(DiscourseRows.messageObject(local, HashMap())))
-        assertTrue(NativeDoHooks.messageMaySecureWindow(DiscourseRows.messageObject(foreign, HashMap())))
+        val post = DiscourseRows.messageObject(local, HashMap())
+        val other = DiscourseRows.messageObject(foreign, HashMap())
+        assertFalse(NativeDoHooks.messageMaySecureWindow(post))
+        assertTrue(NativeDoHooks.messageMaySecureWindow(other))
+
+        val secure = FLAG_LAYOUT_IN_SCREEN or FLAG_SECURE
+        assertEquals(FLAG_LAYOUT_IN_SCREEN, NativeDoHooks.photoWindowFlags(FLAG_LAYOUT_IN_SCREEN, 0, post))
+        assertTrue(local.noforwards)
+        assertEquals(secure, NativeDoHooks.photoWindowFlags(FLAG_LAYOUT_IN_SCREEN, 0, other))
+        assertEquals(secure, NativeDoHooks.photoWindowFlags(FLAG_LAYOUT_IN_SCREEN, 0, null))
+        val chats = MessagesController.getInstance(0).chats
+        val chat = TLRPC.TL_chat().apply { id = 42L; noforwards = true }
+        local.dialog_id = -chat.id
+        val previous = chats.put(chat.id, chat)
+        try {
+            assertEquals(secure, NativeDoHooks.photoWindowFlags(FLAG_LAYOUT_IN_SCREEN, 0, post))
+        } finally {
+            if (previous == null) chats.remove(chat.id) else chats[chat.id] = previous
+            local.dialog_id = 42L
+        }
+        local.media.extended_media.add(TLRPC.TL_messageExtendedMedia())
+        assertEquals(secure, NativeDoHooks.photoWindowFlags(FLAG_LAYOUT_IN_SCREEN, 0, post))
     }
 
     @Test fun renderingHooksWorkWithoutAnActivity() = onMain {

@@ -12,7 +12,7 @@ import zlib
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from device import PACKAGE, Device, FlowError, adb, bounds, wait_for
+from device import PACKAGE, Device, FlowError, adb, wait_for
 from fake_site import PORT, FakeSite
 from flows import emoji_recovery, go_home, open_topic, sign_in
 from telegram_probe import check, observe
@@ -103,12 +103,23 @@ def photos(device, site):
     wait_for('original in the bubble', lambda: painted(ORIGINAL, 5000), 15)
     wait_for('author avatar', lambda: painted(AVATAR, 300), 10)
     device.shot('original')
-    photo = device.wait_words('图片')
-    left, top, right, bottom = bounds(photo)
-    device.tap(photo)
-    wait_for('full-screen original', lambda: painted(ORIGINAL, (right - left) * (bottom - top) + 5000), 10)
+    device.tap(device.wait_words('图片'))
     # The viewer has its own window and back arrow, separate from the topic toolbar.
     wait_for('photo viewer window', lambda: device.find_part('Alpha') is None and device.find('图片'), 8)
+    # The bubble already paints more pixels than its accessibility bounds. The landscape
+    # original must span the viewer's middle row and stay there past the opening animation.
+    def full_width_original():
+        raw = subprocess.check_output(['adb', 'exec-out', 'screencap'], timeout=30)
+        width, height = struct.unpack_from('<II', raw)
+        center = len(raw) - width * (height - height // 2) * 4
+        return raw[center:center + width * 4].count(ORIGINAL + b'\xff') >= width * 0.9
+
+    wait_for('full-width original in viewer', full_width_original, 10)
+    for _ in range(2):
+        time.sleep(0.5)
+        if not full_width_original():
+            raise FlowError('viewer lost the original after opening')
+    device.shot('viewer')
     device.tap(device.wait_words('返回'))
     device.wait_part('Alpha', seconds=10)
     go_home(device)
