@@ -1,5 +1,9 @@
 package io.github.baba983.nativedo.hooks;
 
+import org.telegram.ui.PhotoViewer;
+import org.telegram.messenger.ImageReceiver;
+import org.telegram.messenger.MediaController.PhotoEntry;
+
 /**
  * NativeDo: the single seam between upstream Telegram code and this client.
  *
@@ -1439,6 +1443,8 @@ public final class NativeDoHooks {
     /** One local still, without constructing a ChatAttachAlert or loading the device gallery. */
     public static class LocalPhotoProvider extends org.telegram.ui.PhotoViewer.EmptyPhotoViewerProvider {
         private Runnable restore;
+        private ImageReceiver.BitmapHolder thumb;
+        protected PhotoEntry entry;
 
         // AndroidUtilities' overloads reference ExifInterface, private to the Telegram module.
         protected static org.telegram.messenger.MediaController.PhotoEntry localPhoto(java.io.File file, int width, int height) {
@@ -1448,7 +1454,15 @@ public final class NativeDoHooks {
         }
 
         @Override
+        public ImageReceiver.BitmapHolder getThumbForPhoto(org.telegram.messenger.MessageObject message,
+                org.telegram.tgnet.TLRPC.FileLocation location, int index) {
+            return thumb;
+        }
+
+        @Override
         public void onClose() {
+            if (thumb != null) thumb.release();
+            thumb = null;
             if (restore != null) restore.run();
             restore = null;
         }
@@ -1803,6 +1817,9 @@ public final class NativeDoHooks {
     public static class GalleryProvider extends org.telegram.ui.PhotoViewer.EmptyPhotoViewerProvider {
         protected org.telegram.messenger.ImageReceiver currentSource;
         private boolean controlsBeforeDrag;
+        private LocalPhotoProvider pending;
+        private int editIndex;
+        private PhotoViewer.PageBlocksAdapter pages;
 
         @Override
         public void willHidePhotoViewer() {
@@ -1828,7 +1845,7 @@ public final class NativeDoHooks {
         String author(int index);
         int date(int index); // Unix seconds, zero when unknown
         boolean canPaint(int index);
-        void paint(int index);
+        void paint(int index, java.util.function.Consumer<LocalPhotoProvider> ready);
         void share(int index);
         void save(int index);
         void locate(int index);
@@ -1893,22 +1910,91 @@ public final class NativeDoHooks {
 
     /** Consume even a stale click: these ids otherwise enter Telegram's message actions. */
     public static boolean galleryAction(org.telegram.ui.PhotoViewer.PageBlocksAdapter adapter, int index,
-            boolean active, int id, int paint, int share, int save, int locate) {
+            java.util.function.BooleanSupplier active, int id, int paint, int share, int save, int locate,
+            PhotoViewer.PhotoViewerProvider source, java.util.function.Supplier<PhotoViewer.PhotoViewerProvider> current,
+            Runnable openPaint) {
         if (!(adapter instanceof GalleryActions actions)
                 || (id != paint && id != share && id != save && id != locate)) return false;
-        if (!active || index < 0 || index >= adapter.getItemsCount()) return true;
+        if (!active.getAsBoolean() || index < 0 || index >= adapter.getItemsCount()) return true;
         if (id == locate) {
             actions.locate(index);
         } else if (!galleryImage(adapter, index)) {
             return true;
         } else if (id == paint) {
-            if (actions.canPaint(index)) actions.paint(index);
+            if (source instanceof GalleryProvider gallery && gallery.pending == null && actions.canPaint(index)) {
+                actions.paint(index, editor -> {
+                    if (current.get() != gallery || !active.getAsBoolean() || gallery.pending != null
+                            || PhotoViewer.getInstance().getCurrentIndex() != index || !actions.canPaint(index)) {
+                        editor.onClose();
+                        return;
+                    }
+                    gallery.pending = editor;
+                    gallery.editIndex = index;
+                    openPaint.run();
+                });
+            }
         } else if (id == share) {
             actions.share(index);
         } else {
             actions.save(index);
         }
         return true;
+    }
+
+    public static boolean isSiteGallery(PhotoViewer.PageBlocksAdapter adapter) {
+        return adapter instanceof GalleryActions;
+    }
+
+    public static java.io.File galleryEditFile(PhotoViewer.PhotoViewerProvider provider) {
+        return provider instanceof GalleryProvider gallery && gallery.pending != null
+                ? new java.io.File(gallery.pending.entry.path) : null;
+    }
+
+    // The upstream toolbar animation runs before the editor takes ownership of the file.
+    public static boolean continueGalleryEdit(org.telegram.messenger.MessageObject message, java.io.File file,
+            PhotoViewer.PhotoViewerProvider provider, int index, int switching, boolean visible, Runnable clearState) {
+        if (message != null) return true;
+        if (!(provider instanceof GalleryProvider gallery) || !file.equals(galleryEditFile(provider))) return false;
+        if (visible && index == switching && index == gallery.editIndex) return true;
+        cancelGalleryEdit(provider, clearState);
+        return false;
+    }
+
+    public static void cancelGalleryEdit(PhotoViewer.PhotoViewerProvider provider, Runnable clearState) {
+        if (provider instanceof GalleryProvider gallery && gallery.pending != null) {
+            clearState.run();
+            gallery.pending.onClose();
+            gallery.pending = null;
+        }
+    }
+
+    public static PhotoViewer.PhotoViewerProvider galleryEditor(PhotoViewer.PhotoViewerProvider source,
+            PhotoViewer.PhotoViewerProvider upstream, PhotoEntry entry, PhotoViewer.PageBlocksAdapter pages) {
+        if (!(source instanceof GalleryProvider gallery) || gallery.pending == null) return upstream;
+        LocalPhotoProvider editor = gallery.pending;
+        gallery.pending = null;
+        gallery.pages = pages;
+        editor.thumb = upstream.getThumbForPhoto(null, null, 0);
+        entry.width = editor.entry.width;
+        entry.height = editor.entry.height;
+        entry.size = editor.entry.size;
+        editor.entry = entry;
+        return editor;
+    }
+
+    public static PhotoViewer.PageBlocksAdapter detachGallery(PhotoViewer.PhotoViewerProvider editor, PhotoViewer.PageBlocksAdapter pages) {
+        return editor instanceof LocalPhotoProvider ? null : pages;
+    }
+
+    public static PhotoViewer.PageBlocksAdapter restoreGallery(PhotoViewer.PhotoViewerProvider editor,
+            PhotoViewer.PhotoViewerProvider source, PhotoViewer.PageBlocksAdapter pages) {
+        if (!(editor instanceof LocalPhotoProvider) || !(source instanceof GalleryProvider gallery)) return pages;
+        editor.onClose();
+        return gallery.pages;
+    }
+
+    public static int restoredPhotoType(PhotoViewer.PageBlocksAdapter pages, int type) {
+        return isSiteGallery(pages) ? 0 : type;
     }
 
     /** The viewer's own page adapter, when it can answer for a video that would not play. */

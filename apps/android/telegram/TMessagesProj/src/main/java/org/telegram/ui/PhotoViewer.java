@@ -1924,6 +1924,8 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         }
 
         public void restore() {
+            pageBlocksAdapter = io.github.baba983.nativedo.hooks.NativeDoHooks.restoreGallery(placeProvider, provider, pageBlocksAdapter);
+            sendPhotoType = io.github.baba983.nativedo.hooks.NativeDoHooks.restoredPhotoType(pageBlocksAdapter, sendPhotoType);
             placeProvider = provider;
 
             windowLayoutParams.flags =
@@ -1937,6 +1939,10 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
             backgroundDrawable.setAlpha(255);
             containerView.setAlpha(1.0f);
 
+            if (io.github.baba983.nativedo.hooks.NativeDoHooks.isSiteGallery(pageBlocksAdapter)) {
+                onPhotoShow(null, null, null, null, null, null, null, index, null);
+                return;
+            }
             onPhotoShow(null, null, null, null, messages, null, null, index, provider.getPlaceForPhoto(messages.get(index), null, index, true, false));
         }
     }
@@ -4979,7 +4985,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
-                if (io.github.baba983.nativedo.hooks.NativeDoHooks.galleryAction(pageBlocksAdapter, currentIndex, isVisible && animationInProgress == 0 && currentIndex == switchingToIndex, id, gallery_menu_paint, gallery_menu_send, gallery_menu_save, gallery_menu_showinchat)) return;
+                if (io.github.baba983.nativedo.hooks.NativeDoHooks.galleryAction(pageBlocksAdapter, currentIndex, () -> isVisible && isVisibleOrAnimating && animationInProgress == 0 && currentIndex == switchingToIndex, id, gallery_menu_paint, gallery_menu_send, gallery_menu_save, gallery_menu_showinchat, placeProvider, () -> placeProvider, PhotoViewer.this::openCurrentPhotoInPaintModeForSelect)) return;
                 if (id == -1) {
                     if (photoPaintView != null && photoPaintView.onBackPressed()) {
                         return;
@@ -17360,11 +17366,11 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         toggleActionBar(true, false);
     }
     private void openCurrentPhotoInPaintModeForSelect() {
-        if (!canSendMediaToParentChatActivity()) {
+        if (!canSendMediaToParentChatActivity() && !io.github.baba983.nativedo.hooks.NativeDoHooks.isSiteGallery(pageBlocksAdapter)) {
             return;
         }
 
-        File file = null;
+        File file = io.github.baba983.nativedo.hooks.NativeDoHooks.galleryEditFile(placeProvider);
         boolean isVideo = false;
         boolean canEdit = false;
         boolean capReplace = false;
@@ -17398,6 +17404,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
             boolean finalCanReplace = capReplace;
             MessageObject finalMessageObject = messageObject;
             AndroidUtilities.runOnUIThread(() -> {
+                if (!io.github.baba983.nativedo.hooks.NativeDoHooks.continueGalleryEdit(finalMessageObject, finalFile, placeProvider, currentIndex, switchingToIndex, isVisibleOrAnimating, () -> savedState = null)) return;
                 Pair<Integer, Integer> orientation = AndroidUtilities.getImageOrientation(finalFile);
                 final MediaController.PhotoEntry photoEntry = new MediaController.PhotoEntry(0, lastImageId--, 0, finalFile.getAbsolutePath(), finalIsVideo ? 0 : orientation.first, finalIsVideo, 0, 0, 0).setOrientation(orientation);
 
@@ -17482,6 +17489,10 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                         }
                     }
                 };
+                placeProvider = io.github.baba983.nativedo.hooks.NativeDoHooks.galleryEditor(chatPhotoProvider, placeProvider, photoEntry, pageBlocksAdapter);
+                io.github.baba983.nativedo.hooks.NativeDoHooks.resetGalleryMenu(pageBlocksAdapter, sendItem, menuItem, gallery_menu_showinchat);
+                io.github.baba983.nativedo.hooks.NativeDoHooks.clearGalleryTitle(pageBlocksAdapter, actionBarContainer.titleTextView[0]);
+                pageBlocksAdapter = io.github.baba983.nativedo.hooks.NativeDoHooks.detachGallery(placeProvider, pageBlocksAdapter);
                 selectedPhotosAdapter.notifyDataSetChanged();
 
                 if (velocityTracker == null) {
@@ -18823,6 +18834,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         }
         isVisible = false;
         isVisibleOrAnimating = false;
+        io.github.baba983.nativedo.hooks.NativeDoHooks.cancelGalleryEdit(placeProvider, () -> savedState = null);
         cropInitied = false;
         disableShowCheck = true;
         currentMessageObject = null;
