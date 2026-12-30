@@ -922,6 +922,12 @@ public class TopicFragment extends BaseFragment
         searchItem.setSearchFieldHint("搜索当前话题");
         searchItem.setActionBarMenuItemSearchListener(
                 new org.telegram.ui.ActionBar.ActionBarMenuItem.ActionBarMenuItemSearchListener() {
+            // Both the back capsule and ActionBarLayout can close the field before fragment Back.
+            @Override
+            public boolean canCollapseSearch() {
+                return topicSearch == null || topicSearch.canCollapseSearch();
+            }
+
             @Override
             public void onSearchExpand() {
                 if (!openTopicSearch()) {
@@ -3949,7 +3955,7 @@ public class TopicFragment extends BaseFragment
                 // fragment is driven directly (no ActionBarLayout in front), close the session here.
                 if (actionBar != null && actionBar.isSearchFieldVisible()) {
                     actionBar.closeSearchField();
-                } else {
+                } else if (topicSearch.canCollapseSearch()) {
                     closeTopicSearch();
                 }
             }

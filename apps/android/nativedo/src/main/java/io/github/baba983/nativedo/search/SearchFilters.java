@@ -55,6 +55,7 @@ public final class SearchFilters implements FragmentSearchField.SearchFiltersLis
     private final AppContainer container;
     private final Runnable onChanged;
     private final Map<Integer, Picked> picked = new TreeMap<>();
+    private int generation;
 
     public SearchFilters(BaseFragment fragment, FragmentSearchField field, AppContainer container, Runnable onChanged) {
         this.fragment = fragment;
@@ -74,23 +75,32 @@ public final class SearchFilters implements FragmentSearchField.SearchFiltersLis
     }
 
     public void showMenu(View anchor) {
+        // Bind the menu itself as well as its requests and sheets to this search.
+        int search = generation;
         ItemOptions.makeOptions(fragment, anchor)
-                .add(R.drawable.msg_folders, "分类", this::pickCategory)
-                .add(R.drawable.menu_tag_filter, "标签", this::pickTag)
-                .add(R.drawable.msg_contacts, "作者", this::pickAuthor)
-                .add(R.drawable.msg_calendar2, "时间", this::pickAge)
+                .add(R.drawable.msg_folders, "分类", () -> pickCategory(search))
+                .add(R.drawable.menu_tag_filter, "标签", () -> pickTag(search))
+                .add(R.drawable.msg_contacts, "作者", () -> pickAuthor(search))
+                .add(R.drawable.msg_calendar2, "时间", () -> pickAge(search))
                 .show();
+    }
+
+    private boolean current(int search) {
+        return search == generation && !fragment.isFinished && fragment.getParentActivity() != null;
     }
 
     /** The search is closing: the next one starts with no conditions. */
     public void clear() {
+        generation++;
         picked.clear();
         field.clearSearchFilters();
     }
 
     @Override
     public void onSearchFilterCleared(FiltersView.MediaFilterData chip) {
-        if (picked.remove(chip.filterType) != null) {
+        Picked condition = picked.get(chip.filterType);
+        if (condition != null && condition.chip == chip) {
+            picked.remove(chip.filterType);
             onChanged.run();
         }
     }
@@ -99,7 +109,8 @@ public final class SearchFilters implements FragmentSearchField.SearchFiltersLis
     public void hideActionMode() {
     }
 
-    private void set(int kind, int icon, String title, Object value, String term) {
+    private void set(int search, int kind, int icon, String title, Object value, String term) {
+        if (!current(search)) return;
         final Picked before = picked.remove(kind);
         if (before != null) {
             field.removeSearchFilter(before.chip);
@@ -117,43 +128,47 @@ public final class SearchFilters implements FragmentSearchField.SearchFiltersLis
         return condition == null ? null : condition.value;
     }
 
-    private void pickCategory() {
+    private void pickCategory(int search) {
+        if (!current(search)) return;
         final List<CategorySummary> cached = container.getCategoryStore().cachedCategories();
         if (!cached.isEmpty()) {
-            showCategories(cached);
+            showCategories(search, cached);
             return;
         }
         DiscourseLoader.INSTANCE.categories(container, loaded -> {
-            showCategories(loaded);
+            showCategories(search, loaded);
             return kotlin.Unit.INSTANCE;
-        }, this::readFailed);
+        }, error -> readFailed(search, error));
     }
 
-    private void showCategories(List<CategorySummary> categories) {
-        if (fragment.getParentActivity() != null) {
+    private void showCategories(int search, List<CategorySummary> categories) {
+        if (current(search)) {
             fragment.showDialog(SearchPickerSheet.forCategories(fragment, categories,
-                    (CategorySummary) valueOf(CATEGORY), category -> set(CATEGORY, R.drawable.msg_folders,
+                    (CategorySummary) valueOf(CATEGORY), category -> set(search, CATEGORY, R.drawable.msg_folders,
                             category.getName(), category, "category:" + category.getId())));
         }
     }
 
-    private void pickTag() {
+    private void pickTag(int search) {
+        if (!current(search)) return;
         DiscourseLoader.INSTANCE.tags(container, tags -> {
-            if (fragment.getParentActivity() != null) {
+            if (current(search)) {
                 fragment.showDialog(SearchPickerSheet.forTags(fragment, tags, (Tag) valueOf(TAG), tag ->
-                        set(TAG, R.drawable.menu_tag_filter, tag == null ? null : "#" + tag.getName(), tag,
+                        set(search, TAG, R.drawable.menu_tag_filter, tag == null ? null : "#" + tag.getName(), tag,
                                 tag == null ? null : "tags:" + tag.getName())));
             }
             return kotlin.Unit.INSTANCE;
-        }, this::readFailed);
+        }, error -> readFailed(search, error));
     }
 
-    private void pickAuthor() {
+    private void pickAuthor(int search) {
+        if (!current(search)) return;
         fragment.showDialog(new SearchAuthorSheet(fragment, container, username ->
-                set(AUTHOR, R.drawable.search_users_filled, username, username, "@" + username)));
+                set(search, AUTHOR, R.drawable.search_users_filled, username, username, "@" + username)));
     }
 
-    private void pickAge() {
+    private void pickAge(int search) {
+        if (!current(search)) return;
         final Object days = valueOf(AGE);
         int selected = 0;
         for (int index = 0; index < AGE_DAYS.length; index++) {
@@ -162,13 +177,13 @@ public final class SearchFilters implements FragmentSearchField.SearchFiltersLis
             }
         }
         fragment.showDialog(AlertsCreator.createSingleChoiceDialog(fragment.getParentActivity(), AGES, "时间", selected,
-                (dialog, which) -> set(AGE, R.drawable.search_date_filled, AGES[which],
+                (dialog, which) -> set(search, AGE, R.drawable.search_date_filled, AGES[which],
                         which == 0 ? null : (Object) AGE_DAYS[which], "after:" + AGE_DAYS[which])));
     }
 
-    private kotlin.Unit readFailed(Throwable error) {
-        FileLog.e("search condition list failed", error);
-        if (fragment.getParentActivity() != null) {
+    private kotlin.Unit readFailed(int search, Throwable error) {
+        if (current(search)) {
+            FileLog.e("search condition list failed", error);
             BulletinFactory.of(fragment).createErrorBulletin("没能读到可选的条件，请重试").show();
         }
         return kotlin.Unit.INSTANCE;

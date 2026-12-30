@@ -240,6 +240,12 @@ class TopicSearch(
         updateUi()
     }
 
+    fun canCollapseSearch(): Boolean {
+        if (!listMode) return true
+        setListMode(false)
+        return false
+    }
+
     private fun setListMode(value: Boolean, forward: Boolean = true) {
         listMode = value
         AndroidUtilities.hideKeyboard(field)

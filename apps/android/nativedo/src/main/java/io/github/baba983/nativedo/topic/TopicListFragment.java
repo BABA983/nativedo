@@ -655,7 +655,9 @@ public class TopicListFragment extends BaseFragment
                 SEARCH_FILTER_ITEM, org.telegram.messenger.R.drawable.menu_tag_filter);
         AndroidUtilities.removeFromParent(searchFilterItem);
         searchFilterItem.setContentDescription("筛选");
-        searchFilterItem.setOnClickListener(searchFilters::showMenu);
+        searchFilterItem.setOnClickListener(anchor -> {
+            if (sessionReady && searching && anchor == searchFilterItem) searchFilters.showMenu(anchor);
+        });
         searchFilterItem.setVisibility(View.GONE);
         searchField.addAdditionalIcon(searchFilterItem);
         searchField.updateColors();
@@ -2183,6 +2185,7 @@ public class TopicListFragment extends BaseFragment
     public void clearViews() {
         clearPreviewBlur();
         stopListAnimations();
+        if (searchFilters != null) searchFilters.clear();
         stopSessionObservation();
         super.clearViews();
     }

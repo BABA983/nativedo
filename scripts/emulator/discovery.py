@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from device import PACKAGE, Device, FlowError, adb, bounds, wait_for
-from fake_site import PORT, load
+from fake_site import PORT, load, make_post
 from flows import sign_in
 from main_tabs import TabSite, home, profile, settings
 from telegram_probe import check, observe
@@ -108,6 +108,8 @@ class DiscoverySite(TabSite):
 
 
 def search(device, site):
+    # With only six short posts the whole topic fits, so losing the reading anchor goes unnoticed.
+    site.topics[101] = [make_post(101, n, f'Floor {n}', mine=n == 1) for n in range(1, 17)]
     device.tap(device.wait_words('搜索 linux.do'))
     device.wait_words('previous')
     device.type('old')
@@ -118,7 +120,7 @@ def search(device, site):
     wait_for('late search reply', site.old_answered.is_set, 10)
     device.tap(device.wait_words('帖子'))
     device.tap(device.wait_part('oldnext excerpt'))
-    device.wait_part('Floor 4')
+    reading_top = bounds(device.wait_part('Floor 4'))[1]
     if not site.count(r'GET /t/101/4\.json'):
         raise FlowError('post search opened the topic without its floor')
     device.tap(device.wait_words('更多'))
@@ -137,8 +139,24 @@ def search(device, site):
     device.wait_part('第 4 楼，Floor')
     device.tap(device.wait_part('第 2 楼，Floor'))
     device.wait_words('第 2 条，共 2 条')
+    searches = len(site.searches)
+    for system_back in (False, True):
+        device.tap(device.wait_words('显示为列表'))
+        device.wait_words('显示为消息')
+        if system_back:
+            device.key('4')
+        else:
+            device.tap(device.wait_words('返回'))
+        device.wait_words('第 2 条，共 2 条')
+        device.wait_words('显示为列表')
+    if len(site.searches) != searches:
+        raise FlowError('leaving the results list restarted the search')
+    wait_for('second hit moved the reading window', lambda: (row := device.find_part('Floor 4')) is not None
+             and bounds(row)[1] != reading_top, 10)
     device.key('4')
     device.wait_words('更多')
+    wait_for('original reading position', lambda: (row := device.find_part('Floor 4')) is not None
+             and bounds(row)[1] == reading_top, 10)
     device.key('4')
     device.wait_part('oldnext excerpt')
     device.key('4')
