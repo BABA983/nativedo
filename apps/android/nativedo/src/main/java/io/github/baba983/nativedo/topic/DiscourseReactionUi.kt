@@ -382,6 +382,10 @@ object DiscourseReactionUi {
         val backgroundPaddings = popupLayout.padding
         val width = scrimContainer.measuredWidth
         val measuredHeight = scrimContainer.measuredHeight
+        val railParams = rail?.layoutParams as? ViewGroup.MarginLayoutParams
+        val railMargin = railParams?.topMargin ?: 0
+        val rowHeight = popupLayout.getItemAt(0).measuredHeight
+        val fixedHeight = measuredHeight - railMargin - rows.size * rowHeight
         val margin = AndroidUtilities.dp(6f)
         // The 48dp band sets the finger offset. A larger draft or IME only limits available space.
         val height = measuredHeight + AndroidUtilities.dp(48f)
@@ -400,14 +404,21 @@ object DiscourseReactionUi {
                 .coerceAtMost(contentLoc[0] + viewport.width - margin - width).coerceAtLeast(contentLoc[0] + margin)
             val minY = contentLoc[1] + AndroidUtilities.dp(24f)
             val reserve = maxOf(AndroidUtilities.dp(48f), list?.paddingBottom ?: bottomInsetPx, popupIme)
-            val bottom = contentLoc[1] + viewport.height - reserve - AndroidUtilities.dp(8f)
-            val top = (loc[1] + pressY.toInt() + shift).coerceAtMost(bottom - measuredHeight).coerceAtLeast(minY)
+            val bottom = contentLoc[1] + viewport.height - reserve
+            // The shadow can extend into the composer's gap, but the rows must end above it.
+            // Spend the rail's entrance margin before clipping a row in the upstream ScrollView.
+            val available = bottom - minY - fixedHeight + popupLayout.paddingBottom
+            val visibleRows = (available / rowHeight).coerceIn(1, rows.size)
+            val menuHeight = fixedHeight + visibleRows * rowHeight
+            val maxY = bottom - AndroidUtilities.dp(8f) - menuHeight
+            val inset = (maxY - minY).coerceIn(0, railMargin)
+            val top = (loc[1] + pressY.toInt() + shift).coerceAtMost(maxY - inset).coerceAtLeast(minY)
             if (limit == bottom && x == left && y == top) return
             limit = bottom
             x = left
             y = top
-            // Only the menu may scroll. The reserved band must not be added back into its cap.
-            scrimContainer.setMaxHeight((bottom - y).coerceAtLeast(1))
+            railParams?.topMargin = inset
+            scrimContainer.setMaxHeight(menuHeight + inset)
             if (popup.isShowing) {
                 controller.dim?.removeSelectionHint()
                 scrimContainer.requestLayout()
