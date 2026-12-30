@@ -7,12 +7,12 @@ import android.net.Uri;
 import android.view.View;
 
 import io.github.baba983.nativedo.hooks.NativeDoHooks;
-import io.github.baba983.nativedo.settings.MediaDataSettings;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.FileLoader;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.ImageReceiver;
 import org.telegram.messenger.MessageObject;
+import org.telegram.messenger.RichMessageLayout;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_iv;
@@ -24,6 +24,8 @@ import org.telegram.ui.PhotoViewer;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 
 /**
@@ -37,6 +39,13 @@ import java.util.List;
  */
 public final class ArticlePhotoViewer {
 
+    public interface Host {
+        /** Loaded, readable rows in reading order. Never include a deleted or restricted row. */
+        List<MessageObject> galleryMessages();
+        void galleryLocate(MessageObject message);
+        default PreparedPostBody galleryBody(MessageObject message) { return null; }
+    }
+
     /**
      * The clip a block names, or null when it is not a clip this client carries. The caller that
      * has to fetch it (a tap on it) is the one that needs this.
@@ -49,28 +58,23 @@ public final class ArticlePhotoViewer {
     }
 
     static void openTablePhoto(BaseFragment fragment, MessageObject message, TLRPC.Photo photo) {
-        TL_iv.pageBlockPhoto block = new TL_iv.pageBlockPhoto();
-        block.photo_id = photo.id;
-        if (ArticleViewer.WebPageUtils.getPhotoWithId(message.messageOwner.rich_message, photo.id) == null) {
-            message.messageOwner.rich_message.photos.add(photo);
-        }
-        List<TL_iv.PageBlock> media = java.util.Collections.singletonList(block);
-        PhotoViewer viewer = PhotoViewer.getInstance();
-        viewer.setParentActivity(fragment.getParentActivity(), fragment.getResourceProvider());
-        viewer.openPhoto(0, new BlocksAdapter(message, media, null), new SourceProvider(message, media, null));
+        show(fragment, message, null, photo, null, null, true);
+    }
+
+    public static void openPhoto(BaseFragment owner, MessageObject source, PostImage image, RecyclerListView list) {
+        if (image == null || image.getConcealed()) return;
+        show(owner, source, null, DiscourseImageBridge.INSTANCE.photoOf(image), list, null, false);
     }
 
     /** A table cell's clip, which upstream lays out as a link and not as a block of its own. */
     static void openTableVideo(BaseFragment fragment, MessageObject message, PostVideo video, Runnable streamFailed) {
+        if (video.getConcealed()) return;
         TL_iv.pageBlockVideo block = new TL_iv.pageBlockVideo();
         block.video_id = video.getId();
         if (ArticleViewer.WebPageUtils.getDocumentWithId(message.messageOwner.rich_message, video.getId()) == null) {
             message.messageOwner.rich_message.documents.add(DiscourseImageBridge.INSTANCE.videoDocument(video));
         }
-        List<TL_iv.PageBlock> media = java.util.Collections.singletonList(block);
-        PhotoViewer viewer = PhotoViewer.getInstance();
-        viewer.setParentActivity(fragment.getParentActivity(), fragment.getResourceProvider());
-        viewer.openPhoto(0, new BlocksAdapter(message, media, streamFailed), new SourceProvider(message, media, null));
+        show(fragment, message, block, null, null, streamFailed, true);
     }
 
     public static boolean open(BaseFragment fragment, MessageObject message, TL_iv.PageBlock block) {
@@ -85,20 +89,99 @@ public final class ArticlePhotoViewer {
     /** [streamFailed] runs, with the viewer closed, when a clip cannot be played from the site. */
     public static boolean open(BaseFragment fragment, MessageObject message, TL_iv.PageBlock block,
                                RecyclerListView list, Runnable streamFailed) {
-        if (fragment == null || fragment.getParentActivity() == null || message == null
-                || message.messageOwner == null || message.richLayout == null || block == null) {
-            return false;
+        return block != null && show(fragment, message, block, null, list, streamFailed, false);
+    }
+
+    private static boolean show(BaseFragment fragment, MessageObject source, TL_iv.PageBlock target,
+                                TLRPC.Photo photo, RecyclerListView list, Runnable streamFailed, boolean table) {
+        if (fragment == null || fragment.getParentActivity() == null || source == null) return false;
+        Host host = fragment instanceof Host ? (Host) fragment : null;
+        BlocksAdapter adapter = new BlocksAdapter(host, streamFailed);
+        List<MessageObject> rows = host == null ? Collections.singletonList(source) : host.galleryMessages();
+        if (!rows.contains(source)) return false;
+        for (MessageObject row : rows) {
+            if (row == null || row.messageOwner == null || row.messageOwner.rich_message == null
+                    || row.richLayout == null || row.deleted) continue;
+            PreparedPostBody body = host == null ? null : host.galleryBody(row);
+            ArrayList<TL_iv.PageBlock> media = visibleMedia(row, body);
+            if (row == source) {
+                int selected = media.indexOf(target);
+                if (photo != null) {
+                    for (int i = 0; i < media.size(); i++) {
+                        if (media.get(i) instanceof TL_iv.pageBlockPhoto p && p.photo_id == photo.id) {
+                            selected = i;
+                            break;
+                        }
+                    }
+                    if (selected < 0 && body == null && table) {
+                        selected = media.size();
+                        media.add(tablePhoto(row, photo));
+                    }
+                } else if (table) {
+                    selected = media.size();
+                    media.add(target);
+                }
+                if (selected < 0) return false;
+                adapter.current = adapter.initial = adapter.blocks.size() + selected;
+            }
+            groupMedia(row, media);
+            adapter.blocks.addAll(media);
+            adapter.messages.addAll(Collections.nCopies(media.size(), row));
         }
-        ArrayList<TL_iv.PageBlock> media = new ArrayList<>();
-        message.richLayout.collectMediaBlocks(media);
-        int index = media.indexOf(block);
-        if (index < 0) {
-            return false;
-        }
-        groupMedia(message, media);
+        if (adapter.initial < 0) return false;
         PhotoViewer viewer = PhotoViewer.getInstance();
         viewer.setParentActivity(fragment.getParentActivity(), fragment.getResourceProvider());
-        return viewer.openPhoto(index, new BlocksAdapter(message, media, streamFailed), new SourceProvider(message, media, list));
+        return viewer.openPhoto(adapter.initial, adapter, new SourceProvider(adapter, list));
+    }
+
+    // collectMediaBlocks includes children of closed details. Walk the same layout in order,
+    // including the links that stand in for photos inside visible table cells.
+    private static ArrayList<TL_iv.PageBlock> visibleMedia(MessageObject row, PreparedPostBody body) {
+        ArrayList<TL_iv.PageBlock> media = new ArrayList<>();
+        HashSet<Long> concealed = new HashSet<>();
+        if (body != null) {
+            for (PostImage image : body.getImages()) if (image.getConcealed()) concealed.add(image.getId());
+            for (PostVideo video : body.getVideos()) if (video.getConcealed()) concealed.add(video.getId());
+        }
+        for (RichMessageLayout.RichBlock block : row.richLayout.blocks) {
+            if (!block.isVisible()) continue;
+            if (block instanceof RichMessageLayout.RichPhotoBlock photo) media.add(photo.block);
+            else if (block instanceof RichMessageLayout.RichVideoBlock video) media.add(video.block);
+            else if (block instanceof RichMessageLayout.RichCollageBlock collage) {
+                for (RichMessageLayout.MediaCell cell : collage.cells) media.add(cell.pageBlock);
+            } else if (block instanceof RichMessageLayout.RichSlideshowBlock slideshow) {
+                for (RichMessageLayout.MediaCell cell : slideshow.cells) media.add(cell.pageBlock);
+            } else if (block instanceof RichMessageLayout.RichTableBlock table && body != null) {
+                for (TL_iv.pageTableRow tr : table.pageBlock.rows) {
+                    for (TL_iv.pageTableCell cell : tr.cells) addTablePhotos(row, body, cell.text, media);
+                }
+            }
+        }
+        media.removeIf(block -> block instanceof TL_iv.pageBlockPhoto p && (p.spoiler || concealed.contains(p.photo_id))
+                || block instanceof TL_iv.pageBlockVideo v && (v.spoiler || concealed.contains(v.video_id))
+                || ArticleViewer.WebPageUtils.getMedia(row.messageOwner.rich_message, block) == null);
+        return media;
+    }
+
+    private static void addTablePhotos(MessageObject row, PreparedPostBody body, TL_iv.RichText text,
+                                       List<TL_iv.PageBlock> media) {
+        if (text == null || text instanceof TL_iv.textSpoiler) return;
+        if (text instanceof TL_iv.textUrl) {
+            PostImage image = body.getTablePhotos().get(text.url);
+            if (image != null && !image.getConcealed()) {
+                media.add(tablePhoto(row, DiscourseImageBridge.INSTANCE.photoOf(image)));
+            }
+        }
+        addTablePhotos(row, body, text.text, media);
+        for (TL_iv.RichText child : text.texts) addTablePhotos(row, body, child, media);
+    }
+
+    private static TL_iv.pageBlockPhoto tablePhoto(MessageObject row, TLRPC.Photo photo) {
+        TL_iv.RichMessage page = row.messageOwner.rich_message;
+        if (ArticleViewer.WebPageUtils.getPhotoWithId(page, photo.id) == null) page.photos.add(photo);
+        TL_iv.pageBlockPhoto block = new TL_iv.pageBlockPhoto();
+        block.photo_id = photo.id;
+        return block;
     }
 
     /**
@@ -117,6 +200,7 @@ public final class ArticlePhotoViewer {
      */
     private static void groupMedia(MessageObject message, List<TL_iv.PageBlock> media) {
         if (media.size() < 2) {
+            if (!media.isEmpty()) media.get(0).groupId = 0;
             return;
         }
         TL_iv.RichMessage page = message.messageOwner.rich_message;
@@ -145,21 +229,32 @@ public final class ArticlePhotoViewer {
 
     /** ChatActivity's rich-media source lookup, using this topic's list and actual content insets. */
     private static class SourceProvider extends NativeDoHooks.GalleryProvider {
-        private final MessageObject message;
-        private final List<TL_iv.PageBlock> blocks;
+        private final BlocksAdapter adapter;
         private final RecyclerListView list;
 
-        SourceProvider(MessageObject message, List<TL_iv.PageBlock> blocks, RecyclerListView list) {
-            this.message = message;
-            this.blocks = blocks;
+        SourceProvider(BlocksAdapter adapter, RecyclerListView list) {
+            this.adapter = adapter;
             this.list = list;
+        }
+
+        @Override
+        public void willHidePhotoViewer() {
+            super.willHidePhotoViewer();
+            if (adapter.host != null) adapter.host.galleryLocate(adapter.message(adapter.current));
         }
 
         @Override
         public PhotoViewer.PlaceProviderObject getPlaceForPhoto(MessageObject messageObject,
                 TLRPC.FileLocation fileLocation, int index, boolean needPreview, boolean closing) {
-            if (list == null || !list.isAttachedToWindow() || !list.isShown()
-                    || index < 0 || index >= blocks.size()) return null;
+            MessageObject message = adapter.message(index);
+            if (message == null) return null;
+            // Unlike updateSlideshowCell, this runs after the swipe commits, even offscreen.
+            if (!needPreview && !closing) {
+                boolean changed = message != adapter.message(adapter.current);
+                adapter.current = index;
+                if (changed && adapter.host != null) adapter.host.galleryLocate(message);
+            }
+            if (list == null || !list.isAttachedToWindow() || !list.isShown()) return null;
             int[] listCoords = new int[2];
             list.getLocationInWindow(listCoords);
             for (int i = 0; i < list.getChildCount(); i++) {
@@ -169,7 +264,7 @@ public final class ArticlePhotoViewer {
                 MessageObject current = cell.getMessageObject();
                 if (current != message || current.richLayout == null) continue;
                 int[] offset = new int[2];
-                ImageReceiver receiver = current.richLayout.findMediaImageReceiver(blocks.get(index), offset);
+                ImageReceiver receiver = current.richLayout.findMediaImageReceiver(adapter.get(index), offset);
                 if (receiver == null) continue;
                 int[] coords = new int[2];
                 cell.getLocationInWindow(coords);
@@ -223,28 +318,40 @@ public final class ArticlePhotoViewer {
         }
     }
 
-    private static class BlocksAdapter implements PhotoViewer.PageBlocksAdapter, NativeDoHooks.PageVideoHost {
-        private final MessageObject messageObject;
-        private final List<TL_iv.PageBlock> blocks;
+    static class BlocksAdapter implements PhotoViewer.PageBlocksAdapter, NativeDoHooks.PageVideoHost {
+        final Host host;
+        private final List<MessageObject> messages = new ArrayList<>();
+        private final List<TL_iv.PageBlock> blocks = new ArrayList<>();
         private final Runnable streamFailed;
+        private int initial = -1;
+        private int current;
 
-        BlocksAdapter(MessageObject messageObject, List<TL_iv.PageBlock> blocks, Runnable streamFailed) {
-            this.messageObject = messageObject;
-            this.blocks = blocks;
+        BlocksAdapter(Host host, Runnable streamFailed) {
+            this.host = host;
             this.streamFailed = streamFailed;
         }
 
         @Override
         public boolean onPageVideoError(int index) {
+            if (streamFailed == null || index != initial || index != current || !isVideo(index)) return false;
             File file = getFile(index);
-            if (streamFailed == null || file != null && file.exists()) return false;
+            if (file != null && file.exists()) return false;
             PhotoViewer.getInstance().closePhoto(false, false);
             streamFailed.run();
             return true;
         }
 
-        private TL_iv.RichMessage page() {
-            return messageObject.messageOwner.rich_message;
+        MessageObject message(int index) {
+            return index >= 0 && index < messages.size() ? messages.get(index) : null;
+        }
+
+        TLRPC.Photo photo(int index) {
+            return getMedia(index) instanceof TLRPC.Photo photo ? photo : null;
+        }
+
+        private TL_iv.RichMessage page(int index) {
+            MessageObject row = message(index);
+            return row == null ? null : row.messageOwner.rich_message;
         }
 
         private TL_iv.PageBlock block(int index) {
@@ -268,17 +375,17 @@ public final class ArticlePhotoViewer {
 
         @Override
         public boolean isVideo(int index) {
-            return ArticleViewer.WebPageUtils.isVideo(page(), block(index));
+            return ArticleViewer.WebPageUtils.isVideo(page(index), block(index));
         }
 
         @Override
         public TLObject getMedia(int index) {
-            return ArticleViewer.WebPageUtils.getMedia(page(), block(index));
+            return ArticleViewer.WebPageUtils.getMedia(page(index), block(index));
         }
 
         @Override
         public File getFile(int index) {
-            return ArticleViewer.WebPageUtils.getMediaFile(page(), block(index));
+            return ArticleViewer.WebPageUtils.getMediaFile(page(index), block(index));
         }
 
         @Override
@@ -321,15 +428,16 @@ public final class ArticlePhotoViewer {
 
         @Override
         public void updateSlideshowCell(TL_iv.PageBlock currentPageBlock) {
+            int index = blocks.indexOf(currentPageBlock);
+            MessageObject messageObject = message(index);
+            if (messageObject == null) return;
             if (messageObject.richLayout != null) {
                 messageObject.richLayout.setSlideshowPage(currentPageBlock);
             }
-            // Upstream calls this for the page it turns to. A picture held back to its preview is
-            // fetched in full once the reader is looking at it.
-            int index = blocks.indexOf(currentPageBlock);
-            if (currentPageBlock instanceof TL_iv.pageBlockPhoto && MediaDataSettings.INSTANCE.previewsOnlyNow()) {
+            // Offscreen rows and table links may have no cached original even on unrestricted data.
+            if (currentPageBlock instanceof TL_iv.pageBlockPhoto) {
                 File file = getFile(index);
-                if (file == null || !file.exists()) {
+                if (file == null || file.length() == 0) {
                     DiscourseImageBridge.INSTANCE.startPhoto(getFileName(index));
                 }
             }
@@ -337,7 +445,7 @@ public final class ArticlePhotoViewer {
 
         @Override
         public Object getParentObject() {
-            return messageObject;
+            return message(current);
         }
 
         @Override
