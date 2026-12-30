@@ -107,6 +107,7 @@ public class PreferencesFragment extends UniversalFragment {
     private kotlinx.coroutines.Job sessionObserver;
     private UserPreferences preferences;
     private final Map<String, String> pendingFields = new LinkedHashMap<>();
+    private final java.util.Set<Long> revokingDevices = new java.util.HashSet<>();
     private boolean loading = true;
     private boolean failed;
 
@@ -241,6 +242,7 @@ public class PreferencesFragment extends UniversalFragment {
             java.util.List<io.github.baba983.nativedo.core.model.LoginDevice> current = new ArrayList<>();
             java.util.List<io.github.baba983.nativedo.core.model.LoginDevice> others = new ArrayList<>();
             for (io.github.baba983.nativedo.core.model.LoginDevice device : preferences.getDevices()) {
+                if (revokingDevices.contains(device.getId())) continue;
                 (device.getCurrent() ? current : others).add(device);
             }
             items.add(UItem.asHeader("当前设备"));
@@ -540,15 +542,19 @@ public class PreferencesFragment extends UniversalFragment {
         builder.setTitle("退出这台设备");
         builder.setMessage("让「" + name + "」退出 linux.do 登录？");
         builder.setPositiveButton("退出登录", (dialog, which) -> {
-            if (!sameReader() || !preferences.getDevices().contains(device)) return;
-            UserPreferences before = preferences;
-            preferences = preferences.withoutDevice(device.getId());
+            if (!sameReader() || !preferences.getDevices().contains(device)
+                    || !revokingDevices.add(device.getId())) return;
             notifyRowsChanged();
             PreferencesLoader.INSTANCE.revokeDevice(container, username, device.getId(),
-                    () -> kotlin.Unit.INSTANCE,
+                    () -> {
+                        if (!sameReader()) return kotlin.Unit.INSTANCE;
+                        preferences = preferences.withoutDevice(device.getId());
+                        revokingDevices.remove(device.getId());
+                        return kotlin.Unit.INSTANCE;
+                    },
                     error -> {
                         if (!sameReader()) return kotlin.Unit.INSTANCE;
-                        preferences = before;
+                        revokingDevices.remove(device.getId());
                         notifyRowsChanged();
                         showSaveFailure(error);
                         return kotlin.Unit.INSTANCE;

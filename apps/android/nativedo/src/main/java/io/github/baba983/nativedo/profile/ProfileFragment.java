@@ -97,6 +97,7 @@ import io.github.baba983.nativedo.app.NativeDo;
 import io.github.baba983.nativedo.app.NativeDoMainTabsActivity;
 import io.github.baba983.nativedo.app.SiteLinks;
 import io.github.baba983.nativedo.auth.LoginWebViewFragment;
+import io.github.baba983.nativedo.chat.ChatChannelFragment;
 import io.github.baba983.nativedo.core.di.AppContainer;
 import io.github.baba983.nativedo.core.model.TopicSummary;
 import io.github.baba983.nativedo.feature.topic.data.TopicReadMarks;
@@ -199,7 +200,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
     /** The four actions under the header, upstream's own row (ProfileActivity.java:3880-3973). */
     private ProfileActionsView actionsView;
     /** Set while a 聊天 tap waits for the site, so a second tap opens no second screen. */
-    private boolean openingChat;
+    private Object openingChat;
     /** The action row's glass, from the fragment's own simple-glass source. */
     private ProfileButtonsGlass buttonsGlass;
     private ProfileSharedMediaView mediaView;
@@ -946,6 +947,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
 
     private void invalidateProfileActions() {
         loadEpoch++;
+        openingChat = null;
         resetAvatarExpansion();
         stopFollowProgress();
         savingLevel = false;
@@ -981,6 +983,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
 
     @Override
     public void onPause() {
+        openingChat = null;
         stopPageEntrances();
         super.onPause();
     }
@@ -1899,25 +1902,36 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
      * its own words.
      */
     private void openChat() {
-        if (getParentActivity() == null || container == null || openingChat) {
+        if (getParentActivity() == null || container == null || openingChat != null || !isLastFragment()) {
             return;
         }
-        openingChat = true;
+        final Object request = new Object();
+        openingChat = request;
         io.github.baba983.nativedo.chat.ChatLoader.INSTANCE.directMessage(container, username(), channel -> {
-            openingChat = false;
-            if (getParentActivity() != null) {
-                presentFragment(io.github.baba983.nativedo.chat.ChatChannelFragment.forChannel(
+            if (!acceptChatResult(request)) return kotlin.Unit.INSTANCE;
+            BaseFragment previous = getParentLayout().getBackgroundFragment();
+            if (previous instanceof ChatChannelFragment chat && chat.isChannel(channel.getId())) {
+                finishFragment();
+            } else {
+                presentFragment(ChatChannelFragment.forChannel(
                         channel.getId(), io.github.baba983.nativedo.chat.ChatRows.title(channel)));
             }
             return kotlin.Unit.INSTANCE;
         }, error -> {
-            openingChat = false;
+            if (!acceptChatResult(request)) return kotlin.Unit.INSTANCE;
             FileLog.e("direct message failed: " + error.getClass().getSimpleName());
             String reason = error instanceof io.github.baba983.nativedo.core.network.DiscourseRefusalException
                     ? error.getMessage() : null;
             showBulletin(reason != null && !reason.isEmpty() ? reason : "无法发起聊天，请重试", false);
             return kotlin.Unit.INSTANCE;
         });
+    }
+
+    private boolean acceptChatResult(Object request) {
+        if (request != openingChat) return false;
+        openingChat = null;
+        return !isFinished && !isFinishing() && !isPaused() && isLastFragment()
+                && SessionUi.identity(lastSessionState).equals(SessionUi.identity(sessionState()));
     }
 
     /** 分享 hands the profile's site URL to the system share sheet, the clipboard as fallback. */

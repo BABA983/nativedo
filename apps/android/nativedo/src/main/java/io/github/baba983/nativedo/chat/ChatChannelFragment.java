@@ -338,6 +338,10 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
         return new ChatChannelFragment(args);
     }
 
+    public boolean isChannel(long id) {
+        return id > 0 && channelId == id;
+    }
+
     @Override
     protected View createView(Context context) {
         channelId = arguments == null ? 0L : arguments.getLong(ARG_CHANNEL_ID);
