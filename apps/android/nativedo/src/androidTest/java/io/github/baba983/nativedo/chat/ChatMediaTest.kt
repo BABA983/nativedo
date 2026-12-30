@@ -78,13 +78,18 @@ internal class ChatMediaTest {
     @Test
     fun attachmentRetryReusesTheUploadAndAFailedReadbackDoesNotSendAgain() {
         val released = AtomicBoolean(false)
-        channel { attachMediaUri(Uri.fromFile(file)) { released.set(true) } }
+        channel {
+            attachMediaUri(Uri.fromFile(file)) { released.set(true) }
+            assertFalse(canBeginSlide())
+            assertFalse(visibleDialog?.isShowing == true)
+        }
         await { released.get() && stagedAttachmentStateForTest(0) == ChatAttachmentState.Uploaded }
         assertTrue(site.requestBodiesFor("chat/71.json").isEmpty())
         lateinit var copy: File
         channel {
             copy = stagedAttachmentFileForTest(0)
             assertTrue(copy != file && copy.readBytes().contentEquals(file.readBytes()))
+            assertFalse(canBeginSlide())
             setComposerTextForTest("caption")
             sendForTest("caption")
         }
@@ -93,6 +98,11 @@ internal class ChatMediaTest {
         site.serveResponse("chat/api/channels/71/messages.json") { MockResponse().setResponseCode(503) }
         accept.set(true)
         channel {
+            visibleDialog?.dismiss() // The site's refusal.
+            assertFalse(canBeginSlide())
+            assertFalse(onBackPressed(true))
+            val dialog = visibleDialog as org.telegram.ui.ActionBar.AlertDialog
+            dialog.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick()
             assertEquals("caption", composerTextForTest())
             assertTrue(isAttachmentStripShownForTest())
             sendForTest("caption")

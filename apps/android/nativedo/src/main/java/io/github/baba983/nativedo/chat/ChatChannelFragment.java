@@ -488,6 +488,10 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
                 }
                 loadOlderIfNeeded();
                 loadNewerIfNeeded();
+                if (dy > 0 && returnToMessageId != null && recyclerView.getLayoutManager() instanceof LinearLayoutManager manager) {
+                    int first = messageIndex(firstMessagePosition(manager));
+                    if (first >= 0 && chatMessages.get(first).getId() > returnToMessageId) returnToMessageId = null;
+                }
                 // Reaching the newest is what makes the arrivals seen; the count and its button go.
                 if (isAtBottom() && !canLoadMoreFuture
                         && (pendingCount > 0 || returnToMessageId != null || firstUnreadId != 0 && creditedId == 0)) {
@@ -850,7 +854,20 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
             if (invoked && !sending) endEdit();
             return false;
         }
-        return super.onBackPressed(invoked);
+        if (!super.onBackPressed(invoked)) return false;
+        if (stagedAttachments.isEmpty()) return true;
+        // A slide only probes Back. Keep the draft here until an explicit Back confirms leaving.
+        if (invoked && !sending && getParentActivity() != null) {
+            AlertDialog dialog = new AlertDialog.Builder(getParentActivity(), resourceProvider)
+                    .setTitle("放弃附件？")
+                    .setMessage("离开频道后，文字草稿会保留，未发送的附件将被移除。")
+                    .setPositiveButton("放弃附件", (d, w) -> finishFragment())
+                    .setNegativeButton("取消", null)
+                    .create();
+            showDialog(dialog);
+            dialog.redPositive();
+        }
+        return false;
     }
 
     /** As in a topic: the sheet waits behind a permission prompt or the editor's camera. */
@@ -2009,7 +2026,7 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
     }
 
     private boolean canPickAttachment() {
-        if (getParentActivity() == null || container == null || sending || hasVoiceTake()) {
+        if (getParentActivity() == null || container == null || editingMessage != null || sending || hasVoiceTake()) {
             return false;
         }
         if (stagedAttachments.occupied() >= MAX_STAGED_ATTACHMENTS) {
@@ -2072,6 +2089,11 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
             if (channel != null) {
                 showError("无法添加附件", new java.io.IOException("频道当前不可发言"));
             }
+            return;
+        }
+        if (editingMessage != null) {
+            release(releasePermission);
+            showError("无法添加附件", new java.io.IOException("编辑消息时只能修改文字"));
             return;
         }
         if (sending || hasVoiceTake()) {
@@ -2164,7 +2186,7 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
                             return;
                         }
                         stagedAttachments.markProgress(item.getId(), progress);
-                        if (attachmentStrip != null && !picks.isActive()) {
+                        if (attachmentStrip != null && !picks.isActive() && editingMessage == null) {
                             attachmentStrip.bind(stagedAttachments.items());
                         }
                     });
@@ -2193,7 +2215,7 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
 
     /** Redraws the band from the staging and lets the composer offer its own Send for a file. */
     private void refreshAttachments() {
-        if (attachmentStrip != null && !picks.isActive()) {
+        if (attachmentStrip != null && !picks.isActive() && editingMessage == null) {
             attachmentStrip.bind(stagedAttachments.items());
         }
         applyListPadding();
@@ -2239,7 +2261,7 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
             return;
         }
         String message = DiscourseComposerMarkdown.raw(text).trim();
-        if (stagedAttachments.isPreparing()) {
+        if (editingMessage == null && stagedAttachments.isPreparing()) {
             if (composer != null && text != null) composer.setFieldText(text);
             showError("暂时无法发送", new java.io.IOException("请等待附件准备完成"));
             return;
@@ -2614,7 +2636,7 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
             selectionActions.setVisibility(picks.isActive() ? View.VISIBLE : View.GONE);
         }
         if (attachmentStrip != null) {
-            if (picks.isActive()) attachmentStrip.setVisibility(View.GONE);
+            if (picks.isActive() || editingMessage != null) attachmentStrip.setVisibility(View.GONE);
             else attachmentStrip.bind(stagedAttachments.items());
         }
         if (listView != null) {
@@ -2769,7 +2791,7 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
         }
         replyTargetId = null;
         editingMessage = message;
-        listView.setSwipeReplyListener(null);
+        updateComposerVisibility();
         composer.setFieldText(message.getMessage());
         bindEditPanel();
         composer.setFieldFocused();
@@ -2829,8 +2851,10 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
     private void writeChange(long id, String kind, String value, boolean add, Runnable done) {
         if (container == null) return;
         final int epoch = loadEpoch;
+        final ChatMessage edit = kind.equals("edit") ? editingMessage : null;
         ChatLoader.write(container, channelId, id, kind, value, add, () -> {
-            if (epoch != loadEpoch || isFinished) return kotlin.Unit.INSTANCE;
+            if (epoch != loadEpoch || isFinished || edit != null && edit != editingMessage) return kotlin.Unit.INSTANCE;
+            if (kind.equals("delete")) removeLiveMessage(id);
             if (add && kind.equals("react") && listView != null) {
                 for (int i = 0; i < listView.getChildCount(); i++) {
                     if (!(listView.getChildAt(i) instanceof ChatMessageCell cell)) continue;
@@ -2842,13 +2866,13 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
                     }
                 }
             }
-            if (kind.equals("edit")) setSendingEdit(false);
+            if (edit != null) setSendingEdit(false);
             if (done != null) done.run();
             else loadMessages(id, null, true);
             return kotlin.Unit.INSTANCE;
         }, error -> {
-            if (epoch != loadEpoch || isFinished) return kotlin.Unit.INSTANCE;
-            if (kind.equals("edit")) setSendingEdit(false);
+            if (epoch != loadEpoch || isFinished || edit != null && edit != editingMessage) return kotlin.Unit.INSTANCE;
+            if (edit != null) setSendingEdit(false);
             showError(kind.equals("react") ? "回应失败" : kind.equals("edit") ? "编辑失败" : "删除失败", error);
             return kotlin.Unit.INSTANCE;
         });
@@ -3187,6 +3211,22 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
      * its object and place, and the neighbour's run boundary is recomputed.
      */
     private void removeLiveMessage(long deletedId) {
+        picks.remove(deletedId);
+        if (returnToMessageId != null && returnToMessageId == deletedId) returnToMessageId = null;
+        if (editingMessage != null) {
+            // An edit temporarily hides the saved draft's reply, even if it names this same row.
+            if (draftOwner != null) {
+                var store = container.getChatDraftStore();
+                var draft = store.load(draftOwner);
+                if (draft.getInReplyToId() != null && draft.getInReplyToId() == deletedId) {
+                    store.save(draftOwner, draft.copy(draft.getRaw(), null));
+                }
+            }
+            if (editingMessage.getId() == deletedId) {
+                if (sending) setSendingEdit(false);
+                endEdit();
+            }
+        }
         if (replyTargetId != null && replyTargetId == deletedId) {
             clearReplyTarget();
             saveDraft();

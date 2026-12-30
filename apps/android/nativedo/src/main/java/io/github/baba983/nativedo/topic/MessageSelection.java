@@ -194,14 +194,12 @@ public final class MessageSelection {
         if (id == 0 || list == null) {
             return;
         }
-        boolean first = picked.isEmpty();
-        if (!picked.remove(id)) {
-            picked.add(id);
-        }
-        if (picked.isEmpty()) {
-            leave();
+        if (picked.contains(id)) {
+            remove(id);
             return;
         }
+        boolean first = picked.isEmpty();
+        picked.add(id);
         ActionBar bar = fragment.getActionBar();
         if (first) {
             if (!bar.actionModeIsExist(null)) {
@@ -226,6 +224,17 @@ public final class MessageSelection {
             }).start();
             list.setPicking(true);
         }
+        updateSelection(first);
+    }
+
+    /** A site deletion, unlike a toggle, must never select an unrelated message. */
+    public void remove(long id) {
+        if (!picked.remove(id)) return;
+        if (picked.isEmpty()) leave();
+        else updateSelection(false);
+    }
+
+    private void updateSelection(boolean first) {
         modeChanged.run();
         count.setText("已选 " + picked.size() + " 条", !first);
         updateRows();
