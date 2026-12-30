@@ -113,7 +113,7 @@ object DiscourseImageBridge {
         val images = ArrayList<PostImage>()
         val mediaBlocks = ArrayList<Element>()
         val tablePhotos = mutableMapOf<String, PostImage>()
-        val tableVideos = mutableSetOf<String>()
+        val tableClips = mutableMapOf<String, PostVideo>()
         // Table cells carry rich text, not PageBlocks. Keep media at its authored position as a
         // labeled link to its source, rather than silently dropping it or moving it outside the table.
         for (element in body.select("td img, th img, td video, th video")) {
@@ -123,8 +123,13 @@ object DiscourseImageBridge {
                     element.selectFirst("source[src]")?.attr("src").orEmpty()
                 }, baseUrl)
             if (source != null && source.toHttpUrlOrNull() != null) {
-                if (element.normalName() == "video") tableVideos.add(source)
-                else if (tablePhotos[source]?.concealed != false) {
+                if (element.normalName() == "video") {
+                    postVideo(element, baseUrl)?.let { clip ->
+                        val previous = tableClips[source]
+                        tableClips[source] = clip.copy(concealed = clip.concealed || previous?.concealed == true,
+                            allowDownload = clip.allowDownload && previous?.allowDownload != false)
+                    }
+                } else if (tablePhotos[source]?.concealed != false) {
                     // A second, hidden reference cannot hide a public occurrence in this table.
                     tablePhotos[source] = PostImage(idOf(source), source,
                         element.attr("width").toIntOrNull()?.coerceAtLeast(1) ?: 1,
@@ -290,7 +295,7 @@ object DiscourseImageBridge {
             }
         }
         return PreparedPostBody(body.html(), photos, images, attachments, videos, emojiImages.distinctBy { it.id },
-            audioUrls, tablePhotos, tableVideos)
+            audioUrls, tablePhotos, tableClips)
     }
 
     /**
@@ -326,6 +331,7 @@ object DiscourseImageBridge {
             height = frame.second,
             cover = poster,
             concealed = concealed(element),
+            allowDownload = element.attr("controlslist").split(Regex("\\s+")).none { it.equals("nodownload", true) },
         )
     }
 
@@ -1588,7 +1594,7 @@ class PreparedPostBody(
     val emojis: List<PostImage> = emptyList(),
     val audioUrls: Set<String> = emptySet(),
     val tablePhotos: Map<String, PostImage> = emptyMap(),
-    val tableVideos: Set<String> = emptySet(),
+    val tableVideos: Map<String, PostVideo> = emptyMap(),
 )
 
 /** One video a post carries: the file to fetch, its cover, and the identity upstream names it by. */
@@ -1600,6 +1606,7 @@ data class PostVideo(
     val height: Int,
     val cover: PostImage?,
     val concealed: Boolean = false,
+    val allowDownload: Boolean = true,
 )
 
 /** A clip PhotoViewer streams from the site while this client does not hold its file. */

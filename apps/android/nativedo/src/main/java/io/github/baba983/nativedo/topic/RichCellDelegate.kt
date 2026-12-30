@@ -53,7 +53,7 @@ abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCe
         fun available() = authorized() && file.isFile && file.length() == size
     }
 
-    private class PendingSave(val file: File, val audio: CachedAudio?)
+    private class PendingSave(val file: File, val audio: CachedAudio?, val authorized: () -> Boolean)
     private var pendingSave: PendingSave? = null
     private val cachedAudio = mutableMapOf<String, CachedAudio>()
     private val pendingSeeks = mutableMapOf<String, Float>()
@@ -415,7 +415,8 @@ abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCe
         beginSave(source, document.mime_type ?: "application/octet-stream", source.name.substringAfter('_'), null)
     }
 
-    internal fun beginSave(source: File, mime: String, name: String, audio: CachedAudio?) {
+    internal fun beginSave(source: File, mime: String, name: String, audio: CachedAudio?,
+                          authorized: () -> Boolean = { audio?.authorized?.invoke() != false }) {
         if (owner.isFinished || pendingSave != null) return
         if (!source.isFile || source.length() == 0L || audio?.available() == false) {
             notice("附件尚未下载完成")
@@ -423,7 +424,7 @@ abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCe
         }
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
             .setType(mime).putExtra(Intent.EXTRA_TITLE, name)
-        pendingSave = PendingSave(source, audio)
+        pendingSave = PendingSave(source, audio, authorized)
         try {
             owner.startActivityForResult(intent, SAVE_ATTACHMENT)
         } catch (_: ActivityNotFoundException) {
@@ -437,7 +438,7 @@ abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCe
         val save = pendingSave ?: return true
         pendingSave = null
         val uri = data?.data ?: return true
-        if (result != Activity.RESULT_OK || uri.scheme != "content" || owner.isFinished || save.audio?.available() == false) return true
+        if (result != Activity.RESULT_OK || uri.scheme != "content" || owner.isFinished || !save.authorized() || save.audio?.available() == false) return true
         val resolver = owner.parentActivity?.contentResolver ?: return true
         Utilities.globalQueue.postRunnable {
             val message = try {
@@ -445,15 +446,12 @@ abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCe
                     if (save.audio?.available() == false) return@postRunnable
                     val output = resolver.openOutputStream(uri) ?: throw IOException()
                     output.use {
-                        val audio = save.audio
-                        if (audio == null) input.copyTo(it) else {
-                            val buffer = ByteArray(64 * 1024)
-                            while (true) {
-                                val count = input.read(buffer)
-                                if (count < 0) break
-                                if (!audio.authorized()) return@postRunnable
-                                it.write(buffer, 0, count)
-                            }
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            if (!save.authorized()) return@postRunnable
+                            it.write(buffer, 0, count)
                         }
                     }
                 }

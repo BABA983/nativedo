@@ -16,6 +16,16 @@ internal class TopicCookedSemanticsTest {
     private fun body(html: String) = Jsoup.parseBodyFragment(DiscoursePostBody.segments(html).single().html).body()
 
     @Test
+    fun videoDownloadPolicyBelongsToThePostEvenWhenTheSameUrlAppearsInATable() {
+        val restricted = DiscourseImageBridge.prepare(body("<video controlslist='nofullscreen NoDownload' src='/clip.mp4'></video>").html(), base)
+        val other = DiscourseImageBridge.prepare("<table><tr><td><video src='/clip.mp4'></video></td></tr></table>", base)
+        val table = other.tableVideos.getValue(base + "clip.mp4")
+        assertEquals(table.id, restricted.videos.single().id)
+        assertTrue(table.allowDownload)
+        assertFalse(restricted.videos.single().allowDownload)
+    }
+
+    @Test
     fun postLinksOnlyRouteWithinTheConfiguredOrigin() {
         for (path in listOf("t/101", "t/welcome/101")) {
             assertEquals(DiscourseTopicLink(101, 0), parseSameOriginTopicLink(base + path, base))
