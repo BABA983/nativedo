@@ -89,7 +89,7 @@ public final class ForumPhotoEditor extends NativeDoHooks.LocalPhotoProvider {
     public void sendButtonPressed(int index, VideoEditedInfo video, boolean notify, int date, int repeat, boolean document) {
         // Read the field while visible. The last keyboard edit need not be in entry.caption yet.
         CharSequence text = PhotoViewer.getInstance().getCurrentCaptionText();
-        caption = text == null ? "" : text.toString();
+        caption = DiscourseComposerMarkdown.raw(text);
     }
 
     @Override

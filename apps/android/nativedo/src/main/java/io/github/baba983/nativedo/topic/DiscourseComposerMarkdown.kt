@@ -10,8 +10,9 @@ import org.telegram.ui.Components.URLSpanReplacement
 object DiscourseComposerMarkdown {
     private data class Mark(val open: String, val close: String = open)
 
+    private const val SPOILER_FLAGS = TextStyleSpan.FLAG_STYLE_SPOILER or TextStyleSpan.FLAG_STYLE_SPOILER_REVEALED
+    private val spoiler = Mark("[spoiler]", "[/spoiler]")
     private val styles = listOf(
-        TextStyleSpan.FLAG_STYLE_SPOILER or TextStyleSpan.FLAG_STYLE_SPOILER_REVEALED to Mark("[spoiler]", "[/spoiler]"),
         TextStyleSpan.FLAG_STYLE_UNDERLINE to Mark("<u>", "</u>"),
         TextStyleSpan.FLAG_STYLE_SUBSCRIPT to Mark("<sub>", "</sub>"),
         TextStyleSpan.FLAG_STYLE_SUPERSCRIPT to Mark("<sup>", "</sup>"),
@@ -64,6 +65,8 @@ object DiscourseComposerMarkdown {
             }
             val body = source.substring(start, end)
             val marks = mutableListOf<Mark>()
+            // Conceal the destination too, even when a code run suppresses other styles.
+            if (flags and SPOILER_FLAGS != 0) marks += spoiler
             link?.takeIf { it.isNotBlank() }?.let { url ->
                 val dest = url.replace("<", "%3C").replace(">", "%3E").replace("\n", "%0A")
                 marks += Mark("[", if (dest.any { it in " ()" }) "](<$dest>)" else "]($dest)")

@@ -1,9 +1,13 @@
 package io.github.baba983.nativedo.topic
 
+import android.text.SpannableString
+import android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.telegram.ui.Components.TextStyleSpan
+import org.telegram.ui.Components.URLSpanReplacement
 import org.telegram.ui.iv.RichHtml
 
 /**
@@ -18,6 +22,18 @@ import org.telegram.ui.iv.RichHtml
  * refused, and never silently dropped.</p>
  */
 internal class DiscourseRichTextTest {
+
+    @Test fun formattedCaptionKeepsHiddenCodeAndLinkDestinationInsideSpoiler() {
+        val caption = SpannableString("bold secret link")
+        fun style(value: Int) = TextStyleSpan.TextStyleRun().apply { flags = value }
+        caption.setSpan(TextStyleSpan(style(TextStyleSpan.FLAG_STYLE_BOLD)), 0, 4, SPAN_EXCLUSIVE_EXCLUSIVE)
+        caption.setSpan(TextStyleSpan(style(TextStyleSpan.FLAG_STYLE_SPOILER)), 5, 12, SPAN_EXCLUSIVE_EXCLUSIVE)
+        caption.setSpan(TextStyleSpan(style(TextStyleSpan.FLAG_STYLE_MONO)), 5, 11, SPAN_EXCLUSIVE_EXCLUSIVE)
+        caption.setSpan(URLSpanReplacement("https://example.org/a(b)", style(TextStyleSpan.FLAG_STYLE_SPOILER_REVEALED)),
+            12, 16, SPAN_EXCLUSIVE_EXCLUSIVE)
+        assertEquals("**bold** [spoiler]`secret` [link](<https://example.org/a(b)>)[/spoiler]",
+            DiscourseComposerMarkdown.raw(caption))
+    }
 
     /** The formatting a reopened post must not lose. */
     private fun reopen(raw: String): String = DiscourseRichText.blocksToRaw(DiscourseRichText.rawToBlocks(raw))
