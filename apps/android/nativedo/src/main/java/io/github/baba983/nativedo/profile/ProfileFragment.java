@@ -11,6 +11,7 @@ import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.PointF;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.media.MediaMetadataRetriever;
 import android.os.Bundle;
@@ -204,6 +205,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
     /** The action row's glass, from the fragment's own simple-glass source. */
     private ProfileButtonsGlass buttonsGlass;
     private ProfileSharedMediaView mediaView;
+    private final Rect mediaBounds = new Rect();
     /** The info list's children for the glass capture; its tab row is captured separately. */
     private ViewGroupPartRenderer listViewCapture;
     /** One page per tab; the first {@link #pageCount()} entries are in use. */
@@ -1176,6 +1178,29 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
      * the tab host's strip. */
     private int listBottomPadding() {
         return AndroidUtilities.dp(4) + bottomInset + additionNavigationBarHeight;
+    }
+
+    // ProfileActivity gives both the root pager and swipe-back the same media hit test.
+    @Override
+    public boolean canParentTabsSlide(MotionEvent event, boolean forward) {
+        return isSwipeBackEnabled(event);
+    }
+
+    @Override
+    public boolean canBeginSlide() {
+        return super.canBeginSlide() && (mediaView == null || mediaView.getParent() != listView
+                || !mediaView.getPager().isManualScrolling() && !mediaView.getPager().checkTabsAnimationInProgress());
+    }
+
+    @Override
+    public boolean isSwipeBackEnabled(MotionEvent event) {
+        if (!canBeginSlide()) return false;
+        if (mediaRow < 0 || mediaView == null || mediaView.getParent() != listView) return true;
+        mediaView.getHitRect(mediaBounds);
+        if (event != null && !mediaBounds.contains((int) event.getX(), (int) (event.getY() - listView.getY()))) {
+            return true;
+        }
+        return mediaView.getPager().isCurrentTabFirst();
     }
 
     /** A second tap on the reader's tab: the list goes back to its top. */
@@ -3702,7 +3727,9 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
             }
         });
 
-        AndroidUtilities.runOnUIThread(animatorSet::start, 50);
+        // ActionBarLayout must be able to cancel the flight during the delay, too.
+        animatorSet.setStartDelay(50);
+        animatorSet.start();
         return animatorSet;
     }
 
@@ -3749,7 +3776,11 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
             // further on a deliberate pull. The pull-down's fraction is handed back to 0 so a later
             // expand starts from rest.
             isPulledDown = false;
+            // Animator.cancel() leaves the crossfade and labels at the interrupted frame.
+            if (nameTextView != null) nameTextView.setAlpha(1f);
+            if (onlineTextView != null) onlineTextView.setAlpha(1f);
             if (actionsView != null) {
+                actionsView.setAlpha(1f);
                 actionsView.setParentExpanded(0f);
             }
             currentExpanAnimatorFracture = 0f;
@@ -3757,6 +3788,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
             expandAnimatorValues[0] = 0f;
             expandAnimatorValues[1] = 1f;
             if (avatarImage != null) {
+                avatarImage.setCrossfadeProgress(0f);
                 avatarImage.setRoundRadiusForExpand(getSmallAvatarRoundRadius());
             }
             restoreTransitionColors();

@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import androidx.test.platform.app.InstrumentationRegistry
@@ -21,6 +22,7 @@ import org.junit.Before
 import org.junit.Test
 import org.telegram.ui.ActionBar.ActionBarLayout
 import org.telegram.ui.Components.ChatAvatarContainer
+import org.telegram.ui.Components.RecyclerListView
 import org.telegram.ui.PhotoViewer
 import org.telegram.ui.ProfileActivity.AvatarImageView
 import java.util.concurrent.FutureTask
@@ -106,6 +108,10 @@ class ProfileTransitionTest {
             layout.startActivityForResult(null, 0)
             assertFalse(layout.isTransitionAnimationInProgress)
             assertTrue(drawsCapsule())
+            val views = profile.fragmentView.tree()
+            val avatar = views.filterIsInstance<AvatarImageView>().single()
+            assertTrue(AvatarImageView.CROSSFADE_PROGRESS.get(avatar) == 0f)
+            assertTrue(views.filterIsInstance<ProfileActionsView>().single().alpha == 1f)
             true
         }
         main { layout.lastFragment.finishFragment() }
@@ -113,6 +119,65 @@ class ProfileTransitionTest {
             layout.lastFragment === topic && !layout.isTransitionAnimationInProgress &&
                 capsule().isShown && drawsCapsule()
         }
+    }
+
+    @Test fun mediaSwipesStayInsideTheProfileUntilTheFirstTab() {
+        val profile = main { ProfileFragment.forUser("baba", "Baba").also(activity::present) }
+        fun views() = profile.fragmentView.tree()
+        await("pinned media") {
+            if (layout.isTransitionAnimationInProgress || "u/baba/summary.json" !in site.requestPaths) return@await false
+            val list = views().filterIsInstance<RecyclerListView>().first()
+            list.scrollBy(0, list.height)
+            views().filterIsInstance<ProfileSharedMediaView>().any { it.isPinnedToTop }
+        }
+        val media = main { views().filterIsInstance<ProfileSharedMediaView>().single() }
+        fun checkGesture(y: Float, allowBack: Boolean) {
+            val down = MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, media.width / 2f, y, 0)
+            try {
+                assertTrue(profile.isSwipeBackEnabled(down) == allowBack)
+                assertTrue(profile.canParentTabsSlide(down, false) == allowBack)
+            } finally {
+                down.recycle()
+            }
+        }
+        main {
+            checkGesture(profile.fragmentView.height * .7f, true)
+            assertTrue(media.pager.scrollToPosition(1))
+        }
+        await("second media tab") { media.currentTab == 1 && media.pager.currentPosition == 1 }
+        main {
+            checkGesture(1f, true)
+            checkGesture(profile.fragmentView.height * .7f, false)
+            assertTrue(media.pager.scrollToPosition(0))
+            if (media.pager.isManualScrolling) assertFalse(profile.canBeginSlide())
+        }
+        await("first media tab") { media.pager.isCurrentTabFirst && profile.canBeginSlide() }
+    }
+
+    @Test fun cancelledPullReturnsToTheRoundPhoto() {
+        val profile = main { ProfileFragment.forUser("baba", "Baba").also(activity::present) }
+        fun views() = profile.fragmentView.tree()
+        await("round avatar") {
+            !layout.isTransitionAnimationInProgress && views().filterIsInstance<AvatarImageView>().single().imageReceiver.hasNotThumb()
+        }
+        val avatar = main { views().filterIsInstance<AvatarImageView>().single() }
+        val list = main { views().filterIsInstance<RecyclerListView>().first() }
+        fun rect() = Rect().also { assertTrue(avatar.getGlobalVisibleRect(it)) }
+        val round = main { rect() }
+        val start = SystemClock.uptimeMillis()
+        fun touch(action: Int, y: Float) = main {
+            val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, list.width / 2f, list.height * y, 0)
+            try { list.dispatchTouchEvent(event) } finally { event.recycle() }
+        }
+        touch(MotionEvent.ACTION_DOWN, .46f)
+        for (i in 1..10) {
+            SystemClock.sleep(16)
+            touch(MotionEvent.ACTION_MOVE, .46f + i * .045f)
+        }
+        await("expanding photo") { avatar.foregroundAlpha > 0f }
+        touch(MotionEvent.ACTION_CANCEL, .91f)
+        await("round photo after cancel") { avatar.foregroundAlpha == 0f && rect() == round }
+        assertFalse(main { PhotoViewer.getInstance().isVisible })
     }
 
     @Test fun firstTapExpandsTheRoundPhotoAndOnlyTheSecondOpensTheViewer() {
