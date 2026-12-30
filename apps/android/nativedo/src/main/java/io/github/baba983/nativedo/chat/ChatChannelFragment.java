@@ -91,6 +91,7 @@ import io.github.baba983.nativedo.topic.DiscourseImageBridge;
 import io.github.baba983.nativedo.topic.DiscourseLoader;
 import io.github.baba983.nativedo.topic.DiscourseRows;
 import io.github.baba983.nativedo.topic.ForumGallery;
+import io.github.baba983.nativedo.topic.LoadedDays;
 import io.github.baba983.nativedo.topic.PostImage;
 import io.github.baba983.nativedo.topic.PostListView;
 import io.github.baba983.nativedo.topic.PostMediaCell;
@@ -548,13 +549,7 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
         // ChatActivity:7260-7273: the pill jumps to the first message of the day it names.
         floatingDateView.setOnActionClickListener(v -> {
             if (floatingDateView.getAlpha() == 0 || picks.isActive()) return;
-            java.util.Calendar day = java.util.Calendar.getInstance();
-            day.setTimeInMillis((long) floatingDateView.getCustomDate() * 1000);
-            day.set(java.util.Calendar.HOUR_OF_DAY, 0);
-            day.set(java.util.Calendar.MINUTE, 0);
-            day.set(java.util.Calendar.SECOND, 0);
-            day.set(java.util.Calendar.MILLISECOND, 0);
-            jumpToDay((int) (day.getTimeInMillis() / 1000));
+            jumpToDay(LoadedDays.midnight(floatingDateView.getCustomDate()));
         });
         floatingDateView.setAlpha(0.0f);
         floatingDateView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -2917,7 +2912,7 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
     }
 
     /**
-     * Scrolls to the first message on or after [dayStart]. When the loaded window starts inside
+     * Scrolls to the first message of [dayStart]. When the loaded window starts inside
      * that day and older history exists, it pages back with the ordinary past cursor until the day
      * begins, so the live tail and read position stay as they were.
      */
@@ -2926,7 +2921,7 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
         pendingJumpDay = 0;
         int index = 0;
         while (index < bubbles.size() && bubbles.get(index).messageOwner.date < dayStart) index++;
-        if (index == bubbles.size()) return;
+        if (index == bubbles.size() || LoadedDays.midnight(bubbles.get(index).messageOwner.date) != dayStart) return;
         if (index == 0 && canLoadMorePast && !loading && !sending && !loadingNewer) {
             pendingJumpDay = dayStart;
             if (!loadingOlder) loadMessages(chatMessages.get(0).getId(), "past", false);
@@ -3584,6 +3579,11 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
                 date.setAlpha(1f);
                 date.setInvalidateColors(true);
                 date.setCustomDate(bubbles.get(~index).messageOwner.date, false, false);
+                date.setOnClickListener(view -> {
+                    if (view.getAlpha() != 0 && !picks.isActive()) {
+                        LoadedDays.show(ChatChannelFragment.this, bubbles, ChatChannelFragment.this::jumpToDay);
+                    }
+                });
                 return;
             }
             if (holder.itemView instanceof org.telegram.ui.Cells.ChatUnreadCell unread) {
@@ -3632,7 +3632,7 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
             if (holder.itemView instanceof TextInfoPrivacyCell) {
                 return isNoteTappable();
             }
-            return false;
+            return holder.itemView instanceof ChatActionCell;
         }
     }
 

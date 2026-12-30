@@ -26,6 +26,8 @@ import org.junit.Before
 import org.junit.Test
 import org.telegram.messenger.AndroidUtilities.dp
 import org.telegram.messenger.ApplicationLoader
+import org.telegram.ui.ActionBar.AlertDialog
+import org.telegram.ui.Cells.ChatActionCell
 import org.telegram.ui.Cells.ChatMessageCell
 
 class PostListViewTest {
@@ -44,6 +46,7 @@ class PostListViewTest {
         val first = stream.getJSONArray("posts").getJSONObject(0)
         val posts = listOf("Hello <strong>world</strong>", "Skipped", "Last").mapIndexed { index, text ->
             JSONObject(first.toString()).put("id", 501 + index).put("post_number", index + 1)
+                .put("created_at", if (index == 2) "2026-04-07T09:07:00.000Z" else first.getString("created_at"))
                 .put("username", "user${index + 1}").put("cooked", "<p>$text</p>")
         }
         stream.put("stream", JSONArray(posts.map { it.getInt("id") })).put("posts", JSONArray(posts))
@@ -131,6 +134,39 @@ class PostListViewTest {
                 assertEquals("<b>world</b>", clip.htmlText)
             }
         }
+    }
+
+    @Test fun dateTapCanBeCancelledOrJumpToTheFirstPostOfAnotherDay() {
+        await { !topic.parentLayout.isTransitionAnimationInProgress && !topic.parentLayout.checkTransitionAnimation() }
+        fun openDates() {
+            onMain {
+                val date = views(list).filterIsInstance<ChatActionCell>()
+                    .filter { it.messageObject?.isDateObject == true }.maxBy { it.y }
+                val now = SystemClock.uptimeMillis()
+                for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                    val event = MotionEvent.obtain(now, now, action, list.width / 2f, date.y + date.height / 2f, 0)
+                    list.dispatchTouchEvent(event)
+                    event.recycle()
+                }
+            }
+            await { topic.visibleDialog?.isShowing == true }
+        }
+        var top = 0
+        onMain { top = row.top }
+        openDates()
+        onMain { (topic.visibleDialog as AlertDialog).getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick() }
+        await { list.hasWindowFocus() }
+        onMain {
+            assertEquals(top, row.top)
+            assertFalse(row.isHighlightedAnimated)
+        }
+        openDates()
+        onMain {
+            val choices = views(topic.visibleDialog.window!!.decorView).filterIsInstance<AlertDialog.AlertDialogCell>().toList()
+            assertEquals(2, choices.size)
+            choices.first().performClick()
+        }
+        await { row.isHighlightedAnimated }
     }
 
     @Test fun pickingLastThenFirstCopiesOnlyThoseFloorsInTopicOrder() {

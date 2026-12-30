@@ -1197,10 +1197,7 @@ public class TopicFragment extends BaseFragment
         };
         floatingDate.setCustomDate((int) (System.currentTimeMillis() / 1000), false, false);
         floatingDate.setOnActionClickListener(view -> {
-            if (view.getAlpha() == 0 || picks.isActive() || reading.isLoadingWindow()) return;
-            requestedDay = reading.dayKey(floatingDate.getCustomDate());
-            requestedDayGeneration = reading.getGeneration();
-            jumpToRequestedDay();
+            if (view.getAlpha() != 0) requestDay(floatingDate.getCustomDate());
         });
         floatingDate.setAlpha(0f);
         floatingDate.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -4435,6 +4432,13 @@ public class TopicFragment extends BaseFragment
         listView.post(this::reportViewport);
     }
 
+    private void requestDay(int seconds) {
+        if (picks.isActive() || reading.isLoadingWindow()) return;
+        requestedDay = reading.dayKey(seconds);
+        requestedDayGeneration = reading.getGeneration();
+        jumpToRequestedDay();
+    }
+
     // A resumed window may start halfway through the tapped day. Keep following the same
     // stream cursor until we see the previous day, without replacing the reading window.
     private void jumpToRequestedDay() {
@@ -4855,13 +4859,7 @@ public class TopicFragment extends BaseFragment
      * so the row and the floating pill always name the same day.
      */
     private MessageObject dateRow(Post post) {
-        java.util.Calendar calendar = java.util.Calendar.getInstance();
-        calendar.setTimeInMillis(DiscourseRows.epochSeconds(post.getCreatedAt()) * 1000L);
-        calendar.set(java.util.Calendar.HOUR_OF_DAY, 0);
-        calendar.set(java.util.Calendar.MINUTE, 0);
-        calendar.set(java.util.Calendar.SECOND, 0);
-        calendar.set(java.util.Calendar.MILLISECOND, 0);
-        int midnight = (int) (calendar.getTimeInMillis() / 1000);
+        int midnight = LoadedDays.midnight(DiscourseRows.epochSeconds(post.getCreatedAt()));
         TLRPC.TL_message message = new TLRPC.TL_message();
         message.message = LocaleController.formatDateChat(midnight);
         message.id = 0;
@@ -7978,7 +7976,14 @@ public class TopicFragment extends BaseFragment
             if (holder.itemView instanceof org.telegram.ui.Cells.ChatActionCell) {
                 org.telegram.ui.Cells.ChatActionCell cell =
                         (org.telegram.ui.Cells.ChatActionCell) holder.itemView;
-                cell.setMessageObject(bubbles.get(position));
+                MessageObject row = bubbles.get(position);
+                cell.setMessageObject(row);
+                cell.setOnClickListener(row.isDateObject ? view -> {
+                    if (view.getAlpha() != 0 && !picks.isActive() && !reading.isLoadingWindow()) {
+                        LoadedDays.show(TopicFragment.this, bubbles, TopicFragment.this::requestDay);
+                    }
+                } : null);
+                cell.setClickable(row.isDateObject);
                 // A row that was recycled while it sat under the top edge was faded out; the chat
                 // puts it back on bind (ChatActivity 38013).
                 cell.setAlpha(1f);
@@ -8019,7 +8024,8 @@ public class TopicFragment extends BaseFragment
 
         @Override
         public boolean isEnabled(RecyclerView.ViewHolder holder) {
-            return false;
+            return holder.itemView instanceof org.telegram.ui.Cells.ChatActionCell cell
+                    && cell.getMessageObject() != null && cell.getMessageObject().isDateObject;
         }
     }
 
