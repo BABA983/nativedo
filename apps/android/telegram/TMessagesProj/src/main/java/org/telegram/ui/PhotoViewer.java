@@ -4979,6 +4979,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
+                if (io.github.baba983.nativedo.hooks.NativeDoHooks.galleryAction(pageBlocksAdapter, currentIndex, isVisible && animationInProgress == 0 && currentIndex == switchingToIndex, id, gallery_menu_paint, gallery_menu_send, gallery_menu_save, gallery_menu_showinchat)) return;
                 if (id == -1) {
                     if (photoPaintView != null && photoPaintView.onBackPressed()) {
                         return;

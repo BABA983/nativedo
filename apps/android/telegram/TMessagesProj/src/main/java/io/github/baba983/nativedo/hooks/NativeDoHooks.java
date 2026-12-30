@@ -1779,6 +1779,41 @@ public final class NativeDoHooks {
         return false;
     }
 
+    /** Opt-in for site galleries only. The host owns navigation and dismissal. */
+    public interface GalleryActions {
+        String author(int index);
+        int date(int index); // Unix seconds, zero when unknown
+        boolean canPaint(int index);
+        void paint(int index);
+        void share(int index);
+        void save(int index);
+        void locate(int index);
+        void profile(int index);
+    }
+
+    private static boolean galleryCanPaint(org.telegram.ui.PhotoViewer.PageBlocksAdapter adapter, int index) {
+        return !adapter.isVideo(index) && !adapter.isHardwarePlayer(index)
+                && ((GalleryActions) adapter).canPaint(index);
+    }
+
+    /** Consume even a stale click: these ids otherwise enter Telegram's message actions. */
+    public static boolean galleryAction(org.telegram.ui.PhotoViewer.PageBlocksAdapter adapter, int index,
+            boolean active, int id, int paint, int share, int save, int locate) {
+        if (!(adapter instanceof GalleryActions actions)
+                || (id != paint && id != share && id != save && id != locate)) return false;
+        if (!active || index < 0 || index >= adapter.getItemsCount()) return true;
+        if (id == paint) {
+            if (galleryCanPaint(adapter, index)) actions.paint(index);
+        } else if (id == share) {
+            actions.share(index);
+        } else if (id == save) {
+            actions.save(index);
+        } else {
+            actions.locate(index);
+        }
+        return true;
+    }
+
     /** The viewer's own page adapter, when it can answer for a video that would not play. */
     public interface PageVideoHost {
         /** True when the host took over, so upstream's own dialog must not open. */
