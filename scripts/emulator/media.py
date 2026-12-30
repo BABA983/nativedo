@@ -67,6 +67,9 @@ class MediaSite(FakeSite):
         self.floors(105)[1]['cooked'] = f"""
             <p>Animation</p><img width='240' height='120' src='/uploads/loop.gif?v={run}'>
             <img width='240' height='120' src='/uploads/full.png?v={run}'>"""
+        self.floors(108)[1]['cooked'] = (
+            f"<p>Wide post</p><img width='1600' height='600' src='/uploads/full.png?v={run}'>"
+            + '<p>Continue reading the long post.</p>' * 20)
 
     def answer(self, request, body):
         path = urlsplit(request.path).path
@@ -200,6 +203,21 @@ def animation(device):
     device.shot('animation')
 
 
+def wide_selection(device):
+    open_topic(device, 108)
+    wait_for('wide photo', lambda: painted(ORIGINAL, 100000), 10)
+    device.hold(device.wait_part('Wide post'))
+    device.wait_words('已选 1 条', seconds=8)
+    # The count and highlight alone also pass when the article's checkbox is offscreen.
+    # At 320 dpi the default checked circle has about 1,000 solid green pixels.
+    wait_for('visible check before the post ends', lambda: painted(bytes.fromhex('5e c2 45'), 800), 5)
+    if not painted(ORIGINAL, 100000):
+        raise FlowError('selection clipped or shrank the wide photo')
+    device.shot('wide-selection')
+    device.key('4')
+    device.wait_words('输入内容')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
@@ -219,6 +237,8 @@ def main():
         documents(device, site)
         go_home(device)
         animation(device)
+        go_home(device)
+        wide_selection(device)
         go_home(device)
         emoji_recovery(device, site)
         if not pid or device.pid() != pid or site.anonymous or site.replies or site.edits:

@@ -681,12 +681,23 @@ public class PostListView extends RecyclerListView {
             }
         }
         boolean result = super.drawChild(canvas, child, drawingTime);
-        if (child instanceof ChatMessageCell cell && cell.getAvatarImage() != null) {
-            drawAvatar(canvas, cell);
-        }
+        if (!(child instanceof ChatMessageCell cell)) return result;
         // ChatActivity.drawChild: the selection checkbox sits in the list's gutter, not the cell.
-        if (child instanceof ChatMessageCell cell && cell.isCheckBoxVisible()) {
+        // ChatMessageCell suppresses the entire slide for articles that would run off screen.
+        // Use the avatar slot for its checkbox instead, following the visible end of a tall post.
+        int slide = AndroidUtilities.dp(35);
+        if (picking && cell.isCheckBoxVisible() && cell.getCheckBoxTranslation() == 0
+                && cell.getMessageObject() != null && cell.getMessageObject().type == MessageObject.TYPE_ARTICLE
+                && cell.getCurrentBackgroundRight() + slide > cell.getWidth() && cell.getCurrentBackgroundLeft() >= slide) {
+            float bottom = cell.getY() + cell.getPaddingTop() + cell.getBackgroundDrawableBottom();
+            float limit = Math.max(cell.getY() + slide, getHeight() - getPaddingBottom());
+            canvas.save();
+            canvas.translate(slide, Math.min(0, limit - bottom));
             cell.drawCheckBox(canvas);
+            canvas.restore();
+        } else {
+            if (cell.getAvatarImage() != null) drawAvatar(canvas, cell);
+            if (cell.isCheckBoxVisible()) cell.drawCheckBox(canvas);
         }
         return result;
     }
