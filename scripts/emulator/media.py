@@ -58,6 +58,8 @@ class MediaSite(FakeSite):
             <img src='/uploads/preview.png?v={run}' width='320' height='120'></a>Omega</h2></div>
             <p><a href='/t/106/2'>Destination</a></p>
             <details><summary>Folded</summary><a href='/t/107'>Secret link</a></details>""")
+        self.floors(103)[2].update(username='river', name='River', cooked=f"""
+            <p>Floor 3</p><img src='/uploads/cover.png?v={run}' width='320' height='120'>""")
         self.floors(104)[1]['cooked'] = f"""
             <p>Guide</p><p><a class='attachment' href='/uploads/guide.pdf?v={run}'>guide.pdf</a> (14 bytes)</p>
             <video src='/uploads/clip.mp4' poster='/uploads/cover.png?v={run}' width='320' height='120'></video>
@@ -104,22 +106,34 @@ def photos(device, site):
     wait_for('author avatar', lambda: painted(AVATAR, 300), 10)
     device.shot('original')
     device.tap(device.wait_words('图片'))
-    # The viewer has its own window and back arrow, separate from the topic toolbar.
-    wait_for('photo viewer window', lambda: device.find_part('Alpha') is None and device.find('图片'), 8)
+    device.wait_words('图片编辑器', seconds=8)
+    device.wait_part('Iris', seconds=8)
     # The bubble already paints more pixels than its accessibility bounds. The landscape
     # original must span the viewer's middle row and stay there past the opening animation.
-    def full_width_original():
+    def full_width(color):
         raw = subprocess.check_output(['adb', 'exec-out', 'screencap'], timeout=30)
         width, height = struct.unpack_from('<II', raw)
         center = len(raw) - width * (height - height // 2) * 4
-        return raw[center:center + width * 4].count(ORIGINAL + b'\xff') >= width * 0.9
+        # Count aligned pixels: a run of yellow RGBA also contains cyan across byte boundaries.
+        return sum(raw[i:i + 4] == color + b'\xff' for i in range(center, center + width * 4, 4)) >= width * 0.9
 
-    wait_for('full-width original in viewer', full_width_original, 10)
+    wait_for('full-width original in viewer', lambda: full_width(ORIGINAL), 10)
     for _ in range(2):
         time.sleep(0.5)
-        if not full_width_original():
+        if not full_width(ORIGINAL):
             raise FlowError('viewer lost the original after opening')
     device.shot('viewer')
+    # The title and original must follow the swipe together, even across different authors.
+    width, height = struct.unpack_from('<II', subprocess.check_output(['adb', 'exec-out', 'screencap'], timeout=30))
+    adb('shell', 'input', 'swipe', str(width * 4 // 5), str(height // 2), str(width // 5), str(height // 2), '360')
+    device.wait_part('River', seconds=8)
+    wait_for('next post photo', lambda: full_width(COVER), 12)
+    device.shot('next-photo')
+    # A clickable full-width author title used to intercept the middle of the toolbar buttons.
+    device.tap(device.wait_words('分享'))
+    device.wait_words('分享消息链接', seconds=8)
+    adb('shell', 'input', 'keyevent', '4')
+    device.wait_words('River', seconds=8)
     device.tap(device.wait_words('返回'))
     device.wait_part('Alpha', seconds=10)
     go_home(device)

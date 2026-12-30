@@ -90,6 +90,7 @@ import io.github.baba983.nativedo.topic.ComposerVoiceController;
 import io.github.baba983.nativedo.topic.DiscourseImageBridge;
 import io.github.baba983.nativedo.topic.DiscourseLoader;
 import io.github.baba983.nativedo.topic.DiscourseRows;
+import io.github.baba983.nativedo.topic.ForumGallery;
 import io.github.baba983.nativedo.topic.PostImage;
 import io.github.baba983.nativedo.topic.PostListView;
 import io.github.baba983.nativedo.topic.PostMediaCell;
@@ -115,7 +116,7 @@ import io.github.baba983.nativedo.topic.TypingDotsSubtitle;
  * so and hides the composer, and a read that failed is its own state with a retry - a challenge or a
  * lost session opens the login WebView, an outage simply asks again.</p>
  */
-public class ChatChannelFragment extends BaseFragment {
+public class ChatChannelFragment extends BaseFragment implements ForumGallery.Host {
 
     private static final String ARG_CHANNEL_ID = "chat_channel_id";
     private static final String ARG_CHANNEL_TITLE = "chat_channel_title";
@@ -1388,16 +1389,7 @@ public class ChatChannelFragment extends BaseFragment {
         }
         List<PostImage> images = body.getImages();
         if (images != null && !images.isEmpty()) {
-            for (PostImage image : images) {
-                String name = DiscourseImageBridge.INSTANCE.photoFileName(image);
-                if (photoStarters.containsKey(name)) continue;
-                Runnable starter = () -> DiscourseLoader.INSTANCE.fetchPostPhoto(container, image, chat -> {
-                    refreshMessageMedia(chat);
-                    return kotlin.Unit.INSTANCE;
-                });
-                DiscourseImageBridge.INSTANCE.registerPhotoStarter(name, starter);
-                photoStarters.put(name, starter);
-            }
+            for (PostImage image : images) registerPhotoStarter(image);
             DiscourseLoader.INSTANCE.cachePostPhotos(container, images, chat -> {
                 refreshMessageMedia(chat);
                 return kotlin.Unit.INSTANCE;
@@ -1412,6 +1404,63 @@ public class ChatChannelFragment extends BaseFragment {
                 return kotlin.Unit.INSTANCE;
             });
         }
+    }
+
+    private void registerPhotoStarter(PostImage image) {
+        String name = DiscourseImageBridge.INSTANCE.photoFileName(image);
+        if (photoStarters.containsKey(name)) return;
+        Runnable starter = () -> DiscourseLoader.INSTANCE.fetchPostPhoto(container, image, chat -> {
+            refreshMessageMedia(chat);
+            return kotlin.Unit.INSTANCE;
+        });
+        DiscourseImageBridge.INSTANCE.registerPhotoStarter(name, starter);
+        photoStarters.put(name, starter);
+    }
+
+    @Override public List<MessageObject> galleryMessages() { return bubbles; }
+    @Override public RichCellDelegate galleryDelegate() { return cellDelegate; }
+    @Override public String galleryLink(MessageObject message) { return messageLink(message); }
+
+    @Override
+    public PreparedPostBody galleryBody(MessageObject message) {
+        PreparedPostBody body = cellDelegate.bodyFor(message);
+        if (body != null) {
+            for (PostImage image : body.getImages()) if (!image.getConcealed()) registerPhotoStarter(image);
+            for (PostImage image : body.getTablePhotos().values()) if (!image.getConcealed()) registerPhotoStarter(image);
+        }
+        return body;
+    }
+
+    @Override
+    public io.github.baba983.nativedo.core.model.Post galleryPost(MessageObject message) {
+        int index = bubbles.indexOf(message);
+        return index < 0 ? null : ChatRows.post(chatMessages.get(index));
+    }
+
+    @Override
+    public void galleryLocate(MessageObject message) {
+        int index = bubbles.indexOf(message);
+        if (index >= 0) jumpToMessage(chatMessages.get(index).getId());
+    }
+
+    @Override
+    public boolean galleryCanReply(MessageObject message) {
+        int index = bubbles.indexOf(message);
+        return index >= 0 && !isPending(message) && isComposerShown() && !sending && !hasVoiceTake()
+                && editingMessage == null && !selection.isInSelectionMode() && channel != null && channel.getCanPost()
+                && stagedAttachments.occupied() < MAX_STAGED_ATTACHMENTS
+                && (replyTargetId == null || replyTargetId == chatMessages.get(index).getId());
+    }
+
+    @Override
+    public void galleryAttach(MessageObject message, Uri uri, String caption, Runnable release) {
+        replyTo(message);
+        if (!caption.isEmpty()) {
+            android.widget.EditText field = composer.getEditField();
+            if (field.length() > 0) field.append("\n");
+            field.append(caption);
+        }
+        attachMediaUri(uri, release);
     }
 
     /** Draws the covers that have arrived in the rows whose clips they belong to. */

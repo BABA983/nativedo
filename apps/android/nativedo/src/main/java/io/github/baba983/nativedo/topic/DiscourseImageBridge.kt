@@ -192,7 +192,7 @@ object DiscourseImageBridge {
         // GIF is registered as an animation too, so the block's own loader plays it instead of
         // drawing one frame; the site's smaller preview is registered on its own source, so a still
         // preview is never mistaken for one.
-        for (image in images) {
+        for (image in images + tablePhotos.values) {
             val name = photoFileName(image)
             NativeDoHooks.setClientMediaFile(name, true)
             if (isAnimatedSource(image.url)) {

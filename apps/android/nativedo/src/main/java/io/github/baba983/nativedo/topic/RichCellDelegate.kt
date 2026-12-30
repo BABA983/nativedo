@@ -414,7 +414,7 @@ abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCe
         beginSave(source, document.mime_type ?: "application/octet-stream", source.name.substringAfter('_'), null)
     }
 
-    private fun beginSave(source: File, mime: String, name: String, audio: CachedAudio?) {
+    internal fun beginSave(source: File, mime: String, name: String, audio: CachedAudio?) {
         if (owner.isFinished || pendingSave != null) return
         if (!source.isFile || source.length() == 0L || audio?.available() == false) {
             notice("附件尚未下载完成")

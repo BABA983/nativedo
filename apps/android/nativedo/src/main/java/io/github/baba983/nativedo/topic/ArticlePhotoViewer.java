@@ -96,14 +96,14 @@ public final class ArticlePhotoViewer {
                                 TLRPC.Photo photo, RecyclerListView list, Runnable streamFailed, boolean table) {
         if (fragment == null || fragment.getParentActivity() == null || source == null) return false;
         Host host = fragment instanceof Host ? (Host) fragment : null;
-        BlocksAdapter adapter = new BlocksAdapter(host, streamFailed);
+        BlocksAdapter adapter = new BlocksAdapter(fragment, host, streamFailed);
         List<MessageObject> rows = host == null ? Collections.singletonList(source) : host.galleryMessages();
         if (!rows.contains(source)) return false;
         for (MessageObject row : rows) {
             if (row == null || row.messageOwner == null || row.messageOwner.rich_message == null
                     || row.richLayout == null || row.deleted) continue;
             PreparedPostBody body = host == null ? null : host.galleryBody(row);
-            ArrayList<TL_iv.PageBlock> media = visibleMedia(row, body);
+            ArrayList<TL_iv.PageBlock> media = visibleMedia(row, body, row == source ? target : null);
             if (row == source) {
                 int selected = media.indexOf(target);
                 if (photo != null) {
@@ -113,7 +113,7 @@ public final class ArticlePhotoViewer {
                             break;
                         }
                     }
-                    if (selected < 0 && body == null && table) {
+                    if (selected < 0 && table) {
                         selected = media.size();
                         media.add(tablePhoto(row, photo));
                     }
@@ -136,7 +136,8 @@ public final class ArticlePhotoViewer {
 
     // collectMediaBlocks includes children of closed details. Walk the same layout in order,
     // including the links that stand in for photos inside visible table cells.
-    private static ArrayList<TL_iv.PageBlock> visibleMedia(MessageObject row, PreparedPostBody body) {
+    private static ArrayList<TL_iv.PageBlock> visibleMedia(MessageObject row, PreparedPostBody body,
+                                                          TL_iv.PageBlock tapped) {
         ArrayList<TL_iv.PageBlock> media = new ArrayList<>();
         HashSet<Long> concealed = new HashSet<>();
         if (body != null) {
@@ -157,8 +158,10 @@ public final class ArticlePhotoViewer {
                 }
             }
         }
-        media.removeIf(block -> block instanceof TL_iv.pageBlockPhoto p && (p.spoiler || concealed.contains(p.photo_id))
-                || block instanceof TL_iv.pageBlockVideo v && (v.spoiler || concealed.contains(v.video_id))
+        // The original HTML still says concealed after the reader expands a block and taps it.
+        // Only the exact visible block delivered by the cell can override that initial state.
+        media.removeIf(block -> block != tapped && (block instanceof TL_iv.pageBlockPhoto p && (p.spoiler || concealed.contains(p.photo_id))
+                || block instanceof TL_iv.pageBlockVideo v && (v.spoiler || concealed.contains(v.video_id)))
                 || ArticleViewer.WebPageUtils.getMedia(row.messageOwner.rich_message, block) == null);
         return media;
     }
@@ -238,9 +241,8 @@ public final class ArticlePhotoViewer {
         }
 
         @Override
-        public void willHidePhotoViewer() {
-            super.willHidePhotoViewer();
-            if (adapter.host != null) adapter.host.galleryLocate(adapter.message(adapter.current));
+        public void onClose() {
+            adapter.galleryClosed();
         }
 
         @Override
@@ -318,15 +320,16 @@ public final class ArticlePhotoViewer {
         }
     }
 
-    static class BlocksAdapter implements PhotoViewer.PageBlocksAdapter, NativeDoHooks.PageVideoHost {
-        final Host host;
+    private static class BlocksAdapter extends ForumGallery implements PhotoViewer.PageBlocksAdapter, NativeDoHooks.PageVideoHost {
+        final ArticlePhotoViewer.Host host;
         private final List<MessageObject> messages = new ArrayList<>();
         private final List<TL_iv.PageBlock> blocks = new ArrayList<>();
         private final Runnable streamFailed;
         private int initial = -1;
         private int current;
 
-        BlocksAdapter(Host host, Runnable streamFailed) {
+        BlocksAdapter(BaseFragment owner, ArticlePhotoViewer.Host host, Runnable streamFailed) {
+            super(owner);
             this.host = host;
             this.streamFailed = streamFailed;
         }
@@ -341,11 +344,13 @@ public final class ArticlePhotoViewer {
             return true;
         }
 
-        MessageObject message(int index) {
+        @Override
+        protected MessageObject message(int index) {
             return index >= 0 && index < messages.size() ? messages.get(index) : null;
         }
 
-        TLRPC.Photo photo(int index) {
+        @Override
+        protected TLRPC.Photo photo(int index) {
             return getMedia(index) instanceof TLRPC.Photo photo ? photo : null;
         }
 

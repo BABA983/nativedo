@@ -96,6 +96,10 @@ public final class ForumPhotoEditor extends NativeDoHooks.LocalPhotoProvider {
     @Override public boolean canCaptureMorePhotos() { return false; }
     @Override public boolean allowSendingSubmenu() { return false; }
 
+    @Override public void onOpen() {
+        if (active()) PhotoViewer.getInstance().switchToEditMode(PhotoViewer.EDIT_MODE_PAINT);
+    }
+
     @Override
     public void sendButtonPressed(int index, VideoEditedInfo video, boolean notify, int date, int repeat, boolean document) {
         // Read the field while visible. The last keyboard edit need not be in entry.caption yet.
@@ -128,23 +132,28 @@ public final class ForumPhotoEditor extends NativeDoHooks.LocalPhotoProvider {
             BulletinFactory.of(owner).createErrorBulletin("无法保存编辑结果，原图未改动").show();
             return;
         }
-        String[] choices = canReplace ? new String[]{"用副本回复", "仅替换图片（不修改正文）"} : new String[]{"用副本回复"};
+        if (!canReplace) {
+            deliver(result, false);
+            entry.deleteAll();
+            return;
+        }
         AlertDialog dialog = new AlertDialog.Builder(activity, owner.getResourceProvider())
                 .setTitle("使用图片副本")
-                .setItems(choices, (d, which) -> {
-                    if (caption == null || !active()) return;
-                    // Detach only the chosen file from deleteAll before dismissing the dialog.
-                    if (entry.imagePath != null) entry.imagePath = null;
-                    else entry.path = null;
-                    boolean replace = canReplace && which == 1;
-                    String text = replace ? "" : caption;
-                    caption = null;
-                    AndroidUtilities.runOnUIThread(() -> {
-                        if (active()) callback.ready(result, text, replace);
-                        else result.delete();
-                    });
-                })
+                .setItems(new String[]{"用副本回复", "仅替换图片（不修改正文）"}, (d, which) -> deliver(result, which == 1))
                 .setNegativeButton("取消", null).create();
         if (owner.showDialog(dialog, d -> entry.deleteAll()) == null) entry.deleteAll();
+    }
+
+    private void deliver(File result, boolean replace) {
+        if (caption == null || !active()) return;
+        // Detach only the chosen file from deleteAll before dismissing the dialog.
+        if (entry.imagePath != null) entry.imagePath = null;
+        else entry.path = null;
+        String text = replace ? "" : caption;
+        caption = null;
+        AndroidUtilities.runOnUIThread(() -> {
+            if (active()) callback.ready(result, text, replace);
+            else result.delete();
+        });
     }
 }

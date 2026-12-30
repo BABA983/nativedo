@@ -67,7 +67,7 @@ import io.github.baba983.nativedo.hooks.NativeDoHooks;
  * message. Taps route to upstream's article photo viewer and {@link Browser}.
  */
 public class TopicFragment extends BaseFragment
-        implements me.vkryl.android.animator.FactorAnimator.Target {
+        implements me.vkryl.android.animator.FactorAnimator.Target, ForumGallery.Host {
 
     private static final String ARG_TOPIC_ID = "topic_id";
     private static final String ARG_TOPIC_TITLE = "topic_title";
@@ -866,7 +866,7 @@ public class TopicFragment extends BaseFragment
                             topicDetail.getHighestPostNumber(), TopicFragment.this::jumpToFloor);
                 } else if (id == MENU_ITEM_MEDIA) {
                     TopicNavigation.media(TopicFragment.this, floors, bubbleFloors, bubbleBodies, bubbles,
-                            postCellDelegate, postCellDelegate::openLink, TopicFragment.this::jumpToFloor);
+                            postCellDelegate, postCellDelegate::openLink, TopicFragment.this::jumpToFloor, listView);
                 }
             }
         });
@@ -6283,6 +6283,59 @@ public class TopicFragment extends BaseFragment
         return index >= 0 && index < bubbleFloors.size() ? bubbleFloors.get(index) : -1;
     }
 
+    @Override
+    public List<MessageObject> galleryMessages() {
+        List<MessageObject> result = new ArrayList<>();
+        for (int i = 0; i < bubbles.size(); i++) {
+            if (bubbleBodies.get(i) == null || bubbleFloors.get(i) < 0) continue;
+            Post post = floors.get(bubbleFloors.get(i));
+            if (!post.isDeleted() && !post.getCanRevealHidden()) result.add(bubbles.get(i));
+        }
+        return result;
+    }
+
+    @Override
+    public PreparedPostBody galleryBody(MessageObject message) {
+        PreparedPostBody body = postCellDelegate.bodyFor(message);
+        if (body != null) {
+            for (PostImage image : body.getImages()) if (!image.getConcealed()) registerPhotoStarter(image);
+            for (PostImage image : body.getTablePhotos().values()) if (!image.getConcealed()) registerPhotoStarter(image);
+        }
+        return body;
+    }
+
+    @Override
+    public Post galleryPost(MessageObject message) {
+        int floor = floorOf(message);
+        return floor < 0 ? null : floors.get(floor);
+    }
+
+    @Override
+    public void galleryLocate(MessageObject message) {
+        Post post = galleryPost(message);
+        if (post != null && post.getPostNumber() != null) jumpToFloor(post.getPostNumber());
+    }
+
+    @Override public String galleryLink(MessageObject message) { return postUrl(floorOf(message)); }
+    @Override public RichCellDelegate galleryDelegate() { return postCellDelegate; }
+
+    @Override
+    public boolean galleryCanReply(MessageObject message) {
+        Post post = galleryPost(message);
+        return post != null && post.getPostNumber() != null && canReply() && !inPreviewMode
+                && !uploadingAttachment && !sendingEdit && !picks.isActive()
+                && (replyToPostNumber == null || replyToPostNumber.equals(post.getPostNumber()));
+    }
+
+    @Override
+    public void galleryAttach(MessageObject message, android.net.Uri uri, String caption, Runnable release) {
+        replyTo(floorOf(message));
+        android.widget.EditText field = composer.getEditField();
+        field.setSelection(field.length());
+        if (!caption.isEmpty()) io.github.baba983.nativedo.core.media.ReplyMarkupKt.insertReplyMarkup(field, caption);
+        attachMediaUri(uri, release);
+    }
+
     /**
      * What the composer's own state decides for the reader: the send button and our attach strip.
      * The button is the send arrow while the field has text and this client's own microphone while
@@ -6784,7 +6837,8 @@ public class TopicFragment extends BaseFragment
     public void replaceForumPhoto(MessageObject source, PostImage image, java.io.File edited) {
         int floor = floorOf(source);
         PreparedPostBody body = floor < 0 ? null : bubbleBodies.get(bubbles.indexOf(source));
-        if (container == null || composer == null || body == null || !body.getImages().contains(image)
+        if (container == null || composer == null || body == null || image.getConcealed()
+                || (!body.getImages().contains(image) && !body.getTablePhotos().containsValue(image))
                 || floor >= floors.size() || uploadingAttachment || editFloor >= 0 || sendingEdit
                 || inPreviewMode || showingCachedContent || !edited.isFile()) {
             edited.delete();
