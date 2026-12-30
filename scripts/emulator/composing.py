@@ -3,10 +3,11 @@
 import argparse
 import json
 import os
+import time
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from device import EDIT_TEXT, PACKAGE, Device, FlowError, adb, wait_for
+from device import EDIT_TEXT, PACKAGE, Device, FlowError, adb, bounds, wait_for
 from fake_site import BASE, PORT, SHORT_TOPIC, load
 from flows import go_home, open_topic, send, sign_in, type_into_field
 from main_tabs import tab
@@ -203,6 +204,37 @@ def mentions_and_editor(device, site):
     go_home(device)
 
 
+def reply_options(device):
+    topic = SHORT_TOPIC + 12
+    open_topic(device, topic)
+    type_into_field(device, "Draft")
+    time.sleep(0.7)
+    left, top, right, bottom = bounds(device.wait_part("Floor 4"))
+    y = str((top + bottom) // 2)
+    adb("shell", "input", "swipe", str(left + (right - left) * 2 // 5), y, str(left + 40), y, "350")
+    composer(device, "Draft", 4)
+    device.tap(device.wait_words("Floor 4"))
+    device.wait_words("跳到原消息", seconds=8)
+    device.tap(device.wait_words("选段引用", seconds=8))
+    time.sleep(1)
+    # TinyDroid's floating toolbar and handles are absent from the accessibility tree.
+    left, top, right, bottom = bounds(device.wait_part("Floor 4"))
+    if right - left != 720 or bottom - top != 120:
+        raise FlowError("unrecognized selection handle geometry")
+    adb("shell", "input", "swipe", str(left + 261), str(bottom), str(left + 234), str(bottom), "440")
+    time.sleep(1)
+    device.shot("reply-selection")
+    device.tap_at(left + 235, top + 2)
+    quoted = f'Draft\n\n[quote="neo, post:4, topic:{topic}"]\nFloor\n[/quote]\n\n'
+    composer(device, quoted, 4)
+    device.tap(device.wait_words("Floor 4"))
+    device.wait_words("跳到原消息", seconds=8)
+    # The strip's close button has the same description as the menu item's text.
+    device.tap(next(node for node in device.screen() if node.get("text") == "取消回复"))
+    composer(device, quoted)
+    go_home(device)
+
+
 def late_refusal(device, site):
     topic = SHORT_TOPIC + 11
     open_topic(device, topic)
@@ -241,6 +273,7 @@ def main():
         attachments(device)
         pickers(device, site)
         mentions_and_editor(device, site)
+        reply_options(device)
         draft(device, site, SHORT_TOPIC)
         late_refusal(device, site)
         new_post(device, site, True)

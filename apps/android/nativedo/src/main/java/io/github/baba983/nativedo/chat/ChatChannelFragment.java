@@ -427,20 +427,14 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
         listView = new PostListView(context);
         selection = new SiteTextSelection(this, this::messageLink, null) {
             @Override protected boolean canShowQuote() {
-                // Multi-select hides the composer without revoking permission to reply.
-                if (getSelectedCell() == null || composer == null || !canPostToChannel()
-                        || sending || hasVoiceTake() || editingMessage != null) return false;
-                MessageObject target = getSelectedCell().getMessageObject();
-                return pickableId(target) != 0;
+                return getSelectedCell() != null && canQuoteMessage(getSelectedCell().getMessageObject());
             }
 
             @Override protected void onQuoteClick(MessageObject message, int start, int end, CharSequence text) {
                 if (!canShowQuote() || android.text.TextUtils.isEmpty(text)) return;
-                int cursor = Math.max(0, composer.getCursorPosition());
-                String quote = (cursor == 0 ? "" : "\n\n") + "> " + text.toString().replace("\n", "\n> ") + "\n\n";
                 clear(true);
                 picks.clear();
-                composer.replaceWithText(cursor, 0, quote, true);
+                SiteTextSelection.insertQuote(composer, "> " + text.toString().replace("\n", "\n> "));
                 replyTo(message);
             }
         };
@@ -658,7 +652,7 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
         contentView.addView(actionBar);
         applyListPadding();
 
-        replyPanel = new DiscourseReplyPanel(composer, resourceProvider, () -> {
+        replyPanel = new DiscourseReplyPanel(this, composer, resourceProvider, () -> {
             clearReplyTarget();
             saveDraft();
         });
@@ -2642,13 +2636,41 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
         AndroidUtilities.showKeyboard(composer.getEditField());
     }
 
+    // Multi-select hides the composer without revoking permission to reply.
+    private boolean canQuoteMessage(MessageObject source) {
+        return composer != null && canPostToChannel() && !sending && !hasVoiceTake()
+                && editingMessage == null && pickableId(source) != 0;
+    }
+
     private void bindReplyTarget() {
         if (replyTargetId == null || replyPanel == null) return;
         long id = replyTargetId;
         int index = indexOfMessage(id);
         ChatMessage target = index < 0 ? null : chatMessages.get(index);
         String who = target == null || target.getUser() == null ? "消息" : target.getUser().getUsername();
-        replyPanel.show("回复 " + who, target == null ? "#" + id : excerptOf(target), () -> jumpToMessage(id));
+        replyPanel.show("回复 " + who, target == null ? "#" + id : excerptOf(target), () -> jumpToMessage(id), () -> {
+            int at = indexOfMessage(id);
+            if (at < 0 || selection.isInSelectionMode()) return null;
+            MessageObject source = bubbles.get(at);
+            if (!canQuoteMessage(source) || !SiteTextSelection.hasText(source)) return null;
+            return () -> selection.selectForQuote(messagePosition(at), source, cell -> startTextSelection(cell, source));
+        });
+    }
+
+    private void startTextSelection(ChatMessageCell cell, MessageObject object) {
+        if (cell.getMessageObject() != object || !bubbles.contains(object)) return;
+        // A folded quote's hidden lines would be highlighted over the rows below it.
+        if (DiscourseRows.unfoldQuotes(object, users)) {
+            boolean pinnedBottom = cell.isPinnedBottom();
+            boolean pinnedTop = cell.isPinnedTop();
+            cell.forceResetMessageObject();
+            cell.setMessageObject(object, null, pinnedBottom, pinnedTop, false);
+            object.richLayout.attach(cell);
+            cell.requestLayout();
+        }
+        cell.post(() -> {
+            if (cell.getMessageObject() == object) selection.selectVisibleText(cell);
+        });
     }
 
     private void jumpToMessage(long id) {
@@ -3732,21 +3754,8 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
                         showTextCopied();
                     }
                 }));
-                actions.add(action(org.telegram.messenger.R.drawable.msg_select, "选择文本", () -> {
-                    if (cell.getMessageObject() != object || !bubbles.contains(object)) return;
-                    // A folded quote's hidden lines would be highlighted over the rows below it.
-                    if (io.github.baba983.nativedo.topic.DiscourseRows.unfoldQuotes(object, users)) {
-                        boolean pinnedBottom = cell.isPinnedBottom();
-                        boolean pinnedTop = cell.isPinnedTop();
-                        cell.forceResetMessageObject();
-                        cell.setMessageObject(object, null, pinnedBottom, pinnedTop, false);
-                        object.richLayout.attach(cell);
-                        cell.requestLayout();
-                    }
-                    cell.post(() -> {
-                        if (cell.getMessageObject() == object) selection.selectVisibleText(cell);
-                    });
-                }));
+                actions.add(action(org.telegram.messenger.R.drawable.msg_select, "选择文本",
+                        () -> startTextSelection(cell, object)));
             }
             String link = messageLink(object);
             if (link != null) {

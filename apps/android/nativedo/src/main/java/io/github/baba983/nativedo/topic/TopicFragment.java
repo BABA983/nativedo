@@ -1439,14 +1439,12 @@ public class TopicFragment extends BaseFragment
                 Post post = floors.get(floor);
                 String author = post.getAuthorUsername();
                 if (author == null) author = "";
-                int cursor = Math.max(0, composer.getCursorPosition());
-                String prefix = cursor == 0 ? "" : "\n\n";
                 // Literal BBCode in the selection must not terminate the new quote.
                 String body = text.toString().replaceAll("(?i)\\[(?=/?quote(?:=|\\]))", "&#91;");
-                String quote = prefix + "[quote=\"" + author + ", post:" + post.getPostNumber()
-                        + ", topic:" + topicId + "\"]\n" + body + "\n[/quote]\n\n";
+                String quote = "[quote=\"" + author + ", post:" + post.getPostNumber()
+                        + ", topic:" + topicId + "\"]\n" + body + "\n[/quote]";
                 picks.clear();
-                composer.replaceWithText(cursor, 0, quote, true);
+                SiteTextSelection.insertQuote(composer, quote);
                 replyTo(floor);
             }
         };
@@ -6549,7 +6547,7 @@ public class TopicFragment extends BaseFragment
     /** Creates the reply strip on first use, so a screen that never replies adds no extra view. */
     private void ensureReplyPanel() {
         if (replyPanel == null && composer != null) {
-            replyPanel = new DiscourseReplyPanel(composer, resourceProvider, () -> {
+            replyPanel = new DiscourseReplyPanel(this, composer, resourceProvider, () -> {
                 if (editFloor >= 0) {
                     // The strip is the edit's own close button while an edit is open: the reader's
                     // reply comes back exactly as it was.
@@ -6572,7 +6570,21 @@ public class TopicFragment extends BaseFragment
         if (replyPanel == null) {
             return;
         }
-        replyPanel.show(replyName(target), cookedPlainText(target), () -> jumpToFloor(number));
+        replyPanel.show(replyName(target), cookedPlainText(target), () -> jumpToFloor(number),
+                () -> quoteAction(number));
+    }
+
+    private Runnable quoteAction(int number) {
+        if (!canReply() || textSelectionHelper.isInSelectionMode()) return null;
+        int floor = floorIndexForNumber(number);
+        if (floor < 0) return null;
+        for (int i = bubbleFloors.indexOf(floor); i >= 0 && i < bubbles.size() && bubbleFloors.get(i) == floor; i++) {
+            MessageObject source = bubbles.get(i);
+            if (!isDividerRow(i) && SiteTextSelection.hasText(source)) {
+                return () -> textSelectionHelper.selectForQuote(bubbles.indexOf(source), source, this::startTextSelection);
+            }
+        }
+        return null;
     }
 
     /**
@@ -6644,7 +6656,7 @@ public class TopicFragment extends BaseFragment
         if (replyPanel == null || container == null) {
             return;
         }
-        replyPanel.show("回复 #" + number, "", () -> jumpToFloor(number));
+        replyPanel.show("回复 #" + number, "", () -> jumpToFloor(number), () -> quoteAction(number));
         final int generation = bindGeneration;
         final int targetNumber = number;
         DiscourseLoader.INSTANCE.resolvePost(container, topicId, targetNumber, resolved -> {
@@ -6652,7 +6664,7 @@ public class TopicFragment extends BaseFragment
                 return kotlin.Unit.INSTANCE;
             }
             Integer current = replyToPostNumber;
-            if (current == null || current != targetNumber) {
+            if (current == null || current != targetNumber || editFloor >= 0) {
                 // The reader cancelled or retargeted the strip while this was in flight.
                 return kotlin.Unit.INSTANCE;
             }

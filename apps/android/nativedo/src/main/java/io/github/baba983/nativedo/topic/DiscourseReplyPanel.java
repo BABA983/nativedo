@@ -12,11 +12,16 @@ import android.view.View;
 import android.widget.ImageView;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.R;
+import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.ChatActivityEnterTopView;
 import org.telegram.ui.Components.ChatActivityEnterView;
 import org.telegram.ui.Components.ChatReplyContainer;
+import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.LayoutHelper;
+
+import java.util.function.Supplier;
 
 /**
  * The native reply panel ChatActivity puts over its composer, hosted on this screen's composer.
@@ -38,12 +43,14 @@ public final class DiscourseReplyPanel {
     private final ChatActivityEnterTopView topView;
     private final ChatReplyContainer reply;
     private final ImageView close;
-    private Runnable jumpAction;
-    private Runnable cancelAction;
+    private final BaseFragment owner;
+    private final Runnable cancelAction;
+    private ItemOptions options;
     private Boolean showingEdit;
 
-    public DiscourseReplyPanel(ChatActivityEnterView composer, Theme.ResourcesProvider resourcesProvider,
+    public DiscourseReplyPanel(BaseFragment owner, ChatActivityEnterView composer, Theme.ResourcesProvider resourcesProvider,
             Runnable cancelAction) {
+        this.owner = owner;
         this.composer = composer;
         this.cancelAction = cancelAction;
         Context context = composer.getContext();
@@ -54,13 +61,7 @@ public final class DiscourseReplyPanel {
                 LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT,
                 Gravity.NO_GRAVITY, 0, 0, 52, 0));
 
-        // The strip's own action: upstream scrolls to the message it answers. Here the screen's jump
-        // is what it runs.
-        reply.setOnClickListener(v -> {
-            if (jumpAction != null) {
-                jumpAction.run();
-            }
-        });
+        for (ChatReplyContainer.Layout layout : reply.layouts) layout.objHint.setVisibility(View.GONE);
 
         close = new ImageView(context);
         close.setColorFilter(new PorterDuffColorFilter(
@@ -77,9 +78,19 @@ public final class DiscourseReplyPanel {
         composer.addTopView(topView, 48);
     }
 
-    /** Shows the strip for a post the reader is answering; a tap on it runs [onJump]. */
-    public void show(CharSequence name, CharSequence text, Runnable onJump) {
-        show(name, text, onJump, false);
+    /** Resolve the selectable bubble on tap: a restored draft can outlive the loaded window. */
+    public void show(CharSequence name, CharSequence text, Runnable onJump, Supplier<Runnable> quote) {
+        show(name, text, () -> {
+            Runnable select = quote.get();
+            ItemOptions menu = ItemOptions.makeOptions(owner, reply);
+            options = menu;
+            menu.setOnDismiss(() -> {
+                if (options == menu) options = null;
+            }).addIf(select != null, R.drawable.menu_quote_specific, "选段引用", select)
+                    .add(R.drawable.msg_viewintopic, "跳到原消息", onJump)
+                    .add(R.drawable.msg_cancel, CANCEL_REPLY, this::cancel)
+                    .show();
+        }, false);
     }
 
     /**
@@ -96,14 +107,16 @@ public final class DiscourseReplyPanel {
         show(label, excerpt, onJump, true);
     }
 
-    private void show(CharSequence name, CharSequence text, Runnable onJump, boolean editing) {
+    private void show(CharSequence name, CharSequence text, Runnable onTap, boolean editing) {
+        if (options != null) options.dismiss();
+        options = null;
         if (showingEdit != null && showingEdit != editing) {
             reply.switchLayouts();
         }
         showingEdit = editing;
-        jumpAction = onJump;
+        reply.setOnClickListener(onTap == null ? null : v -> onTap.run());
         close.setContentDescription(editing ? CANCEL_EDIT : CANCEL_REPLY);
-        reply.setClickable(onJump != null);
+        reply.setClickable(onTap != null);
         reply.current().icon.setImageResource(editing
                 ? org.telegram.messenger.R.drawable.group_edit : org.telegram.messenger.R.drawable.ic_ab_reply);
         reply.current().name.setText(name);
@@ -114,7 +127,9 @@ public final class DiscourseReplyPanel {
     /** Puts the strip away without telling the screen; the caller owns the reply target's store. */
     public void hide() {
         showingEdit = null;
-        jumpAction = null;
+        if (options != null) options.dismiss();
+        options = null;
+        reply.setOnClickListener(null);
         composer.hideTopView(true);
     }
 
