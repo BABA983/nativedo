@@ -1812,9 +1812,36 @@ public final class NativeDoHooks {
         title.setClickable(false);
     }
 
-    private static boolean galleryCanPaint(org.telegram.ui.PhotoViewer.PageBlocksAdapter adapter, int index) {
-        return !adapter.isVideo(index) && !adapter.isHardwarePlayer(index)
-                && ((GalleryActions) adapter).canPaint(index);
+    private static boolean galleryImage(org.telegram.ui.PhotoViewer.PageBlocksAdapter adapter, int index) {
+        return !adapter.isVideo(index) && !adapter.isHardwarePlayer(index);
+    }
+
+    /** Use PhotoViewer's visibility map so animations, title padding and the next open agree. */
+    public interface GalleryItemVisibility {
+        void set(android.view.View item, boolean visible, boolean animated);
+    }
+
+    public static void galleryMenu(org.telegram.ui.PhotoViewer.PageBlocksAdapter adapter, int index,
+            GalleryItemVisibility visibility, boolean animated, android.view.View edit, android.view.View share,
+            org.telegram.ui.ActionBar.ActionBarMenuItem menu, android.view.View save, android.view.View gap, int locate) {
+        if (!(adapter instanceof GalleryActions actions)) return;
+        boolean image = galleryImage(adapter, index);
+        visibility.set(edit, image && actions.canPaint(index), animated);
+        visibility.set(share, image, animated);
+        share.setContentDescription(org.telegram.messenger.LocaleController.getString(org.telegram.messenger.R.string.ShareFile));
+        save.setVisibility(image ? android.view.View.VISIBLE : android.view.View.GONE);
+        gap.setVisibility(save.getVisibility());
+        ((org.telegram.ui.ActionBar.ActionBarMenuSubItem) menu.getSubItem(locate)).setText("定位到原帖");
+        menu.showSubItem(locate);
+        menu.checkHideMenuItem();
+    }
+
+    public static void resetGalleryMenu(org.telegram.ui.PhotoViewer.PageBlocksAdapter adapter,
+            android.view.View share, org.telegram.ui.ActionBar.ActionBarMenuItem menu, int locate) {
+        if (!(adapter instanceof GalleryActions)) return;
+        share.setContentDescription(org.telegram.messenger.LocaleController.getString(org.telegram.messenger.R.string.Forward));
+        ((org.telegram.ui.ActionBar.ActionBarMenuSubItem) menu.getSubItem(locate)).setText(
+                org.telegram.messenger.LocaleController.getString(org.telegram.messenger.R.string.ShowInChat));
     }
 
     /** Consume even a stale click: these ids otherwise enter Telegram's message actions. */
@@ -1823,14 +1850,16 @@ public final class NativeDoHooks {
         if (!(adapter instanceof GalleryActions actions)
                 || (id != paint && id != share && id != save && id != locate)) return false;
         if (!active || index < 0 || index >= adapter.getItemsCount()) return true;
-        if (id == paint) {
-            if (galleryCanPaint(adapter, index)) actions.paint(index);
+        if (id == locate) {
+            actions.locate(index);
+        } else if (!galleryImage(adapter, index)) {
+            return true;
+        } else if (id == paint) {
+            if (actions.canPaint(index)) actions.paint(index);
         } else if (id == share) {
             actions.share(index);
-        } else if (id == save) {
-            actions.save(index);
         } else {
-            actions.locate(index);
+            actions.save(index);
         }
         return true;
     }
