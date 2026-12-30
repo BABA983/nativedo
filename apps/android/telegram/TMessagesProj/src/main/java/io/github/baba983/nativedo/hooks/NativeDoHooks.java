@@ -1791,6 +1791,27 @@ public final class NativeDoHooks {
         void profile(int index);
     }
 
+    public static CharSequence galleryTitle(org.telegram.ui.PhotoViewer.PageBlocksAdapter adapter, int index,
+            CharSequence fallback, android.view.View title, java.util.function.Consumer<CharSequence> subtitle,
+            java.util.function.IntSupplier activeIndex) {
+        if (!(adapter instanceof GalleryActions actions)) return fallback;
+        int date = actions.date(index);
+        subtitle.accept(date > 0 ? org.telegram.messenger.LocaleController.formatDateAudio(date, false) : null);
+        String author = actions.author(index);
+        boolean named = !android.text.TextUtils.isEmpty(author);
+        title.setOnClickListener(named ? v -> {
+            if (activeIndex.getAsInt() == index && index < adapter.getItemsCount()) actions.profile(index);
+        } : null);
+        title.setClickable(named);
+        return named ? author : fallback == null ? "" : fallback;
+    }
+
+    public static void clearGalleryTitle(org.telegram.ui.PhotoViewer.PageBlocksAdapter adapter, android.view.View title) {
+        if (!(adapter instanceof GalleryActions)) return;
+        title.setOnClickListener(null);
+        title.setClickable(false);
+    }
+
     private static boolean galleryCanPaint(org.telegram.ui.PhotoViewer.PageBlocksAdapter adapter, int index) {
         return !adapter.isVideo(index) && !adapter.isHardwarePlayer(index)
                 && ((GalleryActions) adapter).canPaint(index);

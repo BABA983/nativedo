@@ -15346,6 +15346,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
             }
             groupedPhotosListView.fillList();
             pageBlocksAdapter.updateSlideshowCell(pageBlock);
+            title = io.github.baba983.nativedo.hooks.NativeDoHooks.galleryTitle(pageBlocksAdapter, index, title, actionBarContainer.titleTextView[0], text -> actionBarContainer.setSubtitle(text, animated), () -> isVisible && animationInProgress == 0 && currentIndex == switchingToIndex ? currentIndex : -1);
         } else {
             menuItem.hideSubItem(gallery_menu_translate);
             menuItem.hideSubItem(gallery_menu_hide_translation);
@@ -18898,6 +18899,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         }
         placeProvider = null;
         selectedPhotosAdapter.notifyDataSetChanged();
+        io.github.baba983.nativedo.hooks.NativeDoHooks.clearGalleryTitle(pageBlocksAdapter, actionBarContainer.titleTextView[0]);
         pageBlocksAdapter = null;
         disableShowCheck = false;
         shownControlsByEnd = false;
