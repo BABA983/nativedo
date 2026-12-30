@@ -21,6 +21,7 @@ import java.util.List;
  */
 public abstract class RowsAdapter extends RecyclerListView.SelectionAdapter {
 
+    private static final Object AVATAR = new Object();
     private RecyclerListView list;
     private DialogsItemAnimator animator;
     private RecyclerItemsEnterAnimator entrance;
@@ -44,7 +45,22 @@ public abstract class RowsAdapter extends RecyclerListView.SelectionAdapter {
         super.onAttachedToRecyclerView(recyclerView);
         list = (RecyclerListView) recyclerView;
         list.setItemAnimator(null);
-        animator = new DialogsItemAnimator(list);
+        animator = new DialogsItemAnimator(list) {
+            @Override
+            public boolean canReuseUpdatedViewHolder(RecyclerView.ViewHolder holder, List<Object> payloads) {
+                return payloads.contains(AVATAR) || super.canReuseUpdatedViewHolder(holder, payloads);
+            }
+
+            @Override
+            public boolean animateChange(RecyclerView.ViewHolder oldHolder, RecyclerView.ViewHolder newHolder,
+                                         ItemHolderInfo info, int fromX, int fromY, int toX, int toY) {
+                // Like DefaultItemAnimator: RecyclerView expects only one finish for a reused holder.
+                if (oldHolder == newHolder) {
+                    return animateMove(oldHolder, info, fromX, fromY, toX, toY);
+                }
+                return super.animateChange(oldHolder, newHolder, info, fromX, fromY, toX, toY);
+            }
+        };
         topScroll = new RecyclerAnimationScrollHelper(list, (LinearLayoutManager) list.getLayoutManager());
         topScroll.forceUseStableId = true;
         topScroll.isDialogs = true;
@@ -140,11 +156,8 @@ public abstract class RowsAdapter extends RecyclerListView.SelectionAdapter {
         if (list == null || position < 0) {
             return;
         }
-        // The animator would fade the whole row over itself.
-        if (!animator.isRunning()) {
-            list.setItemAnimator(null);
-        }
-        notifyItemChanged(position);
+        // Rebind the incoming cell without fading the whole row again.
+        notifyItemChanged(position, AVATAR);
     }
 
     /** Back to the first row in one short slide, however far down the reader is. */
