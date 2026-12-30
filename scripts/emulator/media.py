@@ -129,6 +129,17 @@ def photos(device, site):
     device.wait_part('River', seconds=8)
     wait_for('next post photo', lambda: full_width(COVER), 12)
     device.shot('next-photo')
+    # Starting paint must keep the current photo onscreen, including during the toolbar animation.
+    device.tap(device.wait_words('图片编辑器'))
+    until = time.monotonic() + 1
+    while time.monotonic() < until:
+        if not full_width(COVER):
+            raise FlowError('photo disappeared while entering paint mode')
+    device.wait_words('绘制', seconds=8)
+    device.shot('paint')
+    adb('shell', 'input', 'keyevent', '4')
+    device.wait_words('River', seconds=8)
+    wait_for('same gallery photo after cancel', lambda: full_width(COVER), 8)
     # A clickable full-width author title used to intercept the middle of the toolbar buttons.
     device.tap(device.wait_words('分享'))
     device.wait_words('分享消息链接', seconds=8)

@@ -98,17 +98,14 @@ abstract class ForumGallery(private val owner: BaseFragment) : NativeDoHooks.Gal
         return image.extension != "gif" && screen?.galleryCanReply(source) == true
     }
 
-    override fun paint(index: Int) {
+    override fun paint(index: Int, ready: java.util.function.Consumer<NativeDoHooks.LocalPhotoProvider>) {
         val source = message(index) ?: return
         val image = image(index) ?: return
         val file = original(image) ?: return notice("请先下载原图")
-        if (!canPaint(index)) return
-        close {
-            val post = post(source) ?: return@close
-            val replaceable = owner is TopicFragment && post.yours && post.canEdit
-            ForumPhotoEditor.open(owner, file, replaceable) { edited, caption, replace ->
-                if (edited != file) confirm(source, image, edited, caption.orEmpty(), replace)
-            }
+        val post = post(source) ?: return
+        val replaceable = owner is TopicFragment && post.yours && post.canEdit
+        ForumPhotoEditor.prepare(owner, file, replaceable, ready) { edited, caption, replace ->
+            if (edited != file) confirm(source, image, edited, caption.orEmpty(), replace)
         }
     }
 

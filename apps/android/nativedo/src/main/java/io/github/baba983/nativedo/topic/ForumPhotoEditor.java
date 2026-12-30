@@ -16,7 +16,7 @@ import org.telegram.ui.PhotoViewer;
 
 import java.io.File;
 import java.io.IOException;
-import java.util.Collections;
+import java.util.function.Consumer;
 
 import io.github.baba983.nativedo.hooks.NativeDoHooks;
 
@@ -31,7 +31,6 @@ public final class ForumPhotoEditor extends NativeDoHooks.LocalPhotoProvider {
     private final Activity activity;
     private final boolean canReplace;
     private final Callback callback;
-    private PhotoEntry entry;
     private String caption;
 
     private ForumPhotoEditor(BaseFragment owner, boolean canReplace, Callback callback) {
@@ -41,12 +40,16 @@ public final class ForumPhotoEditor extends NativeDoHooks.LocalPhotoProvider {
         this.callback = callback;
     }
 
-    public static void open(BaseFragment owner, File original, boolean canReplace, Callback callback) {
+    public static void prepare(BaseFragment owner, File original, boolean canReplace,
+                               Consumer<NativeDoHooks.LocalPhotoProvider> ready, Callback callback) {
         ForumPhotoEditor editor = new ForumPhotoEditor(owner, canReplace, callback);
-        if (!editor.active() || PhotoViewer.getInstance().isVisibleOrAnimating()) return;
+        if (!editor.active()) return;
         Utilities.globalQueue.postRunnable(() -> {
             editor.entry = workingCopy(original, editor.activity.getCacheDir());
-            AndroidUtilities.runOnUIThread(editor::preview);
+            AndroidUtilities.runOnUIThread(() -> {
+                if (editor.entry != null) ready.accept(editor);
+                else if (editor.active()) BulletinFactory.of(owner).createErrorBulletin("无法编辑这张图片").show();
+            });
         });
     }
 
@@ -77,28 +80,10 @@ public final class ForumPhotoEditor extends NativeDoHooks.LocalPhotoProvider {
         return null;
     }
 
-    private void preview() {
-        if (entry == null) {
-            if (active()) BulletinFactory.of(owner).createErrorBulletin("无法编辑这张图片").show();
-            return;
-        }
-        PhotoViewer viewer = PhotoViewer.getInstance();
-        if (active() && !viewer.isVisibleOrAnimating()) {
-            viewer.setParentActivity(activity, owner.getResourceProvider());
-            // Type 2 is the upstream single-capture editor, without a gallery selection counter.
-            if (viewer.openPhotoForSelect(Collections.singletonList(entry), 0, 2, false, this, null)) return;
-        }
-        entry.deleteAll();
-    }
-
     @Override public CharSequence getTitleFor(int index) { return "编辑图片副本"; }
     @Override public boolean isPhotoChecked(int index) { return true; }
     @Override public boolean canCaptureMorePhotos() { return false; }
     @Override public boolean allowSendingSubmenu() { return false; }
-
-    @Override public void onOpen() {
-        if (active()) PhotoViewer.getInstance().switchToEditMode(PhotoViewer.EDIT_MODE_PAINT);
-    }
 
     @Override
     public void sendButtonPressed(int index, VideoEditedInfo video, boolean notify, int date, int repeat, boolean document) {
