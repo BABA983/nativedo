@@ -1870,6 +1870,8 @@ public final class NativeDoHooks {
             org.telegram.ui.ActionBar.ActionBarMenuItem menu, android.view.View save, android.view.View gap, int locate) {
         if (!(adapter instanceof GalleryActions actions)) return;
         boolean image = galleryImage(adapter, index);
+        // ActionBar adds its menu behind the full-width title. Text padding does not limit hits.
+        ((android.view.View) menu.getParent()).setTranslationZ(1f);
         visibility.set(edit, image && actions.canPaint(index), animated);
         visibility.set(share, image, animated);
         share.setContentDescription(org.telegram.messenger.LocaleController.getString(org.telegram.messenger.R.string.ShareFile));
@@ -1883,6 +1885,7 @@ public final class NativeDoHooks {
     public static void resetGalleryMenu(org.telegram.ui.PhotoViewer.PageBlocksAdapter adapter,
             android.view.View share, org.telegram.ui.ActionBar.ActionBarMenuItem menu, int locate) {
         if (!(adapter instanceof GalleryActions)) return;
+        ((android.view.View) menu.getParent()).setTranslationZ(0f);
         share.setContentDescription(org.telegram.messenger.LocaleController.getString(org.telegram.messenger.R.string.Forward));
         ((org.telegram.ui.ActionBar.ActionBarMenuSubItem) menu.getSubItem(locate)).setText(
                 org.telegram.messenger.LocaleController.getString(org.telegram.messenger.R.string.ShowInChat));
