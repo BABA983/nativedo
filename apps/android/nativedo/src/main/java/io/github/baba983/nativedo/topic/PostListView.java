@@ -686,9 +686,10 @@ public class PostListView extends RecyclerListView {
         // ChatMessageCell suppresses the entire slide for articles that would run off screen.
         // Use the avatar slot for its checkbox instead, following the visible end of a tall post.
         int slide = AndroidUtilities.dp(35);
+        // The shared drawable's current bounds can belong to a neighbour during scrolling.
         if (picking && cell.isCheckBoxVisible() && cell.getCheckBoxTranslation() == 0
                 && cell.getMessageObject() != null && cell.getMessageObject().type == MessageObject.TYPE_ARTICLE
-                && cell.getCurrentBackgroundRight() + slide > cell.getWidth() && cell.getCurrentBackgroundLeft() >= slide) {
+                && cell.getBackgroundDrawableRight() + slide > cell.getWidth() && cell.getBackgroundDrawableLeft() >= slide) {
             float bottom = cell.getY() + cell.getPaddingTop() + cell.getBackgroundDrawableBottom();
             float limit = Math.max(cell.getY() + slide, getHeight() - getPaddingBottom());
             canvas.save();

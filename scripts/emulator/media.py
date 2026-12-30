@@ -214,6 +214,13 @@ def wide_selection(device):
     if not painted(ORIGINAL, 100000):
         raise FlowError('selection clipped or shrank the wide photo')
     device.shot('wide-selection')
+    device.swipe(985, 370, 750)
+    device.wait_words('已选 1 条', seconds=5)
+    # A single frame during the fling can still show the check before a neighbour redraws.
+    time.sleep(0.5)
+    if not painted(bytes.fromhex('5e c2 45'), 800):
+        raise FlowError('selection check disappeared in the middle of the post')
+    device.shot('wide-selection-scrolled')
     device.key('4')
     device.wait_words('输入内容')
 
