@@ -69,15 +69,18 @@ class ArticleReaderHostTest {
     @Test fun chartLinksUseTheOriginalsAndOmitFileDetails() = checkReader("""
         <div class="lightbox-wrapper"><a class="lightbox" href="/uploads/chart.png">
         <img src="/small.png" alt="image"><div class="meta">2770×1400 232 KB</div></a></div>
+        <details><summary>Fold</summary><img src="/private.png" alt="private caption"></details>
+        <a class="lightbox" href="/private2.png"><img data-spoiler="1" src="/tiny.png" alt="private preview"></a>
+        <p><img src="/uploads/inline.png" alt="Inline"><img class="emoji" src="/emoji.png" alt=":sun:"></p>
         <div class="lightbox-wrapper"><a class="lightbox" href="/uploads/chart2.png">
         <img src="/small2.png" alt="八月访问量"></a><div class="meta">八月访问量 232 KB</div></div>
     """) { layout ->
-        assertFalse(listOf("image", "2770", "232 KB").any { it in layout.joinedText })
+        assertFalse(listOf("image", "2770", "232 KB", "private").any { it in layout.joinedText })
         assertEquals(1, Regex("八月访问量").findAll(layout.joinedText).count())
         val links = layout.textBlocks.mapNotNull { it.layout.text as? Spanned }.flatMap {
             it.getSpans(0, it.length, URLSpan::class.java).map { link -> android.net.Uri.parse(link.url).path }
         }
-        assertEquals(listOf("/uploads/chart.png", "/uploads/chart2.png"), links)
+        assertEquals(listOf("/uploads/chart.png", "/uploads/inline.png", "/uploads/chart2.png"), links)
     }
 
     @Test fun datesCodeAndFormulaSurviveCleaningWithoutDisclosingHiddenText() = checkReader("""

@@ -686,17 +686,18 @@ object DiscourseImageBridge {
         media.parents().any { it.normalName() == "spoiler" || it.hasAttr("hidden") ||
             (it.normalName() == "details" && !it.hasAttr("open")) }
 
-    private fun postImage(image: Element, baseUrl: String): PostImage? {
+    internal fun postImage(image: Element, baseUrl: String, reader: Boolean = false): PostImage? {
         val classes = image.className().split(' ')
         if (classes.contains("emoji") || classes.contains("avatar")) {
             return null
         }
-        val width = image.attr("width").toIntOrNull() ?: 0
-        val height = image.attr("height").toIntOrNull() ?: 0
+        val width = image.attr("width").toIntOrNull() ?: if (reader) MAX_PHOTO_SIDE else 0
+        val height = image.attr("height").toIntOrNull() ?: if (reader) width else 0
         if (width <= 0 || (width < MIN_MEDIA_WIDTH && image.closest("a.lightbox") == null)) {
             return null
         }
         val url = originalSource(image, baseUrl) ?: return null
+        if (reader && url.toHttpUrlOrNull() == null) return null
         // Discourse writes a lightbox as a small, optimized picture (`src`) beside the original
         // (`data-download-href`). The original is what the cell draws and the viewer opens; the
         // smaller one is a preview the reader can look at while the original is still arriving.
@@ -708,7 +709,7 @@ object DiscourseImageBridge {
             width = width,
             height = height.coerceAtLeast(1),
             extension = extensionOf(url),
-            previewUrl = preview,
+            previewUrl = if (reader) null else preview,
             concealed = concealed(image),
         )
     }

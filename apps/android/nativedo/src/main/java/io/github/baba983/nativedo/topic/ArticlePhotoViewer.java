@@ -61,6 +61,22 @@ public final class ArticlePhotoViewer {
         show(fragment, message, null, photo, null, null, true);
     }
 
+    // Reader links have no ChatMessageCell or media layout to enumerate or scroll on close.
+    static void openReader(ArticleReader reader, MessageObject source, List<PostImage> images, int index) {
+        if (index < 0 || index >= images.size() || source.messageOwner.rich_message == null) return;
+        BlocksAdapter adapter = new BlocksAdapter(reader, null, null);
+        for (PostImage image : images) {
+            if (image.getConcealed()) return;
+            adapter.blocks.add(tablePhoto(source, DiscourseImageBridge.INSTANCE.photoOf(image)));
+            adapter.messages.add(source);
+        }
+        groupMedia(source, adapter.blocks);
+        adapter.current = adapter.initial = index;
+        PhotoViewer viewer = PhotoViewer.getInstance();
+        viewer.setParentActivity(reader.getParentActivity(), reader.getResourceProvider());
+        viewer.openPhoto(index, adapter, new SourceProvider(adapter, null));
+    }
+
     public static void openPhoto(BaseFragment owner, MessageObject source, PostImage image, RecyclerListView list) {
         if (image == null || image.getConcealed()) return;
         show(owner, source, null, DiscourseImageBridge.INSTANCE.photoOf(image), list, null, false);

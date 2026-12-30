@@ -64,7 +64,7 @@ class ArticleReader private constructor(
     private val positionKey: String?,
     private val actions: List<Pair<String, Runnable?>>,
     private val fragments: ReaderFragments? = null,
-) : BaseFragment() {
+) : BaseFragment(), ForumGallery.Reader {
     companion object {
         private const val FIND = 101
         private const val SITE = 102
@@ -73,7 +73,7 @@ class ArticleReader private constructor(
         private const val MAX_SIZE = 26
         private const val STEPS = MAX_SIZE - MIN_SIZE
 
-        @JvmStatic fun canRead(post: Post?): Boolean = post != null && post.postNumber == 1 && !post.isDeleted &&
+        @JvmStatic fun canRead(post: Post?): Boolean = post != null && post.postNumber == 1 && !post.isDeleted && !post.canRevealHidden &&
             post.cookedHtml.length >= 500 && Jsoup.parseBodyFragment(post.cookedHtml).text().length >= 500
 
         @JvmStatic fun open(
@@ -86,7 +86,7 @@ class ArticleReader private constructor(
             val html = DiscoursePostBody.segments(post.cookedHtml).joinToString("") {
                 if (it.isPoll) "<p>［投票 · 请返回主题参与］</p>" else it.html
             }
-            val fragments = ReaderFragments(topic.id, container.baseUrl)
+            val fragments = ReaderFragments(topic.id, container.baseUrl, post, (host as? ForumGallery.Host)?.galleryDelegate())
             host.presentFragment(ArticleReader(
                 topic.title, page(post, topic.id, container.baseUrl, html, fragments),
                 "${container.baseUrl}|$account|${topic.id}|${post.id}",
@@ -110,7 +110,10 @@ class ArticleReader private constructor(
             val draftPreview = fragments == null
             val doc = Jsoup.parseBodyFragment(html, base)
             // Stripping a spoiler's wrapper must not silently disclose it, including to TalkBack.
-            for (hidden in doc.select("spoiler, [data-spoiler], [hidden]")) hidden.replaceWith(TextNode("［隐藏内容］"))
+            for (hidden in doc.select("spoiler, .spoiler, [data-spoiler], [hidden]")) {
+                if (hidden.ownerDocument() == null) continue
+                (hidden.closest("a.lightbox") ?: hidden).replaceWith(TextNode("［隐藏内容］"))
+            }
             // The shared editor keeps image markup as a literal bang followed by a link.
             if (draftPreview) for (link in doc.select("a")) {
                 val prefix = link.previousSibling() as? TextNode ?: continue
@@ -123,15 +126,30 @@ class ArticleReader private constructor(
             // Resolve bare fragments against this post, not the site's home page. Telegram's
             // own # handler requires a ChatMessageCell and would otherwise consume the tap.
             for (link in doc.select("a[href^=#]")) link.attr("href", "/t/$topicId${link.attr("href")}")
+            val images = mutableListOf<PostImage>()
             if (!draftPreview) {
+                doc.select("[data-reader-photo]").removeAttr("data-reader-photo")
                 doc.select(".lightbox-wrapper .meta, a.lightbox .meta").remove()
                 val generic = Regex("(?i)image|图片|.*\\.(?:png|jpe?g|webp|gif|avif|svg)")
-                for ((index, link) in doc.select("a.lightbox").withIndex()) {
-                    val image = link.selectFirst("img") ?: continue
-                    val source = DiscourseImageBridge.originalSource(image, base) ?: continue
+                for (image in doc.select("img")) {
+                    if (image.ownerDocument() == null) continue
+                    val lightbox = image.closest("a.lightbox")
+                    if (image.closest("details:not([open])") != null) {
+                        (lightbox ?: image).replaceWith(TextNode("［隐藏图片］"))
+                        continue
+                    }
+                    val photo = DiscourseImageBridge.postImage(image, base, reader = true) ?: continue
+                    if (photo.concealed) continue
+                    val link = lightbox ?: Element("a")
                     val caption = sequenceOf(image.attr("alt"), link.attr("title"), image.attr("title"))
                         .map { it.trim() }.firstOrNull { it.isNotEmpty() && !generic.matches(it) }
-                    link.attr("href", source).text("［${caption ?: "图 ${index + 1}"} · 查看原图］")
+                    if (lightbox == null) {
+                        val destination = image.closest("a")
+                        if (destination == null) image.replaceWith(link) else destination.after(link)
+                    }
+                    link.attr("data-reader-photo", images.size.toString()).attr("href", photo.url)
+                        .text("［${caption ?: "图 ${images.size + 1}"} · 查看原图］")
+                    images += photo
                 }
             }
             for (image in doc.select("img")) image.replaceWith(TextNode(image.attr("alt").ifBlank { "［图片］" }))
@@ -173,12 +191,12 @@ class ArticleReader private constructor(
                 .addAttributes("li", "data-checkbox", "data-checked")
                 .addAttributes("td", "colspan", "rowspan", "align", "valign")
                 .addAttributes("th", "colspan", "rowspan", "align", "valign")
-            if (!draftPreview) allowed.addAttributes(":all", "id").addAttributes("a", "name")
+            if (!draftPreview) allowed.addAttributes(":all", "id").addAttributes("a", "name", "data-reader-photo")
             val clean = Cleaner(allowed).clean(doc)
             clean.outputSettings().prettyPrint(false)
             for (table in clean.select("table")) boundTable(table)
             clean.select("details").attr("open", "")
-            fragments?.mark(clean.body())
+            fragments?.mark(clean.body(), images)
             val body = PreparedPostBody(clean.body().html(), emptyList(), emptyList())
             return DiscourseRows.postMessage(post, topicId, hashMapOf(), body, base)
         }
@@ -456,6 +474,7 @@ class ArticleReader private constructor(
 
     override fun onFragmentDestroy() {
         find?.cancel()
+        photoStarters.forEach { (name, starter) -> DiscourseImageBridge.clearPhotoStarter(name, starter) }
         super.onFragmentDestroy()
     }
 
@@ -618,8 +637,9 @@ class ArticleReader private constructor(
 
     private data class Anchor(val block: Int, val fraction: Float)
 
-    private class ReaderFragments(private val topicId: Long, private val base: String) {
-        data class Marker(val names: List<String>, val href: String)
+    private class ReaderFragments(private val topicId: Long, private val base: String, val post: Post, val delegate: RichCellDelegate?) {
+        val address = "${base}t/$topicId/1"
+        data class Marker(val names: List<String>, val href: String, val photo: PostImage? = null)
         val markers = mutableMapOf<String, Marker>()
 
         fun localName(target: String): String? {
@@ -632,7 +652,13 @@ class ArticleReader private constructor(
         // RichHtml drops ids. Carry the destination on the first text run through its URL
         // importer, then replace it with Telegram's inert AnchorSpan in bindBlocks. No
         // sentinel characters in selection/search, and a footnote reference keeps its href.
-        fun mark(body: Element) {
+        fun mark(body: Element, images: List<PostImage>) {
+            for (link in body.select("a[data-reader-photo]")) {
+                val photo = images[link.attr("data-reader-photo").toInt()]
+                val key = "reader-photo:${markers.size}"
+                markers[key] = Marker(emptyList(), photo.url, photo)
+                link.removeAttr("data-reader-photo").attr("href", key)
+            }
             for (node in body.select("[id], a[name]")) {
                 val names = listOf(node.id(), node.attr("name")).filter { it.isNotBlank() }
                 node.removeAttr("id").removeAttr("name")
@@ -647,7 +673,7 @@ class ArticleReader private constructor(
                 val href = link.attr("href")
                 val previous = markers[href]
                 val key = if (previous == null) "reader-anchor:${markers.size}" else href
-                markers[key] = Marker(previous?.names.orEmpty() + names, previous?.href ?: href)
+                markers[key] = Marker(previous?.names.orEmpty() + names, previous?.href ?: href, previous?.photo)
                 link.attr("href", key)
             }
         }
@@ -666,14 +692,30 @@ class ArticleReader private constructor(
         if (screen != null) presentFragment(screen) else Browser.openUrl(parentActivity, target)
     }
 
-    private fun showLinkActions(target: String) {
+    private val photoStarters = mutableMapOf<String, Runnable>()
+    private var gallery: PreparedPostBody? = null
+
+    override fun galleryMessages() = listOf(message)
+    override fun galleryBody(message: MessageObject) = gallery
+    override fun galleryPost(message: MessageObject) = fragments?.post
+    override fun galleryLink(message: MessageObject) = fragments?.address
+    override fun galleryDelegate() = fragments?.delegate
+    override fun galleryLocate(message: MessageObject) { finishFragment() }
+
+    override fun onActivityResultFragment(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (galleryDelegate()?.handleSaveResult(requestCode, resultCode, data) != true) {
+            super.onActivityResultFragment(requestCode, resultCode, data)
+        }
+    }
+
+    private fun showLinkActions(target: String, open: () -> Unit) {
         val activity = parentActivity ?: return
         if (positionKey == null || isFinished || isPaused || beforeFind != null) return
         val sheet = BottomSheet.Builder(activity, false, resourceProvider)
             .setTitle(android.net.Uri.decode(target))
             .setTitleMultipleLines(true)
             .setItems(arrayOf(LocaleController.getString(R.string.Open), LocaleController.getString(R.string.Copy))) { _, which ->
-                if (which == 0) openLink(target)
+                if (which == 0) open()
                 else if (!isFinished && parentActivity != null && target.isNotEmpty() && addToClipboard(target)) {
                     BulletinFactory.of(this).createCopyLinkBulletin().show()
                 }
@@ -902,18 +944,41 @@ class ArticleReader private constructor(
             }
         }
 
-        private inner class ReaderLink(private val source: URLSpan, target: String) : URLSpan(target) {
+        private val photos = mutableListOf<ReaderLink>()
+
+        private inner class ReaderLink(private val source: URLSpan, target: String, val photo: PostImage?) : URLSpan(target) {
             override fun updateDrawState(ds: TextPaint) = source.updateDrawState(ds)
-            override fun onClick(widget: View) = openLink(url)
+            override fun onClick(widget: View) {
+                if (photo == null) return openLink(url)
+                if (isFinished || isPaused || parentActivity == null || this !in photos) return
+                val images = photos.mapNotNull { it.photo }
+                val container = NativeDo.container(context)
+                for (image in images) {
+                    val name = DiscourseImageBridge.photoFileName(image)
+                    photoStarters.getOrPut(name) {
+                        NativeDoHooks.setClientMediaFile(name, true)
+                        if (image.extension == "gif") NativeDoHooks.setClientMediaAnimated(name, true)
+                        val starter = Runnable { DiscourseLoader.fetchPostPhoto(container, image, {}) }
+                        DiscourseImageBridge.registerPhotoStarter(name, starter)
+                        starter
+                    }
+                }
+                gallery = PreparedPostBody("", emptyList(), images)
+                ArticlePhotoViewer.openReader(this@ArticleReader, message, images, photos.indexOf(this))
+            }
         }
 
         private fun bindBlocks(layout: RichMessageLayout) {
             // With no chat cell Telegram calls the span directly. Keep its styling and hit testing,
             // but never let the default URLSpan bypass NativeDo's internal routes.
+            photos.clear()
             for (part in layout.textBlocks) {
                 val text = part.layout.text as? Spannable ?: continue
                 for (link in text.getSpans(0, text.length, URLSpan::class.java)) {
-                    if (link is ReaderLink) continue
+                    if (link is ReaderLink) {
+                        if (link.photo != null) photos += link
+                        continue
+                    }
                     val start = text.getSpanStart(link)
                     val end = text.getSpanEnd(link)
                     val flags = text.getSpanFlags(link)
@@ -922,7 +987,11 @@ class ArticleReader private constructor(
                         text.setSpan(RichMessageLayout.AnchorSpan(name), start, end, flags)
                     }
                     val href = marker?.href ?: link.url
-                    if (positionKey != null && href.isNotEmpty()) text.setSpan(ReaderLink(link, href), start, end, flags)
+                    if (positionKey != null && href.isNotEmpty()) {
+                        val readerLink = ReaderLink(link, href, marker?.photo)
+                        text.setSpan(readerLink, start, end, flags)
+                        if (readerLink.photo != null) photos += readerLink
+                    }
                     text.removeSpan(link)
                 }
             }
@@ -943,7 +1012,10 @@ class ArticleReader private constructor(
                 }
                 if (positionKey != null) for (link in text.getSpans(0, text.length, URLSpan::class.java)) {
                     val label = text.subSequence(text.getSpanStart(link), text.getSpanEnd(link))
-                    ViewCompat.addAccessibilityAction(node, "打开链接：$label") { _, _ -> openLink(link.url); true }
+                    ViewCompat.addAccessibilityAction(node, "打开链接：$label") { _, _ ->
+                        if (link is ReaderLink) link.onClick(body) else openLink(link.url)
+                        true
+                    }
                 }
                 layer.addView(node, LayoutParams(-1, block.currH).apply { topMargin = block.currY.roundToInt() })
             }
@@ -975,7 +1047,7 @@ class ArticleReader private constructor(
                 val offset = part.layout.getOffsetForHorizontal(line, event.x - part.x)
                 val link = text.getSpans(offset, offset, ReaderLink::class.java).firstOrNull() ?: return
                 linkPress = Runnable {
-                    if (rich === layout && layout.isPressingLink) showLinkActions(link.url)
+                    if (rich === layout && layout.isPressingLink) showLinkActions(link.url) { link.onClick(this) }
                 }.also { postDelayed(it, ViewConfiguration.getLongPressTimeout().toLong()) }
             }
 

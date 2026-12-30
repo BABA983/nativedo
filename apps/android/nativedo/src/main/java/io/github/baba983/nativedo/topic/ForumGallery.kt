@@ -25,10 +25,13 @@ import org.telegram.ui.PhotoViewer
 
 /** The viewer owns the gestures. Resolve every action against the page it actually displays. */
 abstract class ForumGallery(private val owner: BaseFragment) : NativeDoHooks.GalleryActions {
-    interface Host : ArticlePhotoViewer.Host {
+    interface Reader : ArticlePhotoViewer.Host {
         fun galleryPost(message: MessageObject): Post?
         fun galleryLink(message: MessageObject): String?
-        fun galleryDelegate(): RichCellDelegate
+        fun galleryDelegate(): RichCellDelegate?
+    }
+
+    interface Host : Reader {
         fun galleryCanReply(message: MessageObject): Boolean
         fun galleryAttach(message: MessageObject, uri: Uri, caption: String, release: Runnable)
     }
@@ -36,7 +39,7 @@ abstract class ForumGallery(private val owner: BaseFragment) : NativeDoHooks.Gal
     protected abstract fun message(index: Int): MessageObject?
     protected abstract fun photo(index: Int): TLRPC.Photo?
 
-    private val screen = owner as? Host
+    private val screen = owner as? Reader
     private val session = NativeDo.container(owner.parentActivity).sessionCoordinator
     private val generation = session.currentRequestContext().generation
     private var afterClose: (() -> Unit)? = null
@@ -95,7 +98,7 @@ abstract class ForumGallery(private val owner: BaseFragment) : NativeDoHooks.Gal
     override fun canPaint(index: Int): Boolean {
         val source = message(index) ?: return false
         val image = image(index) ?: return false
-        return image.extension != "gif" && screen?.galleryCanReply(source) == true
+        return image.extension != "gif" && screen is Host && screen.galleryCanReply(source)
     }
 
     override fun paint(index: Int, ready: java.util.function.Consumer<NativeDoHooks.LocalPhotoProvider>) {
@@ -110,7 +113,7 @@ abstract class ForumGallery(private val owner: BaseFragment) : NativeDoHooks.Gal
     }
 
     private fun confirm(source: MessageObject, image: PostImage, edited: File, caption: String, replace: Boolean) {
-        val host = screen ?: return
+        val host = screen as? Host ?: return
         fun eligible(): Boolean {
             if (!active() || !host.galleryCanReply(source)) return false
             val current = post(source) ?: return false
