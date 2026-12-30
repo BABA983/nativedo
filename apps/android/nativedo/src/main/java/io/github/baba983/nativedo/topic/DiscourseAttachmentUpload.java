@@ -45,7 +45,7 @@ public final class DiscourseAttachmentUpload {
 
     /**
      * Preserve selection order; a rejected file stops the batch without losing earlier inserts.
-     * [releasePermission] returns a keyboard's read grant once the first file, its only one, is copied.
+     * A single keyboard grant ends after copying. A multi-file export owns all its files until finish.
      */
     static void upload(@NonNull Context context, @NonNull AppContainer container,
             java.util.List<Uri> uris, @Nullable Runnable releasePermission,
@@ -64,6 +64,7 @@ public final class DiscourseAttachmentUpload {
                 if (finished) return;
                 finished = true;
                 if (request != null) request.cancel(null);
+                if (files.size() > 1 && releasePermission != null) releasePermission.run();
                 progress.bind(null);
                 if (!sink.isActive()) return;
                 sink.onUploadingChanged(false);
@@ -72,7 +73,11 @@ public final class DiscourseAttachmentUpload {
 
             // The account can change during a local copy as well as during the HTTP request.
             boolean stillOwned() {
-                if (finished || !sink.isActive()) return false;
+                if (finished) return false;
+                if (!sink.isActive()) {
+                    finish(null);
+                    return false;
+                }
                 var current = container.getSessionStore().snapshot();
                 if (generation != container.getSessionCoordinator().currentRequestContext().getGeneration()
                         || !java.util.Objects.equals(owner == null ? null : owner.getUsername(),
@@ -123,7 +128,7 @@ public final class DiscourseAttachmentUpload {
             Batch batch = new Batch();
             progress.bind(() -> batch.finish(null));
             sink.onUploadingChanged(true);
-            batch.next(releasePermission);
+            batch.next(files.size() == 1 ? releasePermission : null);
         }
     }
 }

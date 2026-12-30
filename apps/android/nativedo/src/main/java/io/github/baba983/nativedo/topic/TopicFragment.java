@@ -1668,8 +1668,8 @@ public class TopicFragment extends BaseFragment
                     }
 
                     @Override
-                    public void onAttachUris(java.util.List<android.net.Uri> uris) {
-                        attachMediaUris(uris, null);
+                    public void onAttachUris(java.util.List<android.net.Uri> uris, Runnable release) {
+                        attachMediaUris(uris, release);
                     }
 
                 }, this::insertPollRaw, DiscourseComposerMarkdown.raw(raw));

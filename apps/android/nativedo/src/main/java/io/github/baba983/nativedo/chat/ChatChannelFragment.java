@@ -1981,12 +1981,18 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
                     }
 
                     @Override
-                    public void onAttachUris(List<Uri> uris) {
+                    public void onAttachUris(List<Uri> uris, Runnable cleanup) {
                         if (isFinished || epoch != loadEpoch || container == null
-                                || generation != container.getSessionCoordinator().currentRequestContext().getGeneration()) return;
+                                || generation != container.getSessionCoordinator().currentRequestContext().getGeneration()
+                                || uris.size() > MAX_STAGED_ATTACHMENTS - stagedAttachments.occupied()) {
+                            release(cleanup);
+                            return;
+                        }
+                        var remaining = new java.util.concurrent.atomic.AtomicInteger(uris.size());
                         for (Uri uri : uris) {
-                            if (stagedAttachments.occupied() >= MAX_STAGED_ATTACHMENTS) break;
-                            attachMediaUri(uri, null);
+                            attachMediaUri(uri, cleanup == null ? null : () -> {
+                                if (remaining.decrementAndGet() == 0) cleanup.run();
+                            });
                         }
                     }
                 }, null, null);

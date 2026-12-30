@@ -13,6 +13,7 @@ import android.widget.EditText;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.MediaController;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.VideoEditedInfo;
@@ -50,8 +51,7 @@ import io.github.baba983.nativedo.hooks.NativeDoHooks;
  * URI upload path, the article pane is seeded and read back as Discourse markdown, and the poll
  * pane is the site's own poll raw rather than a Telegram poll message. Nothing here builds a
  * Telegram message, reaches Telegram RPC or writes Telegram's database. A video the reader edited
- * in the alert's own editor is refused there instead of being uploaded as its original file: the
- * editor's work lives in the entry, which a URI upload cannot carry.</p>
+ * in the alert's own editor is exported locally before any URI in the batch is delivered.</p>
  *
  * <p>The alert's own account-backed behavior is answered through the instance-bound
  * {@link NativeDoHooks.AttachSheetHost} seam: this alert is the host, so the upstream call sites
@@ -81,16 +81,15 @@ public class DiscourseAttachSheet extends ChatAttachAlert
         /**
          * A tab that hands off to the screen's own picker (the files pane's system-file entry) or
          * that the screen owns end to end. The gallery and files panes do not use this for a picked
-         * file: they report it through {@link #onAttachUris(List)}.
+         * file: they report it through {@link #onAttachUris(List, Runnable)}.
          */
         void onAttachAction(Action action);
 
         /**
          * Files the reader picked in the gallery or files pane, as local URIs for the screen's own
-         * upload path. Never a Telegram media object.
+         * upload path. Release temporary exports after the batch is copied or abandoned.
          */
-        default void onAttachUris(@NonNull List<Uri> uris) {
-        }
+        void onAttachUris(@NonNull List<Uri> uris, @Nullable Runnable release);
     }
 
     /**
@@ -115,6 +114,8 @@ public class DiscourseAttachSheet extends ChatAttachAlert
     private Bulletin richUndo;
     private boolean applied;
     private AlertDialog editRefusal;
+    private volatile AlertDialog exporting;
+    private boolean checkedEncoder;
     private int pickerLimit;
 
     /**
@@ -140,6 +141,7 @@ public class DiscourseAttachSheet extends ChatAttachAlert
         setDelegate((ChatAttachViewDelegate) this);
         setDocumentsDelegate(this);
         setMaxSelectedPhotos(10, true);
+        getPhotoLayout().setIncludeVideosInGallery(true);
         // Like ChatActivity, request the initial snapshot even when no permission result is due.
         getPhotoLayout().loadGalleryPhotos();
         // The gallery recomputes these rows on every selection change, including in preview.
@@ -205,7 +207,7 @@ public class DiscourseAttachSheet extends ChatAttachAlert
             }
             picked.add(uri);
         }
-        if (!picked.isEmpty()) listener.onAttachUris(new ArrayList<>(picked));
+        if (!picked.isEmpty()) listener.onAttachUris(new ArrayList<>(picked), null);
     }
 
     /**
@@ -310,6 +312,7 @@ public class DiscourseAttachSheet extends ChatAttachAlert
      */
     @Override
     public void dismissInternal() {
+        cancelExport();
         dismissEditRefusal();
         super.dismissInternal();
         if (!destroyed) {
@@ -326,6 +329,7 @@ public class DiscourseAttachSheet extends ChatAttachAlert
     @Override
     public void onPause() {
         if (!destroyed) {
+            cancelExport();
             dismissEditRefusal();
             if (!isDismissed() && articleRows != null
                     && getCurrentAttachLayout() instanceof ChatAttachAlertRichLayout) {
@@ -462,34 +466,34 @@ public class DiscourseAttachSheet extends ChatAttachAlert
     // ------------------------------------------------------ ChatAttachViewDelegate
 
     /**
-     * The gallery's Done (7) and Send as file (4) both attach the exact selected bytes: device
-     * images become local URIs for the screen's upload path, then the sheet closes. Every other
-     * button is Telegram's and is not run - this sheet has no Telegram send.
-     *
-     * <p>A video the reader edited in the alert's own editor refuses the whole selection before the
-     * first URI is handed off, so no part of the batch is uploaded ahead of the refusal and nothing
-     * the reader edited is silently replaced by its original file. The sheet stays open with the
-     * selection and the draft as they were.</p>
+     * Done (7), Send as file (4) and camera Done (8) use the same ordered video selection.
+     * Export failures keep the whole batch here.
      */
     @Override
     public void didPressedButton(int button, boolean arg, boolean notify, int scheduleDate,
             int scheduleRepeatPeriod, long effectId, boolean invertMedia, boolean forceDocument, long payStars) {
-        if (destroyed || isDismissed() || (button != 7 && button != 4)) {
+        if (destroyed || isDismissed() || exporting != null || (button != 7 && button != 4 && button != 8)) {
             return;
         }
         List<MediaController.PhotoEntry> selection = selectedPhotoEntries();
-        if (hasEditedVideo(selection)) {
-            showEditRefusal("无法上传已编辑的视频", "这个视频在编辑器里做过修剪、裁剪、涂画或滤镜，附件上传只能发送原文件。"
-                    + "请取消选择这个视频，或改选未编辑的视频。");
-            return;
-        }
+        if (button == 8 && selection.stream().noneMatch(entry -> entry.isVideo)) return;
         List<Uri> picked = photoUris(selection);
         if (picked == null) {
             showEditRefusal("无法上传已编辑的图片", "未找到编辑后的图片，原图不会上传。请重新编辑或取消选择这张图片。");
             return;
         }
+        if (picked.size() != selection.size() || selection.size() != getPhotoLayout().getSelectedPhotosOrder().size()) {
+            showEditRefusal("无法添加附件", "部分文件不可用，未上传任何附件。");
+            return;
+        }
+        if (picked.contains(null)) {
+            // The upstream photo pool resets entries as viewers close and new selections start.
+            selection.replaceAll(entry -> entry.isVideo ? entry.clone() : entry);
+            exportVideos(selection, picked);
+            return;
+        }
         if (!picked.isEmpty() && (ownsDraft == null || ownsDraft.getAsBoolean())) {
-            listener.onAttachUris(picked);
+            listener.onAttachUris(picked, null);
         }
         // The selection was handed off, not discarded; bypass upstream's discard confirmation.
         dismiss(true);
@@ -516,7 +520,7 @@ public class DiscourseAttachSheet extends ChatAttachAlert
             }
         }
         if (!picked.isEmpty()) {
-            listener.onAttachUris(new ArrayList<>(picked));
+            listener.onAttachUris(new ArrayList<>(picked), null);
         }
         dismiss(true);
     }
@@ -576,6 +580,9 @@ public class DiscourseAttachSheet extends ChatAttachAlert
                     return null;
                 }
                 uris.add(Uri.fromFile(output));
+            } else if (isEditedVideo(photo)) {
+                // Never put an edited video's source URI into the deliverable list, even temporarily.
+                uris.add(null);
             } else if (photo.path != null && !photo.path.isEmpty()) {
                 uris.add(Uri.fromFile(new File(photo.path)));
             }
@@ -583,35 +590,101 @@ public class DiscourseAttachSheet extends ChatAttachAlert
         return uris;
     }
 
-    /**
-     * Whether the reader edited a video in the alert's own editor. The editor keeps its work in the
-     * entry itself - {@link VideoEditedInfo} and {@link MediaController.CropState} - while the file
-     * the entry points at stays the original, which is all this client's URI upload can send.
-     * Uploading that file would silently drop the trim, crop, paint, filter, mute or text the reader
-     * applied, so such a selection is refused instead.
-     *
-     * <p>{@link VideoEditedInfo#needConvert()} cannot answer this: it is true for every ordinary
-     * gallery video, edited or not, because {@code roundVideo} is false. The edit is read from the
-     * fields the editor actually fills, with the unedited state taken from its own defaults: an
-     * entry it never touched, or one whose {@code editedInfo} only carries a quality choice
-     * (full-length {@code start}/{@code end}, original dimensions), stays uploadable.</p>
-     */
-    private static boolean hasEditedVideo(List<MediaController.PhotoEntry> entries) {
-        for (MediaController.PhotoEntry photo : entries) {
-            if (isEditedVideo(photo)) {
-                return true;
+    @Override
+    public boolean exportingVideo() { return exporting != null; }
+
+    @Override
+    public void onVideoPreview() {
+        if (checkedEncoder || destroyed || isDismissed()) return;
+        checkedEncoder = true;
+        // A decoder can play a clip even on a device that cannot create the editor's AVC encoder.
+        org.telegram.messenger.Utilities.globalQueue.postRunnable(() -> {
+            try {
+                android.media.MediaCodec.createEncoderByType("video/avc").release();
+            } catch (java.io.IOException | RuntimeException | LinkageError unavailable) {
+                AndroidUtilities.runOnUIThread(() -> {
+                    if (destroyed || isDismissed() || exporting != null) return;
+                    if (org.telegram.ui.PhotoViewer.getInstance().getParentAlert() != this) {
+                        checkedEncoder = false;
+                        return;
+                    }
+                    showEditRefusal("当前设备无法导出视频", "仅可上传未编辑的视频。请勿在此修剪或静音，可先在其他应用中编辑后再选择成品。");
+                });
             }
-        }
-        return false;
+        });
     }
 
+    private void cancelExport() {
+        AlertDialog dialog = exporting;
+        if (dialog == null) return;
+        exporting = null;
+        setButtonPressed(false);
+        dialog.dismiss();
+    }
+
+    private void exportVideos(List<MediaController.PhotoEntry> entries, List<Uri> picked) {
+        AlertDialog dialog = new AlertDialog(getContext(), AlertDialog.ALERT_TYPE_LOADING, resourcesProvider);
+        exporting = dialog;
+        dialog.setMessage("正在导出视频…");
+        dialog.setCanceledOnTouchOutside(false);
+        dialog.setNegativeButton("取消", (ignored, which) -> cancelExport());
+        dialog.setOnDismissListener(ignored -> {
+            if (exporting == dialog) cancelExport();
+        });
+        dialog.show();
+        File cache = getContext().getCacheDir();
+        List<File> outputs = new ArrayList<>();
+        Runnable release = () -> outputs.forEach(File::delete);
+        new Thread(() -> {
+            try {
+                for (int i = 0; i < entries.size(); i++) {
+                    if (exporting != dialog) break;
+                    MediaController.PhotoEntry entry = entries.get(i);
+                    if (picked.get(i) == null) {
+                        File output = File.createTempFile("clip-", ".mp4", cache);
+                        outputs.add(output);
+                        int index = i;
+                        LocalVideoExport.write(entry, output, () -> exporting != dialog, percent ->
+                                AndroidUtilities.runOnUIThread(() -> {
+                                    if (exporting == dialog) dialog.setProgress((100 * index + percent) / entries.size());
+                                }));
+                        picked.set(i, Uri.fromFile(output));
+                    }
+                    File file = new File(picked.get(i).getPath());
+                    if (!file.isFile() || !file.canRead() || file.length() == 0) throw new java.io.IOException();
+                }
+            } catch (Exception | LinkageError failed) {
+                release.run();
+                AndroidUtilities.runOnUIThread(() -> {
+                    if (exporting != dialog) return;
+                    cancelExport();
+                    if (!destroyed && !isDismissed()) showEditRefusal("视频导出失败", "未上传任何附件。请重试或取消选择该视频。");
+                });
+                return;
+            }
+            AndroidUtilities.runOnUIThread(() -> {
+                if (exporting != dialog || !dialog.isShowing() || destroyed || isDismissed()
+                        || (ownsDraft != null && !ownsDraft.getAsBoolean())) {
+                    if (exporting == dialog) cancelExport();
+                    release.run();
+                    return;
+                }
+                cancelExport();
+                listener.onAttachUris(picked, release);
+                dismiss(true);
+            });
+        }, "NativeDo-video-export").start();
+    }
+
+    // VideoEditedInfo.needConvert() is true even for untouched non-round gallery videos.
     private static boolean isEditedVideo(MediaController.PhotoEntry photo) {
         if (photo == null || !photo.isVideo) {
             return false;
         }
         // The editor's own marks on the entry: a crop, a filter or paint it applied.
         if (photo.isCropped || photo.isFiltered || photo.isPainted || photo.savedFilterState != null
-                || photo.paintPath != null || photo.coverPath != null || photo.isMuted
+                || photo.paintPath != null || photo.croppedPaintPath != null || photo.coverPath != null || photo.isMuted
+                || (photo.croppedMediaEntities != null && !photo.croppedMediaEntities.isEmpty())
                 || (photo.mediaEntities != null && !photo.mediaEntities.isEmpty())) {
             return true;
         }
@@ -645,8 +718,8 @@ public class DiscourseAttachSheet extends ChatAttachAlert
         if (edited.startTime > 0) {
             return true;
         }
-        return edited.endTime > 0 && edited.estimatedDuration > 0
-                && edited.endTime != edited.estimatedDuration;
+        // PhotoViewer uses microseconds for both boundaries, milliseconds for estimatedDuration.
+        return edited.endTime > 0 && edited.endTime != edited.originalDuration;
     }
 
     private static boolean isEmptyCrop(MediaController.CropState crop) {

@@ -35,6 +35,8 @@ import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
+import org.telegram.messenger.MediaController
+import org.telegram.messenger.VideoEditedInfo
 import org.telegram.ui.ActionBar.BaseFragment
 import org.telegram.ui.Components.ChatActivityEnterView
 import org.telegram.ui.Components.RecyclerListView
@@ -325,6 +327,100 @@ class ComposerPlatformTest {
         assertFalse("posts.json" in site.requestPaths)
     }
 
+    @Test fun editedClipsAreDeliveredTogetherOnlyAfterEveryExportSucceeds() {
+        openReply()
+        val original = File(cache, "source.mp4")
+        instrumentation.context.assets.open("trim.mp4").use { input -> original.outputStream().use { input.copyTo(it) } }
+        fun clip(id: Int, mute: Boolean) = MediaController.PhotoEntry(0, id, 0L, original.path, 2, true, 320, 240, original.length()).apply {
+            editedInfo = VideoEditedInfo().apply {
+                originalPath = original.path
+                originalDuration = 2_000_000
+                originalWidth = 320
+                originalHeight = 240
+                resultWidth = 320
+                resultHeight = 240
+                framerate = 25
+                bitrate = if (mute) -1 else 400_000
+                startTime = 600_000
+                endTime = 1_600_000
+                muted = mute
+            }
+        }
+        val deliveries = mutableListOf<List<Uri>>()
+        var cleanup: Runnable? = null
+        val hasEncoder = try {
+            android.media.MediaCodec.createEncoderByType("video/avc").release()
+            true
+        } catch (_: java.io.IOException) {
+            false
+        } catch (_: IllegalArgumentException) {
+            false
+        } catch (_: IllegalStateException) {
+            false
+        }
+        fun exports() = instrumentation.targetContext.cacheDir.listFiles()!!.filter {
+            it.name.startsWith("clip-") && it.extension == "mp4"
+        }.toSet()
+        val before = exports()
+        val sheet = main {
+            DiscourseAttachSheet(composer.context, topic, topic.resourceProvider, object : DiscourseAttachSheet.Listener {
+                override fun onAttachAction(action: DiscourseAttachSheet.Action) = Unit
+                override fun onAttachUris(uris: List<Uri>, release: Runnable?) {
+                    deliveries += uris
+                    cleanup = release
+                }
+            }, null, null).apply { open() }
+        }
+        fun send() {
+            sheet.didPressedButton(7, true, true, 0, 0, 0, false, false, 0)
+            assertTrue(sheet.exportingVideo())
+        }
+        fun assertRejected() {
+            assertTrue(deliveries.isEmpty())
+            assertEquals(before, exports())
+            main {
+                assertTrue(sheet.isShowing)
+                assertEquals(listOf(2, 1), sheet.photoLayout.selectedPhotosOrder)
+                assertTrue(sheet.photoLayout.selectedPhotos.keys.containsAll(listOf(2, 1)))
+            }
+        }
+        main {
+            val layout = sheet.photoLayout
+            layout.selectedPhotosOrder.addAll(listOf(2, 1))
+            layout.selectedPhotos[2] = clip(2, true)
+            layout.selectedPhotos[1] = clip(1, false).apply { editedInfo.originalPath = null }
+            send()
+        }
+        await("failed export") { !sheet.exportingVideo() }
+        assertRejected()
+        main {
+            sheet.onPause()
+            sheet.onResume()
+            sheet.photoLayout.selectedPhotos[1] = clip(1, false)
+            send()
+            send()
+        }
+        await("export finished") { !sheet.exportingVideo() }
+        if (!hasEncoder) {
+            assertRejected()
+            main { sheet.onPause(); sheet.dismiss() }
+            return
+        }
+        val clips = deliveries.single().map { File(it.path!!) }
+        assertEquals(2, clips.distinct().size)
+        clips.forEachIndexed { index, file ->
+            assertNotEquals(original, file)
+            val media = android.media.MediaMetadataRetriever()
+            try {
+                media.setDataSource(file.path)
+                assertEquals(index == 1, media.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes")
+                assertTrue(media.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)!!.toInt() in 900..1100)
+            } finally { media.release() }
+        }
+        cleanup!!.run()
+        assertTrue(clips.none { it.exists() } && original.exists())
+    }
+
     @Test fun aBatchKeepsAcceptedFilesAndStopsAtTheFirstRefusal() {
         val calls = AtomicInteger()
         site.serveResponse("uploads.json") {
@@ -344,7 +440,7 @@ class ComposerPlatformTest {
         var failed = false
         main {
             val progress = DiscourseComposerDelegate.UploadProgress(composer.context)
-            DiscourseAttachmentUpload.upload(composer.context, container, uris, null, progress,
+            DiscourseAttachmentUpload.upload(composer.context, container, uris, { uris.forEach { File(it.path!!).delete() } }, progress,
                 object : DiscourseAttachmentUpload.Sink {
                     override fun isActive() = true
                     override fun onUploadingChanged(uploading: Boolean) { busy += uploading }
@@ -353,6 +449,7 @@ class ComposerPlatformTest {
                 })
         }
         await("batch stopped") { failed }
+        assertTrue(uris.none { File(it.path!!).exists() })
         assertEquals(listOf(true, false), busy)
         assertEquals(listOf("![same.png](upload://one.png)"), inserts)
         val uploads = site.requestBodiesFor("uploads.json")
