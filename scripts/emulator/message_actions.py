@@ -123,8 +123,21 @@ def paired_actions(device: Device, package: str) -> dict:
     if min(heights) < max(heights) - 1:
         raise FlowError(f"clipped menu action above emoji panel: {heights}")
     device.key("4")
-    wait_for("Back leaves emoji panel open", panel, 10)
+    panel_top = bounds(wait_for("Back leaves emoji panel open", panel, 10))[1]
     device.shot("panel-back")
+    device.hold(wait_for("message above panel", lambda: device.find_part(TEXT, package=package), 10))
+    wait_for("selection over emoji panel", lambda: find("1 Selected", "已选 1 条"), 10)
+    time.sleep(0.5)
+    device.shot("panel-selection")
+    # While picking, the keyboard is visible but disabled for accessibility.
+    forward = wait_for("Forward above keyboard", lambda: find("Forward", "转发"), 5)
+    if bounds(forward)[3] > panel_top:
+        raise FlowError("selection actions displaced the emoji panel")
+    device.key("4")
+    wait_for("Back clears selection", lambda: find("1 Selected", "已选 1 条") is None, 10)
+    if abs(bounds(wait_for("restored emoji panel", panel, 5))[1] - panel_top) > 2:
+        raise FlowError("emoji panel moved after selection")
+    device.shot("panel-restored")
     return result
 
 
