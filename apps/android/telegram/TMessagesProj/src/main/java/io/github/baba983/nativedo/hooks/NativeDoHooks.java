@@ -1436,6 +1436,50 @@ public final class NativeDoHooks {
     private static final java.util.Map<org.telegram.ui.Components.Paint.Views.LPhotoPaintView, Boolean> hostedPaintEditors =
             java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
 
+    /** One local still, without constructing a ChatAttachAlert or loading the device gallery. */
+    public static class LocalPhotoProvider extends org.telegram.ui.PhotoViewer.EmptyPhotoViewerProvider {
+        private Runnable restore;
+
+        // AndroidUtilities' overloads reference ExifInterface, private to the Telegram module.
+        protected static org.telegram.messenger.MediaController.PhotoEntry localPhoto(java.io.File file, int width, int height) {
+            return new org.telegram.messenger.MediaController.PhotoEntry(1, 0, 1L, file.getAbsolutePath(),
+                    0, false, width, height, file.length()).setOrientation(
+                    org.telegram.messenger.AndroidUtilities.getImageOrientation(file.getAbsolutePath()));
+        }
+
+        @Override
+        public void onClose() {
+            if (restore != null) restore.run();
+            restore = null;
+        }
+    }
+
+    private static final java.util.Set<org.telegram.ui.Stories.recorder.CaptionContainerView> localCaptions =
+            java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
+
+    public static boolean isLocalCaption(org.telegram.ui.Stories.recorder.CaptionContainerView caption) {
+        return localCaptions.contains(caption);
+    }
+
+    public static void bindLocalPhotoControls(org.telegram.ui.PhotoViewer.PhotoViewerProvider provider,
+            org.telegram.ui.Components.ChatActivityEnterView.SendButton button,
+            org.telegram.ui.Components.CaptionPhotoViewer caption) {
+        if (!(provider instanceof LocalPhotoProvider)) return;
+        CharSequence description = button.getContentDescription();
+        android.view.View emoji = caption.editText.getEmojiButton();
+        int visibility = emoji.getVisibility();
+        localCaptions.add(caption);
+        emoji.setVisibility(android.view.View.GONE);
+        button.setResourceId(org.telegram.messenger.R.drawable.floating_check);
+        button.setContentDescription("完成编辑");
+        ((LocalPhotoProvider) provider).restore = () -> {
+            localCaptions.remove(caption);
+            emoji.setVisibility(visibility);
+            button.setResourceId(org.telegram.messenger.R.drawable.send_plane_24);
+            button.setContentDescription(description);
+        };
+    }
+
     /**
      * Binds {@code editor} to the hosted sheet that opened it. Called right after construction, so
      * the editor's first attach can configure its Telegram controls before the reader sees them.
@@ -1443,8 +1487,8 @@ public final class NativeDoHooks {
      */
     public static void bindHostedPaintEditor(
             org.telegram.ui.Components.Paint.Views.LPhotoPaintView editor,
-            org.telegram.ui.Components.ChatAttachAlert alert) {
-        if (editor == null || !hostedAttachSheetEditor(alert)) {
+            org.telegram.ui.Components.ChatAttachAlert alert, org.telegram.ui.PhotoViewer.PhotoViewerProvider provider) {
+        if (editor == null || (!(provider instanceof LocalPhotoProvider) && !hostedAttachSheetEditor(alert))) {
             return;
         }
         hostedPaintEditors.put(editor, Boolean.TRUE);

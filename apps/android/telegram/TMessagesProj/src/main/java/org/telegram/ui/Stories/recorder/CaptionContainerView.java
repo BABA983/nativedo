@@ -347,6 +347,7 @@ public class CaptionContainerView extends FrameLayout {
                 if (editText.getEditText().suppressOnTextChanged) {
                     return;
                 }
+                if (io.github.baba983.nativedo.hooks.NativeDoHooks.isLocalCaption(CaptionContainerView.this)) return; // NativeDo: local captions never search Telegram accounts
                 if (mentionContainer == null) {
                     createMentionsContainer();
                 }

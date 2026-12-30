@@ -13105,7 +13105,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                     }
                 }
             };
-            io.github.baba983.nativedo.hooks.NativeDoHooks.bindHostedPaintEditor(photoPaintView, parentAlert); // NativeDo: the hosted sheet's editor keeps Telegram's sticker/photo tools out
+            io.github.baba983.nativedo.hooks.NativeDoHooks.bindHostedPaintEditor(photoPaintView, parentAlert, placeProvider); // NativeDo: hosted editors keep Telegram's sticker/photo tools out
             photoPaintView.setBlurredBackgroundDrawableForTools(iBlur3FactoryFrostedLiquidGlass.create(photoPaintView.bottomLayout)
                 .setColorProvider(BlurredBackgroundProviderImpl.photoViewer(resourcesProvider)));
 
@@ -14411,6 +14411,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
             }
             captionEdit.setAddPhotoVisible(sendPhotoType != SELECT_TYPE_NO_SELECT && (sendPhotoType == 2 || sendPhotoType == 5) && placeProvider.canCaptureMorePhotos(), false);
             topCaptionEdit.setAddPhotoVisible(sendPhotoType != SELECT_TYPE_NO_SELECT && (sendPhotoType == 2 || sendPhotoType == 5) && placeProvider.canCaptureMorePhotos(), false);
+            io.github.baba983.nativedo.hooks.NativeDoHooks.bindLocalPhotoControls(placeProvider, pickerViewSendButton, captionEdit); // NativeDo: finish a local copy without Telegram emoji packs
             menuItem.setVisibility(View.GONE);
             menuItem.setSubItemShown(gallery_menu_create_sticker, false);
             if (photos instanceof SharedLocalsList) {
