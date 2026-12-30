@@ -56,6 +56,7 @@ abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCe
     private class PendingSave(val file: File, val audio: CachedAudio?)
     private var pendingSave: PendingSave? = null
     private val cachedAudio = mutableMapOf<String, CachedAudio>()
+    private val pendingSeeks = mutableMapOf<String, Float>()
     private var audioDialog: AlertDialog? = null
     private var loadingRow: PlaybackControls? = null
     private var request = 0L
@@ -159,7 +160,7 @@ abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCe
     protected abstract fun bodyFor(message: MessageObject): PreparedPostBody?
 
     @JvmName("audioControls")
-    internal fun audioControlsFor(cell: ChatMessageCell, url: String) = PlaybackControls(cell.context).apply row@{
+    internal fun audioControlsFor(cell: ChatMessageCell, url: String) = PlaybackControls(cell.context, url, pendingSeeks).apply row@{
         val message = cell.messageObject
         val name = audioUploadName(message, url)
         // StreamAudio deliberately has no Telegram document. Use the rich document menu on
@@ -209,7 +210,7 @@ abstract class RichCellDelegate(private val owner: BaseFragment) : ChatMessageCe
                         cachedAudio[url] = clip
                         showOptions(clip)
                     }
-                    SiteAudio.get().play(url, clip?.file, audioSource(message))
+                    SiteAudio.get().play(url, clip?.file, audioSource(message), pendingSeeks.remove(url))
                 }
             }
             val cached = cachedAudio[url]

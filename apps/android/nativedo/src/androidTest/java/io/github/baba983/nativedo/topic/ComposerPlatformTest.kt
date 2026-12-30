@@ -3,9 +3,14 @@ package io.github.baba983.nativedo.topic
 import android.content.Intent
 import android.net.Uri
 import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
+import android.view.inspector.WindowInspector
+import android.widget.TextView
+import androidx.media3.common.Player
+import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.app.NativeDoActivity
@@ -17,6 +22,7 @@ import io.github.baba983.nativedo.core.session.SessionSnapshot
 import io.github.baba983.nativedo.feature.topic.data.TopicReplyDraftKey
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import java.io.File
+import java.lang.reflect.Proxy
 import java.net.URLDecoder
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.FutureTask
@@ -31,6 +37,8 @@ import org.junit.Before
 import org.junit.Test
 import org.telegram.ui.ActionBar.BaseFragment
 import org.telegram.ui.Components.ChatActivityEnterView
+import org.telegram.ui.Components.RecyclerListView
+import org.telegram.ui.Components.SeekBarView
 
 class ComposerPlatformTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -83,16 +91,116 @@ class ComposerPlatformTest {
         await("signed-in home") { "latest.json" in site.requestPaths }
         val page = main { create().also { shell.present(it) } }
         await("composer laid out") { page.fragmentView?.isLaidOut == true }
-        fun views(view: View): List<View> = buildList {
-            add(view)
-            if (view is ViewGroup) repeat(view.childCount) { addAll(views(view.getChildAt(it))) }
-        }
-        composer = main { views(page.fragmentView).filterIsInstance<ChatActivityEnterView>().single() }
+        composer = main { page.fragmentView.allViews.filterIsInstance<ChatActivityEnterView>().single() }
+    }
+
+    private val View.allViews: Sequence<View> get() = sequence {
+        yield(this@allViews)
+        if (this@allViews is ViewGroup) repeat(childCount) { yieldAll(getChildAt(it).allViews) }
     }
 
     private fun openReply() {
         openComposer { TopicFragment.forTopic(101, "Composer").also { topic = it } }
         await("topic loaded") { "t/101.json" in site.requestPaths && topic.voiceControllerForTest() != null }
+    }
+
+    private fun touch(view: View, down: Long, action: Int, x: Float, y: Float) = main {
+        val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0)
+        view.dispatchTouchEvent(event)
+        event.recycle()
+    }
+
+    @SdkSuppress(minSdkVersion = 29)
+    @Test fun slidingPreviewCancelsOnReleaseAndInsertsOnlyThePinnedResult() {
+        site.serveFixture("gifs/categories.json", "gif-categories.json")
+        site.serveFixture("gifs/search.json", "gif-search.json")
+        val image = File(cache, "preview.gif").apply {
+            writeBytes(android.util.Base64.decode("R0lGODlhCAAIAPAAAP8AAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQAKAAAACwAAAAACAAIAAACB4SPqcvtXQAAIfkEACgAAAAsAAAAAAgACACAAAD/AAAAAgeEj6nL7V0AADs=", 0))
+        }
+        openReply()
+        val picker = main {
+            composer.setFieldText("leftXright")
+            composer.editField!!.setSelection(4, 5)
+            composer.emojiButton.performClick()
+            val views = topic.fragmentView.allViews
+            val picker = views.filterIsInstance<DiscourseGifPicker>().single()
+            picker.imageFetcher = { image }
+            views.filterIsInstance<TextView>().first { it.text.toString() == "GIF" }.performClick()
+            picker
+        }
+        await("categories") { picker.allViews.any { it.contentDescription == "Trending" } }
+        main { picker.search.searchEditText.setText("trending") }
+        val grid = main { picker.allViews.filterIsInstance<RecyclerListView>().single() }
+        await("two loaded results") { grid.childCount >= 2 && grid.getChildAt(1).contentDescription == "Clapping" && !grid.isAnimating }
+        fun label(text: String) = WindowInspector.getGlobalWindowViews().asSequence().flatMap { it.allViews }
+            .filterIsInstance<TextView>().firstOrNull { it.text.toString() == text && it.isShown }
+        fun press(index: Int, down: Long, action: Int, dy: Float = 0f) {
+            val cell = main { grid.getChildAt(index) }
+            touch(grid, down, action, cell.x + cell.width / 2, cell.y + cell.height / 2 + dy)
+        }
+        var down = SystemClock.uptimeMillis()
+        press(0, down, MotionEvent.ACTION_DOWN)
+        await("hold opens preview") { label("上滑保留预览，松手取消") != null }
+        press(0, down, MotionEvent.ACTION_UP)
+        await("release cancels") { label("插入草稿") == null && composer.fieldText.toString() == "leftXright" }
+        down = SystemClock.uptimeMillis()
+        press(0, down, MotionEvent.ACTION_DOWN)
+        await("second preview") { label("插入草稿") != null }
+        press(1, down, MotionEvent.ACTION_MOVE)
+        await("second title") { label("Clapping") != null }
+        press(1, down, MotionEvent.ACTION_MOVE, -grid.height.toFloat())
+        press(1, down, MotionEvent.ACTION_UP, -grid.height.toFloat())
+        await("preview pinned") { label("插入草稿") != null && label("松手后可插入草稿") == null }
+        main { label("插入草稿")!!.performClick() }
+        await("only the selection replaced") {
+            composer.fieldText.toString() == "left\n![Clapping|320x240](${site.url("gifs/clapping.gif")})\nright"
+        }
+        assertFalse("posts.json" in site.requestPaths)
+    }
+
+    @Test fun audioDragBeforePlayWaitsForDurationAndSeeksOnce() {
+        site.serveSinglePost(101) { it.put("cooked", "<p><audio controls src='/voice.m4a'></audio></p>") }
+        openReply()
+        fun seek() = topic.fragmentView.allViews.filterIsInstance<PlaybackControls>().firstOrNull()
+            ?.allViews?.filterIsInstance<SeekBarView>()?.firstOrNull()
+        await("audio row") { (seek()?.width ?: 0) > 100 }
+        val bar = main { seek()!! }
+        val listeners = mutableListOf<Player.Listener>()
+        val seeks = mutableListOf<Long>()
+        var duration = -1L
+        var starts = 0
+        val player = Proxy.newProxyInstance(Player::class.java.classLoader, arrayOf(Player::class.java)) { _, method, args ->
+            when (method.name) {
+                "addListener" -> listeners.add(args!![0] as Player.Listener)
+                "removeListener" -> listeners.remove(args!![0] as Player.Listener)
+                "getDuration" -> duration
+                "getCurrentPosition" -> 0L
+                "getBufferedPercentage", "getPlaybackState" -> 0
+                "getPlayWhenReady" -> false
+                "seekTo" -> seeks.add(args!![0] as Long)
+                else -> null
+            }
+        } as Player
+        main { SiteAudio.get().playerForTest = { starts++; player } }
+        try {
+            val down = SystemClock.uptimeMillis()
+            touch(bar, down, MotionEvent.ACTION_DOWN, 10f, bar.height / 2f)
+            touch(bar, down, MotionEvent.ACTION_MOVE, bar.width * .3f, bar.height / 2f)
+            touch(bar, down, MotionEvent.ACTION_MOVE, bar.width * .7f, bar.height / 2f)
+            touch(bar, down, MotionEvent.ACTION_UP, bar.width * .7f, bar.height / 2f)
+            await("pending position after release") { !bar.isDragging && bar.progress in 0.60f..0.85f }
+            main {
+                assertEquals(0, starts)
+                (bar.parent as PlaybackControls).togglePlayback()
+                assertEquals(1, starts)
+                assertTrue(seeks.isEmpty())
+                duration = 10000
+                repeat(2) { listeners.toList().forEach { it.onPlaybackStateChanged(Player.STATE_READY) } }
+                assertTrue(seeks.single() in 6000L..8500L)
+            }
+        } finally {
+            main { SiteAudio.get().stop(); SiteAudio.get().playerForTest = null }
+        }
     }
 
     @Test fun switchingAccountsCannotSendAnotherReadersPrivateDraft() {

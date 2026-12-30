@@ -13,8 +13,10 @@ import android.os.Build
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -144,6 +146,10 @@ class DiscourseGifPicker(
     private var pageRetry: Bulletin? = null
     private var preview: AlertDialog? = null
     private var previewJob: Job? = null
+    private var previewEntry: Entry.Media? = null
+    private var previewImage: ImageView? = null
+    private var holdY: Float? = null
+    private var pinned = false
     private var query = ""
     private var suppressQueryChange = false
     private var boundSessionGeneration = -1
@@ -190,6 +196,39 @@ class DiscourseGifPicker(
         column.addView(search, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, HEADER_HEIGHT_DP))
 
         grid = object : RecyclerListView(context) {
+            override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+                val start = holdY ?: return super.dispatchTouchEvent(event)
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_MOVE -> {
+                        if (pinned) return true
+                        if (start - event.y >= AndroidUtilities.dp(55f)) {
+                            pinned = true
+                            preview?.setMessage("松手后可插入草稿")
+                        } else {
+                            val cell = findChildViewUnder(event.x, event.y) ?: return true
+                            val index = getChildAdapterPosition(cell)
+                            val entry = this@DiscourseGifPicker.adapter.items.getOrNull(index) as? Entry.Media
+                            if (entry != null && entry !== previewEntry) preview(entry)
+                        }
+                        return true
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        holdY = null
+                        if (pinned) {
+                            preview?.window?.clearFlags(PREVIEW_FLAGS)
+                            preview?.setMessage("")
+                        } else closePreview()
+                    }
+                    else -> closePreview()
+                }
+                // End RecyclerView's original press without dispatching a tap or starting a scroll.
+                val cancel = MotionEvent.obtain(event)
+                cancel.action = MotionEvent.ACTION_CANCEL
+                super.dispatchTouchEvent(cancel)
+                cancel.recycle()
+                return true
+            }
+
             override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
                 super.onSizeChanged(w, h, oldw, oldh)
                 categoryLayout.spanCount = maxOf(
@@ -227,9 +266,15 @@ class DiscourseGifPicker(
                 choose(adapter.items.getOrNull(position) ?: return)
             }
         })
-        grid.setOnItemLongClickListener(RecyclerListView.OnItemLongClickListener { _, position ->
-            val entry = adapter.items.getOrNull(position) as? Entry.Media ?: return@OnItemLongClickListener false
-            preview(entry.gif)
+        grid.setOnItemLongClickListener(RecyclerListView.OnItemLongClickListenerExtended { view, position, x, y ->
+            val entry = adapter.items.getOrNull(position) as? Entry.Media ?: return@OnItemLongClickListenerExtended false
+            // RecyclerListView passes (0, 0) for an accessibility long click, without a touch stream.
+            pinned = x == 0f && y == 0f
+            if (!pinned) {
+                holdY = view.y + y
+                grid.parent.requestDisallowInterceptTouchEvent(true)
+            }
+            preview(entry)
             true
         })
         gridHolder.addView(grid, LayoutHelper.createFrameMatchParent())
@@ -379,7 +424,9 @@ class DiscourseGifPicker(
         if (!isOpen()) {
             return false
         }
-        if (searching || search.searchEditText.text.isNotEmpty()) {
+        if (previewEntry != null) {
+            closePreview()
+        } else if (searching || search.searchEditText.text.isNotEmpty()) {
             search.hideKeyboard()
             search.searchEditText.clearFocus()
             search.searchEditText.setText("")
@@ -487,8 +534,7 @@ class DiscourseGifPicker(
     }
 
     private fun resetPaging() {
-        previewJob?.cancel()
-        preview?.dismiss()
+        closePreview()
         searchJob?.cancel()
         nextPosition = null
         loadedPositions.clear()
@@ -562,6 +608,7 @@ class DiscourseGifPicker(
     private suspend fun performSearch(text: String, reset: Boolean) {
         val generationAtStart = generation
         if (reset) {
+            closePreview()
             mode = Mode.SEARCH
             nextPosition = null
             adapter.items.clear()
@@ -667,9 +714,28 @@ class DiscourseGifPicker(
 
     // ------------------------------------------------------------------ selection
 
-    private fun preview(gif: DiscourseGif) {
-        if (!isOpen() || preview != null || previewJob?.isActive == true) return
+    private fun closePreview() {
+        holdY = null
+        pinned = false
+        previewJob?.cancel()
+        previewEntry = null
+        (previewImage?.drawable as? Animatable)?.stop()
+        previewImage = null
+        val dialog = preview
+        preview = null
+        dialog?.dismiss()
+    }
+
+    private fun preview(entry: Entry.Media) {
+        if (!isOpen()) return
+        previewJob?.cancel()
+        previewEntry = entry
+        (previewImage?.drawable as? Animatable)?.stop()
+        previewImage?.setImageDrawable(null)
+        val gif = entry.gif
+        preview?.setTitle(gif.title.ifBlank { "GIF" })
         val file = readyFileFor(gif.url)
+        if (file == null && gif.url in pendingImages) return
         previewJob = scope.launch {
             // Emoji cache names end in .png even for animated WebP/GIF. Decode by content,
             // without handing the provider URL to a second image client.
@@ -687,20 +753,34 @@ class DiscourseGifPicker(
                 }
                 BitmapFactory.decodeFile(file.absolutePath)?.let { BitmapDrawable(resources, it) }
             }
-            if (!isShown || boundSessionGeneration != container.sessionCoordinator.currentRequestContext().generation) return@launch
+            if (!isShown || boundSessionGeneration != container.sessionCoordinator.currentRequestContext().generation) {
+                closePreview()
+                return@launch
+            }
             if (drawable == null) {
+                closePreview()
                 BulletinFactory.of(gridHolder, resourcesProvider).createSimpleBulletin(R.raw.error, "暂时无法预览 GIF").show()
                 return@launch
             }
-            val image = ImageView(context).apply { setImageDrawable(drawable) }
-            preview = AlertDialog.Builder(context, resourcesProvider)
-                .setTitle(gif.title.ifBlank { "GIF" })
-                .setView(image, 240)
-                .setNegativeButton("关闭", null)
-                .setOnDismissListener {
-                    (drawable as? Animatable)?.stop()
-                    preview = null
-                }.show()
+            val image = previewImage ?: ImageView(context).also { previewImage = it }
+            image.setImageDrawable(drawable)
+            if (preview == null) {
+                val dialog = AlertDialog.Builder(context, resourcesProvider)
+                    .setTitle(gif.title.ifBlank { "GIF" })
+                    .setMessage(if (holdY == null) "" else if (pinned) "松手后可插入草稿" else "上滑保留预览，松手取消")
+                    .setView(image, 240)
+                    .setPositiveButton("插入草稿") { dialog, _ ->
+                        if (preview === dialog && image.drawable != null && isOpen() &&
+                            boundSessionGeneration == container.sessionCoordinator.currentRequestContext().generation
+                        ) previewEntry?.let(::choose)
+                    }
+                    .setNegativeButton("关闭", null)
+                    .setOnDismissListener { if (preview === it) closePreview() }
+                    .create()
+                preview = dialog
+                if (holdY != null) dialog.window?.addFlags(PREVIEW_FLAGS)
+                dialog.show()
+            }
             (drawable as? Animatable)?.start()
         }
     }
@@ -772,6 +852,7 @@ class DiscourseGifPicker(
             } else {
                 failedImages.add(url)
             }
+            previewEntry?.takeIf { it.gif.url == url }?.let(::preview)
             adapter.items.forEachIndexed { index, entry ->
                 if (entry.imageUrl == url) {
                     adapter.notifyItemChanged(index, url)
@@ -878,6 +959,7 @@ class DiscourseGifPicker(
     }
 
     private companion object {
+        const val PREVIEW_FLAGS = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         const val COLUMNS = 2
         const val CELL_HEIGHT_DP = 118
         const val HEADER_HEIGHT_DP = 50

@@ -47,6 +47,8 @@ class SiteAudio private constructor() : MediaController() {
     internal var playerForTest: (() -> Player)? = null
     private var track: Track? = null
     private var player: Player? = null
+    internal var pendingSeek: Float? = null
+        private set
     private var session: Job? = null
     /** The rows on screen and the address each one plays. */
     private val rows = LinkedHashMap<PlaybackControls, String>()
@@ -63,7 +65,20 @@ class SiteAudio private constructor() : MediaController() {
         }
     }
 
-    fun play(url: String, file: File?, source: AudioSource) {
+    internal fun seek(audio: Player, fraction: Float) {
+        if (audio !== player) return
+        pendingSeek = fraction
+        applySeek(audio)
+    }
+
+    private fun applySeek(audio: Player) {
+        val fraction = pendingSeek ?: return
+        if (audio.duration <= 0) return
+        pendingSeek = null
+        audio.seekTo((fraction * audio.duration).toLong())
+    }
+
+    fun play(url: String, file: File?, source: AudioSource, startAt: Float? = null) {
         stop()
         val context = ApplicationLoader.applicationContext
         val message = TLRPC.TL_message().apply {
@@ -76,7 +91,12 @@ class SiteAudio private constructor() : MediaController() {
         val audio = playerForTest?.invoke() ?: mediaPlayer(context)
         track = started
         player = audio
+        pendingSeek = startAt
         audio.addListener(object : Player.Listener {
+            override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+                if (track === started) applySeek(audio)
+            }
+
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 if (track !== started) return
                 handler.removeCallbacks(tick)
@@ -86,7 +106,10 @@ class SiteAudio private constructor() : MediaController() {
 
             override fun onPlaybackStateChanged(state: Int) {
                 if (track !== started) return
-                if (state == Player.STATE_READY) rows.keys.forEach(::sync)
+                if (state == Player.STATE_READY) {
+                    applySeek(audio)
+                    rows.keys.forEach(::sync)
+                }
                 if (state == Player.STATE_ENDED) stop()
             }
 
@@ -105,6 +128,7 @@ class SiteAudio private constructor() : MediaController() {
         audio.setPlaybackSpeed(getPlaybackSpeed(false))
         audio.setMediaItem(if (file == null) MediaItem.fromUri(url) else MediaItem.fromUri(android.net.Uri.fromFile(file)))
         audio.prepare()
+        applySeek(audio)
         audio.play()
         rows.keys.forEach(::sync)
         post(NotificationCenter.messagePlayingDidStart, started, null)
@@ -119,6 +143,7 @@ class SiteAudio private constructor() : MediaController() {
         val released = player
         track = null
         player = null
+        pendingSeek = null
         session?.cancel()
         session = null
         handler.removeCallbacks(tick)

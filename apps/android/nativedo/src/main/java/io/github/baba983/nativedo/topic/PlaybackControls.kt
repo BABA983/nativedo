@@ -32,7 +32,11 @@ internal fun mediaPlayer(context: Context) = ExoPlayer.Builder(context)
     .build()
 
 /** The in-bubble audio row. */
-internal class PlaybackControls(context: Context) : LinearLayout(context), Player.Listener {
+internal class PlaybackControls(
+    context: Context,
+    private val url: String,
+    private val pending: MutableMap<String, Float>,
+) : LinearLayout(context), Player.Listener {
     private val accent = Theme.getColor(Theme.key_chat_inAudioSeekbarFill)
     private val toggle = object : ImageButton(context) {
         val ring = RadialProgress2(this).apply {
@@ -126,10 +130,7 @@ internal class PlaybackControls(context: Context) : LinearLayout(context), Playe
             val bars = wave ?: SeekBarWaveform(context).apply {
                 setParentView(seek)
                 setDelegate { fraction ->
-                    val current = player
-                    if (isStartDraging && current != null && current.duration > 0) {
-                        current.seekTo((fraction * current.duration).toLong())
-                    }
+                    if (isStartDraging) seekTo(fraction)
                 }
                 setColors(Theme.multAlpha(accent, .3f), accent, accent)
             }
@@ -152,9 +153,7 @@ internal class PlaybackControls(context: Context) : LinearLayout(context), Playe
         seek.setReportChanges(true)
         seek.setDelegate(object : SeekBarView.SeekBarViewDelegate {
             override fun onSeekBarDrag(stop: Boolean, progress: Float) {
-                val current = player ?: return
-                if (current.duration <= 0) return
-                if (stop) current.seekTo((progress * current.duration).toLong())
+                if (stop) seekTo(progress)
                 update()
             }
 
@@ -164,9 +163,9 @@ internal class PlaybackControls(context: Context) : LinearLayout(context), Playe
             }
 
             override fun getContentDescription(): String {
-                val current = player ?: return if (loading) "加载中" else "未播放"
+                val current = player ?: return pendingLabel() ?: "未播放"
                 val total = current.duration
-                if (total <= 0) return "加载中"
+                if (total <= 0) return pendingLabel() ?: "加载中"
                 val position = if (seek.isDragging) (seek.progress * total).toLong() else current.currentPosition
                 fun spoken(ms: Long) = "${ms / 60000} 分 ${ms / 1000 % 60} 秒"
                 return "已播放 ${spoken(position)}，共 ${spoken(total)}"
@@ -183,6 +182,20 @@ internal class PlaybackControls(context: Context) : LinearLayout(context), Playe
 
     fun togglePlayback() = toggle.performClick()
 
+    private fun seekTo(progress: Float) {
+        if (!progress.isFinite()) return
+        val fraction = progress.coerceIn(0f, 1f)
+        val current = player
+        if (current == null) pending[url] = fraction else SiteAudio.get().seek(current, fraction)
+    }
+
+    private val pendingProgress get() = if (player == null) pending[url] else SiteAudio.get().pendingSeek
+
+    private fun pendingLabel(): String? {
+        val fraction = if (seek.isDragging) seek.progress else pendingProgress
+        return if (fraction != null) "${(fraction * 100).toInt()}%" else if (loading) "加载中" else null
+    }
+
     private fun update() {
         removeCallbacks(tick)
         val current = player
@@ -196,15 +209,12 @@ internal class PlaybackControls(context: Context) : LinearLayout(context), Playe
         toggle.ring.setIcon(icon, true, isAttachedToWindow && !loading && toggle.ring.icon != MediaActionDrawable.ICON_CANCEL)
         toggle.contentDescription = if (loading) "取消播放" else if (playing) "暂停" else "播放"
         val duration = (current?.duration ?: 0).coerceAtLeast(0)
-        seek.isEnabled = duration > 0
         val position = if (seek.isDragging) (seek.progress * duration).toLong()
             else (current?.currentPosition ?: 0).coerceIn(0, duration)
-        if (!seek.isDragging) seek.setProgress(if (duration > 0) position.toFloat() / duration else 0f)
+        if (!seek.isDragging) seek.setProgress(if (duration > 0) position.toFloat() / duration else pendingProgress ?: 0f)
         seek.setBufferedProgress((current?.bufferedPercentage ?: 0) / 100f)
         time.text = when {
-            loading -> "加载中"
-            current == null -> "--:--"
-            duration <= 0 -> "加载中"
+            duration <= 0 -> pendingLabel() ?: if (current == null) "--:--" else "加载中"
             else -> "${clock(position)} / ${clock(duration)}"
         }
         if (playing && isAttachedToWindow) postDelayed(tick, 250)
