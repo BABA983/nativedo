@@ -190,8 +190,14 @@ def nested_settings(device):
     for query, result, path, page in (
         ("引擎", "搜索引擎", "浏览器设置", "浏览器设置"),
         ("域名", "添加域名例外", "浏览器设置", "浏览器设置"),
+        ("地址栏", "地址栏搜索建议", "浏览器设置", "浏览器设置"),
+        ("保存浏览", "保存浏览历史", "浏览器设置", "浏览器设置"),
+        ("网站信息", "清除网站信息缓存", "浏览器设置", "浏览器设置"),
         ("衬线", "阅读时使用衬线字体", "浏览器设置", "浏览器设置"),
+        ("保留", "保留时间", "存储使用", "存储使用"),
         ("上限", "缓存上限", "存储使用", "存储使用"),
+        ("文字", "文字大小", "主题", "外观"),
+        ("自动夜间", "自动夜间模式", "主题", "外观"),
         ("背景", "聊天背景", "主题", "外观"),
         ("双击", "双击反应", "主题", "外观"),
     ):
@@ -202,8 +208,9 @@ def nested_settings(device):
         device.tap(device.wait_words(result))
         device.wait_words(page)
         target = device.wait_words(result)
-        if query == "衬线" and (target.get("checkable") != "true" or target.get("checked") != "false"):
-            raise FlowError("locating serif text changed the default switch")
+        expected = {"地址栏": "false", "保存浏览": "true", "衬线": "false"}.get(query)
+        if expected and (target.get("checkable") != "true" or target.get("checked") != expected):
+            raise FlowError(f"locating {result} changed the default switch")
         device.key("4")
         device.wait_words(query)
         device.wait_words("设置 > " + path)

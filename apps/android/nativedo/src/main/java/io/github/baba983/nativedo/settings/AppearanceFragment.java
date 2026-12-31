@@ -59,12 +59,13 @@ import io.github.baba983.nativedo.topic.DiscourseReactionPicker;
  */
 public class AppearanceFragment extends UniversalFragment {
 
-    private static final int ROW_NIGHT = 1;
-    private static final int ROW_PHOTO = 2;
+    static final int ROW_NIGHT = 1;
+    static final int ROW_PHOTO = 2;
     static final int ROW_QUICK_REACTION = 3;
     static final int ROW_BACKGROUND = 5;
-    private static final int ROW_BROWSE = 4;
-    private static final int ROW_COLOR = 6;
+    static final int ROW_BROWSE = 4;
+    static final int ROW_COLOR = 6;
+    static final int ROW_TEXT_SIZE = 100;
     /** ThemeActivity's own text-size range. */
     private static final int MIN_FONT_SIZE = 12;
     private static final int MAX_FONT_SIZE = 30;
@@ -166,7 +167,7 @@ public class AppearanceFragment extends UniversalFragment {
 
     @Override
     protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
-        items.add(UItem.asHeader("文字大小"));
+        items.add(UItem.asHeader(ROW_TEXT_SIZE, "文字大小"));
         items.add(UItem.asIntSlideView(0, MIN_FONT_SIZE, SharedConfig.fontSize, MAX_FONT_SIZE,
                 size -> String.valueOf(size), this::setFontSize));
         items.add(UItem.asCustom(preview, LayoutHelper.WRAP_CONTENT));

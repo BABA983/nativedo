@@ -2,7 +2,6 @@ package io.github.baba983.nativedo.settings;
 
 import android.content.Context;
 import android.view.View;
-import android.widget.LinearLayout;
 import android.widget.ScrollView;
 
 import org.telegram.messenger.LocaleController;
@@ -11,7 +10,6 @@ import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.SessionCell;
-import org.telegram.ui.Cells.TextDetailSettingsCell;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
@@ -56,9 +54,6 @@ final class LoginDeviceCell {
             String status = device.getCurrent() ? "当前设备" : "登录设备";
             if (device.getSeenAt() > 0) status += " · 上次活动 " + LocaleController.formatDateTime(device.getSeenAt(), true);
             time.setText(status);
-            addDetail(rows, device.getDevice(), "设备");
-            addDetail(rows, device.getOs(), "操作系统");
-            addDetail(rows, device.getLocation(), "大致位置");
             if (!device.getCurrent()) {
                 BottomSheet.BottomSheetCell revoke = new BottomSheet.BottomSheetCell(context, 0, host.getResourceProvider());
                 revoke.setTextAndIcon("退出这台设备", R.drawable.msg_leave);
@@ -75,14 +70,10 @@ final class LoginDeviceCell {
             scroll.addView(rows);
             sheet.setCustomView(scroll);
         };
-        host.showDialog(new SessionBottomSheet(host, asAuthorization(device), device.getCurrent(), details));
-    }
-
-    private static void addDetail(LinearLayout rows, String value, String label) {
-        if (value.isEmpty()) return;
-        TextDetailSettingsCell detail = new TextDetailSettingsCell(rows.getContext());
-        detail.setTextAndValue(value, label, false);
-        rows.addView(detail);
+        // The sheet, unlike SessionCell, only shows the platform if the browser is missing.
+        TLRPC.TL_authorization session = asAuthorization(device);
+        if (!session.device_model.isEmpty()) session.app_version = device.getOs();
+        host.showDialog(new SessionBottomSheet(host, session, device.getCurrent(), details));
     }
 
     public static class Factory extends UItem.UItemFactory<SessionCell> {

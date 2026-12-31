@@ -53,6 +53,8 @@ import org.telegram.ui.LiteModeSettingsActivity;
 import org.telegram.ui.ProfileActivity.SearchAdapter.SearchResult;
 import org.telegram.ui.SettingsActivity.SettingCell;
 import org.telegram.ui.SettingsActivity.SuggestionCell;
+import org.telegram.ui.web.AddressBarList;
+import org.telegram.ui.web.BrowserHistory;
 import org.telegram.utils.glass.BaseFragmentSimpleGlass;
 
 import java.util.ArrayList;
@@ -335,6 +337,11 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
                 public void onSearchExpand() {
                     updateProfileQrButton();
                     updateActionBarVisible(false, true);
+                    if (LinkOpenSettings.INSTANCE.isInApp(getContext())) {
+                        BrowserHistory.getHistory(loaded -> {
+                            if (viewsAlive && simpleActionBar.isSearchFieldVisible()) listView.adapter.update(false);
+                        });
+                    }
                 }
 
                 @Override
@@ -1071,16 +1078,44 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
                 // Negative GUIDs are stable across pages whose local row IDs overlap.
                 switch (row.id) {
                     case ROW_BROWSER_SETTINGS -> {
+                        Context context = ApplicationLoader.applicationContext;
+                        addChild(results, query, row, -7, "内置浏览器", BrowserSettingsFragment::new, BrowserSettingsFragment.IN_APP);
                         addChild(results, query, row, -2, "添加域名例外", BrowserSettingsFragment::new, BrowserSettingsFragment.ADD);
-                        if (LinkOpenSettings.INSTANCE.isInApp(getContext())) {
+                        if (!LinkOpenSettings.INSTANCE.exceptions(context).isEmpty()) {
+                            addChild(results, query, row, -8, "清空例外列表", BrowserSettingsFragment::new, BrowserSettingsFragment.CLEAR_DOMAINS);
+                        }
+                        if (LinkOpenSettings.INSTANCE.isInApp(context)) {
                             addChild(results, query, row, -1, "搜索引擎", BrowserSettingsFragment::new, BrowserSettingsFragment.SEARCH);
+                            addChild(results, query, row, -9, "地址栏搜索建议", BrowserSettingsFragment::new, BrowserSettingsFragment.SUGGESTIONS);
+                            addChild(results, query, row, -10, "跟随网页颜色", BrowserSettingsFragment::new, BrowserSettingsFragment.COLORS);
+                            addChild(results, query, row, -11, "阅读字号", BrowserSettingsFragment::new, BrowserSettingsFragment.READING_SIZE);
                             addChild(results, query, row, -3, "阅读时使用衬线字体", BrowserSettingsFragment::new, BrowserSettingsFragment.SERIF);
+                            addChild(results, query, row, -12, "保存浏览历史", BrowserSettingsFragment::new, BrowserSettingsFragment.SAVE);
+                            boolean pages = BrowserHistory.historyLoaded && !BrowserHistory.getHistory().isEmpty();
+                            if (pages) {
+                                addChild(results, query, row, -13, "查看浏览历史", BrowserSettingsFragment::new, BrowserSettingsFragment.HISTORY);
+                            }
+                            if (pages || !AddressBarList.getRecentSearches(context).isEmpty()) {
+                                addChild(results, query, row, -14, "清除浏览历史", BrowserSettingsFragment::new, BrowserSettingsFragment.CLEAR_HISTORY);
+                            }
+                            addChild(results, query, row, -15, "清除网站信息缓存", BrowserSettingsFragment::new, BrowserSettingsFragment.CACHE);
+                        } else {
+                            addChild(results, query, row, -16, "自定义标签页", BrowserSettingsFragment::new, BrowserSettingsFragment.CUSTOM_TAB);
                         }
                     }
-                    case ROW_STORAGE -> addChild(results, query, row, -4, "缓存上限", StorageFragment::new, StorageFragment.ROW_LIMIT);
+                    case ROW_STORAGE -> {
+                        addChild(results, query, row, -17, "只加载预览图", StorageFragment::new, StorageFragment.ROW_PREVIEWS);
+                        addChild(results, query, row, -18, "保留时间", StorageFragment::new, StorageFragment.ROW_KEEP);
+                        addChild(results, query, row, -4, "缓存上限", StorageFragment::new, StorageFragment.ROW_LIMIT);
+                    }
                     case ROW_THEME -> {
+                        addChild(results, query, row, -19, "文字大小", AppearanceFragment::new, AppearanceFragment.ROW_TEXT_SIZE);
+                        addChild(results, query, row, -20, "浏览主题", AppearanceFragment::new, AppearanceFragment.ROW_BROWSE);
                         addChild(results, query, row, -5, "聊天背景", AppearanceFragment::new, AppearanceFragment.ROW_BACKGROUND);
+                        addChild(results, query, row, -21, "自定义纯色背景", AppearanceFragment::new, AppearanceFragment.ROW_COLOR);
+                        addChild(results, query, row, -22, "从相册选择图片", AppearanceFragment::new, AppearanceFragment.ROW_PHOTO);
                         addChild(results, query, row, -6, "双击反应", AppearanceFragment::new, AppearanceFragment.ROW_QUICK_REACTION);
+                        addChild(results, query, row, -23, "自动夜间模式", AppearanceFragment::new, AppearanceFragment.ROW_NIGHT);
                     }
                 }
             }

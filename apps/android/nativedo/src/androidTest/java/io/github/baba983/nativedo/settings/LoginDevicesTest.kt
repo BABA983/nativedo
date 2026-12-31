@@ -35,6 +35,9 @@ internal class LoginDevicesTest : ShellFixture() {
             LoginDeviceCell.showDetails(screen, devices().single { it.current })
             val sheet = screen.visibleDialog as SessionBottomSheet
             check(views(sheet.containerView).none { it is Switch || it is BottomSheet.BottomSheetCell })
+            val location = views(sheet.containerView).filterIsInstance<android.widget.TextView>()
+                .single { it.text.toString() == "示例城市" }
+            check(views(sheet.containerView).any { it.isClickable && it.isLongClickable && location in views(it) })
             sheet.dismiss()
         }
         try {
