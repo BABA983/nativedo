@@ -3934,6 +3934,7 @@ public class TopicFragment extends BaseFragment
     @Override
     public boolean canBeginSlide() {
         return super.canBeginSlide() && !hasShownSheet() && !closeOpenMenuOverlay(false)
+                && (replyPanel == null || !replyPanel.dismissPreview(false))
                 && topicSearch == null && (actionBar == null || !actionBar.isSearchFieldVisible())
                 && (textSelectionHelper == null || !textSelectionHelper.isInSelectionMode())
                 && editFloor < 0 && !uploadingAttachment

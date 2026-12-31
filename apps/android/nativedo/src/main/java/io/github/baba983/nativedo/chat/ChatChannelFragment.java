@@ -834,6 +834,7 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
     @Override
     public boolean canBeginSlide() {
         return super.canBeginSlide() && !hasShownSheet() && !closeOpenMenuOverlay(false)
+                && (replyPanel == null || !replyPanel.dismissPreview(false))
                 && (selection == null || !selection.isInSelectionMode())
                 && editingMessage == null && stagedAttachments.isEmpty()
                 && (composerTools == null || composerTools.canSlideFromChat());

@@ -216,15 +216,19 @@ def reply_options(device):
     device.tap(device.wait_words("Floor 4"))
     device.wait_words("跳到原消息", seconds=8)
     device.tap(device.wait_words("选段引用", seconds=8))
+    device.wait_words("引用选中部分")
+    adb("shell", "input", "swipe", "22", "550", "671", "550", "370")
     time.sleep(1)
-    # TinyDroid's floating toolbar and handles are absent from the accessibility tree.
-    left, top, right, bottom = bounds(device.wait_part("Floor 4"))
-    if right - left != 720 or bottom - top != 120:
+    device.wait_words("引用选中部分")
+    # The preview has its own inset row. The underlying list also contains Floor 4.
+    rows = [bounds(n) for n in device.screen() if n.get("text", "").startswith("Floor 4\n")]
+    if len(rows) != 1 or rows[0][2] - rows[0][0] != 688:
         raise FlowError("unrecognized selection handle geometry")
-    adb("shell", "input", "swipe", str(left + 261), str(bottom), str(left + 234), str(bottom), "440")
+    left, _, _, bottom = rows[0]
+    adb("shell", "input", "swipe", str(left + 165), str(bottom), str(left + 138), str(bottom), "440")
     time.sleep(1)
     device.shot("reply-selection")
-    device.tap_at(left + 235, top + 2)
+    device.tap(device.wait_words("引用选中部分"))
     quoted = f'Draft\n\n[quote="neo, post:4, topic:{topic}"]\nFloor\n[/quote]\n\n'
     composer(device, quoted, 4)
     device.tap(device.wait_words("Floor 4"))
