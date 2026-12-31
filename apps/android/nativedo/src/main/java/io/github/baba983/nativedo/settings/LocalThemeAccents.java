@@ -6,6 +6,7 @@ import android.view.ViewGroup;
 
 import androidx.recyclerview.widget.RecyclerView;
 
+import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.ThemeActivity;
@@ -25,9 +26,15 @@ final class LocalThemeAccents extends ThemeActivity implements NativeDoHooks.Acc
     private ArrayList<Theme.ThemeAccent> localAccents;
     private int selected;
     RecyclerListView row;
+    private final boolean night;
 
     LocalThemeAccents() {
-        super(THEME_TYPE_THEMES_BROWSER);
+        this(false);
+    }
+
+    LocalThemeAccents(boolean night) {
+        super(night ? THEME_TYPE_NIGHT : THEME_TYPE_THEMES_BROWSER);
+        this.night = night;
     }
 
     @Override
@@ -36,9 +43,9 @@ final class LocalThemeAccents extends ThemeActivity implements NativeDoHooks.Acc
         animateCheck = animate;
     }
 
-    void refresh(AppearanceFragment host, ViewGroup parent) {
+    void refresh(BaseFragment host, ViewGroup parent) {
         if (Theme.getPreviousTheme() != null) return; // The editor may have inserted a temporary copy.
-        Theme.ThemeInfo current = Theme.getCurrentTheme();
+        Theme.ThemeInfo current = night ? Theme.getCurrentNightTheme() : Theme.getCurrentTheme();
         ArrayList<Theme.ThemeAccent> accents = new ArrayList<>();
         if (current.hasAccentColors()) accents.addAll(current.themeAccents);
         NativeDoHooks.localAccents(accents);
@@ -82,14 +89,20 @@ final class LocalThemeAccents extends ThemeActivity implements NativeDoHooks.Acc
                 view.setTag(accent);
                 view.setFocusable(true);
                 view.setOnClickListener(v -> {
-                    if (current != Theme.getCurrentTheme() || Theme.getPreviousTheme() != null) return;
+                    if (current != (night ? Theme.getCurrentNightTheme() : Theme.getCurrentTheme())
+                            || Theme.getPreviousTheme() != null) return;
                     if (current.currentAccentId == accent.id) {
                         host.presentFragment(new ThemePreviewActivity(current, false,
-                                ThemePreviewActivity.SCREEN_TYPE_ACCENT_COLOR, accent.id >= 100, false));
+                                ThemePreviewActivity.SCREEN_TYPE_ACCENT_COLOR, accent.id >= 100, night));
+                        return;
+                    } else if (night && current != Theme.getActiveTheme()) {
+                        current.setCurrentAccentId(accent.id);
+                        Theme.saveThemeAccents(current, true, false, true, false);
                     } else {
-                        Theme.switchThemeWithReveal(current, false, accent.id, v);
-                        Theme.turnOffAutoNight(host);
+                        Theme.switchThemeWithReveal(current, night, accent.id, v);
+                        if (!night) Theme.turnOffAutoNight(host);
                     }
+                    if (night) refresh(host, parent);
                 });
                 view.setSelected(current.currentAccentId == accent.id);
                 view.setContentDescription("强调色：" + colorName(accent.accentColor) + " " + (position + 1));

@@ -4,10 +4,13 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
+import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
+import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 
@@ -21,6 +24,8 @@ import org.telegram.messenger.R;
 import org.telegram.messenger.Utilities;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.Cells.ChatListCell;
+import org.telegram.ui.ActionBar.ActionBar;
+import org.telegram.ui.Stories.recorder.ButtonWithCounterView;
 import org.telegram.ui.Cells.TextCell;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.Components.RLottieDrawable;
@@ -56,8 +61,8 @@ import io.github.baba983.nativedo.topic.DiscourseReactionPicker;
  * stickers, sharing a theme) need a Telegram account. The browser and editor use local accents
  * without Telegram's theme upload or wallpaper catalogue. The chat background is picked
  * from solid colours or the reader's own photos and stored only on the device. Every switch goes through
- * {@code needSetDayNightTheme}, which the shell applies locally; upstream's night-mode page is
- * hosted as it is, since it touches no server.</p>
+ * {@code needSetDayNightTheme}, which the shell applies locally. The local night page omits
+ * location lookup and cloud theme editing.</p>
  */
 public class AppearanceFragment extends UniversalFragment {
 
@@ -145,9 +150,7 @@ public class AppearanceFragment extends UniversalFragment {
         sun.setPlayInDirectionOfCustomEndFrame(true);
         dayNightCell.setOnClickListener(v -> switchDayNight());
         updateDayNight();
-        preview = new ThemePreviewMessagesCell(context, parentLayout, 0);
-        bindLocalPreview(preview);
-        preview.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        preview = messagePreview(context, this);
 
         chatList = new ChatListCell(context) {
             @Override
@@ -177,6 +180,13 @@ public class AppearanceFragment extends UniversalFragment {
         NotificationCenter.getGlobalInstance().addObserver(themeObserver, NotificationCenter.didSetNewTheme);
         NotificationCenter.getGlobalInstance().addObserver(themeObserver, NotificationCenter.didSetNewWallpapper);
         return fragmentView;
+    }
+
+    private static ThemePreviewMessagesCell messagePreview(Context context, BaseFragment host) {
+        ThemePreviewMessagesCell preview = new ThemePreviewMessagesCell(context, host.getParentLayout(), 0);
+        bindLocalPreview(preview);
+        preview.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        return preview;
     }
 
     @Override
@@ -216,14 +226,14 @@ public class AppearanceFragment extends UniversalFragment {
         items.add(UItem.asButton(ROW_QUICK_REACTION, "双击反应", DiscourseReactionPicker.label(contentView.getContext())));
         items.add(UItem.asShadow("打开帖子后可选择站点允许的反应。帖子和聊天共用此设置，不可用时双击不发送。"));
         items.add(UItem.asHeader("夜间模式"));
-        items.add(UItem.asButton(ROW_NIGHT, "自动夜间模式", nightModeName()));
+        items.add(UItem.asButton(ROW_NIGHT, "自动夜间模式", LocalNightFragment.modeName(Theme.selectedAutoNightType)));
         items.add(UItem.asShadow(null));
     }
 
     @Override
     protected void onClick(UItem item, View view, int position, float x, float y) {
         if (item.id == ROW_NIGHT) {
-            presentFragment(new ThemeActivity(ThemeActivity.THEME_TYPE_NIGHT));
+            presentFragment(new LocalNightFragment());
         } else if (item.id == ROW_BROWSE) {
             presentFragment(new ThemeBrowser());
         } else if (item.id == ROW_COLOR) {
@@ -435,7 +445,8 @@ public class AppearanceFragment extends UniversalFragment {
             WallpaperCell view = new WallpaperCell(context, 1) {
                 @Override
                 protected void onWallpaperClick(Object choice, int index) {
-                    applySolidWallpaper(wallpaper.color);
+                    wallpaperChoice++;
+                    presentFragment(new WallpaperPreview(null, wallpaper.color));
                 }
             };
             view.setParams(1, true, true);
@@ -466,7 +477,7 @@ public class AppearanceFragment extends UniversalFragment {
         Theme.reloadWallpaper(true);
     }
 
-    /** The picked photo, scaled to the screen with its EXIF rotation applied, becomes the background. */
+    /** Keep the decoded photo in memory until the reader confirms the preview. */
     @Override
     public void onActivityResultFragment(int requestCode, int resultCode, Intent data) {
         if (requestCode != PICK_WALLPAPER) return;
@@ -481,45 +492,108 @@ public class AppearanceFragment extends UniversalFragment {
         Uri uri = data.getData();
         int accent = pickerAccent;
         Theme.OverrideWallpaperInfo previous = theme.overrideWallpaper;
-        String name = theme.generateWallpaperName(null, false);
         Utilities.globalQueue.postRunnable(() -> {
             float side = Math.max(AndroidUtilities.displaySize.x, AndroidUtilities.displaySize.y);
             Bitmap bitmap = ImageLoader.loadBitmap(null, uri, side, side, true);
-            java.io.File picture = WallpaperFiles.userPicture(name);
-            boolean saved = bitmap != null
-                    && WallpaperFiles.saveBitmap(bitmap, Bitmap.CompressFormat.JPEG, 87, picture);
             AndroidUtilities.runOnUIThread(() -> {
-                if (choice != wallpaperChoice || isFinished || finishing || theme != Theme.getActiveTheme()
+                if (choice != wallpaperChoice || isFinished || finishing || !isLastFragment() || theme != Theme.getActiveTheme()
                         || accent != theme.currentAccentId || previous != theme.overrideWallpaper) {
-                    if (saved) Utilities.globalQueue.postRunnable(picture::delete);
                     return;
                 }
-                if (!saved) {
-                    if (getParentActivity() != null) {
-                        BulletinFactory.of(this).createErrorBulletin("无法读取这张图片").show();
-                    }
-                    return;
+                if (bitmap == null) {
+                    BulletinFactory.of(this).createErrorBulletin("无法读取这张图片").show();
+                } else {
+                    presentFragment(new WallpaperPreview(bitmap, 0));
                 }
-                Theme.OverrideWallpaperInfo info = new Theme.OverrideWallpaperInfo();
-                info.slug = "";
-                info.fileName = name;
-                info.originalFileName = name;
-                theme.setOverrideWallpaper(info);
-                Theme.reloadWallpaper(true);
             });
         });
     }
 
-    private static String nightModeName() {
-        switch (Theme.selectedAutoNightType) {
-            case Theme.AUTO_NIGHT_TYPE_SYSTEM:
-                return "跟随系统";
-            case Theme.AUTO_NIGHT_TYPE_SCHEDULED:
-                return "定时";
-            case Theme.AUTO_NIGHT_TYPE_AUTOMATIC:
-                return "按亮度";
-            default:
-                return "关闭";
+    private final class WallpaperPreview extends BaseFragment {
+        private final Theme.ThemeInfo theme = Theme.getActiveTheme();
+        private final Theme.OverrideWallpaperInfo previous = theme.overrideWallpaper;
+        private final int accent = theme.currentAccentId;
+        private final int choice = wallpaperChoice;
+        private final Bitmap bitmap;
+        private final int color;
+        private boolean saving;
+        private ButtonWithCounterView apply;
+
+        WallpaperPreview(Bitmap bitmap, int color) {
+            this.bitmap = bitmap;
+            this.color = color;
+        }
+
+        @Override public View createView(Context context) {
+            actionBar.setTitle("背景预览");
+            actionBar.setBackButtonImage(R.drawable.ic_ab_back);
+            actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
+                @Override public void onItemClick(int id) {
+                    if (id == -1) finishFragment();
+                }
+            });
+            FrameLayout root = new FrameLayout(context);
+            ThemePreviewMessagesCell messages = messagePreview(context, this);
+            messages.setGravity(Gravity.CENTER_VERTICAL);
+            messages.setOverrideBackground(bitmap == null ? new ColorDrawable(color)
+                    : new BitmapDrawable(context.getResources(), bitmap));
+            root.addView(messages, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+            apply = new ButtonWithCounterView(context, getResourceProvider()).setRound();
+            apply.setText("设置背景");
+            apply.setLoading(saving);
+            apply.setOnClickListener(v -> confirm());
+            root.addView(apply, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, Gravity.BOTTOM, 16, 0, 16, 16));
+            return fragmentView = root;
+        }
+
+        @Override public void onTransitionAnimationStart(boolean open, boolean backward) {
+            super.onTransitionAnimationStart(open, backward);
+            // System Back can close the layout directly without calling finishFragment().
+            if (!open && backward) setFinishing(true);
+        }
+
+        private boolean current() {
+            return !isFinished && !finishing && isLastFragment() && choice == wallpaperChoice
+                    && theme == Theme.getActiveTheme() && accent == theme.currentAccentId
+                    && previous == theme.overrideWallpaper;
+        }
+
+        private void confirm() {
+            if (saving) return;
+            if (!current()) {
+                finishFragment();
+                return;
+            }
+            if (bitmap == null) {
+                applySolidWallpaper(color);
+                finishFragment();
+                return;
+            }
+            saving = true;
+            apply.setLoading(true);
+            String name = theme.generateWallpaperName(null, false);
+            java.io.File picture = WallpaperFiles.userPicture(name);
+            Utilities.globalQueue.postRunnable(() -> {
+                boolean saved = WallpaperFiles.saveBitmap(bitmap, Bitmap.CompressFormat.JPEG, 87, picture);
+                AndroidUtilities.runOnUIThread(() -> {
+                    if (!current()) {
+                        if (saved) Utilities.globalQueue.postRunnable(picture::delete);
+                        if (isLastFragment() && !finishing && !isFinished) finishFragment();
+                        return;
+                    }
+                    if (!saved) {
+                        saving = false;
+                        apply.setLoading(false);
+                        BulletinFactory.of(this).createErrorBulletin("无法保存这张图片").show();
+                        return;
+                    }
+                    Theme.OverrideWallpaperInfo info = new Theme.OverrideWallpaperInfo();
+                    info.slug = "";
+                    info.fileName = info.originalFileName = name;
+                    applyLocalWallpaper(info);
+                    finishFragment();
+                });
+            });
         }
     }
 
