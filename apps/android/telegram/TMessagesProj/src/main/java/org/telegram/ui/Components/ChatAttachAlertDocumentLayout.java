@@ -439,7 +439,7 @@ public class ChatAttachAlertDocumentLayout extends ChatAttachAlert.AttachAlertLa
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     isExternalStorageManager = Environment.isExternalStorageManager();
                 }
-                if (!BuildVars.NO_SCOPED_STORAGE && (item.icon == R.drawable.files_storage || item.icon == R.drawable.files_internal) && !isExternalStorageManager) {
+                if ((!BuildVars.NO_SCOPED_STORAGE && (item.icon == R.drawable.files_storage || item.icon == R.drawable.files_internal) && !isExternalStorageManager) || (item.icon == R.drawable.files_gallery && io.github.baba983.nativedo.hooks.NativeDoHooks.nativeDoApp())) {
                     if (!parentAlert.checkEditingCaptionLimit()) {
                         return;
                     }
