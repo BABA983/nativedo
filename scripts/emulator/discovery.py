@@ -272,6 +272,10 @@ def activity(device):
 
 
 def preferences(device, site):
+    device.tap(device.wait_words('搜索设置'))
+    device.wait_words('返回')
+    device.type('偏好')
+    device.wait_words('设置 > 偏好设置')
     device.tap(device.wait_words('隐私'))
     label = '隐藏公开资料与在线状态'
     messages = '允许用户给我发私信'
@@ -293,6 +297,17 @@ def preferences(device, site):
             ('PUT', '/u/baba.json', {'allow_private_messages': ['false']}),
             ('PUT', '/u/baba.json', {'hide_profile': ['true']})]:
         raise FlowError('refused preference was replayed or left enabled')
+    device.key('4')
+    device.wait_words('偏好')
+    device.wait_words('设置 > 偏好设置')
+    device.swipe(980, 420)
+    browser = device.wait_words('浏览器设置')
+    device.tap(browser)
+    device.wait_words('打开链接')
+    device.key('4')
+    device.wait_words('偏好')
+    if bounds(device.wait_words('浏览器设置'))[1] != bounds(browser)[1]:
+        raise FlowError('returning from browser settings moved the search results')
     device.key('4')
     device.wait_words('搜索设置')
     for _ in range(6):

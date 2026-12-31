@@ -1022,7 +1022,12 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
                     continue;
                 }
                 int icon = row.iconResId != 0 ? row.iconResId : org.telegram.messenger.R.drawable.settings_chat;
-                SearchResult result = new SearchResult(row.id, title, null, "设置", section, icon, null);
+                Runnable open = switch (row.id) {
+                    case ROW_THEME, ROW_POWER, ROW_PRIVACY, ROW_NOTIFICATIONS, ROW_STORAGE,
+                            ROW_DEVICES, ROW_BROWSER_SETTINGS, ROW_DIAGNOSTICS -> () -> onClick(row);
+                    default -> null;
+                };
+                SearchResult result = new SearchResult(row.id, title, null, "设置", section, icon, open);
                 items.add(SettingsSearchCell.Factory.of(title, result));
             }
         }
@@ -1050,27 +1055,18 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
 
     private void selectResult(SearchResult result) {
         if (!viewsAlive || !simpleActionBar.isSearchFieldVisible()) return;
+        if (result.openRunnable != null) {
+            result.open(getParentLayout());
+            return;
+        }
+        // Switches, logout, web links and other actions require a separate, deliberate tap.
         simpleActionBar.closeSearchField();
         int position = listView.findPositionByItemId(result.guid);
         if (position < 0) return;
         UItem row = listView.adapter.getItem(position);
         if (!TextUtils.equals(row.text, result.searchTitle)) return;
-        switch (row.id) {
-            case ROW_THEME:
-            case ROW_POWER:
-            case ROW_PRIVACY:
-            case ROW_NOTIFICATIONS:
-            case ROW_STORAGE:
-            case ROW_DEVICES:
-            case ROW_BROWSER_SETTINGS:
-            case ROW_DIAGNOSTICS:
-                onClick(row);
-                break;
-            default:
-                // Switches, logout, web links and other actions require a separate, deliberate tap.
-                listView.layoutManager.scrollToPositionWithOffset(position, ActionBar.getCurrentActionBarHeight());
-                listView.highlightRow(() -> listView.findPositionByItemId(result.guid));
-        }
+        listView.layoutManager.scrollToPositionWithOffset(position, ActionBar.getCurrentActionBarHeight());
+        listView.highlightRow(() -> listView.findPositionByItemId(result.guid));
     }
 
     private void fillNetworkItems(ArrayList<UItem> items, Context context) {
