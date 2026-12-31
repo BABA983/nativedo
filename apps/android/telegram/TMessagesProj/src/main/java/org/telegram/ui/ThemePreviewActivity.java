@@ -599,6 +599,7 @@ public class ThemePreviewActivity extends BaseFragment implements DownloadContro
             if (!TextUtils.isEmpty(accent.patternSlug)) {
                 currentIntensity = accent.patternIntensity;
             }
+            NativeDoHooks.beginLocalAccentPreview(accent, screenType == SCREEN_TYPE_ACCENT_COLOR);
             Theme.applyThemeTemporary(applyingTheme, true);
         }
         NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.goingToPreviewTheme);
@@ -850,7 +851,7 @@ public class ThemePreviewActivity extends BaseFragment implements DownloadContro
                     if (removeBackgroundOverride) {
                         Theme.resetCustomWallpaper(false);
                     }
-                    accent.patternSlug = selectedPattern != null ? selectedPattern.slug : "";
+                    accent.patternSlug = NativeDoHooks.accentPatternSlug(selectedPattern, backupSlug, removeBackgroundOverride);
                     accent.patternIntensity = currentIntensity;
                     accent.patternMotion = isMotion;
                     if ((int) accent.backgroundOverrideColor == 0) {
@@ -2364,7 +2365,7 @@ public class ThemePreviewActivity extends BaseFragment implements DownloadContro
             });
         }
 
-        if (screenType == SCREEN_TYPE_ACCENT_COLOR && !Theme.hasCustomWallpaper() && accent != null && accent.backgroundOverrideColor != 0x100000000L) {
+        if (!NativeDoHooks.nativeDoApp() && screenType == SCREEN_TYPE_ACCENT_COLOR && !Theme.hasCustomWallpaper() && accent != null && accent.backgroundOverrideColor != 0x100000000L) {
             selectColorType(2);
         }
 
@@ -4956,7 +4957,7 @@ public class ThemePreviewActivity extends BaseFragment implements DownloadContro
                 message.peer_id.user_id = 0;
                 MessageObject replyMessageObject = new MessageObject(UserConfig.selectedAccount, message, true, false);
 
-                if (BuildVars.DEBUG_PRIVATE_VERSION) {
+                if (BuildVars.DEBUG_PRIVATE_VERSION && !NativeDoHooks.nativeDoApp()) {
                     message = new TLRPC.TL_message();
                     message.message = "this is very very long text\nthis is very very long text\nthis is very very long text\nthis is very very long text\nthis is very very long text\nthis is very very long text\nthis is very very long text\nthis is very very long text\nthis is very very long text\nthis is very very long text\nthis is very very long text\nthis is very very long text\nthis is very very long text\nthis is very very long text\nthis is very very long text\nthis is very very long text";
                     message.date = date + 960;

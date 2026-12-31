@@ -2209,6 +2209,18 @@ public final class NativeDoHooks {
         if (nativeDoApp) accents.removeIf(accent -> accent.info != null);
     }
 
+    // The editor compares the working slug to its downloaded pattern on Back. No catalogue
+    // is loaded here, so preview without a pattern. Upstream already backed up the real slug
+    // for discard; keep it on Save too unless the user replaced the background.
+    public static void beginLocalAccentPreview(org.telegram.ui.ActionBar.Theme.ThemeAccent accent, boolean editingAccent) {
+        if (nativeDoApp && editingAccent) accent.patternSlug = "";
+    }
+
+    public static String accentPatternSlug(org.telegram.tgnet.TLRPC.TL_wallPaper selectedPattern, String backupSlug, boolean replaced) {
+        if (selectedPattern != null) return selectedPattern.slug;
+        return nativeDoApp && !replaced && backupSlug != null ? backupSlug : "";
+    }
+
     /** Finish the last frame before taking the save/discard decision. */
     public static void flushAccentColor(android.view.View view, Runnable apply, boolean pending) {
         if (!nativeDoApp || view == null) return;
