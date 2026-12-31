@@ -2182,6 +2182,48 @@ public final class NativeDoHooks {
         info.setVisibleToUser(!deleting);
     }
 
+    public interface LocalThemeBrowser {
+        void showOptions(org.telegram.ui.ActionBar.Theme.ThemeInfo theme, org.telegram.ui.Cells.ThemesHorizontalListCell cell);
+        void bindPreview(org.telegram.ui.Cells.ThemePreviewMessagesCell preview);
+    }
+
+    public static boolean localThemeOptions(org.telegram.ui.ThemeActivity host, org.telegram.ui.ActionBar.Theme.ThemeInfo theme,
+            org.telegram.ui.Cells.ThemesHorizontalListCell cell) {
+        if (host instanceof LocalThemeBrowser) ((LocalThemeBrowser) host).showOptions(theme, cell);
+        return nativeDoApp;
+    }
+
+    public static void localThemePreview(org.telegram.ui.ThemeActivity host, org.telegram.ui.Cells.ThemePreviewMessagesCell preview) {
+        if (host instanceof LocalThemeBrowser) ((LocalThemeBrowser) host).bindPreview(preview);
+    }
+
+    public static void localThemes(java.util.List<org.telegram.ui.ActionBar.Theme.ThemeInfo> themes) {
+        if (!nativeDoApp) return;
+        themes.removeIf(theme -> theme.info != null);
+        for (org.telegram.ui.ActionBar.Theme.ThemeInfo theme : themes) {
+            if (theme.pathToFile != null) theme.badWallpaper = true;
+        }
+    }
+
+    public static void localAccents(java.util.List<org.telegram.ui.ActionBar.Theme.ThemeAccent> accents) {
+        if (nativeDoApp) accents.removeIf(accent -> accent.info != null);
+    }
+
+    /** Finish the last frame before taking the save/discard decision. */
+    public static void flushAccentColor(android.view.View view, Runnable apply, boolean pending) {
+        if (!nativeDoApp || view == null) return;
+        view.removeCallbacks(apply);
+        if (pending) apply.run();
+    }
+
+    public static void hideCloudPattern(android.view.View button, boolean pattern) {
+        if (nativeDoApp && pattern) button.setVisibility(android.view.View.GONE);
+    }
+
+    public static void saveThemeAccents(org.telegram.ui.ActionBar.Theme.ThemeInfo theme) {
+        org.telegram.ui.ActionBar.Theme.saveThemeAccents(theme, true, false, false, !nativeDoApp);
+    }
+
     public interface AccentRowHost {
         void bindAccentRow(java.util.function.Function<android.view.ViewGroup, android.view.View> create,
                 java.util.function.Consumer<android.view.View> animateCheck);

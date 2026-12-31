@@ -586,7 +586,7 @@ public class ColorPicker extends FrameLayout implements Theme.Colorable {
             resetButton.setTag(null);*/
         });
 
-        if (hasMenu) {
+        if (hasMenu && !io.github.baba983.nativedo.hooks.NativeDoHooks.nativeDoApp()) {
             menuItem = new ActionBarMenuItem(context, null, 0, getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
             menuItem.setLongClickEnabled(false);
             menuItem.setIcon(R.drawable.ic_ab_other);

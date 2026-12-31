@@ -8,6 +8,7 @@
 
 package org.telegram.ui;
 
+import io.github.baba983.nativedo.hooks.NativeDoHooks;
 import static org.telegram.messenger.AndroidUtilities.dp;
 import static org.telegram.messenger.AndroidUtilities.dpf2;
 
@@ -845,6 +846,7 @@ public class ThemePreviewActivity extends BaseFragment implements DownloadContro
                 } else if (id >= 1 && id <= 3) {
                     selectColorType(id);
                 } else if (id == 4) {
+                    NativeDoHooks.flushAccentColor(fragmentView, applyColorAction, applyColorScheduled);
                     if (removeBackgroundOverride) {
                         Theme.resetCustomWallpaper(false);
                     }
@@ -865,7 +867,7 @@ public class ThemePreviewActivity extends BaseFragment implements DownloadContro
                     }
                     saveAccentWallpaper();
                     NotificationCenter.getGlobalInstance().removeObserver(ThemePreviewActivity.this, NotificationCenter.wallpapersDidLoad);
-                    Theme.saveThemeAccents(applyingTheme, true, false, false, true);
+                    NativeDoHooks.saveThemeAccents(applyingTheme);
                     Theme.applyPreviousTheme();
                     NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.needSetDayNightTheme, applyingTheme, nightTheme, null, -1);
                     finishFragment();
@@ -1678,6 +1680,7 @@ public class ThemePreviewActivity extends BaseFragment implements DownloadContro
                     }
                     backgroundButtonsContainer.addView(backgroundCheckBoxView[a], layoutParams);
                     WallpaperCheckBoxView view = backgroundCheckBoxView[a];
+                    NativeDoHooks.hideCloudPattern(view, screenType == SCREEN_TYPE_ACCENT_COLOR && a == 1);
                     backgroundCheckBoxView[a].setOnClickListener(v -> {
                         if (backgroundButtonsContainer.getAlpha() != 1.0f || patternViewAnimation != null) {
                             return;
@@ -3166,6 +3169,7 @@ public class ThemePreviewActivity extends BaseFragment implements DownloadContro
     }
 
     private boolean checkDiscard(boolean invoked) {
+        NativeDoHooks.flushAccentColor(fragmentView, applyColorAction, applyColorScheduled);
         if (screenType == SCREEN_TYPE_ACCENT_COLOR && (
                 accent.accentColor != backupAccentColor ||
                         accent.accentColor2 != backupAccentColor2 ||
@@ -3215,13 +3219,17 @@ public class ThemePreviewActivity extends BaseFragment implements DownloadContro
             imageFilter = (int) (w / AndroidUtilities.density) + "_" + (int) (h / AndroidUtilities.density) + "_f";
             maxWallpaperSize = Math.max(AndroidUtilities.displaySize.x, AndroidUtilities.displaySize.y);
 
+            if (!NativeDoHooks.nativeDoApp()) {
             NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.wallpapersNeedReload);
             NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.wallpapersDidLoad);
             TAG = DownloadController.getInstance(currentAccount).generateObserverTag();
+            }
 
             if (patterns == null) {
                 patterns = new ArrayList<>();
+                if (!NativeDoHooks.nativeDoApp()) {
                 MessagesStorage.getInstance(currentAccount).getWallpapers();
+                }
             }
         } else {
             isMotion = Theme.isWallpaperMotion();
@@ -3472,6 +3480,7 @@ public class ThemePreviewActivity extends BaseFragment implements DownloadContro
 
     @Override
     public boolean onBackPressed(boolean invoked) {
+        if (NativeDoHooks.nativeDoApp() && screenType == SCREEN_TYPE_ACCENT_COLOR && !invoked) return false;
         if (!checkDiscard(invoked)) {
             return false;
         }

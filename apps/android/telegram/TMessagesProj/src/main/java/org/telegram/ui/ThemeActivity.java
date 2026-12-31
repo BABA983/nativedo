@@ -8,6 +8,7 @@
 
 package org.telegram.ui;
 
+import io.github.baba983.nativedo.hooks.NativeDoHooks;
 import static org.telegram.messenger.AndroidUtilities.dp;
 import static org.telegram.messenger.LocaleController.getString;
 
@@ -737,12 +738,16 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
                 defaultThemes.add(themeInfo);
             }
         }
+        NativeDoHooks.localThemes(defaultThemes);
+        NativeDoHooks.localThemes(darkThemes);
         Collections.sort(defaultThemes, (o1, o2) -> Integer.compare(o1.sortIndex, o2.sortIndex));
 
         if (currentType == THEME_TYPE_THEMES_BROWSER) {
+            if (!NativeDoHooks.nativeDoApp()) {
             selectThemeHeaderRow = rowCount++; // TYPE_HEADER
             themeListRow2 = rowCount++;
             chatListInfoRow = rowCount++;
+            }
 
             themePreviewRow = rowCount++;
             themeHeaderRow = rowCount++;
@@ -761,8 +766,10 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
             if (themeInfo.themeAccents != null && !themeInfo.themeAccents.isEmpty() && accent != null && accent.id >= 100) {
                 editThemeRow = rowCount++;
             }
+            if (!NativeDoHooks.nativeDoApp()) {
             createNewThemeRow = rowCount++;
             lastShadowRow = rowCount++;
+            }
         } else if (currentType == THEME_TYPE_BASIC) {
             textSizeHeaderRow = rowCount++;
             textSizeRow = rowCount++;
@@ -2108,6 +2115,7 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
         public void notifyDataSetChanged() {
             currentTheme = currentType == THEME_TYPE_NIGHT ? Theme.getCurrentNightTheme() : Theme.getCurrentTheme();
             themeAccents = new ArrayList<>(currentTheme.themeAccents);
+            NativeDoHooks.localAccents(themeAccents);
             super.notifyDataSetChanged();
         }
 
@@ -2203,6 +2211,7 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
         }
 
         private void showOptionsForTheme(Theme.ThemeInfo themeInfo) {
+            if (NativeDoHooks.localThemeOptions(ThemeActivity.this, themeInfo, themesHorizontalListCell)) return;
             if (getParentActivity() == null || themeInfo.info != null && !themeInfo.themeLoaded || currentType == THEME_TYPE_NIGHT) {
                 return;
             }
@@ -2468,6 +2477,7 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
                         }
                     });
                     accentsListView.setOnItemLongClickListener((view12, position) -> {
+                        if (NativeDoHooks.nativeDoApp()) return false;
                         if (position < 0 || position >= accentsAdapter.themeAccents.size()) {
                             return false;
                         }
@@ -2559,6 +2569,7 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
                         messagesCell.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
                     }
+                    NativeDoHooks.localThemePreview(ThemeActivity.this, messagesCell);
                     view = messagesCell;
                     break;
                 case TYPE_DEFAULT_THEMES_PREVIEW:
