@@ -979,6 +979,23 @@ public final class NativeDoHooks {
         options.add(icon, text, action);
     }
 
+    /** Site quotes are draft text, not Telegram entities. Never fetch an account limit here. */
+    public static int quoteLimit(java.util.function.IntSupplier telegramLimit) {
+        return nativeDoApp ? Integer.MAX_VALUE : telegramLimit.getAsInt();
+    }
+
+    public static int initialQuoteEnd(int length, java.util.function.IntSupplier telegramLimit) {
+        return Math.min(length, nativeDoApp ? 1024 : telegramLimit.getAsInt());
+    }
+
+    public interface ReplyActions {
+        void bindJump(org.telegram.ui.ActionBar.ActionBarMenuSubItem item);
+    }
+
+    public static void bindReplyJump(Object params, org.telegram.ui.ActionBar.ActionBarMenuSubItem item) {
+        if (params instanceof ReplyActions) ((ReplyActions) params).bindJump(item);
+    }
+
     public interface SelectionActions {
         void addActions(android.view.Menu menu);
         boolean performAction(int id);

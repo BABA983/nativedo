@@ -47,6 +47,7 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.ChatMessageSharedResources;
 import org.telegram.messenger.ChatObject;
+import io.github.baba983.nativedo.hooks.NativeDoHooks;
 import org.telegram.messenger.ContactsController;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.MessagePreviewParams;
@@ -336,7 +337,7 @@ public class MessagePreviewView extends FrameLayout {
 
                 @Override
                 protected void onQuoteClick(MessageObject messageObject, int start, int end, CharSequence text) {
-                    if (textSelectionHelper.selectionEnd - textSelectionHelper.selectionStart > MessagesController.getInstance(currentAccount).config.quoteLengthMax.get()) {
+                    if (textSelectionHelper.selectionEnd - textSelectionHelper.selectionStart > NativeDoHooks.quoteLimit(() -> MessagesController.getInstance(currentAccount).config.quoteLengthMax.get())) {
                         showQuoteLengthError();
                         return;
                     }
@@ -364,7 +365,7 @@ public class MessagePreviewView extends FrameLayout {
                     if (!isSelected && menu.getSwipeBack().isForegroundOpen()) {
                         menu.getSwipeBack().closeForeground(true);
                     } else if (isSelected) {
-                        if (textSelectionHelper.selectionEnd - textSelectionHelper.selectionStart > MessagesController.getInstance(currentAccount).config.quoteLengthMax.get()) {
+                        if (textSelectionHelper.selectionEnd - textSelectionHelper.selectionStart > NativeDoHooks.quoteLimit(() -> MessagesController.getInstance(currentAccount).config.quoteLengthMax.get())) {
                             showQuoteLengthError();
                             return;
                         }
@@ -860,7 +861,7 @@ public class MessagePreviewView extends FrameLayout {
                         selectQuoteButton.setOnClickListener(v -> {
                             MessageObject replyMessage = getReplyMessage();
                             if (replyMessage != null) {
-                                if (textSelectionHelper.selectionEnd - textSelectionHelper.selectionStart > MessagesController.getInstance(currentAccount).config.quoteLengthMax.get()) {
+                                if (textSelectionHelper.selectionEnd - textSelectionHelper.selectionStart > NativeDoHooks.quoteLimit(() -> MessagesController.getInstance(currentAccount).config.quoteLengthMax.get())) {
                                     showQuoteLengthError();
                                     return;
                                 }
@@ -923,7 +924,7 @@ public class MessagePreviewView extends FrameLayout {
                             updateSubtitle(true);
                         } else {
                             // switch to select
-                            if (textSelectionHelper.selectionEnd - textSelectionHelper.selectionStart > MessagesController.getInstance(currentAccount).config.quoteLengthMax.get()) {
+                            if (textSelectionHelper.selectionEnd - textSelectionHelper.selectionStart > NativeDoHooks.quoteLimit(() -> MessagesController.getInstance(currentAccount).config.quoteLengthMax.get())) {
                                 showQuoteLengthError();
                                 return;
                             }
@@ -943,7 +944,7 @@ public class MessagePreviewView extends FrameLayout {
                                     return;
                                 } else {
                                     messagePreviewParams.quoteStart = 0;
-                                    messagePreviewParams.quoteEnd = Math.min(MessagesController.getInstance(currentAccount).config.quoteLengthMax.get(), ChatActivity.ReplyQuote.getFullLength(replyMessage));
+                                    messagePreviewParams.quoteEnd = NativeDoHooks.initialQuoteEnd(ChatActivity.ReplyQuote.getFullLength(replyMessage), () -> MessagesController.getInstance(currentAccount).config.quoteLengthMax.get());
                                     messagePreviewParams.quote = ChatActivity.ReplyQuote.from(replyMessage, messagePreviewParams.quoteStart, messagePreviewParams.quoteEnd);
                                     final View cell = getReplyMessageCell();
                                     if (cell instanceof ChatMessageCell) {
@@ -988,6 +989,7 @@ public class MessagePreviewView extends FrameLayout {
                 ActionBarMenuSubItem applyChanges = new ActionBarMenuSubItem(context, true, false, false, resourcesProvider);
                 applyChanges.setTextAndIcon(LocaleController.getString(R.string.ApplyChanges), R.drawable.msg_select);
                 applyChanges.setOnClickListener(v -> dismiss(true));
+                NativeDoHooks.bindReplyJump(messagePreviewParams, applyChanges);
                 menu.addView(applyChanges, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48));
 
                 deleteReplyButton = new ActionBarMenuSubItem(context, true, false, true, resourcesProvider);
@@ -1445,7 +1447,7 @@ public class MessagePreviewView extends FrameLayout {
 
         public void updateSelection() {
             if (currentTab == TAB_REPLY) {
-                if (textSelectionHelper.selectionEnd - textSelectionHelper.selectionStart > MessagesController.getInstance(currentAccount).config.quoteLengthMax.get()) {
+                if (textSelectionHelper.selectionEnd - textSelectionHelper.selectionStart > NativeDoHooks.quoteLimit(() -> MessagesController.getInstance(currentAccount).config.quoteLengthMax.get())) {
                     return;
                 }
                 MessageObject msg = null;
