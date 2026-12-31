@@ -117,6 +117,7 @@ import io.github.baba983.nativedo.topic.DiscourseAvatars;
 import io.github.baba983.nativedo.topic.DiscourseLoader;
 import io.github.baba983.nativedo.topic.DiscourseRows;
 import io.github.baba983.nativedo.topic.NewTopicFragment;
+import io.github.baba983.nativedo.topic.RowLongPress;
 import io.github.baba983.nativedo.topic.RowsAdapter;
 import io.github.baba983.nativedo.topic.TopicFragment;
 import me.vkryl.android.animator.FactorAnimator;
@@ -406,6 +407,13 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
     /** The tab host's strip height, added to the gesture bar's own so the last row clears both. */
     private int additionNavigationBarHeight;
 
+    private View previewMenu;
+    private RowLongPress.Blur previewBlur;
+
+    public void setPreviewMenu(View menu) {
+        previewMenu = menu;
+    }
+
     public static ProfileFragment forUser(String username, String displayName) {
         Bundle args = new Bundle();
         args.putString(ARG_USERNAME, username == null ? "" : username);
@@ -494,6 +502,16 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         // ProfileActivity's nested parent is private. Telegram's reusable coordinator owns both
         // scroll directions; the profile only seeds its header before laying out the first row.
         frameLayout = new NestedRecyclerCoordinatorLayout(context) {
+            @Override
+            public boolean onInterceptTouchEvent(MotionEvent event) {
+                return inPreviewMode || super.onInterceptTouchEvent(event);
+            }
+
+            @Override
+            public void addChildrenForAccessibility(ArrayList<View> children) {
+                if (!inPreviewMode) super.addChildrenForAccessibility(children);
+            }
+
             @Override
             protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
                 settleHeaderInList();
@@ -814,6 +832,18 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         });
 
         fragmentView = frameLayout;
+        if (inPreviewMode) {
+            simpleActionBar.setVisibility(View.INVISIBLE);
+            if (inMenuMode) {
+                frameLayout.setContentDescription("打开个人资料：@" + username());
+                frameLayout.setOnClickListener(v -> {
+                    if (inPreviewMode && parentLayout != null && parentLayout.getLastFragment() == this
+                            && !parentLayout.checkTransitionAnimation() && !isRemovingFromStack()) {
+                        parentLayout.expandPreviewFragment();
+                    }
+                });
+            }
+        }
         // The first draw can precede the profile read (the real site is not the fake one). Bind
         // the simple-glass capture now, as ProfileActivity.setupHeaderGlass does at the end of
         // createView, so GlassEngine's first post-draw has a root for the capture.
@@ -968,6 +998,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
      */
     @Override
     public void clearViews() {
+        clearPreviewBlur();
         resetAvatarExpansion();
         expandedAvatarBound = false;
         stopPageEntrances();
@@ -985,7 +1016,32 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
     }
 
     @Override
+    public void setInPreviewMode(boolean value) {
+        boolean expanding = inPreviewMode && !value;
+        super.setInPreviewMode(value);
+        if (!expanding || fragmentView == null) return;
+        fragmentView.setElevation(0);
+        simpleActionBar.setVisibility(View.VISIBLE);
+        if (previewMenu != null) {
+            fragmentView.setContentDescription(null);
+            clearPreviewDismissal();
+            AndroidUtilities.removeFromParent(previewMenu);
+            previewMenu = null;
+            fragmentView.setOnClickListener(null);
+            fragmentView.setClickable(false);
+        }
+        fixLayout();
+    }
+
+    private void clearPreviewDismissal() {
+        if (previewMenu != null && fragmentView != null && fragmentView.getParent() instanceof View host) {
+            host.setOnTouchListener(null);
+        }
+    }
+
+    @Override
     public void onPause() {
+        clearPreviewDismissal();
         openingChat = null;
         stopPageEntrances();
         super.onPause();
@@ -993,6 +1049,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
 
     @Override
     public void onFragmentDestroy() {
+        clearPreviewBlur();
         stopPageEntrances();
         org.telegram.messenger.NotificationCenter.getGlobalInstance().removeObserver(
                 themeObserver, org.telegram.messenger.NotificationCenter.needSetDayNightTheme);
@@ -1236,9 +1293,8 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
      * request for a floor with the window of posts around it, so the reader lands on the post the
      * row is about rather than at the top of a topic that may be hundreds of floors long.
      */
-    private void presentAction(TopicSummary action) {
-        presentFragment(TopicFragment.forFloor(
-                action.getId(), action.getTitle(), action.getTargetPostNumber()));
+    private TopicFragment activityTopic(TopicSummary action) {
+        return TopicFragment.forFloor(action.getId(), action.getTitle(), action.getTargetPostNumber());
     }
 
     /**
@@ -1808,7 +1864,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
      * button the view draws.
      */
     public void onActionClicked(int key, float x, float y) {
-        if (!hasAction(key) || actionsView.getVisibility() != View.VISIBLE) return;
+        if (inPreviewMode || !hasAction(key) || actionsView.getVisibility() != View.VISIBLE) return;
         switch (key) {
             case ProfileActionsView.KEY_CHAT:
                 openChat();
@@ -2334,28 +2390,36 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
                 }
                 Object item = position >= 0 && position < items.size() ? items.get(position) : null;
                 if (item instanceof TopicSummary) {
-                    presentAction((TopicSummary) item);
+                    presentFragment(activityTopic((TopicSummary) item));
                 }
             });
             if (activityTab) {
                 // SharedMediaLayout stops the page and anchors ItemOptions to the pressed cell.
-                listView.setOnItemLongClickListener((view, position) -> {
-                    if (!(view instanceof DialogCell) || position < 0 || position >= items.size()
-                            || listView.getChildAdapterPosition(view) != position || container == null
-                            || getParentActivity() == null || !(items.get(position) instanceof TopicSummary action)) {
-                        return false;
+                listView.setOnItemLongClickListener(new RowLongPress(ProfileFragment.this) {
+                    @Override
+                    protected boolean onHold(View view, int position, boolean avatar) {
+                        if (!(view instanceof DialogCell) || position >= items.size() || container == null
+                                || !(items.get(position) instanceof TopicSummary action)) return false;
+                        listView.stopScroll();
+                        Integer number = action.getTargetPostNumber();
+                        String url = container.getBaseUrl() + "t/" + action.getId()
+                                + (number != null && number > 0 ? "/" + number : "");
+                        var options = ItemOptions.makeOptions(ProfileFragment.this, view, false, false, avatar)
+                                .setScrimViewBackground(listView.getClipBackground(view))
+                                .add(R.drawable.msg_link, "复制链接", () -> copyLink(url))
+                                .add(R.drawable.msg_share, "分享", () -> shareLink(url))
+                                .setMinWidth(190);
+                        if (avatar) {
+                            if (previewBlur != null) return false;
+                            previewBlur = new RowLongPress.Blur();
+                            previewBlur.capture(ProfileFragment.this);
+                            if (present(activityTopic(action), options)) return true;
+                            clearPreviewBlur();
+                            return false;
+                        }
+                        options.show();
+                        return true;
                     }
-                    listView.stopScroll();
-                    Integer number = action.getTargetPostNumber();
-                    String url = container.getBaseUrl() + "t/" + action.getId()
-                            + (number != null && number > 0 ? "/" + number : "");
-                    ItemOptions.makeOptions(ProfileFragment.this, view)
-                            .setScrimViewBackground(listView.getClipBackground(view))
-                            .add(R.drawable.msg_link, "复制链接", () -> copyLink(url))
-                            .add(R.drawable.msg_share, "分享", () -> shareLink(url))
-                            .setMinWidth(190)
-                            .show();
-                    return true;
                 });
             }
             listView.addOnScrollListener(new RecyclerView.OnScrollListener() {
@@ -3698,8 +3762,33 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
     }
 
     @Override
+    public void onTransitionAnimationProgress(boolean isOpen, float progress) {
+        super.onTransitionAnimationProgress(isOpen, progress);
+        if (previewBlur != null) previewBlur.setAlpha(isOpen ? 1f - progress : progress);
+    }
+
+    @Override
+    public void finishPreviewTransition(boolean isOpen) {
+        if (isOpen) clearPreviewBlur();
+        else if (previewBlur != null) previewBlur.setAlpha(1f);
+    }
+
+    @Override
+    public void onBecomeFullyHidden() {
+        super.onBecomeFullyHidden();
+        clearPreviewBlur();
+    }
+
+    private void clearPreviewBlur() {
+        if (previewBlur == null) return;
+        previewBlur.clear();
+        previewBlur = null;
+    }
+
+    @Override
     public void onTransitionAnimationEnd(boolean isOpen, boolean backward) {
         super.onTransitionAnimationEnd(isOpen, backward);
+        finishPreviewTransition(isOpen);
         if (isOpen && simpleActionBar != null) simpleActionBar.setAlpha(1f);
         // The animator's own end listener restores these; a cancelled flight ends here instead
         // (the layout calls the callback after a cancel too), so the previous screen is whole.
@@ -4016,6 +4105,12 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
     @Override
     public void onResume() {
         super.onResume();
+        if (previewMenu != null && previewMenu.getParent() instanceof View host) {
+            host.setOnTouchListener((v, event) -> {
+                if (event.getActionMasked() == MotionEvent.ACTION_UP) finishPreviewFragment();
+                return true;
+            });
+        }
         fixLayout();
     }
 

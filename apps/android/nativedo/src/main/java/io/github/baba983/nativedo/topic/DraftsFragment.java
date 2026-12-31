@@ -102,18 +102,26 @@ public class DraftsFragment extends BaseFragment {
                 open(drafts.get(position));
             }
         });
-        listView.setOnItemLongClickListener((view, position) -> {
-            if (!(view instanceof DialogCell) || position < 0 || position >= drafts.size()) {
-                return false;
+        listView.setOnItemLongClickListener(new RowLongPress(this) {
+            @Override
+            protected boolean onHold(View view, int position, boolean avatar) {
+                if (!(view instanceof DialogCell) || position >= drafts.size()) return false;
+                SiteDraft draft = drafts.get(position);
+                if (pendingDeletion.contains(draft.getKey())) return false;
+                listView.stopScroll();
+                if (avatar) {
+                    previewDraft(draft);
+                } else {
+                    ItemOptions.makeOptions(DraftsFragment.this, view)
+                            .setScrimViewBackground(listView.getClipBackground(view))
+                            .add(R.drawable.msg_viewintopic, "预览草稿", () -> previewDraft(draft))
+                            .add(R.drawable.msg_edit, "继续编辑", () -> open(draft))
+                            .add(R.drawable.msg_delete, "删除草稿", true, () -> confirmDelete(draft))
+                            .setMinWidth(190)
+                            .show();
+                }
+                return true;
             }
-            SiteDraft draft = drafts.get(position);
-            if (pendingDeletion.contains(draft.getKey())) return false;
-            ItemOptions.makeOptions(this, view)
-                    .setScrimViewBackground(listView.getClipBackground(view))
-                    .add(R.drawable.msg_delete, "删除草稿", true, () -> confirmDelete(draft))
-                    .setMinWidth(190)
-                    .show();
-            return true;
         });
         listView.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
@@ -225,6 +233,15 @@ public class DraftsFragment extends BaseFragment {
     private String username() {
         SessionSnapshot snapshot = container.getSessionStore().snapshot();
         return snapshot == null ? "" : snapshot.getUsername();
+    }
+
+    // Opening a composer can replace local text. Preview only the literal site draft, even for replies.
+    private void previewDraft(SiteDraft draft) {
+        showDialog(new AlertDialog.Builder(getParentActivity(), resourceProvider)
+                .setTitle(DiscourseRows.draftRow(draft).name)
+                .setMessage(draft.getRaw())
+                .setPositiveButton("关闭", null)
+                .create());
     }
 
     private void open(SiteDraft draft) {

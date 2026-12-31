@@ -5,12 +5,10 @@ import android.animation.AnimatorSet;
 import android.animation.ObjectAnimator;
 import android.animation.ValueAnimator;
 import android.content.Context;
-import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Rect;
-import android.graphics.drawable.BitmapDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
@@ -29,10 +27,8 @@ import androidx.recyclerview.widget.RecyclerView;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.SharedConfig;
-import org.telegram.messenger.Utilities;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.AlertDialog;
-import org.telegram.ui.ActionBar.ActionBarPopupWindow.ActionBarPopupWindowLayout;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeDescription;
@@ -68,6 +64,7 @@ import io.github.baba983.nativedo.core.messagebus.MessageBusHandle;
 import io.github.baba983.nativedo.core.messagebus.MessageBusSession;
 import io.github.baba983.nativedo.core.model.CategorySummary;
 import io.github.baba983.nativedo.core.model.Tag;
+import io.github.baba983.nativedo.core.model.SearchUserSummary;
 import io.github.baba983.nativedo.core.model.TopicSummary;
 import io.github.baba983.nativedo.core.session.AppSessionState;
 import io.github.baba983.nativedo.core.web.DiscourseFeedLink;
@@ -255,8 +252,7 @@ public class TopicListFragment extends BaseFragment
     }
 
     private FragmentFloatingButton startTopicButton;
-    private View previewBlur;
-    private NativeDoMainTabsActivity previewHost;
+    private RowLongPress.Blur previewBlur;
     private boolean startTopicHiddenByScroll;
     private org.telegram.ui.ActionBar.ActionBarMenuItem tagItem;
     /** Upstream's overflow item: the three-dot menu this screen's actions live in. */
@@ -959,51 +955,23 @@ public class TopicListFragment extends BaseFragment
 
     private RecyclerListView.OnItemLongClickListenerExtended topicLongPress(boolean fromSearch,
             java.util.function.BiFunction<View, Integer, TopicSummary> hitAt) {
-        return new RecyclerListView.OnItemLongClickListenerExtended() {
-            private boolean passivePreview;
-
+        return new RowLongPress(this) {
             @Override
-            public boolean onItemClick(View view, int position, float x, float y) {
-                passivePreview = false;
-                if (getParentActivity() == null || container == null || getParentLayout() == null
-                        || getParentLayout().isInPreviewMode() || fromSearch != searching) {
-                    return false;
-                }
+            protected boolean onHold(View view, int position, boolean avatar) {
+                if (container == null || fromSearch != searching) return false;
                 TopicSummary topic = hitAt.apply(view, position);
                 if (topic == null) return false;
                 if (fromSearch) AndroidUtilities.hideKeyboard(view);
-                // RecyclerListView.longClickItem sends (0, 0) for an accessibility row action.
-                if ((x != 0 || y != 0) && view instanceof DialogCell cell && cell.isPointInsideAvatar(x, y)
-                        && !AndroidUtilities.isTablet() && (tabsView == null || !tabsView.isEditing())) {
+                if (avatar && (tabsView == null || !tabsView.isEditing())) {
                     if (previewBlur != null) return false;
                     TopicFragment preview = fromSearch ? searchTopic(topic) : TopicFragment.forTopic(topic);
                     preparePreviewBlur();
-                    if (AndroidUtilities.displaySize.x > AndroidUtilities.displaySize.y) {
-                        passivePreview = presentFragmentAsPreview(preview);
-                        if (!passivePreview) clearPreviewBlur();
-                        return passivePreview;
-                    }
-                    var options = topicOptions(cell, topic, fromSearch, true).setOnDismiss(preview::finishPreviewFragment);
-                    getParentLayout().setHighlightActionButtons(true);
-                    preview.previewMenu = (ActionBarPopupWindowLayout) options.getLayout();
-                    if (presentFragmentAsPreviewWithMenu(preview, preview.previewMenu)) return true;
-                    getParentLayout().setHighlightActionButtons(false);
+                    if (present(preview, topicOptions(view, topic, fromSearch, true))) return true;
                     clearPreviewBlur();
                     return false;
                 }
                 topicOptions(view, topic, fromSearch, false).show();
                 return true;
-            }
-
-            @Override
-            public void onMove(float dx, float dy) {
-                if (passivePreview && getParentLayout() != null) movePreviewFragment(dy);
-            }
-
-            @Override
-            public void onLongClickRelease() {
-                if (passivePreview) finishPreviewFragment();
-                passivePreview = false;
             }
         };
     }
@@ -2082,26 +2050,10 @@ public class TopicListFragment extends BaseFragment
         titles.setVisibility(containersAlpha > 0 ? android.view.View.VISIBLE : android.view.View.INVISIBLE);
     }
 
-    // DialogsActivity.prepareBlurBitmap: capture the list once, before the preview joins the stack.
     private void preparePreviewBlur() {
-        int w = Math.max(1, fragmentView.getMeasuredWidth() / 9);
-        int h = Math.max(1, fragmentView.getMeasuredHeight() / 9);
-        previewBlur = new View(fragmentView.getContext());
+        previewBlur = new RowLongPress.Blur();
         updateStartTopicVisibility(false);
-        if (hasMainTabs && getParentLayout().getLastFragment() instanceof NativeDoMainTabsActivity host) {
-            previewHost = host;
-            host.setPreviewOpen(true);
-        }
-        Bitmap bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-        bitmap.eraseColor(getThemedColor(Theme.key_windowBackgroundWhite));
-        Canvas canvas = new Canvas(bitmap);
-        canvas.scale(1f / 9, 1f / 9);
-        fragmentView.draw(canvas);
-        Utilities.stackBlurBitmap(bitmap, Math.max(9, Math.max(w, h) / 180));
-        previewBlur.setBackground(new BitmapDrawable(fragmentView.getResources(), bitmap));
-        previewBlur.setAlpha(0f);
-        ((ViewGroup) fragmentView).addView(previewBlur, LayoutHelper.createFrame(
-                LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+        previewBlur.capture(this);
     }
 
     @Override
@@ -2116,6 +2068,7 @@ public class TopicListFragment extends BaseFragment
         finishPreviewTransition(isOpen);
     }
 
+    @Override
     public void finishPreviewTransition(boolean isOpen) {
         if (isOpen) clearPreviewBlur();
         else if (previewBlur != null) previewBlur.setAlpha(1f);
@@ -2130,13 +2083,8 @@ public class TopicListFragment extends BaseFragment
 
     private void clearPreviewBlur() {
         if (previewBlur == null) return;
-        previewBlur.setBackground(null);
-        AndroidUtilities.removeFromParent(previewBlur);
+        previewBlur.clear();
         previewBlur = null;
-        if (previewHost != null) {
-            previewHost.setPreviewOpen(false);
-            previewHost = null;
-        }
         updateStartTopicVisibility(false);
     }
 
@@ -3212,7 +3160,34 @@ public class TopicListFragment extends BaseFragment
         }
 
         @Override
-        public void openPerson(io.github.baba983.nativedo.core.model.SearchUserSummary person) {
+        public RecyclerListView.OnItemLongClickListenerExtended personLongPress(
+                java.util.function.IntFunction<SearchUserSummary> personAt) {
+            return new RowLongPress(TopicListFragment.this) {
+                @Override
+                protected boolean onHold(View view, int position, boolean avatar) {
+                    if (!searching || container == null || previewBlur != null) return false;
+                    SearchUserSummary person = personAt.apply(position);
+                    if (person == null) return false;
+                    AndroidUtilities.hideKeyboard(view);
+                    String url = container.getBaseUrl() + "u/" + person.getUsername();
+                    var options = linkOptions(org.telegram.ui.Components.ItemOptions.makeOptions(
+                            TopicListFragment.this, view, false, false, avatar), url);
+                    if (!avatar) {
+                        options.show();
+                        return true;
+                    }
+                    var preview = io.github.baba983.nativedo.profile.ProfileFragment.forUser(
+                            person.getUsername(), person.getName());
+                    preparePreviewBlur();
+                    if (present(preview, options)) return true;
+                    clearPreviewBlur();
+                    return false;
+                }
+            };
+        }
+
+        @Override
+        public void openPerson(SearchUserSummary person) {
             presentFragment(io.github.baba983.nativedo.profile.ProfileFragment.forUser(
                     person.getUsername(), person.getName()));
         }
@@ -3365,6 +3340,10 @@ public class TopicListFragment extends BaseFragment
                     .add(topic.isMuted() ? org.telegram.messenger.R.drawable.msg_unmute : org.telegram.messenger.R.drawable.msg_mute,
                             topic.isMuted() ? "取消静音" : "静音话题", () -> muteTopic(topic.getId(), !topic.isMuted(), identity));
         }
+        return linkOptions(options, url);
+    }
+
+    private org.telegram.ui.Components.ItemOptions linkOptions(org.telegram.ui.Components.ItemOptions options, String url) {
         return options.add(org.telegram.messenger.R.drawable.msg_link, "复制链接", () -> {
                     if (AndroidUtilities.addToClipboard(url)) {
                         org.telegram.ui.Components.BulletinFactory.of(this).createCopyLinkBulletin().show();

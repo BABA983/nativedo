@@ -320,8 +320,8 @@ public class NativeDoMainTabsActivity extends ViewPagerActivity {
     public void onTransitionAnimationEnd(boolean isOpen, boolean backward) {
         super.onTransitionAnimationEnd(isOpen, backward);
         // ViewPagerActivity skips the child's transition callbacks for a direct 0 ↔ 1 jump.
-        if (getCurrentVisibleFragment() instanceof TopicListFragment home) {
-            home.finishPreviewTransition(isOpen);
+        if (getCurrentVisibleFragment() instanceof TabPage page) {
+            page.finishPreviewTransition(isOpen);
         }
     }
 
@@ -747,6 +747,9 @@ public class NativeDoMainTabsActivity extends ViewPagerActivity {
      * scrolls it to the top, and coming back to the front is its chance to read the site again.
      */
     public interface TabPage {
+        default void finishPreviewTransition(boolean isOpen) {
+        }
+
         default boolean canParentTabsSlide(MotionEvent ev, boolean forward) {
             return true;
         }

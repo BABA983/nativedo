@@ -18,6 +18,7 @@ import org.telegram.messenger.SharedConfig;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.DialogCell;
+import org.telegram.ui.Cells.ProfileSearchCell;
 import org.telegram.ui.Components.AvatarDrawable;
 import org.telegram.ui.Components.RecyclerListView;
 
@@ -93,6 +94,10 @@ public final class DiscourseRows {
 
         // RecyclerView preserves a compat delegate on an in-place rebind (attachAccessibilityDelegateOnBind).
         AccessibilityDelegateCompat actions = new AccessibilityDelegateCompat() {
+            private boolean hasMenu(View host) {
+                return dialogMenus && (host instanceof DialogCell || host instanceof ProfileSearchCell);
+            }
+
             private int position(View host) {
                 if (!host.isEnabled() || !list.isEnabled() || host.getParent() != list) return RecyclerView.NO_POSITION;
                 int position = list.getChildAdapterPosition(host);
@@ -105,7 +110,7 @@ public final class DiscourseRows {
             public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfoCompat info) {
                 super.onInitializeAccessibilityNodeInfo(host, info);
                 boolean click = position(host) != RecyclerView.NO_POSITION;
-                boolean menu = click && dialogMenus && host instanceof DialogCell;
+                boolean menu = click && hasMenu(host);
                 info.setClickable(click);
                 info.setLongClickable(menu);
                 if (click) info.addAction(AccessibilityNodeInfo.ACTION_CLICK);
@@ -122,7 +127,7 @@ public final class DiscourseRows {
                 int position = position(host);
                 if (position == RecyclerView.NO_POSITION) return false;
                 if (action == AccessibilityNodeInfo.ACTION_LONG_CLICK) {
-                    return dialogMenus && host instanceof DialogCell && list.longClickItem(host, position);
+                    return hasMenu(host) && list.longClickItem(host, position);
                 }
                 list.clickItem(host, position);
                 return true;

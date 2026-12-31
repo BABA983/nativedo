@@ -94,6 +94,9 @@ public class SearchPanel extends FrameLayout {
         RecyclerListView.OnItemLongClickListenerExtended resultLongPress(
                 java.util.function.BiFunction<View, Integer, TopicSummary> hitAt);
 
+        RecyclerListView.OnItemLongClickListenerExtended personLongPress(
+                java.util.function.IntFunction<SearchUserSummary> personAt);
+
         void openPerson(SearchUserSummary person);
 
         void filterByCategory(CategorySummary category);
@@ -821,7 +824,7 @@ public class SearchPanel extends FrameLayout {
             adapter = new PageAdapter(kind);
             listView.setAdapter(adapter);
             boolean links = kind == PAGE_TOPICS || kind == PAGE_POSTS;
-            DiscourseRows.enableRowActions(listView, links);
+            DiscourseRows.enableRowActions(listView, links || kind == PAGE_USERS);
             listView.setVerticalScrollBarEnabled(false);
             listView.setClipToPadding(false);
             itemsEnterAnimator = new RecyclerItemsEnterAnimator(listView, true);
@@ -830,9 +833,12 @@ public class SearchPanel extends FrameLayout {
                 listView.setOnItemLongClickListener(delegate.resultLongPress((view, position) -> {
                     List<TopicSummary> hits = kind == PAGE_POSTS ? postHits : topicHits;
                     if (!(view instanceof DialogCell) || position < 0 || position >= hits.size()
-                            || adapter.showsRecent() || listView.getChildAdapterPosition(view) != position) return null;
+                            || adapter.showsRecent()) return null;
                     return hits.get(position);
                 }));
+            } else if (kind == PAGE_USERS) {
+                listView.setOnItemLongClickListener(delegate.personLongPress(position ->
+                        position < userHits.size() ? userHits.get(position) : null));
             }
 
             loadingView = new FlickerLoadingView(context, resourcesProvider);
