@@ -108,7 +108,6 @@ public class SessionBottomSheet extends BottomSheet {
         }
         nameView.setText(stringBuilder);
         setAnimation(session, imageView);
-        if (io.github.baba983.nativedo.hooks.NativeDoHooks.bindSessionDetails(this, callback, linearLayout, timeView)) return;
 
         ItemView applicationItemView = new ItemView(context, false);
         stringBuilder = new StringBuilder();
@@ -186,6 +185,7 @@ public class SessionBottomSheet extends BottomSheet {
             prevItem = locationItemView;
         }
 
+        if (io.github.baba983.nativedo.hooks.NativeDoHooks.bindSessionDetails(this, callback, linearLayout, timeView)) return;
         if (secretChatsEnabled(session)) {
             ItemView acceptSecretChats = new ItemView(context, true);
             acceptSecretChats.valueText.setText(LocaleController.getString(R.string.AcceptSecretChats));
