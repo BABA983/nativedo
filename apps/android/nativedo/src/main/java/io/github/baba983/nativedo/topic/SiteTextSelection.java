@@ -10,10 +10,6 @@ import android.view.Gravity;
 import android.view.Menu;
 import android.widget.FrameLayout;
 
-import androidx.core.view.OneShotPreDrawListener;
-import androidx.recyclerview.widget.LinearLayoutManager;
-import androidx.recyclerview.widget.RecyclerView;
-
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.RichMessageLayout;
@@ -57,18 +53,6 @@ public class SiteTextSelection extends TextSelectionHelper.ChatListTextSelection
     public static boolean hasText(MessageObject message) {
         return message != null && message.richLayout != null && !message.richLayout.textBlocks.isEmpty()
                 && !message.richLayout.joinedText.toString().trim().isEmpty();
-    }
-
-    /** Bring the exact source into view before measuring its selection handles. */
-    public void selectForQuote(int position, MessageObject source, Consumer<ChatMessageCell> select) {
-        if (!(parentView instanceof RecyclerView list) || isInSelectionMode() || position < 0) return;
-        LinearLayoutManager manager = (LinearLayoutManager) list.getLayoutManager();
-        list.stopScroll();
-        manager.scrollToPositionWithOffset(position, AndroidUtilities.dp(12));
-        OneShotPreDrawListener.add(list, () -> {
-            if (!owner.isFinished && !isInSelectionMode() && manager.findViewByPosition(position) instanceof ChatMessageCell cell
-                    && cell.getMessageObject() == source) select.accept(cell);
-        });
     }
 
     /** Insert before a selected draft range, retaining the range and its direction. */

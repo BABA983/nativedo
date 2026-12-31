@@ -29,6 +29,9 @@ import org.telegram.messenger.ApplicationLoader
 import org.telegram.ui.ActionBar.AlertDialog
 import org.telegram.ui.Cells.ChatActionCell
 import org.telegram.ui.Cells.ChatMessageCell
+import org.telegram.ui.Components.ChatActivityEnterView
+import org.telegram.ui.Components.ChatReplyContainer
+import org.telegram.ui.Components.MessagePreviewView
 
 class PostListViewTest {
     private val site = FakeDiscourseSite()
@@ -192,6 +195,54 @@ class PostListViewTest {
             assertFalse(topic.actionBar.isActionModeShowed)
             val clip = activity.getSystemService(ClipboardManager::class.java)!!.primaryClip!!.getItemAt(0)
             assertEquals("user1:\nHello world\n\nuser3:\nLast", clip.text.toString())
+        }
+    }
+
+    @Test fun closingTheReplyPreviewDiscardsItsSelectionButConfirmationInsertsOnlyThatRange() {
+        fun preview() = views(topic.fragmentView).filterIsInstance<MessagePreviewView>().firstOrNull()
+        fun strip() = views(topic.fragmentView).filterIsInstance<ChatReplyContainer>().single { it.isClickable }
+        fun composer() = views(topic.fragmentView).filterIsInstance<ChatActivityEnterView>().single()
+        onMain {
+            composer().setFieldText("draft")
+            val down = SystemClock.uptimeMillis()
+            for ((action, left) in listOf(MotionEvent.ACTION_DOWN to 0, MotionEvent.ACTION_MOVE to 48,
+                    MotionEvent.ACTION_MOVE to 120, MotionEvent.ACTION_UP to 120)) {
+                val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
+                    list.width * .8f - dp(left.toFloat()), row.y + row.height / 2f, 0)
+                list.dispatchTouchEvent(event)
+                event.recycle()
+            }
+        }
+        await { composer().topViewVisible() == 1f && strip().isShown && !list.isLayoutRequested }
+        var top = 0
+        for (confirm in listOf(false, true)) {
+            onMain {
+                top = row.top
+                assertTrue(strip().performClick())
+            }
+            await { preview()?.let { views(it).filterIsInstance<ChatMessageCell>().any { cell -> cell.isLaidOut } } == true }
+            onMain {
+                val cell = views(preview()!!).filterIsInstance<ChatMessageCell>().single()
+                cell.delegate.textSelectionHelper.select(cell, 6, 11)
+                assertFalse(list.hasTextSelection())
+                assertEquals("draft", composer().fieldText.toString())
+                if (confirm) {
+                    val label = org.telegram.messenger.LocaleController.getString(org.telegram.messenger.R.string.QuoteSelectedPart)
+                    val action = views(preview()!!).filterIsInstance<org.telegram.ui.ActionBar.ActionBarMenuSubItem>()
+                        .single { it.textView.text.toString() == label }
+                    assertTrue(action.performClick())
+                } else {
+                    assertFalse(topic.onBackPressed(true))
+                }
+            }
+            await { preview() == null }
+            onMain {
+                // Confirmation grows the composer; only cancellation keeps its original height.
+                if (!confirm) assertEquals(top, row.top)
+                assertTrue(strip().isShown)
+                val quote = "\n\n[quote=\"user1, post:1, topic:707\"]\nworld\n[/quote]\n\n"
+                assertEquals(if (confirm) "draft$quote" else "draft", composer().fieldText.toString())
+            }
         }
     }
 

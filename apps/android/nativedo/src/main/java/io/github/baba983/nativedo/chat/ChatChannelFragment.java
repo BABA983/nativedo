@@ -434,9 +434,7 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
             @Override protected void onQuoteClick(MessageObject message, int start, int end, CharSequence text) {
                 if (!canShowQuote() || android.text.TextUtils.isEmpty(text)) return;
                 clear(true);
-                picks.clear();
-                SiteTextSelection.insertQuote(composer, "> " + text.toString().replace("\n", "\n> "));
-                replyTo(message);
+                ChatChannelFragment.this.insertQuote(message, text.toString());
             }
         };
         selection.setParentView(listView);
@@ -664,7 +662,7 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
         contentView.addView(actionBar);
         applyListPadding();
 
-        replyPanel = new DiscourseReplyPanel(this, composer, resourceProvider, () -> {
+        replyPanel = new DiscourseReplyPanel(this, composer, resourceProvider, glassHost.getFactory(), () -> {
             clearReplyTarget();
             saveDraft();
         });
@@ -849,6 +847,7 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
     /** The reader can select text inside a picked message above an open emoji panel. */
     @Override
     public boolean onBackPressed(boolean invoked) {
+        if (replyPanel != null && replyPanel.dismissPreview(invoked)) return false;
         if (selection != null && selection.isInSelectionMode()) {
             if (invoked) selection.clear();
             return false;
@@ -923,6 +922,7 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
         }
         picks.clear();
         if (selection != null) selection.clear();
+        if (replyPanel != null) replyPanel.dismissPreview(true);
         cellDelegate.cancelLoading();
         if (inputInsets != null) {
             DiscourseComposerDelegate.releasePageInsets(this, contentView, inputInsets);
@@ -2704,11 +2704,17 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
         String who = target == null || target.getUser() == null ? "消息" : target.getUser().getUsername();
         replyPanel.show("回复 " + who, target == null ? "#" + id : excerptOf(target), () -> jumpToMessage(id), () -> {
             int at = indexOfMessage(id);
-            if (at < 0 || selection.isInSelectionMode()) return null;
+            if (replyTargetId == null || replyTargetId != id || at < 0 || selection.isInSelectionMode()) return null;
             MessageObject source = bubbles.get(at);
             if (!canQuoteMessage(source) || !SiteTextSelection.hasText(source)) return null;
-            return () -> selection.selectForQuote(messagePosition(at), source, cell -> startTextSelection(cell, source));
-        });
+            return source;
+        }, this::insertQuote);
+    }
+
+    private void insertQuote(MessageObject message, String text) {
+        picks.clear();
+        SiteTextSelection.insertQuote(composer, "> " + text.replace("\n", "\n> "));
+        replyTo(message);
     }
 
     private void startTextSelection(ChatMessageCell cell, MessageObject object) {

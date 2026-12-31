@@ -319,6 +319,13 @@
     <string name="ArticleSaveDraftMessage">可以先把写好的内容存成草稿再关闭。</string>
     <string name="RichEditorDraftSaved">草稿已保存。</string>
     <string name="Quote">引用</string>
+    <string name="MessageOptionsReply">回复</string>
+    <string name="MessageOptionsReplyTitle">回复消息</string>
+    <string name="MessageOptionsReplySubtitle">可以选择消息中的一段文字进行引用</string>
+    <string name="SelectSpecificQuote">选段引用</string>
+    <string name="QuoteSelectedPart">引用选中部分</string>
+    <string name="ClearQuote">清除引用</string>
+    <string name="DoNotReply">取消回复</string>
     <string name="Bold">粗体</string>
     <string name="Italic">斜体</string>
     <string name="Underline">下划线</string>

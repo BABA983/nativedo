@@ -1425,17 +1425,7 @@ public class TopicFragment extends BaseFragment
             @Override
             protected void onQuoteClick(MessageObject message, int start, int end, CharSequence text) {
                 if (!canShowQuote() || android.text.TextUtils.isEmpty(text)) return;
-                int floor = floorOf(message);
-                Post post = floors.get(floor);
-                String author = post.getAuthorUsername();
-                if (author == null) author = "";
-                // Literal BBCode in the selection must not terminate the new quote.
-                String body = text.toString().replaceAll("(?i)\\[(?=/?quote(?:=|\\]))", "&#91;");
-                String quote = "[quote=\"" + author + ", post:" + post.getPostNumber()
-                        + ", topic:" + topicId + "\"]\n" + body + "\n[/quote]";
-                picks.clear();
-                SiteTextSelection.insertQuote(composer, quote);
-                replyTo(floor);
+                TopicFragment.this.insertQuote(message, text.toString());
             }
         };
         textSelectionHelper.setCallback(new org.telegram.ui.Cells.TextSelectionHelper.Callback() {
@@ -3969,6 +3959,7 @@ public class TopicFragment extends BaseFragment
      */
     @Override
     public boolean onBackPressed(boolean invoked) {
+        if (replyPanel != null && replyPanel.dismissPreview(invoked)) return false;
         if (topicSearch != null || (actionBar != null && actionBar.isSearchFieldVisible())) {
             if (invoked) {
                 // The bar's own search field and the back capsule's lifecycle: collapsing it runs
@@ -4066,6 +4057,7 @@ public class TopicFragment extends BaseFragment
     }
 
     private void releaseTopicViews(boolean leaving) {
+        if (replyPanel != null) replyPanel.dismissPreview(true);
         picks.clear();
         cancelNextTopicPull();
         if (listView != null) listView.setNextTopicPullHost(null);
@@ -6564,7 +6556,7 @@ public class TopicFragment extends BaseFragment
     /** Creates the reply strip on first use, so a screen that never replies adds no extra view. */
     private void ensureReplyPanel() {
         if (replyPanel == null && composer != null) {
-            replyPanel = new DiscourseReplyPanel(this, composer, resourceProvider, () -> {
+            replyPanel = new DiscourseReplyPanel(this, composer, resourceProvider, glassHost.getFactory(), () -> {
                 if (editFloor >= 0) {
                     // The strip is the edit's own close button while an edit is open: the reader's
                     // reply comes back exactly as it was.
@@ -6588,17 +6580,32 @@ public class TopicFragment extends BaseFragment
             return;
         }
         replyPanel.show(replyName(target), cookedPlainText(target), () -> jumpToFloor(number),
-                () -> quoteAction(number));
+                () -> quoteSource(number), this::insertQuote);
     }
 
-    private Runnable quoteAction(int number) {
-        if (!canReply() || textSelectionHelper.isInSelectionMode()) return null;
+    private void insertQuote(MessageObject message, String text) {
+        int floor = floorOf(message);
+        if (floor < 0) return;
+        Post post = floors.get(floor);
+        String author = post.getAuthorUsername();
+        if (author == null) author = "";
+        // Literal BBCode in the selection must not terminate the new quote.
+        String body = text.replaceAll("(?i)\\[(?=/?quote(?:=|\\]))", "&#91;");
+        String quote = "[quote=\"" + author + ", post:" + post.getPostNumber()
+                + ", topic:" + topicId + "\"]\n" + body + "\n[/quote]";
+        picks.clear();
+        SiteTextSelection.insertQuote(composer, quote);
+        replyTo(floor);
+    }
+
+    private MessageObject quoteSource(int number) {
+        if (replyToPostNumber == null || replyToPostNumber != number || !canReply() || textSelectionHelper.isInSelectionMode()) return null;
         int floor = floorIndexForNumber(number);
         if (floor < 0) return null;
         for (int i = bubbleFloors.indexOf(floor); i >= 0 && i < bubbles.size() && bubbleFloors.get(i) == floor; i++) {
             MessageObject source = bubbles.get(i);
             if (!isDividerRow(i) && SiteTextSelection.hasText(source)) {
-                return () -> textSelectionHelper.selectForQuote(bubbles.indexOf(source), source, this::startTextSelection);
+                return source;
             }
         }
         return null;
@@ -6673,7 +6680,7 @@ public class TopicFragment extends BaseFragment
         if (replyPanel == null || container == null) {
             return;
         }
-        replyPanel.show("回复 #" + number, "", () -> jumpToFloor(number), () -> quoteAction(number));
+        replyPanel.show("回复 #" + number, "", () -> jumpToFloor(number), () -> quoteSource(number), this::insertQuote);
         final int generation = bindGeneration;
         final int targetNumber = number;
         DiscourseLoader.INSTANCE.resolvePost(container, topicId, targetNumber, resolved -> {

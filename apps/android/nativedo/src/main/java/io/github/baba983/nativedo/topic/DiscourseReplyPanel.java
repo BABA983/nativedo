@@ -7,12 +7,17 @@ package io.github.baba983.nativedo.topic;
 import android.content.Context;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
+import android.graphics.drawable.Drawable;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.ImageView;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.MessageObject;
+import org.telegram.messenger.MessagePreviewParams;
 import org.telegram.messenger.R;
+import org.telegram.ui.ActionBar.ActionBarMenuSubItem;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.ChatActivityEnterTopView;
@@ -20,8 +25,13 @@ import org.telegram.ui.Components.ChatActivityEnterView;
 import org.telegram.ui.Components.ChatReplyContainer;
 import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.LayoutHelper;
+import org.telegram.ui.Components.MessagePreviewView;
+import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
 
+import java.util.function.BiConsumer;
 import java.util.function.Supplier;
+
+import io.github.baba983.nativedo.hooks.NativeDoHooks;
 
 /**
  * The native reply panel ChatActivity puts over its composer, hosted on this screen's composer.
@@ -45,12 +55,15 @@ public final class DiscourseReplyPanel {
     private final ImageView close;
     private final BaseFragment owner;
     private final Runnable cancelAction;
+    private final BlurredBackgroundDrawableViewFactory glass;
+    private MessagePreviewView preview;
     private ItemOptions options;
     private Boolean showingEdit;
 
     public DiscourseReplyPanel(BaseFragment owner, ChatActivityEnterView composer, Theme.ResourcesProvider resourcesProvider,
-            Runnable cancelAction) {
+            BlurredBackgroundDrawableViewFactory glass, Runnable cancelAction) {
         this.owner = owner;
+        this.glass = glass;
         this.composer = composer;
         this.cancelAction = cancelAction;
         Context context = composer.getContext();
@@ -79,18 +92,77 @@ public final class DiscourseReplyPanel {
     }
 
     /** Resolve the selectable bubble on tap: a restored draft can outlive the loaded window. */
-    public void show(CharSequence name, CharSequence text, Runnable onJump, Supplier<Runnable> quote) {
+    public void show(CharSequence name, CharSequence text, Runnable onJump, Supplier<MessageObject> resolve,
+            BiConsumer<MessageObject, String> insert) {
         show(name, text, () -> {
-            Runnable select = quote.get();
+            MessageObject source = resolve.get();
+            if (source != null) {
+                openPreview(source, resolve, insert, onJump);
+                return;
+            }
             ItemOptions menu = ItemOptions.makeOptions(owner, reply);
             options = menu;
             menu.setOnDismiss(() -> {
                 if (options == menu) options = null;
-            }).addIf(select != null, R.drawable.menu_quote_specific, "选段引用", select)
-                    .add(R.drawable.msg_viewintopic, "跳到原消息", onJump)
+            }).add(R.drawable.msg_viewintopic, "跳到原消息", onJump)
                     .add(R.drawable.msg_cancel, CANCEL_REPLY, this::cancel)
                     .show();
         }, false);
+    }
+
+    private void openPreview(MessageObject source, Supplier<MessageObject> resolve,
+            BiConsumer<MessageObject, String> insert, Runnable onJump) {
+        if (preview != null || !(owner.getFragmentView() instanceof ViewGroup host)) return;
+        String original = source.richLayout.joinedText.toString();
+        class Reply extends MessagePreviewParams implements NativeDoHooks.ReplyActions, MessagePreviewView.ResourcesDelegate {
+            Reply() { super(false, true, false); }
+            @Override public int getColor(int key) { return Theme.getColor(key, owner.getResourceProvider()); }
+            @Override public Drawable getWallpaperDrawable() { return Theme.getCachedWallpaper(); }
+            @Override public boolean isWallpaperMotion() { return Theme.isWallpaperMotion(); }
+            @Override public void bindJump(ActionBarMenuSubItem item) {
+                item.setTextAndIcon("跳到原消息", R.drawable.msg_viewintopic);
+                item.setOnClickListener(v -> {
+                    if (dismissPreview(true)) onJump.run();
+                });
+            }
+        }
+        Reply params = new Reply();
+        params.updateReply(source, null, source.getDialogId(), null);
+        // Discourse bodies live in richLayout, not messageText or caption.
+        params.replyMessage.hasText = true;
+        MessageObject copy = params.replyMessage.previewMessages.get(0);
+        preview = new MessagePreviewView(host.getContext(), null, glass, params, null, null,
+                source.currentAccount, params, MessagePreviewView.TAB_REPLY, false) {
+            @Override protected void onQuoteSelectedPart() {
+                // dismiss() also calls this for rich selections, after clearing isShowing().
+                if (!isShowing() || preview != this || owner.isFinished || resolve.get() != source
+                        || !original.contentEquals(source.richLayout.joinedText) || copy.richLayout == null
+                        || !original.contentEquals(copy.richLayout.joinedText)) return;
+                int start = params.quoteStart, end = params.quoteEnd;
+                if (start < 0 || end <= start || end > original.length()) return;
+                String selected = original.substring(start, end);
+                if (!selected.trim().isEmpty()) insert.accept(source, selected);
+            }
+
+            @Override protected void removeReply() {
+                if (dismissPreview(true)) cancel();
+            }
+
+            @Override protected void onDismiss(boolean keyboard) {
+                if (preview == this) preview = null;
+            }
+
+            @Override protected void onFullDismiss(boolean keyboard) { params.attach(null); }
+        };
+        params.attach(preview);
+        preview.setBackgroundColor(0x66000000);
+        host.addView(preview, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+    }
+
+    public boolean dismissPreview(boolean invoked) {
+        if (preview == null || !preview.isShowing()) return false;
+        if (invoked) preview.dismiss(false);
+        return true;
     }
 
     /**
@@ -108,6 +180,7 @@ public final class DiscourseReplyPanel {
     }
 
     private void show(CharSequence name, CharSequence text, Runnable onTap, boolean editing) {
+        dismissPreview(true);
         if (options != null) options.dismiss();
         options = null;
         if (showingEdit != null && showingEdit != editing) {
@@ -126,6 +199,7 @@ public final class DiscourseReplyPanel {
 
     /** Puts the strip away without telling the screen; the caller owns the reply target's store. */
     public void hide() {
+        dismissPreview(true);
         showingEdit = null;
         if (options != null) options.dismiss();
         options = null;
