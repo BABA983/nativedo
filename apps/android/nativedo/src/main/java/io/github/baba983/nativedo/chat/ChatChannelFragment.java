@@ -60,6 +60,7 @@ import io.github.baba983.nativedo.core.messagebus.ChatChannelStateHolder;
 import io.github.baba983.nativedo.core.messagebus.ChatLiveEvent;
 import io.github.baba983.nativedo.core.messagebus.MessageBusClient;
 import io.github.baba983.nativedo.core.model.ChatChannel;
+import io.github.baba983.nativedo.core.model.ChatUser;
 import io.github.baba983.nativedo.core.model.ChatMessage;
 import io.github.baba983.nativedo.feature.chat.data.ChatOutgoing;
 import io.github.baba983.nativedo.core.model.ChatMessagePage;
@@ -673,10 +674,7 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
         avatarContainer.setClipChildren(false);
         avatarContainer.setActionBar(actionBar);
         avatarContainer.getTitleTextView().setScrollNonFitText(true);
-        // A tap on the capsule has no destination here: a channel has no native profile screen.
-        avatarContainer.setOnClickListener(null);
-        setCapsuleTitle(channelTitle == null || channelTitle.isEmpty() ? "频道" : channelTitle);
-        setCapsuleAvatar(channelTitle);
+        bindCapsule(channelTitle, null);
         actionBar.setChatAvatarContainer(avatarContainer);
         actionBar.addView(avatarContainer, 0, org.telegram.ui.Components.LayoutHelper.createFrame(
                 org.telegram.ui.Components.LayoutHelper.WRAP_CONTENT,
@@ -1119,6 +1117,7 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
         arguments.remove(ARG_ANCHOR);
         arguments.remove(ARG_TOP);
         clearWindow();
+        bindCapsule(null, null);
         if (sending && editingMessage != null) setSendingEdit(false);
         sendingText = null;
         firstUnreadId = 0;
@@ -1175,32 +1174,54 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
         if (channel == null) {
             return;
         }
-        setCapsuleTitle(channel.getTitle().isEmpty() ? "频道" : channel.getTitle());
-        setCapsuleAvatar(channel.getTitle());
+        bindCapsule(ChatRows.title(channel), ChatRows.avatarUser(channel));
         updateTypingSubtitle();
         startTyping();
         updateComposerVisibility();
         notifyRowsChanged();
     }
 
-    /** The capsule's title: the channel's own name. */
-    private void setCapsuleTitle(String title) {
-        if (avatarContainer != null && title != null && !title.trim().isEmpty()) {
-            avatarContainer.setTitle(title.trim());
+    private void bindCapsule(String title, ChatUser peer) {
+        if (avatarContainer == null || container == null) return;
+        String name = title == null || title.trim().isEmpty() ? "频道" : title.trim();
+        avatarContainer.setTitle(name);
+        if (peer == null) {
+            avatarContainer.setOnClickListener(null);
+            avatarContainer.setClickable(false);
+            avatarContainer.setSubtitle("");
+            avatarContainer.setUserAvatar(DiscourseAvatars.INSTANCE.user(
+                    "channel-" + channelId, name, "", container.getBaseUrl(), ""));
+            return;
+        }
+        ChatChannel bound = channel;
+        avatarContainer.setOnClickListener(view -> {
+            if (channel != bound || isFinished || isPaused() || picks.isActive() || selection.isInSelectionMode()) return;
+            presentFragment(ProfileFragment.forUserFromAvatar(
+                    peer.getUsername(), name, avatarContainer.getAvatarImageView(), contentView));
+        });
+        TLRPC.User user = DiscourseAvatars.INSTANCE.user(
+                peer.getUsername(), name, peer.getAvatarTemplate(), container.getBaseUrl());
+        getMessagesController().putUser(user, true);
+        avatarContainer.setUserAvatar(user);
+        String url = DiscourseAvatars.INSTANCE.url(
+                peer.getAvatarTemplate(), container.getBaseUrl(), DiscourseAvatars.DEFAULT_SIZE);
+        if (url == null) return;
+        if (DiscourseAvatars.INSTANCE.isCached(user)) {
+            showPeerAvatar(user);
+        } else {
+            DiscourseLoader.INSTANCE.cacheAvatar(container, url, user, () -> {
+                if (channel == bound && avatarContainer != null && !isFinished) showPeerAvatar(user);
+                return kotlin.Unit.INSTANCE;
+            });
         }
     }
 
-    /**
-     * The capsule's picture. A channel carries no image in this client, so upstream's avatar
-     * drawable draws the initials a chat without a photo gets; the title is what it initials.
-     */
-    private void setCapsuleAvatar(String title) {
-        if (avatarContainer == null || container == null) {
-            return;
-        }
-        String name = title == null || title.trim().isEmpty() ? "频道" : title.trim();
-        avatarContainer.setUserAvatar(DiscourseAvatars.INSTANCE.user(
-                "channel-" + channelId, name, "", container.getBaseUrl(), ""));
+    /** The synthetic Telegram photo has no readable location until the site file is on disk. */
+    private void showPeerAvatar(TLRPC.User user) {
+        ImageLocation location = DiscourseAvatars.INSTANCE.imageLocation(user);
+        if (location == null) return;
+        var avatar = avatarContainer.getAvatarImageView();
+        avatar.setImage(location, "50_50", avatar.getImageReceiver().getDrawable(), user);
     }
 
     private void startTyping() {
@@ -3609,6 +3630,8 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
             case "archived":
                 return "已归档";
             case "open":
+                ChatUser peer = ChatRows.avatarUser(channel);
+                if (peer != null) return "@" + peer.getUsername();
             default:
                 return channel.getMembershipsCount() + " 人";
         }

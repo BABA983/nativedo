@@ -6,6 +6,8 @@ import io.github.baba983.nativedo.profile.ProfileFragment
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Test
+import org.telegram.ui.ActionBar.SimpleTextView
+import org.telegram.ui.Components.ChatAvatarContainer
 
 internal class ProfileChatTest : ShellFixture() {
     private val direct = "chat/api/direct-message-channels.json"
@@ -22,9 +24,22 @@ internal class ProfileChatTest : ShellFixture() {
         await("home") { "latest.json" in site.requestPaths }
         scenario.onActivity { it.present(ChatChannelFragment.forChannel(channelId, "carol")) }
         await("composer") { (page as? ChatChannelFragment)?.isComposerShown() == true }
+        fun header(chat: ChatChannelFragment) = views(chat.actionBar).filterIsInstance<ChatAvatarContainer>().single()
+        if (channelId == 302L) {
+            await("Carol's avatar") { header(page as ChatChannelFragment).avatarImageView.imageReceiver.bitmap != null }
+        }
         scenario.onActivity {
-            (it.page as ChatChannelFragment).setComposerTextForTest("unsent draft")
-            it.present(ProfileFragment.forUser("carol", "Carol"))
+            val chat = it.page as ChatChannelFragment
+            chat.setComposerTextForTest("unsent draft")
+            val capsule = header(chat)
+            if (channelId == 302L) {
+                assertEquals("Carol", capsule.titleTextView.text.toString())
+                assertEquals("@carol", (capsule.subtitleTextView as SimpleTextView).text.toString())
+                check(capsule.performClick())
+            } else {
+                check(!capsule.performClick())
+                it.present(ProfileFragment.forUser("carol", "Carol"))
+            }
         }
         await("chat action") { (page as? ProfileFragment)?.hasAction(ProfileActionsView.KEY_CHAT) == true }
     }

@@ -29,6 +29,8 @@ data class ChatChannel(
     val newMessagesBusLastId: Long? = null,
     /** `chatable_type == "DirectMessage"`: a private conversation rather than a category channel. */
     val isDirectMessage: Boolean = false,
+    /** A group can still have just one other visible member. */
+    val isGroupMessage: Boolean = false,
     /** A direct message's other members (the site leaves the reader out unless they are alone). */
     val directMessageUsers: List<ChatUser> = emptyList(),
     /** The reader's unread and mention counts, from `me/channels`' own `tracking`; zero when unknown. */

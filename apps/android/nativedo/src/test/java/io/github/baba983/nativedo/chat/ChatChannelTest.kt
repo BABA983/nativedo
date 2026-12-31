@@ -1,16 +1,35 @@
 package io.github.baba983.nativedo.chat
 
+import io.github.baba983.nativedo.core.network.ChatChannelResponseDto
+import io.github.baba983.nativedo.core.network.toModel
 import io.github.baba983.nativedo.feature.chat.data.ChatDraftKey
 import io.github.baba983.nativedo.feature.chat.data.ChatOutbox
 import java.io.IOException
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** The channel's pending writes outlive its screen. See scripts/emulator/inbox.py for
  * live delivery and Android's ChatMediaTest for readback after an accepted upload. */
 internal class ChatChannelTest {
+    @Test
+    fun aGroupWithOnlyOneVisibleMemberStillHasNoProfileTarget() {
+        fun channel(group: Boolean) = Json.decodeFromString<ChatChannelResponseDto>(
+            """{"channel":{"id":302,"title":"carol","chatable_type":"DirectMessage","memberships_count":2,
+                "chatable":{"group":$group,"users":[{"id":13,"username":"carol","name":"Carol"}]}}}""",
+        ).toModel()!!
+        val direct = channel(false)
+        assertEquals("Carol", ChatRows.title(direct))
+        assertEquals("carol", ChatRows.avatarUser(direct)?.username)
+        assertNull(ChatRows.avatarUser(channel(true)))
+        assertNull(ChatRows.avatarUser(direct.copy(membershipsCount = 3)))
+        assertNull(ChatRows.avatarUser(direct.copy(directMessageUsers = direct.directMessageUsers +
+            direct.directMessageUsers.single().copy(username = "bob"))))
+    }
+
     @Test
     fun leavingTheChannelKeepsOnlyUnconfirmedMessagesAndNeverNotifiesAnotherReader() {
         val box = ChatOutbox()

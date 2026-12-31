@@ -2991,13 +2991,14 @@ data class ChatChannelDto(
     val meta: ChatChannelMetaDto? = null,
     @SerialName("chatable_type")
     val chatableType: String? = null,
-    /** A category for a public channel; `{group, users}` for a direct message. Only users are read. */
+    /** A category for a public channel; `{group, users}` for a direct message. */
     val chatable: ChatChatableDto? = null,
 )
 
 @Serializable
 data class ChatChatableDto(
     val users: List<ChatUserDto> = emptyList(),
+    val group: Boolean = false,
 )
 
 @Serializable
@@ -3233,6 +3234,7 @@ private fun ChatChannelDto.toModel(): ChatChannel = ChatChannel(
     channelMessageBusLastId = meta?.messageBusLastIds?.channelMessageBusLastId,
     newMessagesBusLastId = meta?.messageBusLastIds?.newMessages,
     isDirectMessage = chatableType == "DirectMessage",
+    isGroupMessage = chatableType == "DirectMessage" && chatable?.group == true,
     directMessageUsers = if (chatableType == "DirectMessage") {
         chatable?.users.orEmpty().map(ChatUserDto::toModel)
     } else {

@@ -90,7 +90,11 @@ object ChatRows {
      */
     @JvmStatic
     fun avatarUser(channel: ChatChannel): ChatUser? =
-        if (channel.isDirectMessage) channel.directMessageUsers.firstOrNull() else null
+        if (channel.isDirectMessage && !channel.isGroupMessage && channel.membershipsCount <= 2) {
+            channel.directMessageUsers.singleOrNull()?.takeIf { it.username.isNotBlank() }
+        } else {
+            null
+        }
 
     private fun lastMessageLine(channel: ChatChannel): String {
         val last = channel.lastMessage

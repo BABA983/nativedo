@@ -3653,7 +3653,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
                 && getParentLayout().getFragmentStack().size() >= 2) {
             BaseFragment previous = getParentLayout().getFragmentStack()
                     .get(getParentLayout().getFragmentStack().size() - 2);
-            if (previous instanceof TopicFragment) {
+            if (previous instanceof TopicFragment || previous instanceof ChatChannelFragment) {
                 previousTransitionActionBar = previous.getActionBar();
             }
         }
