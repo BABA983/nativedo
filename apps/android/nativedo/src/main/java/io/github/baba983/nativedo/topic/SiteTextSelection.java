@@ -19,7 +19,6 @@ import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.Cells.ChatMessageCell;
 import org.telegram.ui.Cells.TextSelectionHelper;
 import org.telegram.ui.Components.BulletinFactory;
-import org.telegram.ui.Components.ChatActivityEnterView;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.TextSelectionHint;
 import org.telegram.ui.web.SearchEngine;
@@ -53,18 +52,6 @@ public class SiteTextSelection extends TextSelectionHelper.ChatListTextSelection
     public static boolean hasText(MessageObject message) {
         return message != null && message.richLayout != null && !message.richLayout.textBlocks.isEmpty()
                 && !message.richLayout.joinedText.toString().trim().isEmpty();
-    }
-
-    /** Insert before a selected draft range, retaining the range and its direction. */
-    public static void insertQuote(ChatActivityEnterView composer, String body) {
-        var field = composer.getEditField();
-        int start = field.getSelectionStart(), end = field.getSelectionEnd();
-        int cursor = Math.max(0, Math.min(start, end));
-        String quote = (cursor == 0 ? "" : "\n\n") + body + "\n\n";
-        composer.replaceWithText(cursor, 0, quote, true);
-        if (start >= 0 && end >= 0 && start != end && Math.max(start, end) + quote.length() <= field.length()) {
-            field.setSelection(start + quote.length(), end + quote.length());
-        }
     }
 
     /** Start with reachable handles. The toolbar's Select All still covers the entire post. */

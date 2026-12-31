@@ -214,6 +214,7 @@ class PostListViewTest {
             }
         }
         await { composer().topViewVisible() == 1f && strip().isShown && !list.isLayoutRequested }
+        val world = "\n\n[quote=\"user1, post:1, topic:707\"]\nworld\n[/quote]\n\n"
         var top = 0
         for (confirm in listOf(false, true)) {
             onMain {
@@ -240,8 +241,73 @@ class PostListViewTest {
                 // Confirmation grows the composer; only cancellation keeps its original height.
                 if (!confirm) assertEquals(top, row.top)
                 assertTrue(strip().isShown)
-                val quote = "\n\n[quote=\"user1, post:1, topic:707\"]\nworld\n[/quote]\n\n"
-                assertEquals(if (confirm) "draft$quote" else "draft", composer().fieldText.toString())
+                assertEquals(if (confirm) "draft$world" else "draft", composer().fieldText.toString())
+            }
+        }
+
+        fun reopen(expectedStart: Int, action: String, selectStart: Int = expectedStart, edit: () -> Unit = {}) {
+            onMain { assertTrue(strip().performClick()) }
+            await { preview()?.let { views(it).filterIsInstance<ChatMessageCell>().any { cell -> cell.isLaidOut } } == true }
+            onMain {
+                val cell = views(preview()!!).filterIsInstance<ChatMessageCell>().single()
+                val selection = cell.delegate.textSelectionHelper
+                assertEquals(expectedStart, selection.selectionStart)
+                assertEquals(expectedStart + 5, selection.selectionEnd)
+                selection.select(cell, selectStart, selectStart + 5)
+                edit()
+                val item = views(preview()!!).filterIsInstance<org.telegram.ui.ActionBar.ActionBarMenuSubItem>()
+                    .single { it.textView.text.toString() == action }
+                assertTrue((if (action == "清除本段") item.parent as View else item).performClick())
+            }
+            await { preview() == null }
+            onMain { assertFalse(views(topic.fragmentView).any { it is org.telegram.ui.Components.BluredView }) }
+        }
+        val hello = world.replace("world", "Hello")
+        fun draftText() = composer().editField!!.text!!
+        onMain { draftText().insert(0, "my ") }
+        reopen(6, "更新本段")
+        onMain { assertEquals("my draft$world", composer().fieldText.toString()) }
+        reopen(6, "更新本段", 0)
+        onMain { assertEquals("my draft$hello", composer().fieldText.toString()) }
+        reopen(0, "更新本段", 6) {
+            val draft = draftText()
+            val at = draft.indexOf("Hello")
+            draft.replace(at, at + 5, "typed")
+        }
+        onMain {
+            assertEquals("my draft${hello.replace("Hello", "typed")}", composer().fieldText.toString())
+            val draft = draftText()
+            val at = draft.indexOf("typed")
+            draft.replace(at, at + 5, "Hello")
+        }
+        reopen(0, "另加一段", 6)
+        onMain { assertEquals("my draft$hello$world", composer().fieldText.toString()) }
+        // Make the older block identical. Clear must still target the marked one.
+        reopen(6, "清除本段") {
+            val draft = draftText()
+            val at = draft.indexOf("Hello")
+            draft.replace(at, at + 5, "world")
+            draft.insert("my draft$world".length, "between")
+        }
+        onMain { assertEquals("my draft${world}between", composer().fieldText.toString()) }
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            onMain { assertTrue(strip().performClick()) }
+            await { preview()?.let { views(it).filterIsInstance<ChatMessageCell>().any { cell -> cell.isLaidOut } } == true }
+            onMain {
+                val cell = views(preview()!!).filterIsInstance<ChatMessageCell>().single()
+                cell.delegate.textSelectionHelper.select(cell, 6, 11)
+                cell.delegate.textSelectionHelper.finishOneTouchSelection()
+            }
+            await {
+                WindowInspector.getGlobalWindowViews().asSequence().flatMap(::views)
+                    .firstOrNull { it.isShown && (it.tag as? MenuItem)?.itemId == android.R.id.copy }?.performClick() == true
+            }
+            onMain {
+                val clip = activity.getSystemService(ClipboardManager::class.java)!!.primaryClip!!.getItemAt(0)
+                assertEquals("world", clip.text.toString())
+                assertEquals("<b>world</b>", clip.htmlText)
+                assertFalse(topic.onBackPressed(true))
+                assertEquals("my draft${world}between", composer().fieldText.toString())
             }
         }
     }

@@ -409,6 +409,11 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
             }
 
             @Override
+            protected boolean drawChild(android.graphics.Canvas canvas, View child, long drawingTime) {
+                return DiscourseReplyPanel.drawInBackground(this, child) && super.drawChild(canvas, child, drawingTime);
+            }
+
+            @Override
             protected void dispatchDraw(android.graphics.Canvas canvas) {
                 // The capsules' blur source records the post list before the frame draws its
                 // children (TopicFragment's own wiring): without it the header glass samples a
@@ -434,7 +439,9 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
             @Override protected void onQuoteClick(MessageObject message, int start, int end, CharSequence text) {
                 if (!canShowQuote() || android.text.TextUtils.isEmpty(text)) return;
                 clear(true);
-                ChatChannelFragment.this.insertQuote(message, text.toString());
+                picks.clear();
+                replyPanel.insertQuote(message, start, end, formatQuote(message, text.toString()));
+                replyTo(message);
             }
         };
         selection.setParentView(listView);
@@ -2709,13 +2716,11 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
             MessageObject source = bubbles.get(at);
             if (!canQuoteMessage(source) || !SiteTextSelection.hasText(source)) return null;
             return source;
-        }, this::insertQuote);
+        }, this::formatQuote);
     }
 
-    private void insertQuote(MessageObject message, String text) {
-        picks.clear();
-        SiteTextSelection.insertQuote(composer, "> " + text.replace("\n", "\n> "));
-        replyTo(message);
+    private String formatQuote(MessageObject message, String text) {
+        return "> " + text.replace("\n", "\n> ");
     }
 
     private void startTextSelection(ChatMessageCell cell, MessageObject object) {

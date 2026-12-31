@@ -1030,6 +1030,11 @@ public class TopicFragment extends BaseFragment
             }
 
             @Override
+            protected boolean drawChild(Canvas canvas, View child, long drawingTime) {
+                return DiscourseReplyPanel.drawInBackground(this, child) && super.drawChild(canvas, child, drawingTime);
+            }
+
+            @Override
             protected void dispatchDraw(Canvas canvas) {
                 // The capsules' blur source records the post list before the frame draws its
                 // children, so a capsule samples the posts behind it and never itself - the same
@@ -1420,7 +1425,10 @@ public class TopicFragment extends BaseFragment
             @Override
             protected void onQuoteClick(MessageObject message, int start, int end, CharSequence text) {
                 if (!canShowQuote() || android.text.TextUtils.isEmpty(text)) return;
-                TopicFragment.this.insertQuote(message, text.toString());
+                picks.clear();
+                ensureReplyPanel();
+                replyPanel.insertQuote(message, start, end, formatQuote(message, text.toString()));
+                replyTo(floorOf(message));
             }
         };
         textSelectionHelper.setCallback(new org.telegram.ui.Cells.TextSelectionHelper.Callback() {
@@ -6559,22 +6567,18 @@ public class TopicFragment extends BaseFragment
             return;
         }
         replyPanel.show(replyName(target), cookedPlainText(target), () -> jumpToFloor(number),
-                () -> quoteSource(number), this::insertQuote);
+                () -> quoteSource(number), this::formatQuote);
     }
 
-    private void insertQuote(MessageObject message, String text) {
+    private String formatQuote(MessageObject message, String text) {
         int floor = floorOf(message);
-        if (floor < 0) return;
         Post post = floors.get(floor);
         String author = post.getAuthorUsername();
         if (author == null) author = "";
         // Literal BBCode in the selection must not terminate the new quote.
         String body = text.replaceAll("(?i)\\[(?=/?quote(?:=|\\]))", "&#91;");
-        String quote = "[quote=\"" + author + ", post:" + post.getPostNumber()
+        return "[quote=\"" + author + ", post:" + post.getPostNumber()
                 + ", topic:" + topicId + "\"]\n" + body + "\n[/quote]";
-        picks.clear();
-        SiteTextSelection.insertQuote(composer, quote);
-        replyTo(floor);
     }
 
     private MessageObject quoteSource(int number) {
@@ -6659,7 +6663,7 @@ public class TopicFragment extends BaseFragment
         if (replyPanel == null || container == null) {
             return;
         }
-        replyPanel.show("回复 #" + number, "", () -> jumpToFloor(number), () -> quoteSource(number), this::insertQuote);
+        replyPanel.show("回复 #" + number, "", () -> jumpToFloor(number), () -> quoteSource(number), this::formatQuote);
         final int generation = bindGeneration;
         final int targetNumber = number;
         DiscourseLoader.INSTANCE.resolvePost(container, topicId, targetNumber, resolved -> {

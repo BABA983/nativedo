@@ -322,6 +322,8 @@
     <string name="MessageOptionsReply">回复</string>
     <string name="MessageOptionsReplyTitle">回复消息</string>
     <string name="MessageOptionsReplySubtitle">可以选择消息中的一段文字进行引用</string>
+    <string name="PreviewQuoteUpdate">编辑引用</string>
+    <string name="PreviewQuoteUpdateSubtitle">拖动选区后，可以更新本段或另加一段</string>
     <string name="SelectSpecificQuote">选段引用</string>
     <string name="QuoteSelectedPart">引用选中部分</string>
     <string name="ClearQuote">清除引用</string>
