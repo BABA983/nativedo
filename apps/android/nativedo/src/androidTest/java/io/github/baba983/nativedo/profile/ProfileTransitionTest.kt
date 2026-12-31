@@ -9,9 +9,13 @@ import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.inspector.WindowInspector
+import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.baba983.nativedo.app.NativeDo
 import io.github.baba983.nativedo.app.NativeDoActivity
+import io.github.baba983.nativedo.bookmarks.BookmarksFragment
 import io.github.baba983.nativedo.core.di.AppContainer
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import io.github.baba983.nativedo.topic.TopicFragment
@@ -21,6 +25,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.telegram.ui.ActionBar.ActionBarLayout
+import org.telegram.ui.ActionBar.ActionBarMenuSubItem
+import org.telegram.ui.Cells.DialogCell
 import org.telegram.ui.Components.ChatAvatarContainer
 import org.telegram.ui.Components.RecyclerListView
 import org.telegram.ui.PhotoViewer
@@ -119,6 +125,51 @@ class ProfileTransitionTest {
             layout.lastFragment === topic && !layout.isTransitionAnimationInProgress &&
                 capsule().isShown && drawsCapsule()
         }
+    }
+
+    @SdkSuppress(minSdkVersion = 29)
+    @Test fun bookmarkMenuDoesNotReadAndDeletionReachesTheCoveredProfile() {
+        site.serveJsonFor("u/baba/bookmarks.json") { query ->
+            when {
+                "page=0" in query -> """{"bookmarks":[{"id":42,"topic_id":4242,"linked_post_number":3,"title":"First"}]}"""
+                "page=1" in query -> """{"bookmarks":[{"id":42,"topic_id":4242},{"id":55,"topic_id":77,"title":"Next"}]}"""
+                else -> """{"bookmarks":[]}"""
+            }
+        }
+        site.serveJson("bookmarks/42.json", """{"success":"OK"}""")
+        val profile = main { ProfileFragment.forUser("baba", "Baba").also(activity::present) }
+        await("pinned bookmarks tab") {
+            if (layout.isTransitionAnimationInProgress || "u/baba/summary.json" !in site.requestPaths) return@await false
+            val list = profile.fragmentView.tree().filterIsInstance<RecyclerListView>().first()
+            list.scrollBy(0, list.height)
+            profile.fragmentView.tree().filterIsInstance<ProfileSharedMediaView>().any { it.isPinnedToTop }
+        }
+        val media = main { profile.fragmentView.tree().filterIsInstance<ProfileSharedMediaView>().single() }
+        main { assertTrue(media.tabStrip.tabsContainer.getChildAt(3).performClick()) }
+        fun ids(root: View) = root.tree().filterIsInstance<DialogCell>().mapNotNull { cell ->
+            val list = cell.parent as RecyclerListView
+            val position = list.getChildAdapterPosition(cell)
+            if (position < 0) null else list.adapter!!.getItemId(position)
+        }.toList()
+        fun menu(label: String) = WindowInspector.getGlobalWindowViews().asSequence().flatMap { it.tree() }
+            .filterIsInstance<ActionBarMenuSubItem>().firstOrNull { it.isShown && it.textView.text.toString() == label }
+        fun press(root: View) {
+            await("two distinct bookmarks") { !layout.isTransitionAnimationInProgress && ids(root) == listOf(42L, 55L) }
+            main { assertTrue(root.tree().filterIsInstance<DialogCell>().first()
+                .performAccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK, null)) }
+            await("bookmark actions") { menu("编辑备注") != null && menu("设置提醒") != null && menu("取消书签") != null }
+        }
+        press(media)
+        main { menu("复制链接")!!.performClick() }
+        await("menu closed") { menu("编辑备注") == null }
+        val saved = main { BookmarksFragment().also(activity::present) }
+        press(main { saved.fragmentView })
+        main { menu("取消书签")!!.performClick() }
+        await("undo window expired and removal confirmed") { ids(saved.fragmentView) == listOf(55L) }
+        main { saved.finishFragment() }
+        await("updated profile") { !layout.isTransitionAnimationInProgress && ids(media) == listOf(55L) }
+        assertTrue(site.requestClocksFor("DELETE", "bookmarks/42.json").size == 1)
+        assertFalse(site.requestPaths.any { it == "t/4242.json" || it == "topics/timings" })
     }
 
     @Test fun mediaSwipesStayInsideTheProfileUntilTheFirstTab() {

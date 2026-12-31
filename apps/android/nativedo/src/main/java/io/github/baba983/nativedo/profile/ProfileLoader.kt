@@ -1,7 +1,6 @@
 package io.github.baba983.nativedo.profile
 
 import io.github.baba983.nativedo.core.di.AppContainer
-import io.github.baba983.nativedo.core.model.Bookmark
 import io.github.baba983.nativedo.core.model.UserBadge
 import io.github.baba983.nativedo.core.model.UserProfile
 import io.github.baba983.nativedo.core.model.UserSummary
@@ -74,21 +73,6 @@ object ProfileLoader {
     ) {
         scope.launch {
             extras(container).loadBadges(username)
-                .onSuccess(onLoaded)
-                .onFailure(onFailed)
-        }
-    }
-
-    /** One page of the reader's own bookmarks (`/u/{username}/bookmarks.json`). */
-    fun loadBookmarks(
-        container: AppContainer,
-        username: String,
-        page: Int,
-        onLoaded: (List<Bookmark>) -> Unit,
-        onFailed: (Throwable) -> Unit,
-    ) {
-        scope.launch {
-            runCatching { container.bookmarkRepository.load(username, page).getOrThrow() }
                 .onSuccess(onLoaded)
                 .onFailure(onFailed)
         }

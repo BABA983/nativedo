@@ -98,6 +98,7 @@ import io.github.baba983.nativedo.app.NativeDo;
 import io.github.baba983.nativedo.app.NativeDoMainTabsActivity;
 import io.github.baba983.nativedo.app.SiteLinks;
 import io.github.baba983.nativedo.auth.LoginWebViewFragment;
+import io.github.baba983.nativedo.bookmarks.BookmarkList;
 import io.github.baba983.nativedo.chat.ChatChannelFragment;
 import io.github.baba983.nativedo.core.di.AppContainer;
 import io.github.baba983.nativedo.core.model.TopicSummary;
@@ -1017,6 +1018,11 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
     }
 
     private void stopSessionObservation() {
+        TabPageState saved = tabPages[TAB_BOOKMARKS];
+        if (saved != null) {
+            saved.bookmarks.stop();
+            tabPages[TAB_BOOKMARKS] = null;
+        }
         if (sessionObserver != null) {
             SessionUi.cancel(sessionObserver);
             sessionObserver = null;
@@ -2010,9 +2016,6 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
     private static final int[] OWN_TABS = {TAB_TOPICS, TAB_REPLIES, TAB_LIKES, TAB_BOOKMARKS, TAB_BADGES};
     private static final int[] OTHER_TABS = {TAB_TOPICS, TAB_REPLIES, TAB_LIKES, TAB_BADGES};
 
-    /** The site pages `/u/{u}/bookmarks.json` twenty at a time. */
-    private static final int BOOKMARK_PAGE_SIZE = 20;
-
     private int pageCount() {
         return (ownProfile ? OWN_TABS : OTHER_TABS).length;
     }
@@ -2043,8 +2046,6 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
                 return "还没有回复";
             case TAB_LIKES:
                 return "还没有点赞";
-            case TAB_BOOKMARKS:
-                return "还没有书签";
             case TAB_BADGES:
                 return "还没有徽章";
             default:
@@ -2236,12 +2237,12 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         final int tab;
         final FrameLayout root;
         final RecyclerListView listView;
+        final BookmarkList bookmarks;
         final FlickerLoadingView flicker;
         final EmptyTextProgressView empty;
         final MediaRowsAdapter adapter;
         final List<Object> items = new ArrayList<>();
 
-        int offset;
         boolean loading;
         boolean finished;
         boolean firstLoaded;
@@ -2254,7 +2255,6 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
          * stream cannot repopulate the new account's tab.
          */
         int generation;
-        final java.util.Set<String> avatarRequests = new java.util.HashSet<>();
 
         TabPageState(int tab) {
             this.tab = tab;
@@ -2272,7 +2272,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
                 protected void onLayout(boolean changed, int l, int t, int r, int b) {
                     super.onLayout(changed, l, t, r, b);
                     // A fast read can beat the pager attaching this page to the profile.
-                    if (!entered && !items.isEmpty() && getChildCount() > 0 && isShown() && mediaView != null
+                    if (!entered && getChildCount() > 0 && isShown() && mediaView != null
                             && tabAt(mediaView.getCurrentTab()) == tab && !isPaused() && !isFinished) {
                         entered = true;
                         if (RowsAdapter.animationsEnabled()) {
@@ -2307,18 +2307,26 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
                     return super.performAccessibilityAction(action, args);
                 }
             };
-            listView.setLayoutManager(new LinearLayoutManager(context));
             listView.setScrollingTouchSlop(RecyclerView.TOUCH_SLOP_PAGING);
+            listView.setClipToPadding(false);
+            listView.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundGray));
+            listView.setPadding(0, AndroidUtilities.dp(ProfileSharedMediaView.PAGE_TOP_PADDING_DP), 0, listBottomPadding());
+            if (tab == TAB_BOOKMARKS) {
+                root.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+                bookmarks = new BookmarkList(ProfileFragment.this, root, listView, null,
+                        () -> !finishing && username().equalsIgnoreCase(sessionUsername()));
+                adapter = null;
+                flicker = null;
+                empty = null;
+                return;
+            }
+            bookmarks = null;
+            listView.setLayoutManager(new LinearLayoutManager(context));
             adapter = new MediaRowsAdapter(this);
             listView.setAdapter(adapter);
             boolean activityTab = tab == TAB_TOPICS || tab == TAB_REPLIES || tab == TAB_LIKES;
             DiscourseRows.enableRowActions(listView, activityTab);
             listView.setVerticalScrollBarEnabled(false);
-            listView.setClipToPadding(false);
-            // The same page surface the info list carries: the pager area's own rows scroll over
-            // it, and the fragment view behind has no background of its own after the flight.
-            listView.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundGray));
-            listView.setPadding(0, AndroidUtilities.dp(ProfileSharedMediaView.PAGE_TOP_PADDING_DP), 0, listBottomPadding());
             listView.setOnItemClickListener((view, position) -> {
                 if (view instanceof TextSettingsCell) {
                     retryPage();
@@ -2327,8 +2335,6 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
                 Object item = position >= 0 && position < items.size() ? items.get(position) : null;
                 if (item instanceof TopicSummary) {
                     presentAction((TopicSummary) item);
-                } else if (item instanceof io.github.baba983.nativedo.core.model.Bookmark) {
-                    openBookmark((io.github.baba983.nativedo.core.model.Bookmark) item);
                 }
             });
             if (activityTab) {
@@ -2383,6 +2389,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         }
 
         void stopEntrance() {
+            if (bookmarks != null) bookmarks.onPause();
             if (entrance == null) return;
             entrance.cancel();
             entrance.dispatchDraw();
@@ -2395,7 +2402,8 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
                 return;
             }
             firstLoaded = true;
-            loadPage();
+            if (bookmarks != null) bookmarks.start();
+            else loadPage();
         }
 
         /**
@@ -2403,15 +2411,14 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
          * stream, and any read still in flight is discarded by its bumped [generation].
          */
         void resetForNewIdentity() {
+            if (bookmarks != null) return; // BookmarkList observes the signed-in reader itself.
             stopEntrance();
             generation++;
             items.clear();
-            offset = 0;
             loading = false;
             finished = false;
             firstLoaded = false;
             failure = null;
-            avatarRequests.clear();
             adapter.notifyDataSetChanged();
             updateLoadingState();
         }
@@ -2459,28 +2466,6 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
             // The account this read is for; if it changes before the page lands, the page is dropped.
             final int epoch = generation;
             switch (tab) {
-                case TAB_BOOKMARKS: {
-                    final int page = offset;
-                    ProfileLoader.INSTANCE.loadBookmarks(container, username(), page, loaded -> {
-                        if (epoch != generation) {
-                            return kotlin.Unit.INSTANCE;
-                        }
-                        loading = false;
-                        offset = page + 1;
-                        finished = loaded.size() < BOOKMARK_PAGE_SIZE;
-                        items.addAll(loaded);
-                        adapter.notifyDataSetChanged();
-                        updateLoadingState();
-                        return kotlin.Unit.INSTANCE;
-                    }, error -> {
-                        if (epoch != generation) {
-                            return kotlin.Unit.INSTANCE;
-                        }
-                        pageFailed(error);
-                        return kotlin.Unit.INSTANCE;
-                    });
-                    break;
-                }
                 case TAB_BADGES: {
                     ProfileLoader.INSTANCE.loadBadges(container, username(), loaded -> {
                         if (epoch != generation) {
@@ -2529,7 +2514,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         }
     }
 
-    /** A page's rows: the site's topics, the reader's bookmarks and their badges. */
+    /** Activity and badge rows. */
     private class MediaRowsAdapter extends RecyclerListView.SelectionAdapter {
 
         private final TabPageState state;
@@ -2578,9 +2563,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
                 return;
             }
             DialogCell cell = (DialogCell) holder.itemView;
-            if (item instanceof io.github.baba983.nativedo.core.model.Bookmark) {
-                bindBookmark(cell, (io.github.baba983.nativedo.core.model.Bookmark) item);
-            } else if (item instanceof TopicSummary) {
+            if (item instanceof TopicSummary) {
                 TopicSummary action = (TopicSummary) item;
                 DiscourseRows.bindDialog(cell, DiscourseRows.topicRow(
                         action, TopicReadMarks.INSTANCE.isReadInFull(action.getId())));
@@ -2591,36 +2574,6 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
                     cell.avatarImage.setImage(
                             avatar, "50_50", cell.avatarImage.getDrawable(), null, avatarUser, 0);
                 }
-            }
-        }
-
-        /** A bookmark draws the post's author, fetched the way BookmarksFragment fetches it. */
-        private void bindBookmark(DialogCell cell, io.github.baba983.nativedo.core.model.Bookmark bookmark) {
-            DiscourseRows.bindDialog(cell, DiscourseRows.bookmarkRow(bookmark));
-            if (bookmark.getAuthorUsername().isEmpty() || container == null) {
-                return;
-            }
-            TLRPC.User author = DiscourseAvatars.INSTANCE.user(
-                    bookmark.getAuthorUsername(),
-                    bookmark.getAuthorDisplayName(),
-                    bookmark.getAuthorAvatarTemplate(),
-                    container.getBaseUrl());
-            ImageLocation avatar = DiscourseAvatars.INSTANCE.imageLocation(author);
-            if (avatar != null) {
-                cell.avatarImage.setImage(avatar, "50_50", cell.avatarImage.getDrawable(), null, author, 0);
-            }
-            String url = DiscourseAvatars.INSTANCE.url(
-                    bookmark.getAuthorAvatarTemplate(), container.getBaseUrl(), DiscourseAvatars.DEFAULT_SIZE);
-            if (url != null && !DiscourseAvatars.INSTANCE.isCached(author)
-                    && state.avatarRequests.add(bookmark.getAuthorUsername())) {
-                final int epoch = state.generation;
-                DiscourseLoader.INSTANCE.cacheAvatar(container, url, author, () -> {
-                    // A picture that lands after the account changed belongs to the old tab.
-                    if (epoch == state.generation && state.listView.getAdapter() != null) {
-                        state.adapter.notifyDataSetChanged();
-                    }
-                    return kotlin.Unit.INSTANCE;
-                });
             }
         }
 
@@ -2641,16 +2594,6 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         public boolean isEnabled(RecyclerView.ViewHolder holder) {
             return !(holder.itemView instanceof TextDetailCell);
         }
-    }
-
-    /** A bookmark opens the topic it is in, at the floor the post is on. */
-    private void openBookmark(io.github.baba983.nativedo.core.model.Bookmark bookmark) {
-        if (bookmark.getPostNumber() <= 0) {
-            presentFragment(TopicFragment.forTopic(bookmark.getTopicId(), bookmark.getTitle()));
-            return;
-        }
-        presentFragment(TopicFragment.forFloor(
-                bookmark.getTopicId(), bookmark.getTitle(), bookmark.getPostNumber()));
     }
 
     /** Upstream also holds profile updates between setAnimationInProgress/onAnimationFinish. */
