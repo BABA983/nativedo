@@ -14,6 +14,7 @@ import org.telegram.messenger.browser.Browser;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ArticleViewer;
+import org.telegram.ui.Cells.TextCell;
 import org.telegram.ui.Cells.TextCheckCell;
 import org.telegram.ui.Components.AlertsCreator;
 import org.telegram.ui.Components.ItemOptions;
@@ -38,9 +39,9 @@ import io.github.baba983.nativedo.settings.LinkOpenSettings.Mode;
 /** Local browser preference on upstream cells; no account settings or shared-cookie deletion. */
 public class BrowserSettingsFragment extends UniversalFragment {
 
-    private static final int IN_APP = 1, CUSTOM_TAB = 2, EXTERNAL = 3, ADD = 4, CLEAR_DOMAINS = 5,
+    static final int IN_APP = 1, CUSTOM_TAB = 2, ADD = 4, CLEAR_DOMAINS = 5,
             SAVE = 6, HISTORY = 7, CLEAR_HISTORY = 8, CACHE = 9, SEARCH = 10, SUGGESTIONS = 11,
-            SERIF = 12, COLORS = 13;
+            SERIF = 12, COLORS = 13, READING_SIZE = 14;
     private final LinkOpenSettings settings = LinkOpenSettings.INSTANCE;
     private final WeakReference<ArticleViewer> origin;
     private UItem readingSize;
@@ -114,10 +115,12 @@ public class BrowserSettingsFragment extends UniversalFragment {
         final Context context = getContext();
         Mode mode = settings.mode(context);
         items.add(UItem.asHeader("打开链接"));
-        items.add(UItem.asRadio(IN_APP, "内置浏览器").setChecked(mode == Mode.IN_APP));
-        items.add(UItem.asRadio(CUSTOM_TAB, "自定义标签页").setChecked(mode == Mode.CUSTOM_TAB));
-        items.add(UItem.asRadio(EXTERNAL, "外部浏览器").setChecked(mode == Mode.EXTERNAL));
+        items.add(UItem.asRippleCheck(IN_APP, "内置浏览器").setChecked(mode == Mode.IN_APP));
         items.add(UItem.asShadow("本站话题、版块等仍在应用内打开。"));
+        if (mode != Mode.IN_APP) {
+            items.add(UItem.asCheck(CUSTOM_TAB, "自定义标签页").setChecked(mode == Mode.CUSTOM_TAB));
+            items.add(UItem.asShadow("开启后使用带关闭按钮的自定义标签页，关闭后直接打开外部浏览器。"));
+        }
 
         items.add(UItem.asHeader(mode == Mode.IN_APP ? "始终在外部打开" : "始终在内置浏览器打开"));
         items.add(UItem.asButton(ADD, "添加域名例外").accent());
@@ -127,9 +130,10 @@ public class BrowserSettingsFragment extends UniversalFragment {
         }
         if (!domains.isEmpty()) items.add(UItem.asButton(CLEAR_DOMAINS, "清空例外列表").red());
         items.add(UItem.asShadow("域名和 www 前缀视为同一网站，不包含其他子域名。"));
+        if (mode != Mode.IN_APP) return;
 
-        items.add(UItem.asHeader("内置浏览器"));
-        items.add(UItem.asButton(SEARCH, "搜索引擎", SearchEngine.getCurrent().name));
+        items.add(UItem.asHeader("搜索与显示"));
+        items.add(UItem.asButton(SEARCH, R.drawable.msg_search, "搜索引擎", SearchEngine.getCurrent().name));
         items.add(UItem.asRippleCheck(SUGGESTIONS, "地址栏搜索建议").setChecked(settings.suggestsSearches(context)));
         items.add(UItem.asShadow("开启后，输入的地址或关键词会在提交前发送给所选搜索引擎。"));
         items.add(UItem.asRippleCheck(COLORS, "跟随网页颜色").setChecked(SharedConfig.adaptableColorInBrowser));
@@ -139,7 +143,7 @@ public class BrowserSettingsFragment extends UniversalFragment {
             readingSize = UItem.asIntSlideView(0, 12, SharedConfig.ivFontSize, 30, String::valueOf, size -> {
                 readingSize.intValue = SharedConfig.ivFontSize = size;
                 MessagesController.getGlobalMainSettings().edit().putInt("iv_font_size", size).apply();
-            });
+            }).setId(READING_SIZE);
         }
         items.add(readingSize);
         items.add(UItem.asRippleCheck(SERIF, "阅读时使用衬线字体").setChecked(serif(context)));
@@ -147,9 +151,13 @@ public class BrowserSettingsFragment extends UniversalFragment {
 
         items.add(UItem.asHeader("隐私与存储"));
         items.add(UItem.asRippleCheck(SAVE, "保存浏览历史").setChecked(settings.savesHistory(context)));
-        items.add(UItem.asButton(HISTORY, R.drawable.menu_clear_recent, "查看浏览历史", BrowserHistory.historyLoaded
-                ? String.valueOf(BrowserHistory.getHistory().size()) : ""));
-        items.add(UItem.asButton(CLEAR_HISTORY, R.drawable.menu_clear_cache, "清除浏览历史").red());
+        int pages = BrowserHistory.historyLoaded ? BrowserHistory.getHistory().size() : 0;
+        if (pages > 0) {
+            items.add(UItem.asButton(HISTORY, R.drawable.menu_clear_recent, "查看浏览历史", String.valueOf(pages)));
+        }
+        if (pages > 0 || !AddressBarList.getRecentSearches(context).isEmpty()) {
+            items.add(UItem.asButton(CLEAR_HISTORY, R.drawable.menu_clear_cache, "清除浏览历史").red());
+        }
         items.add(UItem.asButton(CACHE, R.drawable.menu_clear_cache, "清除网站信息缓存"));
         items.add(UItem.asShadow("浏览历史包括访问的网页和地址栏搜索词。关闭保存不会删除已有历史。清除历史或网站信息缓存不会退出登录。"));
     }
@@ -171,9 +179,11 @@ public class BrowserSettingsFragment extends UniversalFragment {
             return;
         }
         switch (item.id) {
-            case IN_APP: settings.setMode(context, Mode.IN_APP); break;
-            case CUSTOM_TAB: settings.setMode(context, Mode.CUSTOM_TAB); break;
-            case EXTERNAL: settings.setMode(context, Mode.EXTERNAL); break;
+            case IN_APP: settings.setInApp(context, !settings.isInApp(context)); break;
+            case CUSTOM_TAB:
+                settings.setCustomTabs(context, !item.checked);
+                ((TextCheckCell) view).setChecked(!item.checked);
+                break;
             case ADD:
                 AlertsCreator.showAddBrowserException(context, getResourceProvider(), settings.isInApp(context), domain -> {
                     if (!settings.addException(context, domain)) {
@@ -196,6 +206,7 @@ public class BrowserSettingsFragment extends UniversalFragment {
                 showDialog(AlertsCreator.createSingleChoiceDialog(getParentActivity(), names, "搜索引擎",
                         engines.indexOf(SearchEngine.getCurrent()), (dialog, index) -> {
                             SharedConfig.setSearchEngineType(index);
+                            ((TextCell) view).setValue(SearchEngine.getCurrent().name, true);
                             refresh();
                         }));
                 return;

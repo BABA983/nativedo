@@ -61,17 +61,17 @@ object LinkOpenSettings {
         else -> Mode.CUSTOM_TAB
     }
 
-    fun setInApp(context: Context, inApp: Boolean) =
-        setMode(context, if (inApp) Mode.IN_APP else Mode.CUSTOM_TAB)
-
     // The shell owns the connection; both the settings sheet and the hosted toggle write here.
     var modeChanged: Runnable? = null
 
-    fun setMode(context: Context, mode: Mode) {
-        val inApp = mode == Mode.IN_APP
-        prefs(context).edit().putBoolean(KEY_OPEN_IN_APP, inApp)
-            .putBoolean(EXTERNAL, mode == Mode.EXTERNAL).apply()
+    fun setInApp(context: Context, inApp: Boolean) {
+        prefs(context).edit().putBoolean(KEY_OPEN_IN_APP, inApp).apply()
         NativeDoHooks.setWebBrowserOpenInAppEnabled(inApp)
+        modeChanged?.run()
+    }
+
+    fun setCustomTabs(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(EXTERNAL, !enabled).apply()
         modeChanged?.run()
     }
 

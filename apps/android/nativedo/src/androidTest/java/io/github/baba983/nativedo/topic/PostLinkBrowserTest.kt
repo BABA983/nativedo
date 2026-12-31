@@ -26,6 +26,7 @@ import org.telegram.messenger.browser.Browser
 import org.telegram.ui.ActionBar.ActionBarLayout
 import org.telegram.ui.ArticleViewer
 import org.telegram.ui.Cells.ChatMessageCell
+import org.telegram.ui.web.AddressBarList
 import java.util.concurrent.FutureTask
 
 internal class PostLinkBrowserTest {
@@ -65,6 +66,27 @@ internal class PostLinkBrowserTest {
             onMain { done = ready(it) }
         }
         assertTrue(description, done)
+    }
+
+    @Test
+    fun addressBarCanReopenAndAcceptInputWithoutTelegramBookmarks() {
+        onMain { host ->
+            val root = host.findViewById<ViewGroup>(android.R.id.content)
+            val bar = AddressBarList(host)
+            repeat(2) {
+                bar.setOpened(true)
+                root.addView(bar)
+                try {
+                    assertTrue(bar.opened)
+                    bar.setInput("reader.invalid")
+                    bar.setInput(null)
+                    bar.setOpened(false)
+                    assertFalse(bar.opened)
+                } finally {
+                    root.removeView(bar)
+                }
+            }
+        }
     }
 
     @Test
