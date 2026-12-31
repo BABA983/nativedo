@@ -12,7 +12,6 @@ import android.widget.LinearLayout;
 
 import androidx.annotation.NonNull;
 import androidx.core.view.ViewCompat;
-import androidx.recyclerview.widget.ItemTouchHelper;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -23,7 +22,6 @@ import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.ActionBarMenuItem;
-import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.DialogCell;
@@ -53,6 +51,7 @@ import io.github.baba983.nativedo.feature.messages.data.PrivateMessageBox;
 import io.github.baba983.nativedo.topic.RowsAdapter;
 import io.github.baba983.nativedo.feature.topic.data.TopicReadMarks;
 import io.github.baba983.nativedo.messagecenter.MessageCenterChild;
+import io.github.baba983.nativedo.topic.MessageRowGestures;
 import io.github.baba983.nativedo.messagecenter.PageTail;
 import io.github.baba983.nativedo.sessionui.SessionUi;
 import io.github.baba983.nativedo.sessionui.SessionUiAction;
@@ -197,11 +196,26 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
                 && ((AppSessionState.Authenticated) lastSessionState).getUsername().equals(sessionUsername());
     }
 
-    /** Both the long press and the swipe confirmation commit here, never the drag itself. */
+    /** UndoButton runs the delayed action only when the bulletin leaves without Undo. */
     private void setArchived(BoxPage source, TopicSummary topic, int epoch) {
         if (!ownsMailbox(epoch) || isPaused() || source.tab != currentTab || source.stateUi != null
                 || !source.seenIds.contains(topic.getId()) || !movingMessages.add(topic.getId())) return;
         boolean archive = source.box != PrivateMessageBox.Archive;
+        int generation = container.getSessionCoordinator().currentRequestContext().getGeneration();
+        org.telegram.ui.Components.BulletinFactory.of(this).createUndoBulletin(
+                archive ? "即将归档" : "即将移回收件箱", topic.getTitle(), () -> {
+                    if (epoch == loadEpoch) movingMessages.remove(topic.getId());
+                }, () -> {
+                    if (epoch != loadEpoch || !movingMessages.contains(topic.getId())) return;
+                    if (!ownsMailbox(epoch) || generation != container.getSessionCoordinator().currentRequestContext().getGeneration()) {
+                        movingMessages.remove(topic.getId());
+                        return;
+                    }
+                    moveMessage(topic, archive, epoch);
+                }).show();
+    }
+
+    private void moveMessage(TopicSummary topic, boolean archive, int epoch) {
         PrivateMessagesLoader.INSTANCE.archive(container, topic.getId(), archive, () -> {
             if (epoch != loadEpoch) return kotlin.Unit.INSTANCE;
             movingMessages.remove(topic.getId());
@@ -951,7 +965,38 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
     private View createPageView(int index) {
         final BoxPage page = pages[index];
         final Context context = viewContext;
-        final RecyclerListView list = new RecyclerListView(context);
+        final RecyclerListView list = MessageRowGestures.create(context, this, true, (view, position) -> {
+            if (page.tab != currentTab || page.stateUi != null || pager == null || pager.isManualScrolling()
+                    || position < 0 || position >= page.items.size()) return null;
+            TopicSummary topic = page.items.get(position);
+            if (movingMessages.contains(topic.getId()) || !Long.valueOf(topic.getId()).equals(view.getTag())) return null;
+            int epoch = loadEpoch;
+            return () -> {
+                if (position < page.items.size() && page.items.get(position) == topic && page.listView != null
+                        && page.listView.getChildAdapterPosition(view) == position) setArchived(page, topic, epoch);
+            };
+        }, (view, position, avatar, gestures) -> {
+            if (page.stateUi != null || position < 0 || position >= page.items.size()
+                    || page.tab != currentTab || pager == null || pager.isManualScrolling() || !ownsMailbox(loadEpoch)) {
+                return false;
+            }
+            TopicSummary topic = page.items.get(position);
+            if (!Long.valueOf(topic.getId()).equals(view.getTag())) return false;
+            int epoch = loadEpoch;
+            boolean mute = !topic.isMuted();
+            return gestures.show(view, avatar ? TopicFragment.forTopic(topic.getId(), topic.getTitle()) : null, menu -> menu
+                    .add(mute ? org.telegram.messenger.R.drawable.msg_mute : org.telegram.messenger.R.drawable.msg_unmute,
+                            mute ? "静音私信" : "取消静音", () -> setMuted(topic.getId(), mute, epoch))
+                    .add(page.box == PrivateMessageBox.Archive ? org.telegram.messenger.R.drawable.msg_unarchive
+                                    : org.telegram.messenger.R.drawable.msg_archive,
+                            page.box == PrivateMessageBox.Archive ? "移回收件箱" : "归档",
+                            () -> setArchived(page, topic, epoch))
+                    .add(org.telegram.messenger.R.drawable.msg_link, "复制链接", () -> {
+                        if (AndroidUtilities.addToClipboard(container.getBaseUrl() + "t/" + topic.getId())) {
+                            org.telegram.ui.Components.BulletinFactory.of(this).createCopyLinkBulletin().show();
+                        }
+                    }));
+        });
         list.setLayoutManager(new LinearLayoutManager(context));
         page.adapter = new MessageAdapter(page);
         list.setAdapter(page.adapter);
@@ -979,31 +1024,6 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
                 open(page.items.get(position));
             }
         });
-        list.setOnItemLongClickListener((view, position) -> {
-            if (!(view instanceof DialogCell) || page.stateUi != null || position < 0 || position >= page.items.size()
-                    || container == null || getParentActivity() == null) {
-                return false;
-            }
-            TopicSummary topic = page.items.get(position);
-            int epoch = loadEpoch;
-            boolean mute = !topic.isMuted();
-            org.telegram.ui.Components.ItemOptions.makeOptions(this, view)
-                    .setScrimViewBackground(list.getClipBackground(view))
-                    .add(mute ? org.telegram.messenger.R.drawable.msg_mute : org.telegram.messenger.R.drawable.msg_unmute,
-                            mute ? "静音私信" : "取消静音", () -> setMuted(topic.getId(), mute, epoch))
-                    .add(page.box == PrivateMessageBox.Archive ? org.telegram.messenger.R.drawable.msg_unarchive
-                                    : org.telegram.messenger.R.drawable.msg_archive,
-                            page.box == PrivateMessageBox.Archive ? "移回收件箱" : "归档",
-                            () -> setArchived(page, topic, epoch))
-                    .add(org.telegram.messenger.R.drawable.msg_link, "复制链接", () -> {
-                        if (AndroidUtilities.addToClipboard(container.getBaseUrl() + "t/" + topic.getId())) {
-                            org.telegram.ui.Components.BulletinFactory.of(this).createCopyLinkBulletin().show();
-                        }
-                    })
-                    .setMinWidth(190)
-                    .show();
-            return true;
-        });
         list.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
             public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
@@ -1028,18 +1048,7 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
         });
         // The pager detaches a page when it slides away; its rows stay in the box, and so does its
         // place: the scroll is saved on detach and put back on the next attach.
-        ArchiveSwipe swipe = new ArchiveSwipe(page, list);
         FrameLayout pageView = new FrameLayout(context) {
-            @Override
-            public boolean dispatchTouchEvent(MotionEvent event) {
-                swipe.beforeDispatch(event);
-                boolean handled = super.dispatchTouchEvent(event);
-                // Reserve only a row's rightmost 72dp, not the rest of the mailbox or the
-                // center's category pager. The pull-to-refresh parent can still take verticals.
-                if (swipe.row != null && pager != null) pager.requestDisallowInterceptTouchEvent(true);
-                return handled;
-            }
-
             @Override
             protected void onAttachedToWindow() {
                 super.onAttachedToWindow();
@@ -1065,84 +1074,6 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
                 LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER));
         applyListPadding(page);
         return pageView;
-    }
-
-    /** DialogsActivity's left drag, without its destructive swipe completion or Telegram actions. */
-    private final class ArchiveSwipe extends ItemTouchHelper.SimpleCallback {
-        final BoxPage page;
-        final RecyclerListView list;
-        final ItemTouchHelper helper = new ItemTouchHelper(this);
-        View row;
-        RecyclerView.ViewHolder sliding;
-        TopicSummary topic;
-        int epoch;
-        float startX;
-
-        ArchiveSwipe(BoxPage page, RecyclerListView list) {
-            super(0, 0);
-            this.page = page;
-            this.list = list;
-            helper.attachToRecyclerView(list);
-        }
-
-        void beforeDispatch(MotionEvent event) {
-            int action = event.getActionMasked();
-            if (action == MotionEvent.ACTION_DOWN) {
-                row = null;
-                startX = event.getX();
-                if (startX < list.getWidth() - AndroidUtilities.dp(72) || page.tab != currentTab
-                        || page.stateUi != null || pager == null || pager.isManualScrolling()) return;
-                View child = list.findChildViewUnder(startX, event.getY());
-                if (!(child instanceof DialogCell) || child.getTranslationX() != 0) return;
-                int position = list.getChildAdapterPosition(child);
-                if (position < 0 || position >= page.items.size()) return;
-                topic = page.items.get(position);
-                if (movingMessages.contains(topic.getId())) return;
-                row = child;
-                epoch = loadEpoch;
-            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL
-                    || action == MotionEvent.ACTION_POINTER_DOWN) {
-                // The pinned helper releases even on CANCEL. Only a single-finger UP may ask,
-                // and both the helper's last MOVE and the release must cross the reveal threshold.
-                View released = row;
-                row = null;
-                if (action != MotionEvent.ACTION_UP || sliding == null || sliding.itemView != released
-                        || released.getParent() != list || startX - event.getX() < list.getWidth() * .45f
-                        || helper.checkHorizontalSwipe(sliding, ItemTouchHelper.LEFT) == 0
-                        || !ownsMailbox(epoch) || page.tab != currentTab || getParentActivity() == null) return;
-                int position = list.getChildAdapterPosition(released);
-                if (position < 0 || position >= page.items.size() || page.items.get(position) != topic) return;
-                TopicSummary selected = topic;
-                int selectedEpoch = epoch;
-                String actionText = page.box == PrivateMessageBox.Archive ? "移回收件箱" : "归档";
-                showDialog(new AlertDialog.Builder(getParentActivity(), resourceProvider)
-                        .setTitle(actionText).setMessage(selected.getTitle())
-                        .setNegativeButton("取消", null)
-                        .setPositiveButton(actionText, (dialog, which) -> {
-                            if (dialog != getVisibleDialog()) return;
-                            setVisibleDialog(null);
-                            setArchived(page, selected, selectedEpoch);
-                        }).create());
-            }
-        }
-
-        @Override public int getSwipeDirs(RecyclerView recycler, RecyclerView.ViewHolder holder) {
-            // The helper snapshots LEFT on selection, then asks again on release (including
-            // detach/interception). Return zero then so it always recovers, never removes.
-            return sliding == null && holder.itemView == row ? ItemTouchHelper.LEFT : 0;
-        }
-
-        @Override public void onSelectedChanged(RecyclerView.ViewHolder holder, int state) {
-            super.onSelectedChanged(holder, state);
-            sliding = holder;
-            if (holder != null) list.cancelClickRunnables(true);
-        }
-
-        @Override public boolean isLongPressDragEnabled() { return false; }
-        @Override public float getSwipeThreshold(RecyclerView.ViewHolder holder) { return .45f; }
-        @Override public float getSwipeEscapeVelocity(float velocity) { return Float.MAX_VALUE; }
-        @Override public boolean onMove(RecyclerView list, RecyclerView.ViewHolder from, RecyclerView.ViewHolder to) { return false; }
-        @Override public void onSwiped(RecyclerView.ViewHolder holder, int direction) { }
     }
 
     private void loadPage(BoxPage page) {
@@ -1617,6 +1548,7 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
                     topic, TopicReadMarks.INSTANCE.isReadInFull(topic.getId()));
             row.message = rowSummary(topic);
             DiscourseRows.bindDialog(cell, row);
+            cell.setTag(topic.getId());
             DiscourseRows.bindTopicAuthor(cell, page.authors.get(position));
         }
 

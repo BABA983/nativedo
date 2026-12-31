@@ -150,12 +150,28 @@ def retry_page(device, site, path, first, next_row):
         raise FlowError(f"retry changed the cursor: {path}")
 
 
+def preview(device, title, action):
+    left, top, _, bottom = bounds(device.wait_part(title))
+    x, y = str(left + (bottom - top) * 2 // 5), str((top + bottom) // 2)
+    adb("shell", "input", "swipe", x, y, x, y, "950")
+    device.wait_words(action)
+    if device.field() is not None:
+        raise FlowError("a preview exposed its composer")
+
+
 def notifications(device, site):
     tab(device, "消息")
     retry_page(device, site, NOTICES, "First reply", "Older reply")
     site.notify(SHORT_TOPIC, 4, "Live reply")
     site.push = True
     device.wait_part("Live reply", 20)
+    preview(device, "First reply", "打开")
+    device.wait_part("打开话题：")
+    device.key("4")
+    device.wait_part("First reply")
+    topic_reads = site.count(r"GET /t/")
+    if site.marks or not site.count(rf"GET /t/{SHORT_TOPIC}/3\.json"):
+        raise FlowError("preview wrote a read mark or missed the notification floor")
     device.hold(device.wait_part("First reply"))
     device.tap(device.wait_words("多选"))
     device.tap(device.wait_part("Live reply"))
@@ -167,7 +183,7 @@ def notifications(device, site):
     wait_for("both selections to reach the site", lambda: len(site.marks) >= 3, 10)
     wait_for("the two unread badges to clear", lambda: all(
         "未读" not in words_of(device.wait_part(title)) for title in ("First reply", "Live reply")), 10)
-    if site.marks != ["9500", "9500", "9501"] or site.last_topic() is not None:
+    if site.marks != ["9500", "9500", "9501"] or site.count(r"GET /t/") != topic_reads:
         raise FlowError("selection opened a topic, marked everything or changed pick order")
     device.shot("selected-read")
     device.tap(device.wait_part("First reply"))
@@ -182,6 +198,16 @@ def letters(device, site):
     device.tap(device.wait_words("私信"))
     retry_page(device, site, INBOX, "关于构建脚本的私信", "Older letter")
     device.wait_part("未读 2")
+    preview(device, "关于构建脚本的私信", "归档")
+    device.wait_part("打开话题：")
+    device.tap(device.wait_words("复制链接"))
+    left, top, right, bottom = bounds(device.wait_part("关于构建脚本的私信"))
+    y = str((top + bottom) // 2)
+    adb("shell", "input", "swipe", str(right - (bottom - top) // 3), y, str(left + (right - left) // 5), y, "450")
+    device.tap(device.wait_words("撤销", seconds=5))
+    time.sleep(6)
+    if site.letter_read or site.count(r"PUT /t/5101/(archive-message|move-to-inbox)\.json"):
+        raise FlowError("preview marked a letter read or Undo wrote to the site")
     device.hold(device.wait_part("关于构建脚本的私信"))
     device.tap(device.wait_words("归档"))
     wait_for("archive to remove the letter", lambda: site.archived and device.find_part("关于构建脚本的私信") is None, 10)
@@ -211,7 +237,13 @@ def conversation(device, site):
     retry_page(device, site, CHANNELS, "站点反馈", "Older channel")
     if bounds(device.wait_part("Carol，"))[1] >= bounds(device.wait_part("站点反馈"))[1]:
         raise FlowError("the direct conversation lost its place above public channels")
-    device.tap(device.wait_part("站点反馈"))
+    preview(device, "站点反馈", "复制链接")
+    card = device.wait_part("打开频道：站点反馈")
+    wait_for("preview messages", lambda: site.count(rf"GET /chat/api/channels/{CHANNEL}/messages\.json") > 0, 10)
+    if site.reads or device.field() is not None:
+        raise FlowError("preview marked the chat read or exposed Send")
+    device.tap(card)
+    wait_for("composer on promotion", device.field, 10)
     marker = device.wait_words("未读消息")
     if bounds(marker)[3] > bounds(device.wait_part("Chat 3\n"))[1] or "9030" in site.reads:
         raise FlowError("opening at the first unread message marked the unseen tail read")

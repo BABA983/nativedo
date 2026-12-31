@@ -46,6 +46,7 @@ import io.github.baba983.nativedo.core.session.AppSessionState;
 import io.github.baba983.nativedo.feature.chat.data.ChatChannelsMalformedException;
 import io.github.baba983.nativedo.feature.chat.data.ChatChannelsUnavailableException;
 import io.github.baba983.nativedo.messagecenter.MessageCenterChild;
+import io.github.baba983.nativedo.topic.MessageRowGestures;
 import io.github.baba983.nativedo.messagecenter.PageTail;
 import io.github.baba983.nativedo.sessionui.SessionUi;
 import io.github.baba983.nativedo.sessionui.SessionUiAction;
@@ -196,7 +197,21 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
             actionBar.setAddToContainer(false);
         }
 
-        listView = new RecyclerListView(context);
+        listView = MessageRowGestures.create(context, this, false, (view, position) -> {
+            if (showsFailureRow() || position < 0 || position >= channels.size()) return null;
+            ChatChannel channel = channels.get(position);
+            if (!canMarkRead(channel) || !Long.valueOf(channel.getId()).equals(view.getTag())) return null;
+            int epoch = loadEpoch;
+            return () -> {
+                if (listView != null && listView.getChildAdapterPosition(view) == position) markRead(channel, epoch);
+            };
+        }, (view, position, avatar, gestures) -> {
+            if (showsFailureRow() || position < 0 || position >= channels.size()) return false;
+            ChatChannel channel = channels.get(position);
+            if (!Long.valueOf(channel.getId()).equals(view.getTag()) || !currentChannel(channel, loadEpoch)) return false;
+            return gestures.show(view, avatar ? ChatChannelFragment.forChannel(channel.getId(), ChatRows.title(channel)) : null,
+                    menu -> fillChannelMenu(menu, channel));
+        });
         LinearLayoutManager manager = new LinearLayoutManager(context);
         listView.setLayoutManager(manager);
         topScroll = new RecyclerAnimationScrollHelper(listView, manager);
@@ -230,14 +245,6 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
             } else if (view instanceof DialogCell && position >= 0 && position < channels.size()) {
                 open(channels.get(position));
             }
-        });
-        listView.setOnItemLongClickListener((view, position) -> {
-            if (!(view instanceof DialogCell) || showsFailureRow() || position < 0
-                    || position >= channels.size() || getParentActivity() == null) {
-                return false;
-            }
-            showChannelMenu(view, channels.get(position));
-            return true;
         });
         listView.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
@@ -418,33 +425,45 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
     }
 
     /** A row's actions, as Telegram's chat list offers them: only what this row's own data supports. */
-    private void showChannelMenu(View view, ChatChannel channel) {
-        ItemOptions menu = ItemOptions.makeOptions(this, view)
-                .setScrimViewBackground(listView.getClipBackground(view));
+    private boolean currentChannel(ChatChannel channel, int epoch) {
+        int index = indexOfChannel(channel.getId());
+        return epoch == loadEpoch && index >= 0 && channels.get(index) == channel
+                && lastSessionState instanceof AppSessionState.Authenticated
+                && SessionUi.identity(lastSessionState).equals(SessionUi.identity(container.getSessionCoordinator().getSessionState().getValue()));
+    }
+
+    private boolean canMarkRead(ChatChannel channel) {
         Integer unread = unreadById.get(channel.getId());
-        if (unread != null && unread > 0 && channel.getLastMessage() != null && channel.isJoined()) {
-            menu.add(org.telegram.messenger.R.drawable.msg_markread, "标为已读", () -> markRead(channel));
+        return unread != null && unread > 0 && channel.getLastMessage() != null && channel.isJoined();
+    }
+
+    private void fillChannelMenu(ItemOptions menu, ChatChannel channel) {
+        int epoch = loadEpoch;
+        if (canMarkRead(channel)) {
+            menu.add(org.telegram.messenger.R.drawable.msg_markread, "标为已读", () -> markRead(channel, epoch));
         }
         if (channel.isJoined()) {
             boolean mute = !channel.getCurrentUserMembership().getMuted();
             menu.add(mute ? org.telegram.messenger.R.drawable.msg_mute : org.telegram.messenger.R.drawable.msg_unmute,
-                    mute ? "静音" : "取消静音", () -> setMuted(channel, mute));
+                    mute ? "静音" : "取消静音", () -> {
+                        if (currentChannel(channel, epoch)) setMuted(channel, mute);
+                    });
         }
         menu.add(org.telegram.messenger.R.drawable.msg_link, "复制链接", () -> {
             if (AndroidUtilities.addToClipboard(container.getBaseUrl() + "chat/c/-/" + channel.getId())) {
                 org.telegram.ui.Components.BulletinFactory.of(this).createCopyLinkBulletin().show();
             }
         });
-        menu.setMinWidth(190).show();
     }
 
-    private void markRead(ChatChannel channel) {
-        final int epoch = loadEpoch;
+    private void markRead(ChatChannel channel, int epoch) {
+        if (!currentChannel(channel, epoch) || !canMarkRead(channel)) return;
         ChatLoader.markRead(container, channel.getId(), channel.getLastMessage().getId(), () -> {
             if (epoch == loadEpoch) {
                 // A message that arrived meanwhile is still unread; the site's tracking push has its count.
                 int index = indexOfChannel(channel.getId());
-                if (index >= 0 && channels.get(index).getLastMessage().getId() == channel.getLastMessage().getId()) {
+                if (index >= 0 && channels.get(index).getLastMessage() != null
+                        && channels.get(index).getLastMessage().getId() == channel.getLastMessage().getId()) {
                     unreadById.put(channel.getId(), 0);
                     notifyRowChanged(index);
                 }
@@ -849,7 +868,16 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
                 return new RecyclerListView.Holder(cell);
             }
-            DialogCell cell = new DialogCell(null, context, false, false, currentAccount, resourceProvider);
+            DialogCell cell = new DialogCell(null, context, false, false, currentAccount, resourceProvider) {
+                {
+                    overrideSwipeAction = true;
+                    overrideSwipeActionBackgroundColorKey = Theme.key_chats_archiveBackground;
+                    overrideSwipeActionRevealBackgroundColorKey = Theme.key_chats_archivePinBackground;
+                    overrideSwipeActionStringKey = "SwipeMarkAsRead";
+                    overrideSwipeActionStringId = org.telegram.messenger.R.string.SwipeMarkAsRead;
+                    overrideSwipeActionDrawable = Theme.dialogs_swipeReadDrawable;
+                }
+            };
             cell.setLayoutParams(new RecyclerView.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, AndroidUtilities.dp(72)));
             return new RecyclerListView.Holder(cell);
@@ -875,6 +903,7 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
                 row.unread_count = unread;
             }
             DiscourseRows.bindDialog(cell, row);
+            cell.setTag(channel.getId());
             TLRPC.User user = avatars.get(position);
             ImageLocation av = DiscourseAvatars.INSTANCE.imageLocation(user);
             if (av != null) {

@@ -153,6 +153,11 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
 
     private long channelId;
     private String channelTitle;
+    private View previewMenu;
+
+    public void setPreviewMenu(View menu) {
+        previewMenu = menu;
+    }
 
     private AppContainer container;
     private ChatChannel channel;
@@ -358,7 +363,7 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
         actionBar.setAddToContainer(false);
         actionBar.setCastShadows(false);
         actionBar.setBackground(null);
-        actionBar.setBackButtonDrawable(new org.telegram.ui.ActionBar.BackDrawable(false));
+        if (!inPreviewMode) actionBar.setBackButtonDrawable(new org.telegram.ui.ActionBar.BackDrawable(false));
         actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
@@ -370,6 +375,7 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
             }
         });
         org.telegram.ui.ActionBar.ActionBarMenu menu = actionBar.createMenu();
+        if (inPreviewMode) menu.setVisibility(View.GONE);
         org.telegram.ui.ActionBar.ActionBarMenuItem overflow =
                 menu.addItem(MENU_ITEM_MORE, org.telegram.messenger.R.drawable.ic_ab_other);
         overflow.setContentDescription("更多");
@@ -388,8 +394,27 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
                 if (composerTools != null) composerTools.layoutRecordingControls(this);
             }
 
+            private float previewX, previewY;
+            private boolean previewTap;
+
             @Override
             public boolean dispatchTouchEvent(android.view.MotionEvent event) {
+                if (inPreviewMode) {
+                    // As in TopicFragment, scroll the list without dispatching to its cells.
+                    listView.onTouchEvent(event);
+                    if (event.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) {
+                        previewX = event.getX();
+                        previewY = event.getY();
+                        previewTap = inMenuMode;
+                    } else if (event.getPointerCount() > 1 || event.getActionMasked() == android.view.MotionEvent.ACTION_CANCEL
+                            || Math.hypot(event.getX() - previewX, event.getY() - previewY) >= AndroidUtilities.dp(6)) {
+                        previewTap = false;
+                    } else if (previewTap && event.getActionMasked() == android.view.MotionEvent.ACTION_UP
+                            && event.getEventTime() - event.getDownTime() <= android.view.ViewConfiguration.getTapTimeout()) {
+                        performClick();
+                    }
+                    return true;
+                }
                 if (selection.isInSelectionMode() && selection.getOverlayView(getContext()).checkOnTap(event)) {
                     event.setAction(android.view.MotionEvent.ACTION_CANCEL);
                 }
@@ -675,6 +700,16 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
         });
         contentView.addView(selection.getOverlayView(context));
         fragmentView = contentView;
+        if (inPreviewMode) {
+            listView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            if (inMenuMode) {
+                contentView.setContentDescription("打开频道：" + (channelTitle == null ? "" : channelTitle));
+                contentView.setOnClickListener(v -> {
+                    if (inPreviewMode && parentLayout != null && parentLayout.getLastFragment() == this
+                            && !parentLayout.checkTransitionAnimation() && !isRemovingFromStack()) parentLayout.expandPreviewFragment();
+                });
+            }
+        }
         // The retry pill anchors above the composer island, the way ChatActivity's delegate does
         // (animated inset + island height + the bubble's own margins), not at the nav-bar inset
         // underneath it.
@@ -807,8 +842,50 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
     }
 
     @Override
+    public void setInPreviewMode(boolean value) {
+        boolean expanding = inPreviewMode && !value;
+        super.setInPreviewMode(value);
+        if (!expanding || fragmentView == null) return;
+        fragmentView.setElevation(0);
+        if (previewMenu != null) {
+            clearPreviewDismissal();
+            AndroidUtilities.removeFromParent(previewMenu);
+            previewMenu = null;
+            fragmentView.setOnClickListener(null);
+            fragmentView.setClickable(false);
+            fragmentView.setContentDescription(null);
+        }
+        listView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        actionBar.setBackButtonDrawable(new org.telegram.ui.ActionBar.BackDrawable(false));
+        actionBar.createMenu().setVisibility(View.VISIBLE);
+        if (lastSessionState instanceof AppSessionState.Authenticated) {
+            setDraftOwner(draftKey());
+            restoreDraft();
+            placeOutgoing();
+            rebuildBubbles(java.util.Collections.emptyMap());
+            notifyRowsChanged();
+            startLiveUpdates();
+            startTyping();
+            listView.post(this::markNewestReadIfSeen);
+        }
+        updateComposerVisibility();
+    }
+
+    private void clearPreviewDismissal() {
+        if (previewMenu != null && fragmentView != null && fragmentView.getParent() instanceof View host) {
+            host.setOnTouchListener(null);
+        }
+    }
+
+    @Override
     public void onResume() {
         super.onResume();
+        if (previewMenu != null && previewMenu.getParent() instanceof View host) {
+            host.setOnTouchListener((v, event) -> {
+                if (event.getActionMasked() == android.view.MotionEvent.ACTION_UP) finishPreviewFragment();
+                return true;
+            });
+        }
         if (contentView != null) contentView.onResume();
         if (attachSheet != null) attachSheet.onResume();
         if (composer != null) composer.onResume();
@@ -821,6 +898,7 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
 
     @Override
     public void onPause() {
+        clearPreviewDismissal();
         if (messageMenu != null) messageMenu.dismiss();
         if (attachSheet != null) attachSheet.onPause();
         cellDelegate.cancelLoading();
@@ -1126,7 +1204,7 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
     }
 
     private void startTyping() {
-        if (typingController != null || container == null || channel == null || isFinished || isPaused()) return;
+        if (inPreviewMode || typingController != null || container == null || channel == null || isFinished || isPaused()) return;
         SessionSnapshot owner = container.getSessionStore().snapshot();
         if (owner == null || owner.getUsername().isEmpty()) return;
         typingController = new TypingPresenceController(container.getDiscourseApiClient(),
@@ -1771,7 +1849,7 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
 
     private void markNewestReadIfSeen() {
         // An empty or not-yet-laid-out list cannot scroll either. Require the matching bubble.
-        if (canLoadMoreFuture || isPaused() || isFinished || listView == null || !isAtBottom()) {
+        if (inPreviewMode || canLoadMoreFuture || isPaused() || isFinished || listView == null || !isAtBottom()) {
             return;
         }
         if (container == null || chatMessages.isEmpty() || channel == null || !channel.isJoined()
@@ -2277,7 +2355,7 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
      * by that alone.
      */
     private void send(CharSequence text) {
-        if (container == null || sending || channel == null || !channel.getCanPost()) {
+        if (container == null || sending || !canPostToChannel()) {
             return;
         }
         String message = DiscourseComposerMarkdown.raw(text).trim();
@@ -2635,7 +2713,7 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
     }
 
     private boolean canPostToChannel() {
-        return lastSessionState instanceof AppSessionState.Authenticated && channel != null && channel.getCanPost();
+        return !inPreviewMode && lastSessionState instanceof AppSessionState.Authenticated && channel != null && channel.getCanPost();
     }
 
     private MessageObject selectedReplyTarget() {
@@ -3063,6 +3141,7 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
 
     /** Whose draft and unsent messages this screen shows, and hears the answers of. */
     private void setDraftOwner(io.github.baba983.nativedo.feature.chat.data.ChatDraftKey owner) {
+        if (inPreviewMode && owner != null) return;
         draftOwner = owner;
         container.getChatOutbox().listen(outgoingListener, owner);
     }
@@ -3114,6 +3193,7 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
 
     private void startLiveUpdates() {
         closeLiveHolder();
+        if (inPreviewMode) return;
         if (container == null || channel == null || !(lastSessionState instanceof AppSessionState.Authenticated)) {
             return;
         }
@@ -4028,8 +4108,7 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
 
         @Override
         public boolean canSendVoice() {
-            return editingMessage == null && !sending && !joining && stagedAttachments.isEmpty() && channel != null
-                    && channel.getCanPost() && lastSessionState instanceof AppSessionState.Authenticated;
+            return editingMessage == null && !sending && !joining && stagedAttachments.isEmpty() && canPostToChannel();
         }
 
         @Override

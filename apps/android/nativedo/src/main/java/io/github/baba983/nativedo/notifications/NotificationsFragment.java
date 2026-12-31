@@ -3,14 +3,12 @@ package io.github.baba983.nativedo.notifications;
 import android.content.Context;
 import android.os.Bundle;
 import android.view.Gravity;
-import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 
 import androidx.annotation.NonNull;
 import androidx.core.view.ViewCompat;
-import androidx.recyclerview.widget.ItemTouchHelper;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -54,6 +52,7 @@ import io.github.baba983.nativedo.core.session.AppSessionState;
 import io.github.baba983.nativedo.topic.RowsAdapter;
 import io.github.baba983.nativedo.feature.notifications.data.NotificationRepository;
 import io.github.baba983.nativedo.messagecenter.MessageCenterChild;
+import io.github.baba983.nativedo.topic.MessageRowGestures;
 import io.github.baba983.nativedo.messagecenter.PageTail;
 import io.github.baba983.nativedo.sessionui.SessionUi;
 import io.github.baba983.nativedo.sessionui.SessionUiAction;
@@ -265,19 +264,58 @@ public class NotificationsFragment extends BaseFragment implements MessageCenter
             actionBar.setVisibility(View.GONE);
         }
 
-        listView = new RecyclerListView(context) {
-            final ReadSwipe swipe = new ReadSwipe(this);
-
-            @Override public boolean dispatchTouchEvent(MotionEvent event) {
-                swipe.beforeDispatch(event);
-                boolean handled = super.dispatchTouchEvent(event);
-                // Reserve the edge for a row, but let FeedRefreshLayout take vertical pulls.
-                if (swipe.row != null && refreshLayout.getParent() != null) {
-                    refreshLayout.getParent().requestDisallowInterceptTouchEvent(true);
-                }
-                return handled;
+        listView = MessageRowGestures.create(context, this, true, (view, position) -> {
+            int index = position - rowsAbove();
+            if (stateUi != null || selectionGuard != null || batch != null || index < 0 || index >= items.size()) return null;
+            NotificationItem item = items.get(index);
+            if (!selectable(item) || !Long.valueOf(item.getId()).equals(view.getTag())) return null;
+            WriteGuard guard = writeGuard();
+            return () -> {
+                if (guard.isStale() || selectionGuard != null || batch != null || !selectable(item)
+                        || index >= items.size() || items.get(index) != item || listView == null
+                        || listView.getChildAdapterPosition(view) != index + rowsAbove()) return;
+                markRead(item, () -> org.telegram.ui.Components.BulletinFactory.of(this)
+                        .createErrorBulletin("标记已读失败").show());
+            };
+        }, (view, position, avatar, gestures) -> {
+            if (stateUi != null || position < rowsAbove()
+                    || position - rowsAbove() >= items.size()) {
+                return false;
             }
-        };
+            NotificationItem item = items.get(position - rowsAbove());
+            if (!Long.valueOf(item.getId()).equals(view.getTag()) || batch != null) return false;
+            if (selectionGuard != null) {
+                toggleSelection(item, selectionGuard);
+                return true;
+            }
+            WriteGuard guard = writeGuard();
+            boolean opens = DiscourseNotifications.INSTANCE.hasDestination(item);
+            boolean canRead = selectable(item);
+            if (!canRead && !opens) {
+                return false;
+            }
+            if (guard.isStale() || !(lastSessionState instanceof AppSessionState.Authenticated)) return false;
+            String url = avatar && opens ? destination(item) : null;
+            BaseFragment target = url == null ? null : screenFor(item, url);
+            return gestures.show(view, target, menu -> menu
+                    .addIf(canRead, org.telegram.messenger.R.drawable.msg_markread, "标为已读",
+                            () -> {
+                                if (!guard.isStale()) markRead(item, () -> showMarkReadFailure(item.getId()));
+                            })
+                    .addIf(canRead, org.telegram.messenger.R.drawable.msg_select, "多选",
+                            () -> toggleSelection(item, guard))
+                    .addIf(opens, org.telegram.messenger.R.drawable.msg_openin, "打开", () -> {
+                        if (guard.isStale() || itemById(item.getId()) != item) return;
+                        if (target != null && target.isInPreviewMode()) {
+                            if (getParentLayout() == null || getParentLayout().getLastFragment() != target
+                                    || getParentLayout().checkTransitionAnimation()) return;
+                            getParentLayout().expandPreviewFragment();
+                            if (!item.isRead()) markRead(item, null);
+                        } else {
+                            open(item);
+                        }
+                    }));
+        });
         listView.setLayoutManager(new LinearLayoutManager(context));
         adapter = new NotificationAdapter();
         listView.setAdapter(adapter);
@@ -315,34 +353,6 @@ public class NotificationsFragment extends BaseFragment implements MessageCenter
                 if (selectionGuard != null) toggleSelection(item, selectionGuard);
                 else open(item);
             }
-        });
-        listView.setOnItemLongClickListener((view, position) -> {
-            if (!(view instanceof DialogCell) || stateUi != null || position < rowsAbove()
-                    || position - rowsAbove() >= items.size()) {
-                return false;
-            }
-            NotificationItem item = items.get(position - rowsAbove());
-            if (!Long.valueOf(item.getId()).equals(view.getTag()) || batch != null) return false;
-            if (selectionGuard != null) {
-                toggleSelection(item, selectionGuard);
-                return true;
-            }
-            WriteGuard guard = writeGuard();
-            boolean opens = DiscourseNotifications.INSTANCE.hasDestination(item);
-            boolean canRead = selectable(item);
-            if (!canRead && !opens) {
-                return false;
-            }
-            org.telegram.ui.Components.ItemOptions.makeOptions(this, view)
-                    .setScrimViewBackground(listView.getClipBackground(view))
-                    .addIf(canRead, org.telegram.messenger.R.drawable.msg_markread, "标为已读",
-                            () -> markRead(item, () -> showMarkReadFailure(item.getId())))
-                    .addIf(canRead, org.telegram.messenger.R.drawable.msg_select, "多选",
-                            () -> toggleSelection(item, guard))
-                    .addIf(opens, org.telegram.messenger.R.drawable.msg_openin, "打开", () -> open(item))
-                    .setMinWidth(190)
-                    .show();
-            return true;
         });
         listView.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
@@ -668,17 +678,25 @@ public class NotificationsFragment extends BaseFragment implements MessageCenter
         if (getParentActivity() == null) {
             return;
         }
-        String reader = ((AppSessionState.Authenticated) lastSessionState).getUsername();
-        String url = DiscourseNotifications.INSTANCE.destination(item, reader, container.getBaseUrl());
+        String url = destination(item);
         if (url == null) return;
-        String title = item.getTopicId() > 0 ? item.getTitle()
-                : item.getChatTitle().isEmpty() ? item.getActorUsername() : item.getChatTitle();
-        BaseFragment screen = io.github.baba983.nativedo.app.SiteLinks.screenFor(url, container.getBaseUrl(), title);
+        BaseFragment screen = screenFor(item, url);
         if (screen != null) {
             presentFragment(screen);
         } else {
             io.github.baba983.nativedo.app.SiteLinks.openWebPage(getParentActivity(), url);
         }
+    }
+
+    private String destination(NotificationItem item) {
+        String reader = ((AppSessionState.Authenticated) lastSessionState).getUsername();
+        return DiscourseNotifications.INSTANCE.destination(item, reader, container.getBaseUrl());
+    }
+
+    private BaseFragment screenFor(NotificationItem item, String url) {
+        String title = item.getTopicId() > 0 ? item.getTitle()
+                : item.getChatTitle().isEmpty() ? item.getActorUsername() : item.getChatTitle();
+        return io.github.baba983.nativedo.app.SiteLinks.screenFor(url, container.getBaseUrl(), title);
     }
 
     /** Narrows the list to one kind, or back to all: another list, read from its start. */
@@ -699,71 +717,6 @@ public class NotificationsFragment extends BaseFragment implements MessageCenter
     /** The kind's own row; while the first page is out the list is empty, so its shimmer shows. */
     private int rowsAbove() {
         return kind != 0 && stateUi == null && (empty || !items.isEmpty()) ? 1 : 0;
-    }
-
-    /** Like PrivateMessagesFragment's ArchiveSwipe, recover the cell even on a completed swipe. */
-    private final class ReadSwipe extends ItemTouchHelper.SimpleCallback {
-        final RecyclerListView list;
-        final ItemTouchHelper helper = new ItemTouchHelper(this);
-        View row;
-        RecyclerView.ViewHolder sliding;
-        NotificationItem item;
-        WriteGuard guard;
-        float startX;
-
-        ReadSwipe(RecyclerListView list) {
-            super(0, 0);
-            this.list = list;
-            helper.attachToRecyclerView(list);
-        }
-
-        void beforeDispatch(MotionEvent event) {
-            int action = event.getActionMasked();
-            if (action == MotionEvent.ACTION_DOWN) {
-                row = null;
-                startX = event.getX();
-                if (startX < list.getWidth() - AndroidUtilities.dp(72) || stateUi != null
-                        || selectionGuard != null || batch != null
-                        || allReadInFlight != null || !(lastSessionState instanceof AppSessionState.Authenticated)) return;
-                View child = list.findChildViewUnder(startX, event.getY());
-                if (!(child instanceof DialogCell) || child.getTranslationX() != 0) return;
-                int index = list.getChildAdapterPosition(child) - rowsAbove();
-                if (index < 0 || index >= items.size()) return;
-                item = items.get(index);
-                if (item.isRead() || item.getId() <= 0 || readsInFlight.contains(item.getId())) return;
-                row = child;
-                guard = writeGuard();
-            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL
-                    || action == MotionEvent.ACTION_POINTER_DOWN) {
-                View released = row;
-                row = null;
-                if (action != MotionEvent.ACTION_UP || sliding == null || sliding.itemView != released
-                        || released.getParent() != list || startX - event.getX() < list.getWidth() * .45f
-                        || helper.checkHorizontalSwipe(sliding, ItemTouchHelper.LEFT) == 0
-                        || guard.isStale() || list != listView || getParentActivity() == null) return;
-                int index = list.getChildAdapterPosition(released) - rowsAbove();
-                if (index < 0 || index >= items.size() || items.get(index) != item) return;
-                markRead(item, () -> org.telegram.ui.Components.BulletinFactory.of(NotificationsFragment.this)
-                        .createErrorBulletin("标记已读失败").show());
-            }
-        }
-
-        @Override public int getSwipeDirs(RecyclerView recycler, RecyclerView.ViewHolder holder) {
-            // The helper checks again on release, including CANCEL. Never let it remove the row.
-            return sliding == null && holder.itemView == row ? ItemTouchHelper.LEFT : 0;
-        }
-
-        @Override public void onSelectedChanged(RecyclerView.ViewHolder holder, int state) {
-            super.onSelectedChanged(holder, state);
-            sliding = holder;
-            if (holder != null) list.cancelClickRunnables(true);
-        }
-
-        @Override public boolean isLongPressDragEnabled() { return false; }
-        @Override public float getSwipeThreshold(RecyclerView.ViewHolder holder) { return .45f; }
-        @Override public float getSwipeEscapeVelocity(float velocity) { return Float.MAX_VALUE; }
-        @Override public boolean onMove(RecyclerView list, RecyclerView.ViewHolder from, RecyclerView.ViewHolder to) { return false; }
-        @Override public void onSwiped(RecyclerView.ViewHolder holder, int direction) { }
     }
 
     private boolean selectable(NotificationItem item) {
