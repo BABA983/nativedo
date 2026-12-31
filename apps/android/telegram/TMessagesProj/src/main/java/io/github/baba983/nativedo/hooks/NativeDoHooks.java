@@ -989,11 +989,28 @@ public final class NativeDoHooks {
     }
 
     public interface ReplyActions {
-        void bindJump(org.telegram.ui.ActionBar.ActionBarMenuSubItem item);
+        void copy(int start, int end);
+        void bindMenu(org.telegram.ui.ActionBar.ActionBarMenuSubItem jump,
+                org.telegram.ui.ActionBar.ActionBarPopupWindow.ActionBarPopupWindowLayout menu,
+                org.telegram.ui.ActionBar.ActionBarMenuSubItem clear,
+                org.telegram.ui.Cells.TextSelectionHelper.ChatListTextSelectionHelper selection);
     }
 
-    public static void bindReplyJump(Object params, org.telegram.ui.ActionBar.ActionBarMenuSubItem item) {
-        if (params instanceof ReplyActions) ((ReplyActions) params).bindJump(item);
+    public static boolean canCopyReply(Object params) {
+        return params instanceof ReplyActions;
+    }
+
+    public static boolean copyReply(Object provider, int start, int end) {
+        if (!(provider instanceof ReplyActions)) return false;
+        ((ReplyActions) provider).copy(start, end);
+        return true;
+    }
+
+    public static void bindReplyMenu(Object params, org.telegram.ui.ActionBar.ActionBarMenuSubItem jump,
+            org.telegram.ui.ActionBar.ActionBarPopupWindow.ActionBarPopupWindowLayout menu,
+            org.telegram.ui.ActionBar.ActionBarMenuSubItem clear,
+            org.telegram.ui.Cells.TextSelectionHelper.ChatListTextSelectionHelper selection) {
+        if (params instanceof ReplyActions) ((ReplyActions) params).bindMenu(jump, menu, clear, selection);
     }
 
     public interface SelectionActions {

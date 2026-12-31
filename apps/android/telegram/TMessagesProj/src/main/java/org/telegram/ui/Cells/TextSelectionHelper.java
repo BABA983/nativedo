@@ -2281,6 +2281,7 @@ public abstract class TextSelectionHelper<Cell extends TextSelectionHelper.Selec
 
         @Override
         protected boolean onCopyOverride() {
+            if (io.github.baba983.nativedo.hooks.NativeDoHooks.copyReply(getResourcesProvider(), selectionStart, selectionEnd)) return true;
             if (!isRich || selectedView == null || selectedView.getMessageObject() == null) return false;
             final RichMessageLayout rich = selectedView.getMessageObject().richLayout;
             if (rich == null || rich.textBlocks.isEmpty()) return false;

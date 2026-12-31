@@ -313,6 +313,7 @@ public class MessagePreviewView extends FrameLayout {
 
                 @Override
                 protected boolean canCopy() {
+                    if (NativeDoHooks.canCopyReply(messagePreviewParams)) return true;
                     if (isReplyToRichMessage()) return false;
                     return messagePreviewParams == null || !messagePreviewParams.noforwards;
                 }
@@ -989,7 +990,7 @@ public class MessagePreviewView extends FrameLayout {
                 ActionBarMenuSubItem applyChanges = new ActionBarMenuSubItem(context, true, false, false, resourcesProvider);
                 applyChanges.setTextAndIcon(LocaleController.getString(R.string.ApplyChanges), R.drawable.msg_select);
                 applyChanges.setOnClickListener(v -> dismiss(true));
-                NativeDoHooks.bindReplyJump(messagePreviewParams, applyChanges);
+                NativeDoHooks.bindReplyMenu(messagePreviewParams, applyChanges, menu, clearQuoteButton, textSelectionHelper);
                 menu.addView(applyChanges, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48));
 
                 deleteReplyButton = new ActionBarMenuSubItem(context, true, false, true, resourcesProvider);
