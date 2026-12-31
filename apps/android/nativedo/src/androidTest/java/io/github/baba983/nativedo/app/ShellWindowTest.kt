@@ -156,6 +156,12 @@ internal class ShellWindowTest : ShellFixture() {
         val color = original.accentColor
         val count = theme.themeAccents.size
         scenario.onActivity { it.present(AppearanceFragment()) }
+        await("appearance") { page is AppearanceFragment }
+        scenario.onActivity {
+            val list = (it.page as AppearanceFragment).listView
+            val header = (0 until list.adapter.itemCount).first { index -> list.adapter.getItem(index).text == "主题" }
+            list.layoutManager.scrollToPositionWithOffset(header, 0)
+        }
         await("selected accent") {
             page is AppearanceFragment && views(page.fragmentView).any { it.isSelected && it.tag === original }
         }
@@ -169,7 +175,10 @@ internal class ShellWindowTest : ShellFixture() {
             assertSame(theme, Theme.getPreviousTheme())
             val picker = views(editor.fragmentView).filterIsInstance<ColorPicker>().single()
             views(picker).filterIsInstance<EditText>().single { it.isEnabled }.setText("3275AC")
-            assertNotEquals(color, theme.getAccent(false).accentColor)
+        }
+        await("changed preview color") { theme.getAccent(false).accentColor != color }
+        scenario.onActivity { activity ->
+            val editor = activity.page
             assertFalse(editor.onBackPressed(true))
             val dialog = editor.visibleDialog as AlertDialog
             assertTrue(dialog.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick())
