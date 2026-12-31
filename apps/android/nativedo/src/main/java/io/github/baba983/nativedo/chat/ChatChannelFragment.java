@@ -715,7 +715,14 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
             @Override
             public boolean sendMessage() {
                 if (composer != this || picks.isActive()) return false;
-                if (editingMessage == null || hasVoiceTake()) return super.sendMessage();
+                if (hasVoiceTake()) return super.sendMessage();
+                if (editingMessage == null) {
+                    boolean shownDialog = super.sendMessage();
+                    // Run Telegram's queued field clear and delegate now, before another reply or
+                    // edit can take over the composer during its 200 ms transition.
+                    startMessageTransition();
+                    return shownDialog;
+                }
                 // As in a topic edit, keep the field until acceptance. The ordinary delayed send
                 // clears it and would turn a cancelled edit into a new message if Back won the race.
                 send(getFieldText());
@@ -2669,7 +2676,7 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
         replyTo(cell.getMessageObject());
     }
 
-    private void replyTo(MessageObject object) {
+    void replyTo(MessageObject object) {
         int index = bubbles.indexOf(object);
         if (index < 0 || isPending(object) || !isComposerShown() || sending || editingMessage != null
                 || selection.isInSelectionMode()) return;
@@ -3157,6 +3164,7 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
         PreparedPostBody body = prepareBody(message);
         MessageObject rebuilt = buildBubble(message, body);
         MessageObject target = bubbles.get(index);
+        selection.checkDataChanged(target);
         bodies.set(index, body);
         target.messageOwner.rich_message = rebuilt.messageOwner.rich_message;
         target.generateLayout(null);
@@ -3237,6 +3245,7 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
         if (index < 0) {
             return;
         }
+        selection.checkDataChanged(bubbles.get(index));
         int removedPosition = messagePosition(index);
         boolean changesDivider = startsDay(index) || index + 1 < bubbles.size() && startsDay(index + 1)
                 || deletedId == firstUnreadId;
@@ -3455,8 +3464,8 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
         return listView == null ? bottomInset() : listView.getPaddingBottom();
     }
 
-    void sendForTest(CharSequence text) {
-        send(text);
+    void sendForTest() {
+        composer.sendMessage();
     }
 
     /** How many files are staged for the next message. */

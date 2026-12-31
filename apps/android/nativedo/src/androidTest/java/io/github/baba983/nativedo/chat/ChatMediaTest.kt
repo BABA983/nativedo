@@ -76,6 +76,26 @@ internal class ChatMediaTest {
     }
 
     @Test
+    fun aNewReplyCannotRetargetThePreviousSendOrLoseItsDraft() {
+        channel {
+            replyTo(galleryMessages()[0])
+            setComposerTextForTest("First")
+            sendForTest()
+            replyTo(galleryMessages()[1])
+            setComposerTextForTest("Next")
+        }
+        await { site.requestBodiesFor("chat/71.json").isNotEmpty() }
+        val fields = site.requestBodiesFor("chat/71.json").single().split('&')
+        assertTrue("in_reply_to_id=9001" in fields)
+        assertTrue("message=First" in fields)
+        channel {
+            assertEquals("Next", composerTextForTest())
+            assertFalse(galleryCanReply(galleryMessages()[0]))
+            assertTrue(galleryCanReply(galleryMessages()[1]))
+        }
+    }
+
+    @Test
     fun attachmentRetryReusesTheUploadAndAFailedReadbackDoesNotSendAgain() {
         val released = AtomicBoolean(false)
         channel {
@@ -91,7 +111,7 @@ internal class ChatMediaTest {
             assertTrue(copy != file && copy.readBytes().contentEquals(file.readBytes()))
             assertFalse(canBeginSlide())
             setComposerTextForTest("caption")
-            sendForTest("caption")
+            sendForTest()
         }
         await { site.requestBodiesFor("chat/71.json").size == 1 && isComposerShown() }
         assertTrue(copy.exists())
@@ -105,7 +125,7 @@ internal class ChatMediaTest {
             dialog.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick()
             assertEquals("caption", composerTextForTest())
             assertTrue(isAttachmentStripShownForTest())
-            sendForTest("caption")
+            sendForTest()
         }
         await {
             stagedAttachmentCountForTest() == 0 && !copy.exists() &&

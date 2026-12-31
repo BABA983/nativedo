@@ -31,8 +31,8 @@ class InboxSite(FakeSite):
         self.notify(SHORT_TOPIC, 3, "First reply")
         self.chat_messages[4]["cooked"] = f'<p><a class="attachment" href="{FILE}">fixture-report.pdf</a></p>'
         self.chat_messages[27] = make_chat_message(9028, "Chat 28", mine=True)
-        self.deleted = None
-        self.chat_cursor = 50001
+        self.chat_event = None
+        self.chat_cursor = 50000
         self.pages = {path: [] for path in (NOTICES, INBOX, CHANNELS)}
         self.marks = []
         self.archived = False
@@ -61,18 +61,18 @@ class InboxSite(FakeSite):
             event.update(message_id=4110, global_id=4111)
             event["data"].update(unread_notifications=9, all_unread_notifications_count=9)
             return reply([event])
-        if path.startswith("/message-bus/") and self.deleted and f"/chat/{CHANNEL}" in parse_qs(body):
-            deleted, self.deleted = self.deleted, None
-            self.chat_cursor += 1
-            return reply([dict(channel=f"/chat/{CHANNEL}", message_id=self.chat_cursor, global_id=self.chat_cursor + 1,
-                               data=dict(type="delete", deleted_id=deleted))])
-        if path.startswith("/message-bus/") and not self.echoed and "9031" in self.reads:
-            channel = f"/chat/{CHANNEL}"
-            if channel in parse_qs(body):
+        if path.startswith("/message-bus/") and f"/chat/{CHANNEL}" in parse_qs(body):
+            event = self.chat_event
+            if event:
+                self.chat_event = None
+            elif not self.echoed and "9031" in self.reads:
                 self.echoed = True
                 message = dict(self.chat_messages[-1], cooked="<p>Once confirmed</p>")
-                return reply([dict(channel=channel, message_id=50001, global_id=50002,
-                                   data=dict(type="sent", chat_message=message))])
+                event = dict(type="sent", chat_message=message)
+            if event:
+                self.chat_cursor += 1
+                return reply([dict(channel=f"/chat/{CHANNEL}", message_id=self.chat_cursor,
+                                   global_id=self.chat_cursor + 1, data=event)])
         if path == FILE:
             return reply(b"%PDF-1.4\n" + b" " * 4096)
         if path == "/notifications/mark-read.json" and request.command == "PUT":
@@ -223,6 +223,7 @@ def conversation(device, site):
         raise FlowError("download started without a tap")
     device.tap_at(left + (right - left) // 4, (top + bottom) // 2)
     wait_for("the attachment request", lambda: site.count("GET " + FILE) == 1, 10)
+    channel_selection(device, site)
     device.tap(device.wait_words("到底部"))
     device.wait_part("Chat 30")
     wait_for("read up to the last visible message", lambda: "9030" in site.reads, 10)
@@ -237,24 +238,50 @@ def conversation(device, site):
     channel_deletions(device, site)
 
 
-def channel_deletions(device, site):
-    def delete(number):
-        label = f"Chat {number}\n"
-        device.wait_part(label)
-        site.chat_messages.remove(next(m for m in site.chat_messages if m["id"] == 9000 + number))
-        site.deleted = 9000 + number
-        wait_for(f"delete Chat {number}", lambda: site.deleted is None and (nodes := device.screen())
-                 and device.find_part(label, nodes=nodes) is None, 15)
+def channel_selection(device, site):
+    # TinyDroid omits the floating toolbar from accessibility. Selection hides the page-down button.
+    def select(number):
+        left, top, right, bottom = bounds(device.wait_part(f"Chat {number}\n"))
+        device.tap_at(left + (right - left) // 4, (top + bottom) // 2)
+        device.tap(device.wait_words("选择文本"))
+        wait_for("text selection", lambda: (nodes := device.screen())
+                 and device.find_part(f"Chat {number}\n", nodes=nodes) is not None
+                 and device.find("到底部", nodes=nodes) is None, 5)
 
+    device.wait_words("到底部")
+    select(7)
+    site.chat_messages[6] = make_chat_message(9007, "X", mine=False)
+    site.chat_event = dict(type="edit", chat_message=site.chat_messages[6])
+    wait_for("shortened message", lambda: site.chat_event is None and (nodes := device.screen())
+             and device.find_part("Chat 7\n", nodes=nodes) is None, 15)
+    device.wait_words("到底部", seconds=15)
+    select(6)
+    delete_chat(device, site, 8)
+    if device.find("到底部") is not None:
+        raise FlowError("an unrelated deletion cancelled text selection")
+    delete_chat(device, site, 6)
+    device.wait_words("到底部", seconds=15)
+
+
+def delete_chat(device, site, number):
+    label = f"Chat {number}\n"
+    device.wait_part(label)
+    site.chat_messages.remove(next(m for m in site.chat_messages if m["id"] == 9000 + number))
+    site.chat_event = dict(type="delete", deleted_id=9000 + number)
+    wait_for(f"delete Chat {number}", lambda: site.chat_event is None and (nodes := device.screen())
+             and device.find_part(label, nodes=nodes) is None, 15)
+
+
+def channel_deletions(device, site):
     device.hold(device.wait_part("Chat 26\n"))
     device.wait_words("已选 1 条")
     device.tap(device.wait_part("Chat 27\n"))
     device.wait_words("已选 2 条")
-    delete(25)
+    delete_chat(device, site, 25)
     device.wait_words("已选 2 条")
-    delete(26)
+    delete_chat(device, site, 26)
     device.wait_words("已选 1 条")
-    delete(27)
+    delete_chat(device, site, 27)
     wait_for("composer after the last pick disappears", device.field, 10)
 
     type_into_field(device, "Draft")
@@ -266,9 +293,9 @@ def channel_deletions(device, site):
         if cancel:
             device.tap(device.wait_words("取消编辑"))
         else:
-            delete(29)
+            delete_chat(device, site, 29)
             device.wait_words("取消编辑")
-            delete(28)
+            delete_chat(device, site, 28)
         wait_for("restore the original draft", lambda: (field := device.field()) is not None
                  and field.get("text") == "Draft" and device.find("取消编辑") is None, 10)
     if site.count(rf"POST /chat/{CHANNEL}\.json") != 1 or site.count(r"PUT /chat/.*/messages/"):
