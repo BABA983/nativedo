@@ -2,12 +2,15 @@ package io.github.baba983.nativedo.topic;
 
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.icu.text.BreakIterator;
 import android.os.Bundle;
 import android.text.Spanned;
 import android.text.style.ReplacementSpan;
 import android.text.style.URLSpan;
+import android.util.Range;
 import android.view.Gravity;
 import android.view.Menu;
+import android.view.View;
 import android.widget.FrameLayout;
 
 import org.telegram.messenger.AndroidUtilities;
@@ -56,11 +59,25 @@ public class SiteTextSelection extends TextSelectionHelper.ChatListTextSelection
 
     /** Start with reachable handles. The toolbar's Select All still covers the entire post. */
     public void selectVisibleText(ChatMessageCell cell) {
-        if (parentView == null || cell.getParent() != parentView || !hasText(cell.getMessageObject())) return;
+        if (parentView == null || cell.getParent() != parentView) return;
+        Range<Integer> range = visibleRange(cell, false);
+        if (range == null) return;
+        select(cell, range.getLower(), range.getUpper());
+        cell.invalidate();
+    }
+
+    /** Offsets in joinedText, with an exclusive end as used by Telegram's selection overlay. */
+    static Range<Integer> visibleRange(ChatMessageCell cell, boolean preview) {
+        if (!(cell.getParent() instanceof View list) || !hasText(cell.getMessageObject())) return null;
         RichMessageLayout rich = cell.getMessageObject().richLayout;
-        int top = getParentTopPadding() - Math.round(cell.getY()) - cell.getTextY();
-        int bottom = top + parentView.getHeight() - getParentTopPadding() - getParentBottomPadding()
-                - AndroidUtilities.dp(24);
+        int origin = Math.round(cell.getY()) + cell.getTextY();
+        int top = list.getPaddingTop() - origin;
+        int bottom = list.getHeight() - list.getPaddingBottom() - origin;
+        // Leave room for the lower handle when scrolled, and for the floating Quote
+        // action above a clipped post. A fully visible preview keeps the whole text.
+        if (!preview || bottom < rich.getHeight()) bottom -= AndroidUtilities.dp(24);
+        int toolbar = AndroidUtilities.dp(56);
+        if (preview && top > 0 && bottom - top > 2 * toolbar) top += toolbar;
         int start = -1, end = -1;
         for (int i = 0; i < rich.textBlocks.size(); i++) {
             var block = rich.textBlocks.get(i);
@@ -73,12 +90,19 @@ public class SiteTextSelection extends TextSelectionHelper.ChatListTextSelection
             if (y + layout.getLineBottom(last) > bottom) last--;
             if (first > last) continue;
             int offset = rich.textBlockCharOffsets.get(i);
-            if (start < 0) start = offset + layout.getLineStart(first);
-            end = offset + layout.getLineVisibleEnd(last);
+            int from = layout.getLineStart(first);
+            int to = layout.getLineVisibleEnd(last);
+            // At a soft wrap the exclusive end belongs to the next, possibly clipped line.
+            if (preview && layout.getLineForOffset(to) > last) {
+                BreakIterator characters = BreakIterator.getCharacterInstance();
+                characters.setText(layout.getText().toString());
+                to = characters.preceding(to);
+            }
+            if (to <= from) continue;
+            if (start < 0) start = offset + from;
+            end = offset + to;
         }
-        if (start < 0 || end <= start) return;
-        select(cell, start, end);
-        cell.invalidate();
+        return start < 0 ? null : new Range<>(start, end);
     }
 
     @Override protected boolean onCopyOverride() {

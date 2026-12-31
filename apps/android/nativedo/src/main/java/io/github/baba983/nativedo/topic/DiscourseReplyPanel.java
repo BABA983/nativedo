@@ -24,6 +24,7 @@ import org.telegram.ui.ActionBar.ActionBarMenuSubItem;
 import org.telegram.ui.ActionBar.ActionBarPopupWindow.ActionBarPopupWindowLayout;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.Cells.ChatMessageCell;
 import org.telegram.ui.Cells.TextSelectionHelper.ChatListTextSelectionHelper;
 import org.telegram.ui.ChatActivity.ReplyQuote;
 import org.telegram.ui.Components.BlurBehindDrawable;
@@ -190,6 +191,14 @@ public final class DiscourseReplyPanel {
             @Override public void copy(int start, int end) {
                 if (!valid() || start < 0 || end <= start || end > original.length()) return;
                 SiteTextSelection.copySelection(owner, original.substring(start, end), source.richLayout, start, end);
+            }
+            public boolean initialQuote(View view) {
+                if (!(view instanceof ChatMessageCell cell)) return false;
+                var range = SiteTextSelection.visibleRange(cell, true);
+                if (range == null) return false;
+                quoteStart = range.getLower();
+                quoteEnd = range.getUpper();
+                return true;
             }
             @Override public void bindMenu(ActionBarMenuSubItem item, ActionBarPopupWindowLayout menu,
                     ActionBarMenuSubItem clear, ChatListTextSelectionHelper selection) {
