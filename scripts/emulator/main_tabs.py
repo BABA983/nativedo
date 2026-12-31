@@ -168,6 +168,22 @@ def settings(device):
     device.shot("network")
     tab(device, "设置")
     device.wait_words("外观")
+    # The 90 dp avatar is a separate overlay on this 320 dpi fixture.
+    def has_avatar():
+        return any(right - left == bottom - top == 180 and left + right == 720
+                   for left, top, right, bottom in map(bounds, device.screen()))
+
+    wait_for("settings avatar", has_avatar, 5)
+    device.tap(device.wait_words("搜索设置"))
+    device.wait_words("返回")
+    device.type("退出")
+    device.tap(device.wait_words("退出登录"))
+    device.wait_words("浏览器授权登录")
+    device.wait_words("退出登录")
+    if has_avatar():
+        raise FlowError("settings avatar stayed over the sign-out row")
+    tab(device, "设置")
+    wait_for("avatar back at the top", has_avatar, 5)
 
 
 def messages(device, site):

@@ -326,14 +326,12 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
             searchItem.setActionBarMenuItemSearchListener(new ActionBarMenuItem.ActionBarMenuItemSearchListener() {
                 @Override
                 public void onSearchExpand() {
-                    avatarGooey.setVisibility(View.GONE);
                     updateProfileQrButton();
                     updateActionBarVisible(false, true);
                 }
 
                 @Override
                 public void onSearchCollapse() {
-                    avatarGooey.setVisibility(View.VISIBLE);
                     updateProfileQrButton();
                     simpleActionBar.setSearchFieldText("");
                 }
@@ -725,7 +723,9 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
             alpha *= view.getAlpha();
             view = (View) view.getParent();
         }
-        if (view != fragmentView || !avatarTouchView.isAttachedToWindow() || avatarTouchView.getHeight() == 0) {
+        // Closing search can jump straight to a row with the header still off screen.
+        if (simpleActionBar.isSearchFieldVisible() || view != fragmentView
+                || !avatarTouchView.isAttachedToWindow() || avatarTouchView.getHeight() == 0) {
             if (avatarHideShown != 0) {
                 avatarHideShown = 0;
                 avatarGooey.setHideProgress(1f);
