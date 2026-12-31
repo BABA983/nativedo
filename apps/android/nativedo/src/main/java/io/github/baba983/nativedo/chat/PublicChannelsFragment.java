@@ -200,7 +200,7 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
         listView = MessageRowGestures.create(context, this, false, (view, position) -> {
             if (showsFailureRow() || position < 0 || position >= channels.size()) return null;
             ChatChannel channel = channels.get(position);
-            if (!canMarkRead(channel) || !Long.valueOf(channel.getId()).equals(view.getTag())) return null;
+            if (!canMarkRead(channel) || !Long.valueOf(channel.getId()).equals(view.getTag(R.id.message_row_id))) return null;
             int epoch = loadEpoch;
             return () -> {
                 if (listView != null && listView.getChildAdapterPosition(view) == position) markRead(channel, epoch);
@@ -208,7 +208,7 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
         }, (view, position, avatar, gestures) -> {
             if (showsFailureRow() || position < 0 || position >= channels.size()) return false;
             ChatChannel channel = channels.get(position);
-            if (!Long.valueOf(channel.getId()).equals(view.getTag()) || !currentChannel(channel, loadEpoch)) return false;
+            if (!Long.valueOf(channel.getId()).equals(view.getTag(R.id.message_row_id)) || !currentChannel(channel, loadEpoch)) return false;
             return gestures.show(view, avatar ? ChatChannelFragment.forChannel(channel.getId(), ChatRows.title(channel)) : null,
                     menu -> fillChannelMenu(menu, channel));
         });
@@ -903,7 +903,7 @@ public class PublicChannelsFragment extends BaseFragment implements MessageCente
                 row.unread_count = unread;
             }
             DiscourseRows.bindDialog(cell, row);
-            cell.setTag(channel.getId());
+            cell.setTag(R.id.message_row_id, channel.getId());
             TLRPC.User user = avatars.get(position);
             ImageLocation av = DiscourseAvatars.INSTANCE.imageLocation(user);
             if (av != null) {

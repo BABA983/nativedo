@@ -612,6 +612,7 @@ public class TopicFragment extends BaseFragment
      */
     private final TopicReadingWindow reading = new TopicReadingWindow();
     org.telegram.ui.ActionBar.ActionBarPopupWindow.ActionBarPopupWindowLayout previewMenu;
+    private Runnable onPreviewExpanded;
     /** The reader's place in this topic, and the report of it the site asks for. */
     private TopicReadReporter reporter;
     /** What is shown instead of the list when the topic could not be read at all. */
@@ -1501,11 +1502,18 @@ public class TopicFragment extends BaseFragment
         return fragmentView;
     }
 
+    public void setOnPreviewExpanded(Runnable action) {
+        onPreviewExpanded = action;
+    }
+
     @Override
     public void setInPreviewMode(boolean value) {
         boolean expanding = inPreviewMode && !value;
         super.setInPreviewMode(value);
         if (!expanding || fragmentView == null) return;
+        Runnable action = onPreviewExpanded;
+        onPreviewExpanded = null;
+        if (action != null) action.run();
 
         // The preview card's elevation would keep the full page above sibling bulletins.
         fragmentView.setElevation(0);

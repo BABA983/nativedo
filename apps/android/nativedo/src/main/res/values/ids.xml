@@ -1,0 +1,4 @@
+<resources>
+    <!-- ItemTouchUIUtilImpl reserves the unkeyed tag for elevation and clears it on recovery. -->
+    <item type="id" name="message_row_id" />
+</resources>

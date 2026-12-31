@@ -155,6 +155,7 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
     private long channelId;
     private String channelTitle;
     private View previewMenu;
+    private Runnable onPreviewExpanded;
 
     public void setPreviewMenu(View menu) {
         previewMenu = menu;
@@ -839,11 +840,18 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
         super.clearViews();
     }
 
+    public void setOnPreviewExpanded(Runnable action) {
+        onPreviewExpanded = action;
+    }
+
     @Override
     public void setInPreviewMode(boolean value) {
         boolean expanding = inPreviewMode && !value;
         super.setInPreviewMode(value);
         if (!expanding || fragmentView == null) return;
+        Runnable action = onPreviewExpanded;
+        onPreviewExpanded = null;
+        if (action != null) action.run();
         fragmentView.setElevation(0);
         if (previewMenu != null) {
             clearPreviewDismissal();

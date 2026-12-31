@@ -163,6 +163,8 @@ def notifications(device, site):
     tab(device, "消息")
     retry_page(device, site, NOTICES, "First reply", "Older reply")
     site.notify(SHORT_TOPIC, 4, "Live reply")
+    site.notify(SHORT_TOPIC, 3, "Card reply")
+    site.notify(SHORT_TOPIC, 3, "Menu reply")
     site.push = True
     device.wait_part("Live reply", 20)
     preview(device, "First reply", "打开")
@@ -192,6 +194,17 @@ def notifications(device, site):
         raise FlowError("opening a read reply wrote again or opened another topic")
     device.key("4")
     device.wait_part("First reply")
+    for title, via_card in (("Card reply", True), ("Menu reply", False)):
+        preview(device, title, "打开")
+        card = device.wait_part("打开话题：")
+        before = list(site.marks)
+        device.tap(card if via_card else device.wait_words("打开"))
+        device.wait_part("Floor 3")
+        wait_for("notification mark on expansion", lambda: len(site.marks) > len(before), 10)
+        device.key("4")
+        device.wait_part(title)
+    if site.marks != ["9500", "9500", "9501", "9502", "9503"]:
+        raise FlowError("card and menu should each mark only the expanded notification once")
 
 
 def letters(device, site):
@@ -203,13 +216,14 @@ def letters(device, site):
     device.tap(device.wait_words("复制链接"))
     left, top, right, bottom = bounds(device.wait_part("关于构建脚本的私信"))
     y = str((top + bottom) // 2)
-    adb("shell", "input", "swipe", str(right - (bottom - top) // 3), y, str(left + (right - left) // 5), y, "450")
+    swipe = ("shell", "input", "swipe", str(right - (bottom - top) // 3), y, str(left + (right - left) // 5), y, "450")
+    adb(*swipe)
     device.tap(device.wait_words("撤销", seconds=5))
     time.sleep(6)
     if site.letter_read or site.count(r"PUT /t/5101/(archive-message|move-to-inbox)\.json"):
         raise FlowError("preview marked a letter read or Undo wrote to the site")
-    device.hold(device.wait_part("关于构建脚本的私信"))
-    device.tap(device.wait_words("归档"))
+    adb(*swipe)
+    device.wait_words("撤销", seconds=5)
     wait_for("archive to remove the letter", lambda: site.archived and device.find_part("关于构建脚本的私信") is None, 10)
     device.tap(device.wait_words("更多"))
     device.tap(device.wait_words("归档"))

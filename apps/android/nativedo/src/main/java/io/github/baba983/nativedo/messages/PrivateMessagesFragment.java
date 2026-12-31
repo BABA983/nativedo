@@ -50,6 +50,7 @@ import io.github.baba983.nativedo.core.session.AppSessionState;
 import io.github.baba983.nativedo.feature.messages.data.PrivateMessageBox;
 import io.github.baba983.nativedo.topic.RowsAdapter;
 import io.github.baba983.nativedo.feature.topic.data.TopicReadMarks;
+import io.github.baba983.nativedo.R;
 import io.github.baba983.nativedo.messagecenter.MessageCenterChild;
 import io.github.baba983.nativedo.topic.MessageRowGestures;
 import io.github.baba983.nativedo.messagecenter.PageTail;
@@ -969,7 +970,7 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
             if (page.tab != currentTab || page.stateUi != null || pager == null || pager.isManualScrolling()
                     || position < 0 || position >= page.items.size()) return null;
             TopicSummary topic = page.items.get(position);
-            if (movingMessages.contains(topic.getId()) || !Long.valueOf(topic.getId()).equals(view.getTag())) return null;
+            if (movingMessages.contains(topic.getId()) || !Long.valueOf(topic.getId()).equals(view.getTag(R.id.message_row_id))) return null;
             int epoch = loadEpoch;
             return () -> {
                 if (position < page.items.size() && page.items.get(position) == topic && page.listView != null
@@ -981,7 +982,7 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
                 return false;
             }
             TopicSummary topic = page.items.get(position);
-            if (!Long.valueOf(topic.getId()).equals(view.getTag())) return false;
+            if (!Long.valueOf(topic.getId()).equals(view.getTag(R.id.message_row_id))) return false;
             int epoch = loadEpoch;
             boolean mute = !topic.isMuted();
             return gestures.show(view, avatar ? TopicFragment.forTopic(topic.getId(), topic.getTitle()) : null, menu -> menu
@@ -1548,7 +1549,7 @@ public class PrivateMessagesFragment extends BaseFragment implements MessageCent
                     topic, TopicReadMarks.INSTANCE.isReadInFull(topic.getId()));
             row.message = rowSummary(topic);
             DiscourseRows.bindDialog(cell, row);
-            cell.setTag(topic.getId());
+            cell.setTag(R.id.message_row_id, topic.getId());
             DiscourseRows.bindTopicAuthor(cell, page.authors.get(position));
         }
 

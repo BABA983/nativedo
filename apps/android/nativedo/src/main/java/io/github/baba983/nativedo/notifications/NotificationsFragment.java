@@ -42,7 +42,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import io.github.baba983.nativedo.R;
 import io.github.baba983.nativedo.app.NativeDo;
+import io.github.baba983.nativedo.chat.ChatChannelFragment;
+import io.github.baba983.nativedo.topic.TopicFragment;
 import io.github.baba983.nativedo.auth.LoginWebViewFragment;
 import io.github.baba983.nativedo.core.di.AppContainer;
 import io.github.baba983.nativedo.core.model.NotificationCursor;
@@ -268,7 +271,7 @@ public class NotificationsFragment extends BaseFragment implements MessageCenter
             int index = position - rowsAbove();
             if (stateUi != null || selectionGuard != null || batch != null || index < 0 || index >= items.size()) return null;
             NotificationItem item = items.get(index);
-            if (!selectable(item) || !Long.valueOf(item.getId()).equals(view.getTag())) return null;
+            if (!selectable(item) || !Long.valueOf(item.getId()).equals(view.getTag(R.id.message_row_id))) return null;
             WriteGuard guard = writeGuard();
             return () -> {
                 if (guard.isStale() || selectionGuard != null || batch != null || !selectable(item)
@@ -283,7 +286,7 @@ public class NotificationsFragment extends BaseFragment implements MessageCenter
                 return false;
             }
             NotificationItem item = items.get(position - rowsAbove());
-            if (!Long.valueOf(item.getId()).equals(view.getTag()) || batch != null) return false;
+            if (!Long.valueOf(item.getId()).equals(view.getTag(R.id.message_row_id)) || batch != null) return false;
             if (selectionGuard != null) {
                 toggleSelection(item, selectionGuard);
                 return true;
@@ -297,6 +300,13 @@ public class NotificationsFragment extends BaseFragment implements MessageCenter
             if (guard.isStale() || !(lastSessionState instanceof AppSessionState.Authenticated)) return false;
             String url = avatar && opens ? destination(item) : null;
             BaseFragment target = url == null ? null : screenFor(item, url);
+            if (canRead && target != null) {
+                Runnable onExpand = () -> {
+                    if (!guard.isStale()) markRead(item, null);
+                };
+                if (target instanceof TopicFragment topic) topic.setOnPreviewExpanded(onExpand);
+                if (target instanceof ChatChannelFragment chat) chat.setOnPreviewExpanded(onExpand);
+            }
             return gestures.show(view, target, menu -> menu
                     .addIf(canRead, org.telegram.messenger.R.drawable.msg_markread, "标为已读",
                             () -> {
@@ -310,7 +320,6 @@ public class NotificationsFragment extends BaseFragment implements MessageCenter
                             if (getParentLayout() == null || getParentLayout().getLastFragment() != target
                                     || getParentLayout().checkTransitionAnimation()) return;
                             getParentLayout().expandPreviewFragment();
-                            if (!item.isRead()) markRead(item, null);
                         } else {
                             open(item);
                         }
@@ -349,7 +358,7 @@ public class NotificationsFragment extends BaseFragment implements MessageCenter
                 onStateAction();
             } else if (view instanceof DialogCell && position >= rowsAbove() && position - rowsAbove() < items.size()) {
                 NotificationItem item = items.get(position - rowsAbove());
-                if (!Long.valueOf(item.getId()).equals(view.getTag()) || batch != null) return;
+                if (!Long.valueOf(item.getId()).equals(view.getTag(R.id.message_row_id)) || batch != null) return;
                 if (selectionGuard != null) toggleSelection(item, selectionGuard);
                 else open(item);
             }
@@ -769,7 +778,7 @@ public class NotificationsFragment extends BaseFragment implements MessageCenter
         updateAllReadAction();
         for (int i = 0; i < listView.getChildCount(); i++) {
             View row = listView.getChildAt(i);
-            if (row instanceof DialogCell) ((DialogCell) row).setChecked(selected.contains(row.getTag()), true);
+            if (row instanceof DialogCell) ((DialogCell) row).setChecked(selected.contains(row.getTag(R.id.message_row_id)), true);
         }
     }
 
@@ -1397,7 +1406,7 @@ public class NotificationsFragment extends BaseFragment implements MessageCenter
             NotificationItem item = items.get(position);
             DialogCell cell = (DialogCell) holder.itemView;
             DiscourseRows.bindDialog(cell, DiscourseNotifications.INSTANCE.row(item));
-            cell.setTag(item.getId());
+            cell.setTag(R.id.message_row_id, item.getId());
             cell.setChecked(selected.contains(item.getId()), false);
             cell.setEnabled(!item.isRead() || DiscourseNotifications.INSTANCE.hasDestination(item));
             // `setDialog` clears the row's avatar receiver, so the actor's picture goes in after it.
