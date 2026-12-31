@@ -1679,7 +1679,7 @@ public class TopicFragment extends BaseFragment
                     }
 
                 }, this::insertPollRaw, DiscourseComposerMarkdown.raw(raw));
-        attachSheet.bindRichComposer(owner, () -> !isFinished && composer == owner
+        attachSheet.bindComposer(owner, () -> !isFinished && composer == owner
                 && sameSession(generation) && editing == editGeneration && !sendingEdit);
         attachSheet.init();
         showDialog(attachSheet);

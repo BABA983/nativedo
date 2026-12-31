@@ -39,6 +39,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.function.BooleanSupplier;
 
+import io.github.baba983.nativedo.app.SharedContent;
+import io.github.baba983.nativedo.core.media.ReplyMarkupKt;
 import io.github.baba983.nativedo.hooks.NativeDoHooks;
 
 /**
@@ -161,7 +163,6 @@ public class DiscourseAttachSheet extends ChatAttachAlert
             if (id == ChatAttachAlertPhotoLayout.open_in) {
                 // Upstream launches ACTION_PICK with request 1, owned by Telegram's ChatActivity.
                 if (getCurrentAttachLayout() == getPhotoLayout() && getPhotoLayout().getSelectedItemsCount() == 0) {
-                    dismiss(true);
                     listener.onAttachAction(Action.GALLERY);
                 }
             } else {
@@ -172,7 +173,7 @@ public class DiscourseAttachSheet extends ChatAttachAlert
 
     /** The activity forwards results to its current top screen, not necessarily the picker owner. */
     public void openPicker(BaseFragment owner, int requestCode, String mimeType) {
-        if (owner != getBaseFragment() || pickerLimit != 0) return;
+        if (destroyed || isDismissed() || owner != getBaseFragment() || pickerLimit != 0) return;
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType(mimeType);
@@ -190,7 +191,7 @@ public class DiscourseAttachSheet extends ChatAttachAlert
     public void takePickerResult(int resultCode, @Nullable Intent data) {
         int limit = pickerLimit;
         pickerLimit = 0;
-        if (limit <= 0) return;
+        if (limit <= 0 || destroyed || isDismissed()) return;
         if (resultCode != android.app.Activity.RESULT_OK || data == null
                 || (ownsDraft != null && !ownsDraft.getAsBoolean())) return;
         // Providers can mirror the first selection in data. Keep ClipData's order, not the mirror's.
@@ -199,7 +200,7 @@ public class DiscourseAttachSheet extends ChatAttachAlert
         int count = clip == null ? 0 : clip.getItemCount();
         for (int i = 0; i <= count; i++) {
             Uri uri = i == count ? data.getData() : clip.getItemAt(i).getUri();
-            if (uri == null || !"content".equals(uri.getScheme()) || android.text.TextUtils.isEmpty(uri.getAuthority())) continue;
+            if (!SharedContent.isExternalFile(getContext(), uri)) continue;
             if (picked.size() == limit && !picked.contains(uri)) {
                 BulletinFactory.of(getBaseFragment()).createSimpleBulletin(org.telegram.messenger.R.raw.error,
                         "仅添加前 " + limit + " 个附件", true).show();
@@ -207,7 +208,19 @@ public class DiscourseAttachSheet extends ChatAttachAlert
             }
             picked.add(uri);
         }
-        if (!picked.isEmpty()) listener.onAttachUris(new ArrayList<>(picked), null);
+        if (picked.isEmpty()) return;
+        if (getCurrentAttachLayout() instanceof ChatAttachAlertDocumentLayout documents) {
+            List<Uri> batch = new ArrayList<>();
+            for (String path : documents.selectedFilesOrder) batch.add(Uri.fromFile(new File(path)));
+            if (batch.size() + picked.size() > maxSelectedPhotos) {
+                showEditRefusal("无法添加附件", "最多选择 " + maxSelectedPhotos + " 个附件，请减少选择后重试。");
+                return;
+            }
+            batch.addAll(picked);
+            deliver(batch, getCommentView().getText(), null);
+        } else {
+            deliver(new ArrayList<>(picked), null, null);
+        }
     }
 
     /**
@@ -225,9 +238,10 @@ public class DiscourseAttachSheet extends ChatAttachAlert
     }
 
     /** Capture the actual field before any article autosave can flatten its spans or move the caret. */
-    void bindRichComposer(ChatActivityEnterView view, BooleanSupplier ownsDraft) {
+    public void bindComposer(ChatActivityEnterView view, BooleanSupplier ownsDraft) {
         composer = view;
         this.ownsDraft = ownsDraft;
+        if (pollSink == null) return;
         EditText field = view.getEditField();
         original = new SpannableStringBuilder(field.getText());
         selectionStart = field.getSelectionStart();
@@ -486,15 +500,34 @@ public class DiscourseAttachSheet extends ChatAttachAlert
             showEditRefusal("无法添加附件", "部分文件不可用，未上传任何附件。");
             return;
         }
+        // Snapshot before PhotoViewer clears its entries. A shared caption lives on the first item.
+        StringBuilder captions = new StringBuilder();
+        for (MediaController.PhotoEntry entry : selection) {
+            if (android.text.TextUtils.isEmpty(entry.caption)) continue;
+            if (captions.length() != 0) captions.append('\n');
+            captions.append(entry.caption);
+        }
         if (picked.contains(null)) {
             // The upstream photo pool resets entries as viewers close and new selections start.
             selection.replaceAll(entry -> entry.isVideo ? entry.clone() : entry);
-            exportVideos(selection, picked);
+            exportVideos(selection, picked, captions.toString());
             return;
         }
-        if (!picked.isEmpty() && (ownsDraft == null || ownsDraft.getAsBoolean())) {
-            listener.onAttachUris(picked, null);
+        deliver(picked, captions, null);
+    }
+
+    private void deliver(List<Uri> picked, CharSequence caption, Runnable release) {
+        if (picked.isEmpty() || (ownsDraft != null && !ownsDraft.getAsBoolean())) {
+            if (release != null) release.run();
+            return;
         }
+        // Discourse has one editable draft. Keep the text even if the subsequent upload fails.
+        if (composer != null && !android.text.TextUtils.isEmpty(caption)) {
+            EditText field = composer.getEditField();
+            field.setSelection(field.length());
+            ReplyMarkupKt.insertReplyMarkup(field, caption.toString());
+        }
+        listener.onAttachUris(picked, release);
         // The selection was handed off, not discarded; bypass upstream's discard confirmation.
         dismiss(true);
     }
@@ -519,19 +552,12 @@ public class DiscourseAttachSheet extends ChatAttachAlert
                 }
             }
         }
-        if (!picked.isEmpty()) {
-            listener.onAttachUris(new ArrayList<>(picked), null);
-        }
-        dismiss(true);
+        deliver(new ArrayList<>(picked), caption, null);
     }
 
-    /**
-     * The files pane's system-file entry: the screen's own SAF picker, whose result the screen
-     * already uploads. The sheet closes first so the picker is not behind it.
-     */
+    /** Keep the pane and its selection until the picker actually hands back usable files. */
     @Override
     public void startDocumentSelectActivity() {
-        dismiss(true);
         listener.onAttachAction(Action.FILES);
     }
 
@@ -622,7 +648,7 @@ public class DiscourseAttachSheet extends ChatAttachAlert
         dialog.dismiss();
     }
 
-    private void exportVideos(List<MediaController.PhotoEntry> entries, List<Uri> picked) {
+    private void exportVideos(List<MediaController.PhotoEntry> entries, List<Uri> picked, String captions) {
         AlertDialog dialog = new AlertDialog(getContext(), AlertDialog.ALERT_TYPE_LOADING, resourcesProvider);
         exporting = dialog;
         dialog.setMessage("正在导出视频…");
@@ -670,8 +696,7 @@ public class DiscourseAttachSheet extends ChatAttachAlert
                     return;
                 }
                 cancelExport();
-                listener.onAttachUris(picked, release);
-                dismiss(true);
+                deliver(picked, captions, release);
             });
         }, "NativeDo-video-export").start();
     }

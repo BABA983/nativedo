@@ -327,11 +327,70 @@ class ComposerPlatformTest {
         assertFalse("posts.json" in site.requestPaths)
     }
 
+    @Test fun onlyAnExternalPickClosesTheFilesPaneAndKeepsItsSelectionAndCaption() {
+        var launches = 0
+        openComposer {
+            object : TopicFragment(TopicFragment.forTopic(101, "Composer").arguments) {
+                override fun startActivityForResult(intent: Intent, requestCode: Int) {
+                    assertEquals(Intent.ACTION_OPEN_DOCUMENT, intent.action)
+                    if (++launches == 1) throw android.content.ActivityNotFoundException()
+                }
+            }.also { topic = it }
+        }
+        val deliveries = mutableListOf<List<Uri>>()
+        lateinit var sheet: DiscourseAttachSheet
+        main {
+            composer.setFieldText("draft")
+            composer.editField!!.selectAll()
+            sheet = DiscourseAttachSheet(composer.context, topic, topic.resourceProvider, object : DiscourseAttachSheet.Listener {
+                override fun onAttachAction(action: DiscourseAttachSheet.Action) = sheet.openPicker(topic, 42, "*/*")
+                override fun onAttachUris(uris: List<Uri>, release: Runnable?) { deliveries += uris }
+            }, null, null)
+            sheet.bindComposer(composer) { true }
+            sheet.open()
+        }
+        await("gallery ready") { sheet.isShowing && sheet.photoLayout.isLaidOut }
+        main { sheet.selectAction(DiscourseAttachSheet.Action.FILES) }
+        await("files pane") { sheet.currentAttachLayout is org.telegram.ui.Components.ChatAttachAlertDocumentLayout }
+        main {
+            val pane = sheet.currentAttachLayout as org.telegram.ui.Components.ChatAttachAlertDocumentLayout
+            val local = File(cache, "first.pdf").apply { writeText("first") }
+            pane.selectedFilesOrder.add(local.path)
+            sheet.commentView.setText("note")
+            val external = Uri.parse("content://example.files/second")
+            val privateFile = Uri.parse("content://0@${composer.context.packageName}.provider/private")
+            sheet.startDocumentSelectActivity()
+            sheet.startDocumentSelectActivity()
+            sheet.takePickerResult(android.app.Activity.RESULT_CANCELED, Intent().setData(external))
+            sheet.startDocumentSelectActivity()
+            sheet.takePickerResult(android.app.Activity.RESULT_OK, Intent().setData(privateFile))
+            assertTrue(sheet.isShowing && !sheet.isDismissed)
+            assertSame(pane, sheet.currentAttachLayout)
+            assertEquals(listOf(local.path), pane.selectedFilesOrder)
+            assertEquals("draft", composer.editField!!.text.toString())
+            assertTrue(deliveries.isEmpty())
+            sheet.startDocumentSelectActivity()
+            val result = Intent().setData(external).apply {
+                clipData = android.content.ClipData.newRawUri("file", privateFile).apply {
+                    addItem(android.content.ClipData.Item(Uri.fromFile(local)))
+                    addItem(android.content.ClipData.Item(external))
+                }
+            }
+            sheet.takePickerResult(android.app.Activity.RESULT_OK, result)
+            sheet.takePickerResult(android.app.Activity.RESULT_OK, result)
+            assertEquals(4, launches)
+            assertEquals(listOf(Uri.fromFile(local), external), deliveries.single())
+            assertEquals("draft\nnote\n", composer.editField!!.text.toString())
+            assertTrue(sheet.isDismissed)
+        }
+    }
+
     @Test fun editedClipsAreDeliveredTogetherOnlyAfterEveryExportSucceeds() {
         openReply()
         val original = File(cache, "source.mp4")
         instrumentation.context.assets.open("trim.mp4").use { input -> original.outputStream().use { input.copyTo(it) } }
         fun clip(id: Int, mute: Boolean) = MediaController.PhotoEntry(0, id, 0L, original.path, 2, true, 320, 240, original.length()).apply {
+            caption = "clip $id"
             editedInfo = VideoEditedInfo().apply {
                 originalPath = original.path
                 originalDuration = 2_000_000
@@ -363,13 +422,14 @@ class ComposerPlatformTest {
         }.toSet()
         val before = exports()
         val sheet = main {
+            composer.setFieldText("draft")
             DiscourseAttachSheet(composer.context, topic, topic.resourceProvider, object : DiscourseAttachSheet.Listener {
                 override fun onAttachAction(action: DiscourseAttachSheet.Action) = Unit
                 override fun onAttachUris(uris: List<Uri>, release: Runnable?) {
                     deliveries += uris
                     cleanup = release
                 }
-            }, null, null).apply { open() }
+            }, null, null).apply { bindComposer(composer) { true }; open() }
         }
         fun send() {
             sheet.didPressedButton(7, true, true, 0, 0, 0, false, false, 0)
@@ -379,6 +439,7 @@ class ComposerPlatformTest {
             assertTrue(deliveries.isEmpty())
             assertEquals(before, exports())
             main {
+                assertEquals("draft", composer.editField!!.text.toString())
                 assertTrue(sheet.isShowing)
                 assertEquals(listOf(2, 1), sheet.photoLayout.selectedPhotosOrder)
                 assertTrue(sheet.photoLayout.selectedPhotos.keys.containsAll(listOf(2, 1)))
@@ -406,6 +467,7 @@ class ComposerPlatformTest {
             main { sheet.onPause(); sheet.dismiss() }
             return
         }
+        assertEquals("draft\nclip 2\nclip 1\n", main { composer.editField!!.text.toString() })
         val clips = deliveries.single().map { File(it.path!!) }
         assertEquals(2, clips.distinct().size)
         clips.forEachIndexed { index, file ->

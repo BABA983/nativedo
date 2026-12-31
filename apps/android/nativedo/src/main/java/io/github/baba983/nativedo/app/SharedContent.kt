@@ -22,14 +22,18 @@ data class SharedContent(
                 Intent.ACTION_SEND_MULTIPLE ->
                     IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
                 else -> return null
-            }.filter { file ->
-                // Any app can start this one, so an address of this app's own files, which only this
-                // app could read, must not end up in a post. A file:// path cannot be told apart.
-                file.scheme == "content" && file.authority?.startsWith(context.packageName) == false
-            }
+            }.filter { file -> isExternalFile(context, file) }
             fun extra(name: String) = intent.getCharSequenceExtra(name)?.toString()?.trim().orEmpty()
             return SharedContent(extra(Intent.EXTRA_SUBJECT), extra(Intent.EXTRA_TEXT), files)
                 .takeIf { it.title.isNotEmpty() || it.text.isNotEmpty() || it.files.isNotEmpty() }
+        }
+
+        /** A share or picker can name our private files, including via a user-qualified provider. */
+        @JvmStatic
+        fun isExternalFile(context: Context, file: Uri?): Boolean {
+            if (file?.scheme != "content") return false
+            val provider = file.authority?.substringAfterLast('@') ?: return false
+            return provider.isNotBlank() && !provider.startsWith(context.packageName, ignoreCase = true)
         }
     }
 }

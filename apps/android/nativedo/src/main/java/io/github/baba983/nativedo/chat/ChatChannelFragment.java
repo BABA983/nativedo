@@ -1990,6 +1990,7 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
         }
         int epoch = loadEpoch;
         int generation = container.getSessionCoordinator().currentRequestContext().getGeneration();
+        ChatActivityEnterView owner = composer;
         attachSheet = new DiscourseAttachSheet(getParentActivity(), this, resourceProvider,
                 new DiscourseAttachSheet.Listener() {
                     @Override
@@ -1999,9 +2000,7 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
 
                     @Override
                     public void onAttachUris(List<Uri> uris, Runnable cleanup) {
-                        if (isFinished || epoch != loadEpoch || container == null
-                                || generation != container.getSessionCoordinator().currentRequestContext().getGeneration()
-                                || uris.size() > MAX_STAGED_ATTACHMENTS - stagedAttachments.occupied()) {
+                        if (uris.size() > MAX_STAGED_ATTACHMENTS - stagedAttachments.occupied()) {
                             release(cleanup);
                             return;
                         }
@@ -2013,6 +2012,9 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
                         }
                     }
                 }, null, null);
+        attachSheet.bindComposer(owner, () -> !isFinished && composer == owner && epoch == loadEpoch
+                && container != null && generation == container.getSessionCoordinator().currentRequestContext().getGeneration()
+                && editingMessage == null && !sending && !hasVoiceTake());
         attachSheet.setMaxSelectedPhotos(MAX_STAGED_ATTACHMENTS - stagedAttachments.occupied(), true);
         attachSheet.init();
         showDialog(attachSheet);
