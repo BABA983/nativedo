@@ -95,6 +95,8 @@
     -->
     <string name="ChatSettings">外观</string>
     <string name="ChatList">话题列表</string>
+    <string name="ChatListDefault">两行</string>
+    <string name="ChatListExpanded">三行</string>
     <string name="TextSizeHeader">正文字号</string>
     <string name="ChangeChatBackground">更换背景</string>
     <string name="MainTabsChats">话题</string>

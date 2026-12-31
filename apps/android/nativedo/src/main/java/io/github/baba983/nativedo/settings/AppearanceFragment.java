@@ -13,12 +13,14 @@ import android.widget.LinearLayout;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.ImageLoader;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.messenger.Utilities;
 import org.telegram.ui.ActionBar.AlertDialog;
+import org.telegram.ui.Cells.ChatListCell;
 import org.telegram.ui.Cells.TextCell;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.Components.RLottieDrawable;
@@ -66,6 +68,8 @@ public class AppearanceFragment extends UniversalFragment {
     static final int ROW_BROWSE = 4;
     static final int ROW_COLOR = 6;
     static final int ROW_TEXT_SIZE = 100;
+    static final int ROW_BUBBLE_RADIUS = 30;
+    static final int ROW_CHAT_LIST = 31;
     /** ThemeActivity's own text-size range. */
     private static final int MIN_FONT_SIZE = 12;
     private static final int MAX_FONT_SIZE = 30;
@@ -82,6 +86,8 @@ public class AppearanceFragment extends UniversalFragment {
     private TextCell dayNightCell;
     private RLottieDrawable sun;
     private ThemePreviewMessagesCell preview;
+    private UItem bubbleRadius;
+    private ChatListCell chatList;
     private LocalThemeAccents accents;
     private LinearLayout backgroundsRow;
     private final ArrayList<Theme.ThemeInfo> defaultThemes = new ArrayList<>();
@@ -143,6 +149,14 @@ public class AppearanceFragment extends UniversalFragment {
         bindLocalPreview(preview);
         preview.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
 
+        chatList = new ChatListCell(context) {
+            @Override
+            protected void didSelectChatType(boolean threeLines) {
+                if (SharedConfig.useThreeLinesLayout == threeLines) return;
+                SharedConfig.setUseThreeLinesLayout(threeLines);
+            }
+        };
+
         accents = new LocalThemeAccents();
         accents.refresh(this, themesCell);
 
@@ -171,7 +185,19 @@ public class AppearanceFragment extends UniversalFragment {
         items.add(UItem.asIntSlideView(0, MIN_FONT_SIZE, SharedConfig.fontSize, MAX_FONT_SIZE,
                 size -> String.valueOf(size), this::setFontSize));
         items.add(UItem.asCustom(preview, LayoutHelper.WRAP_CONTENT));
-        items.add(UItem.asShadow("帖子与聊天消息的正文大小，重新打开帖子后生效。"));
+        items.add(UItem.asHeader(ROW_BUBBLE_RADIUS, "消息圆角"));
+        if (bubbleRadius == null || bubbleRadius.intValue != SharedConfig.bubbleRadius) {
+            bubbleRadius = UItem.asIntSlideView(0, 0, SharedConfig.bubbleRadius, 17, String::valueOf, radius -> {
+                bubbleRadius.intValue = SharedConfig.bubbleRadius = radius;
+                MessagesController.getGlobalMainSettings().edit().putInt("bubbleRadius", radius).apply();
+                refreshPreview();
+            });
+        }
+        items.add(bubbleRadius);
+        items.add(UItem.asShadow("重新打开帖子后，正文大小和消息圆角生效。"));
+        items.add(UItem.asHeader(ROW_CHAT_LIST, "列表行数"));
+        items.add(UItem.asCustom(chatList, LayoutHelper.WRAP_CONTENT));
+        items.add(UItem.asShadow(null));
         items.add(UItem.asHeader("主题"));
         items.add(UItem.asCustom(themesCell, 148));
         if (accents.row != null) {
@@ -281,9 +307,14 @@ public class AppearanceFragment extends UniversalFragment {
         ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", Activity.MODE_PRIVATE)
                 .edit().putInt("fons_size", size).apply();
         Theme.createCommonMessageResources();
+        refreshPreview();
+    }
+
+    private void refreshPreview() {
         for (ChatMessageCell cell : preview.getCells()) {
             cell.getMessageObject().resetLayout();
             cell.requestLayout();
+            cell.invalidate();
         }
     }
 

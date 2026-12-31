@@ -19,6 +19,8 @@ import org.telegram.messenger.NotificationCenter
 import org.telegram.messenger.SharedConfig
 import org.telegram.ui.ActionBar.AlertDialog
 import org.telegram.ui.ActionBar.Theme
+import org.telegram.ui.Cells.ChatListCell
+import org.telegram.ui.Cells.DialogCell
 import org.telegram.ui.Components.ChatActivityEnterView
 import org.telegram.ui.Components.ColorPicker
 import org.telegram.ui.Components.FragmentSearchField
@@ -39,6 +41,44 @@ internal class ShellWindowTest : ShellFixture() {
     private fun openTopic() {
         scenario.onActivity { it.present(TopicFragment.forTopic(1L, "Topic")) }
         await("topic") { page is TopicFragment }
+    }
+
+    @Test
+    fun appearanceResizesAlreadyLoadedTopics() {
+        home()
+        fun NativeDoActivity.rowHeight() = views(page.fragmentView).filterIsInstance<DialogCell>()
+            .firstOrNull { it.isShown && it.height > 0 }?.height
+        await("topic rows") { rowHeight() != null }
+        val original = SharedConfig.useThreeLinesLayout
+        val prefs = context.getSharedPreferences("mainconfig", 0)
+        val saved = prefs.contains("useThreeLinesLayout")
+        var before = 0
+        try {
+            scenario.onActivity {
+                before = it.rowHeight()!!
+                it.present(AppearanceFragment())
+            }
+            await("appearance") { page is AppearanceFragment }
+            scenario.onActivity {
+                val list = (it.page as AppearanceFragment).listView
+                list.layoutManager.scrollToPositionWithOffset(list.findPositionByItemId(31), 0)
+            }
+            await("list layout choices") { views(page.fragmentView).any { it is ChatListCell && it.isShown } }
+            scenario.onActivity {
+                val choices = views(it.page.fragmentView).filterIsInstance<ChatListCell>().single()
+                assertTrue(choices.getChildAt(if (original) 0 else 1).performClick())
+                assertEquals(!original, prefs.getBoolean("useThreeLinesLayout", original))
+                it.onBackPressed()
+            }
+            await("resized topic rows") {
+                page is TopicListFragment && rowHeight()?.let { if (original) it < before else it > before } == true
+            }
+        } finally {
+            scenario.onActivity {
+                SharedConfig.setUseThreeLinesLayout(original)
+                if (!saved) prefs.edit().remove("useThreeLinesLayout").apply()
+            }
+        }
     }
 
     @Test

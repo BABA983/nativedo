@@ -14,6 +14,7 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ImageLocation;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.RichMessageLayout;
+import org.telegram.messenger.SharedConfig;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.DialogCell;
@@ -72,6 +73,24 @@ public final class DiscourseRows {
 
     /** RecyclerListView installs its own delegate at attach, before these listeners run. */
     public static void enableRowActions(RecyclerListView list, boolean dialogMenus) {
+        // Inactive tabs can be detached when Appearance changes the layout. DialogCell reads
+        // the new line count on measure, but RecyclerView can reuse even a cached row as-is.
+        list.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            private boolean threeLines = SharedConfig.useThreeLinesLayout;
+
+            @Override
+            public void onViewAttachedToWindow(View view) {
+                if (threeLines == SharedConfig.useThreeLinesLayout) return;
+                threeLines = SharedConfig.useThreeLinesLayout;
+                list.forEveryChild(true, child -> {
+                    if (child instanceof DialogCell) child.requestLayout();
+                });
+            }
+
+            @Override
+            public void onViewDetachedFromWindow(View view) {}
+        });
+
         // RecyclerView preserves a compat delegate on an in-place rebind (attachAccessibilityDelegateOnBind).
         AccessibilityDelegateCompat actions = new AccessibilityDelegateCompat() {
             private int position(View host) {

@@ -1116,6 +1116,8 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
                         addChild(results, query, row, -22, "从相册选择图片", AppearanceFragment::new, AppearanceFragment.ROW_PHOTO);
                         addChild(results, query, row, -6, "双击反应", AppearanceFragment::new, AppearanceFragment.ROW_QUICK_REACTION);
                         addChild(results, query, row, -23, "自动夜间模式", AppearanceFragment::new, AppearanceFragment.ROW_NIGHT);
+                        addChild(results, query, row, -24, "消息圆角", AppearanceFragment::new, AppearanceFragment.ROW_BUBBLE_RADIUS);
+                        addChild(results, query, row, -25, "列表行数", AppearanceFragment::new, AppearanceFragment.ROW_CHAT_LIST);
                     }
                 }
             }
