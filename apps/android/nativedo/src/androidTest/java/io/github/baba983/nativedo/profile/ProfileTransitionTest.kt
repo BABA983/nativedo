@@ -142,9 +142,12 @@ class ProfileTransitionTest {
         }
         main {
             checkGesture(profile.fragmentView.height * .7f, true)
-            assertTrue(media.pager.scrollToPosition(1))
+            assertTrue(media.tabStrip.tabsContainer.getChildAt(1).performClick())
+            assertTrue(media.tabStrip.currentTabId == media.pager.currentPosition)
         }
-        await("second media tab") { media.currentTab == 1 && media.pager.currentPosition == 1 }
+        await("second media tab") {
+            media.currentTab == 1 && media.pager.currentPosition == 1 && media.tabStrip.currentTabId == 1
+        }
         main {
             checkGesture(1f, true)
             checkGesture(profile.fragmentView.height * .7f, false)

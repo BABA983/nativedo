@@ -3020,6 +3020,13 @@ public class TopicListFragment extends BaseFragment
         if (searching == show) {
             return;
         }
+        // Like DialogsActivity, retire the old transition before installing the new header.
+        // cancel() can deliver onAnimationEnd synchronously, even during the close delay.
+        if (searchAnimator != null) {
+            AnimatorSet previous = searchAnimator;
+            searchAnimator = null;
+            previous.cancel();
+        }
         searching = show;
         updateStartTopicVisibility(true);
         // DialogsActivity.showSearch (7464): the search's own 350 ms factor runs beside the
@@ -3081,16 +3088,14 @@ public class TopicListFragment extends BaseFragment
     }
 
     private void animateSearch(boolean show) {
-        if (searchAnimator != null) {
-            searchAnimator.cancel();
-            searchAnimator = null;
-        }
         boolean budget = org.telegram.messenger.SharedConfig.getDevicePerformanceClass()
                 == org.telegram.messenger.SharedConfig.PERFORMANCE_CLASS_LOW
                 || !org.telegram.messenger.LiteMode.isEnabled(org.telegram.messenger.LiteMode.FLAG_CHAT_SCALE);
         if (show) {
-            searchContainer.setVisibility(View.VISIBLE);
-            searchContainer.setAlpha(0f);
+            if (searchContainer.getVisibility() != View.VISIBLE) {
+                searchContainer.setAlpha(0f);
+                searchContainer.setVisibility(View.VISIBLE);
+            }
         } else {
             contentStack.setVisibility(View.VISIBLE);
         }

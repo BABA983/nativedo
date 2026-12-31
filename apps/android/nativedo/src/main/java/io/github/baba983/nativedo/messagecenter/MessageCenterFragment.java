@@ -15,7 +15,6 @@ import androidx.annotation.NonNull;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.NotificationCenter;
-import org.telegram.messenger.Utilities;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.BaseFragment;
@@ -32,6 +31,7 @@ import java.util.Set;
 import io.github.baba983.nativedo.app.GlassPanelHost;
 import io.github.baba983.nativedo.app.NativeDo;
 import io.github.baba983.nativedo.app.NativeDoMainTabsActivity;
+import io.github.baba983.nativedo.app.PagerTabs;
 import io.github.baba983.nativedo.core.messagebus.MessageBusHandle;
 import io.github.baba983.nativedo.core.messagebus.NotificationUnreadCounts;
 import io.github.baba983.nativedo.chat.PublicChannelsFragment;
@@ -144,7 +144,6 @@ public class MessageCenterFragment extends ViewPagerActivity implements NativeDo
         optionsItem.setOnClickListener(v -> showCurrentPageOptions());
 
         tabsView = new ScrollSlidingTextTabStrip(context, resourceProvider);
-        tabsView.animationDuration = 320;
         tabsView.setColors(Theme.key_profile_tabSelectedLine, Theme.key_profile_tabSelectedText,
                 Theme.key_profile_tabText, Theme.key_profile_tabSelector);
         tabsView.setUseMinimalWidth(true);
@@ -162,20 +161,7 @@ public class MessageCenterFragment extends ViewPagerActivity implements NativeDo
         for (int page = 0; page < LABELS.length; page++) tabsView.addTextTab(page, LABELS[page]);
         tabsView.setInitialTabId(viewPager.getCurrentPosition());
         tabsView.finishAddingTabs();
-        tabsView.setDelegate(new ScrollSlidingTextTabStrip.ScrollSlidingTabStripDelegate() {
-            @Override
-            public void onPageSelected(int page, boolean forward) {
-                viewPager.scrollToPosition(page);
-            }
-
-            @Override
-            public void onPageScrolled(float progress) { }
-
-            @Override
-            public void onSamePageSelected() {
-                onParentScrollToTop();
-            }
-        });
+        PagerTabs.bind(tabsView, viewPager, this::onParentScrollToTop);
         glassHost = new GlassPanelHost(viewPager, contentView);
         BlurredBackgroundDrawable background = glassHost.createPanel(
                 tabsView, BlurredBackgroundProviderImpl.topPanel(resourceProvider));
@@ -297,23 +283,7 @@ public class MessageCenterFragment extends ViewPagerActivity implements NativeDo
     }
 
     @Override
-    protected void onViewPagerTabAnimationUpdate(boolean manual) {
-        // A tap moves the highlight with the strip's own animation. When the pages settle first
-        // (the system's animations off, a slow first frame), the pager's last report names the tab
-        // just left and would send that animation back to it.
-        if (tabsView == null || tabsView.isAnimatingIndicator()) return;
-        int current = viewPager.getCurrentPosition();
-        int next = viewPager.getNextPosition();
-        if (next != current && next >= 0 && next < LABELS.length) {
-            float fraction = Utilities.clamp(
-                    Math.abs(viewPager.getPositionAnimated() - current) / Math.abs(next - current), 1f, 0f);
-            tabsView.selectTabWithId(next, fraction);
-        }
-    }
-
-    @Override
     protected void onViewPagerScrollEnd() {
-        if (tabsView != null) tabsView.selectTabWithId(viewPager.getCurrentPosition(), 1f);
         refreshCurrentPage();
     }
 

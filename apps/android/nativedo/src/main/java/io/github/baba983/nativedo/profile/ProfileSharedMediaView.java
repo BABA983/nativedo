@@ -12,7 +12,6 @@ import android.widget.FrameLayout;
 
 import androidx.annotation.NonNull;
 
-import org.telegram.messenger.Utilities;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.ScrollSlidingTextTabStrip;
@@ -20,6 +19,8 @@ import org.telegram.ui.Components.ViewPagerFixed;
 import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
 import org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundProviderImpl;
+
+import io.github.baba983.nativedo.app.PagerTabs;
 
 /**
  * The profile's tab area.
@@ -32,8 +33,7 @@ import org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundPro
  * and the pages are laid out the way SharedMediaLayout pads its own page lists
  * (SharedMediaLayout.java:3100: {@code setPadding(0, dp(48 + 6), 0, 0)}, which is what
  * {@link #PAGE_TOP_PADDING_DP} repeats). The pager is upstream's {@link ViewPagerFixed}, the
- * component DialogsActivity's search and other in-app pagers use; its protected
- * {@code onTabPageSelected} is overridden here to keep the strip in step when a swipe lands.</p>
+ * component DialogsActivity's search and other in-app pagers use.</p>
  *
  * <p>What is left out is everything account-bound: the media preloader, the fast-scroll tooltip,
  * the action mode, the search item and the story/gift pages.</p>
@@ -92,7 +92,6 @@ public class ProfileSharedMediaView extends FrameLayout {
         this.recordGlass = recordGlass;
 
         tabStrip = new ScrollSlidingTextTabStrip(context, resourcesProvider);
-        tabStrip.animationDuration = 320;
         tabStrip.setColors(
                 Theme.key_profile_tabSelectedLine,
                 Theme.key_profile_tabSelectedText,
@@ -127,19 +126,13 @@ public class ProfileSharedMediaView extends FrameLayout {
             }
 
             @Override
-            public void onTabAnimationUpdate(boolean manual) {
-                followStripWithPager();
-            }
-
-            @Override
             protected void onTabPageSelected(int position, boolean forward) {
                 selectPagerTab(position);
             }
 
             @Override
             protected void onItemSelected(View currentPage, View oldPage, int position, int oldPosition) {
-                // A finger swipe committed (ViewPagerFixed.swapViews calls this): the strip follows
-                // the pager onto the page it landed on, and the page's own stream is asked for.
+                // A swipe loads on commit; a tap already started loading in onTabPageSelected.
                 selectPagerTab(position);
             }
         };
@@ -157,33 +150,6 @@ public class ProfileSharedMediaView extends FrameLayout {
         tabStrip.setBackground(null);
         tabStrip.setBlurredBackground(stripBackground);
         tabStrip.setOpen(false);
-        tabStrip.setDelegate(new ScrollSlidingTextTabStrip.ScrollSlidingTabStripDelegate() {
-            @Override
-            public void onPageSelected(int pageId, boolean forward) {
-                if (pageId == currentTab) {
-                    return;
-                }
-                currentTab = pageId;
-                // A tap slides the page pair the way upstream's pages slide under its strip
-                // (SharedMediaLayout's onPageScrolled translates the two pages); the pager's own
-                // clock is the strip's 320 ms (getManualScrollDuration above).
-                pager.scrollToPosition(pageId);
-                delegate.onPageSelected(pageId);
-            }
-
-            @Override
-            public void onSamePageSelected() {
-                if (currentTab >= 0) {
-                    delegate.onPageReselected(currentTab);
-                }
-            }
-
-            @Override
-            public void onPageScrolled(float progress) {
-                // The pager owns the clock here, so the strip follows it (followStripWithPager);
-                // upstream's pages are the ones that follow this callback.
-            }
-        });
         pager.setAdapter(new ViewPagerFixed.Adapter() {
             @Override
             public int getItemCount() {
@@ -237,6 +203,7 @@ public class ProfileSharedMediaView extends FrameLayout {
         }
         tabStrip.setInitialTabId(0);
         tabStrip.finishAddingTabs();
+        PagerTabs.bind(tabStrip, pager, () -> delegate.onPageReselected(currentTab));
     }
 
     private void selectTab(int index, boolean notify) {
@@ -247,45 +214,12 @@ public class ProfileSharedMediaView extends FrameLayout {
         }
     }
 
-    /**
-     * The pager moved onto [position]: the strip follows it exactly and the page's own stream is
-     * asked for. Called from a tap's {@code onTabPageSelected} (the strip has already animated
-     * itself there, upstream's own way) and from a finger swipe's committed {@code onItemSelected}.
-     */
     private void selectPagerTab(int position) {
         if (position < 0 || position >= delegate.getTabCount() || position == currentTab) {
             return;
         }
         currentTab = position;
-        tabStrip.selectTabWithId(position, 1f);
         delegate.onPageSelected(position);
-    }
-
-    /**
-     * The strip follows the pager while a swipe is in flight - the indicator slides between the two
-     * tabs and their text colours interpolate - the way upstream's pages follow its strip
-     * ({@code SharedMediaLayout} translates the pages in the strip's own {@code onPageScrolled}).
-     * Here the pager owns the clock, so the strip is driven from it: the fraction is how far the
-     * pager's animated position has come from the tab it is on toward the tab it is heading to - as
-     * soon as the drag starts, so the indicator moves with the finger, and back to 0 when the drag
-     * is cancelled.
-     */
-    private void followStripWithPager() {
-        if (tabStrip.getTabsCount() < 2) {
-            return;
-        }
-        View[] pages = pager.getViewPages();
-        if (pages == null || pages.length < 2 || pages[1] == null) {
-            return;
-        }
-        final int current = pager.getCurrentPosition();
-        final int next = pager.getNextPosition();
-        if (next == current || next < 0 || next >= tabStrip.getTabsCount()) {
-            return;
-        }
-        final float p = pager.getPositionAnimated();
-        final float frac = Utilities.clamp(Math.abs(p - current) / Math.abs(next - current), 1f, 0f);
-        tabStrip.selectTabWithId(next, frac);
     }
 
     /** The media header's pinned state, upstream's {@code sharedMediaLayout.setPinnedToTop}. */

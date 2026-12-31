@@ -7,6 +7,7 @@ import androidx.core.view.DisplayCutoutCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.filters.SdkSuppress
+import io.github.baba983.nativedo.messagecenter.MessageCenterFragment
 import io.github.baba983.nativedo.topic.TopicFragment
 import io.github.baba983.nativedo.topic.TopicListFragment
 import org.junit.Assert.*
@@ -16,6 +17,9 @@ import org.telegram.messenger.NotificationCenter
 import org.telegram.messenger.SharedConfig
 import org.telegram.ui.ActionBar.Theme
 import org.telegram.ui.Components.ChatActivityEnterView
+import org.telegram.ui.Components.FragmentSearchField
+import org.telegram.ui.Components.ScrollSlidingTextTabStrip
+import org.telegram.ui.Components.ViewPagerFixed
 import org.telegram.ui.DialogsActivity
 import org.telegram.ui.MainTabsLayout
 import org.telegram.utils.glass.source.GlassSourceColor
@@ -30,6 +34,46 @@ internal class ShellWindowTest : ShellFixture() {
     private fun openTopic() {
         scenario.onActivity { it.present(TopicFragment.forTopic(1L, "Topic")) }
         await("topic") { page is TopicFragment }
+    }
+
+    @Test
+    fun reopeningSearchDuringCloseKeepsItsHeader() {
+        home()
+        scenario.onActivity {
+            val feed = it.page as TopicListFragment
+            val field = views(feed.fragmentView).filterIsInstance<FragmentSearchField>().single().editText
+            assertTrue(field.performClick())
+            val background = feed.actionBar.backgroundColor
+            assertNotEquals(0, background)
+            assertFalse(feed.onBackPressed(true))
+            assertTrue(field.performClick())
+            assertEquals(background, feed.actionBar.backgroundColor)
+            assertFalse(feed.onBackPressed(true))
+        }
+        await("feed header") { page.actionBar.backgroundColor == 0 }
+    }
+
+    @Test
+    fun messageTabFollowsThePageThroughRapidTaps() {
+        home()
+        tapTab(1)
+        await("messages") { page is MessageCenterFragment }
+        scenario.onActivity {
+            val tree = views(it.page.fragmentView)
+            val strip = tree.filterIsInstance<ScrollSlidingTextTabStrip>().first()
+            val pager = tree.filterIsInstance<ViewPagerFixed>().first()
+            assertTrue(strip.tabsContainer.getChildAt(2).performClick())
+            if (pager.isManualScrolling) {
+                assertTrue(strip.tabsContainer.getChildAt(1).performClick())
+                assertEquals(2, pager.nextPosition)
+            }
+            assertEquals(pager.currentPosition, strip.currentTabId)
+        }
+        await("chat page and highlight") {
+            val tree = views(page.fragmentView)
+            tree.filterIsInstance<ViewPagerFixed>().first().currentPosition == 2 &&
+                tree.filterIsInstance<ScrollSlidingTextTabStrip>().first().currentTabId == 2
+        }
     }
 
     @Test
