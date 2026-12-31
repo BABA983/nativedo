@@ -59,6 +59,7 @@ import java.util.Locale;
 import io.github.baba983.nativedo.app.NativeDo;
 import io.github.baba983.nativedo.app.NativeDoActivity;
 import io.github.baba983.nativedo.app.NativeDoMainTabsActivity;
+import io.github.baba983.nativedo.app.SiteLinks;
 import io.github.baba983.nativedo.auth.LoginWebViewFragment;
 import io.github.baba983.nativedo.core.di.AppContainer;
 import io.github.baba983.nativedo.core.network.DohSettings;
@@ -1254,7 +1255,7 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
         if (getParentActivity() == null || container == null) {
             return;
         }
-        Browser.openUrl(getParentActivity(), container.getBaseUrl() + path.substring(1));
+        SiteLinks.openWebPage(getParentActivity(), container.getBaseUrl() + path.substring(1));
     }
 
     /**

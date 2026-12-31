@@ -63,6 +63,8 @@ class DiscoverySite(TabSite):
             if method == 'DELETE':
                 self.bookmarks = [row for row in self.bookmarks if row['id'] != 42]
             data = {'success': 'OK'}
+        elif url.path == '/leaderboard':
+            data = '<title>Leaderboard</title><p>1. Alice</p>'
         elif url.path == '/user-badges/baba.json':
             data = load('user-badges')
         elif url.path == '/user_actions.json':
@@ -96,9 +98,10 @@ class DiscoverySite(TabSite):
         self.requests.append(f'{method} {request.path}')
         if method != 'GET':
             self.writes.append((method, url.path, parse_qs(body, keep_blank_values=True)))
-        payload = json.dumps(data).encode()
+        page = url.path == '/leaderboard'
+        payload = (data if page else json.dumps(data)).encode()
         request.send_response(status)
-        request.send_header('Content-Type', 'application/json')
+        request.send_header('Content-Type', 'text/html' if page else 'application/json')
         request.send_header('Content-Length', str(len(payload)))
         request.end_headers()
         try:
@@ -326,6 +329,17 @@ def preferences(device, site):
     device.wait_words('Topic 103')
     if site.last_topic() != 103 or site.count(r'GET /t/0\b'):
         raise FlowError('invalid debug jump or wrong topic')
+    device.key('4')
+    device.tap(device.wait_words('搜索设置'))
+    device.wait_words('返回')
+    device.type('排行榜')
+    device.wait_part('设置 > 站点页面')
+    device.tap(device.wait_words('排行榜'))
+    device.wait_words('搜索设置')
+    if site.count('GET /leaderboard'):
+        raise FlowError('locating the leaderboard opened it without confirmation')
+    device.tap(device.wait_words('排行榜'))
+    wait_for('leaderboard opened in the browser', lambda: site.count('GET /leaderboard'), 10)
 
 
 if __name__ == '__main__':
