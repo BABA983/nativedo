@@ -19,6 +19,7 @@ import io.github.baba983.nativedo.core.media.VoiceRecorder
 import io.github.baba983.nativedo.core.media.VoiceRecording
 import io.github.baba983.nativedo.core.model.Tag
 import io.github.baba983.nativedo.core.session.SessionSnapshot
+import io.github.baba983.nativedo.feature.topic.data.TopicReplyDraft
 import io.github.baba983.nativedo.feature.topic.data.TopicReplyDraftKey
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
 import java.io.File
@@ -219,6 +220,58 @@ class ComposerPlatformTest {
             message.visibleDialog?.isShowing == true && composer.fieldText.toString() == "private draft"
         }
         assertFalse("posts.json" in site.requestPaths)
+    }
+
+    @Test fun sendingWhileAnEditLoadsKeepsTheReplyTargetAndTheNextThought() {
+        val key = TopicReplyDraftKey(site.baseUrl, "baba", 101)
+        container.topicReplyDraftStore.save(key, TopicReplyDraft("reply only", 1))
+        val gate = CountDownLatch(1)
+        lateinit var original: String
+        site.serveSinglePost(101) {
+            it.put("can_edit", true)
+            original = JSONObject(it.toString()).put("raw", "original").toString()
+        }
+        site.serveResponse("posts/1001.json") {
+            gate.await(8, TimeUnit.SECONDS)
+            MockResponse().setBody(original)
+        }
+        site.serveFixture("posts.json", "post-enqueued.json")
+        try {
+            openComposer { TopicFragment.forTopic(101, "Composer").editing(1001) }
+            await("editing original requested") { "posts/1001.json" in site.requestPaths }
+            main {
+                composer.sendMessage()
+                gate.countDown()
+                composer.setFieldText("next thought")
+            }
+            await("only the next thought remains") {
+                "posts.json" in site.requestPaths && composer.fieldText.toString() == "next thought" &&
+                    container.topicReplyDraftStore.load(key) == TopicReplyDraft("next thought")
+            }
+            assertEquals("reply only", form("posts.json")["raw"])
+            assertEquals("1", form("posts.json")["reply_to_post_number"])
+            assertFalse(site.recordedRequests.any { it.startsWith("PUT /posts/") })
+        } finally {
+            gate.countDown()
+        }
+    }
+
+    @Test fun returningToAnEarlierComposerKeepsTheNewerPagesDraft() {
+        val key = TopicReplyDraftKey(site.baseUrl, "baba", 101)
+        openReply()
+        await("first page shown") { !topic.parentLayout.isTransitionAnimationInProgress }
+        main { composer.setFieldText("first") }
+        val next = main { TopicFragment.forTopic(101, "Again").also { activity!!.present(it) } }
+        await("second page shown") { next.isLastFragment && !next.parentLayout.isTransitionAnimationInProgress }
+        main {
+            val field = next.fragmentView.allViews.filterIsInstance<ChatActivityEnterView>().single()
+            field.setFieldText("first and second")
+            next.finishFragment(false)
+        }
+        await("newer draft restored on return") {
+            !topic.isPaused && composer.fieldText.toString() == "first and second" &&
+                container.topicReplyDraftStore.load(key).raw == "first and second"
+        }
     }
 
     @Test fun aLateRefusalRestoresTheSentTextBeforeTheNextThought() {

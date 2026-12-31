@@ -568,7 +568,7 @@ public class TopicFragment extends BaseFragment
     private final List<TopicReplyDraft> sendingReplies = new ArrayList<>();
     /** The reply text the field last held, which outlives both an edit and the field itself. */
     private String typedReply = "";
-    /** What this screen last stored, so an answer after it left never overwrites a newer draft. */
+    /** Last reply read or written here, including any sends still awaiting an answer. */
     private TopicReplyDraft storedReply;
     /** True while an edit write is in flight, so a second press is refused: one press, one write. */
     private boolean sendingEdit;
@@ -1574,11 +1574,21 @@ public class TopicFragment extends BaseFragment
 
             @Override
             public boolean sendMessage() {
-                if (picks.isActive() || uploadingAttachment) return false;
+                if (composer != this || picks.isActive() || uploadingAttachment) return false;
                 if (editFloor < 0) return super.sendMessage();
                 // Keyboard send and the checkmark must not clear the field like a new reply.
                 sendEdit(fieldText().trim());
                 return false;
+            }
+
+            @Override
+            protected boolean sendMessageInternal(boolean notify, int date, int repeat, long stars, boolean confirm) {
+                if (composer != this || editFloor >= 0 || picks.isActive() || uploadingAttachment) return false;
+                boolean dialog = super.sendMessageInternal(notify, date, repeat, stars, confirm);
+                // No outgoing Telegram bubble will start the transition. Flush the field and
+                // delegate now, before a pending edit read or a target change can take the field.
+                startMessageTransition();
+                return dialog;
             }
 
             @Override
@@ -3852,6 +3862,10 @@ public class TopicFragment extends BaseFragment
     @Override
     public void onResume() {
         super.onResume();
+        if (!inPreviewMode && composer != null && storedReply != null && replyDraftChanged()) {
+            loadDraft();
+            fallbackFieldPanel();
+        }
         if (wallpaperView != null) wallpaperView.onResume();
         if (previewMenu != null && previewMenu.getParent() instanceof View host) {
             // Consume taps in the gap beside the menu before they reach the live feed underneath.
@@ -6411,10 +6425,23 @@ public class TopicFragment extends BaseFragment
                 container == null ? "" : container.getBaseUrl(), username, topicId, rootScope);
     }
 
+    private boolean replyDraftChanged() {
+        return !container.getTopicReplyDraftStore().load(draftKey()).equals(storedReply);
+    }
+
     /** Puts back what the reader left: the text and, if they were answering a floor, the target. */
     private void loadDraft() {
         if (container == null || composer == null) {
             return;
+        }
+        TopicReplyDraft current = container.getTopicReplyDraftStore().load(draftKey());
+        if (!current.equals(storedReply)) {
+            // Another instance took over the whole draft. Its text may already include our sends.
+            sendingReplies.clear();
+            storedReply = current;
+            typedReply = current.getRaw();
+            if (editFloor >= 0) editReplyBackup = current;
+            else replyToPostNumber = current.getReplyToPostNumber();
         }
         if (editFloor >= 0) {
             // The rebuilt field is still the edit's; the reply waits behind it.
@@ -6425,22 +6452,8 @@ public class TopicFragment extends BaseFragment
             return;
         }
         // A rebuilt view takes back only what was in the field: a reply on its way is not in it.
-        TopicReplyDraft draft = sendingReplies.isEmpty()
-                ? container.getTopicReplyDraftStore().load(draftKey())
-                : new TopicReplyDraft(typedReply, replyToPostNumber);
-        // Only what the reader actually stored. A discussion page does not pre-set its root floor as
-        // the target, so no reply strip is opened by default (upstream's own discussion composer
-        // shows none either); the root floor is chosen at send time instead.
-        replyToPostNumber = draft.getReplyToPostNumber();
-        if (!draft.getRaw().isEmpty()) {
-            restoringDraft = true;
-            try {
-                composer.setFieldText(draft.getRaw());
-            } finally {
-                restoringDraft = false;
-            }
-            updateComposerActions();
-        }
+        setFieldTextSilently(typedReply);
+        updateComposerActions();
     }
 
     /**
@@ -6458,6 +6471,13 @@ public class TopicFragment extends BaseFragment
                 storeEditDraft(fieldText());
             }
             return;
+        }
+        if (storedReply == null) return;
+        if (replyDraftChanged()) {
+            // A covered screen must not save a stale field on pause or teardown. The active
+            // reader can still type after a previous page's send cleared the shared draft.
+            if (isPaused() || !isLastFragment() || fieldText().equals(typedReply)) return;
+            sendingReplies.clear();
         }
         typedReply = fieldText();
         storeReplyDraft();
@@ -6490,8 +6510,9 @@ public class TopicFragment extends BaseFragment
                 target = sent.getReplyToPostNumber();
             }
         }
-        storedReply = new TopicReplyDraft(raw, target);
-        container.getTopicReplyDraftStore().save(draftKey(), storedReply);
+        container.getTopicReplyDraftStore().save(draftKey(), new TopicReplyDraft(raw, target));
+        // Persistence removes an untargeted whitespace-only draft.
+        storedReply = container.getTopicReplyDraftStore().load(draftKey());
     }
 
     private static String joinReplies(String first, String second) {
@@ -6728,12 +6749,8 @@ public class TopicFragment extends BaseFragment
      * already holds the text; it is only rewritten if no later screen has stored something else.
      */
     private void settleReply(TopicReplyDraft sent, boolean refused) {
-        boolean gone = composer == null;
-        if (gone && !container.getTopicReplyDraftStore().load(draftKey()).equals(storedReply)) {
-            sendingReplies.remove(sent);
-            return;
-        }
-        sendingReplies.remove(sent);
+        // Equal text can be sent again after returning. Only settle this particular press.
+        if (!sendingReplies.removeIf(reply -> reply == sent) || replyDraftChanged()) return;
         if (refused) {
             typedReply = joinReplies(sent.getRaw(), typedReply);
             if (editReplyBackup != null) {
@@ -6778,6 +6795,11 @@ public class TopicFragment extends BaseFragment
     }
 
     private void showReplyError(Throwable error) {
+        // BaseFragment drops dialogs during the opening transition. Defer only the prompt.
+        if (isLastFragment() && parentLayout.isTransitionAnimationInProgress()) {
+            whenFullyVisible(() -> showError("回复失败", error));
+            return;
+        }
         showError("回复失败", error);
     }
 
@@ -7701,13 +7723,11 @@ public class TopicFragment extends BaseFragment
 
         @Override
         public void onMessageSend(CharSequence message, boolean notify, int scheduleDate, int scheduleRepeatPeriod, long payStars) {
+            if (composerDelegate != this || editFloor >= 0) return;
             String raw = DiscourseComposerMarkdown.raw(message).trim();
             if (!raw.isEmpty()) {
-                if (editFloor >= 0) {
-                    // The field is the post being edited, not a reply: this press sends an edit.
-                    sendEdit(raw);
-                    return;
-                }
+                // Explicit edits go through sendMessage directly. A reply supersedes an edit GET.
+                editGeneration++;
                 Integer target = replyToPostNumber;
                 if (target == null && threadMode && threadParentFloor > 0) {
                     // An ordinary answer on a discussion page answers its root floor. The target is
