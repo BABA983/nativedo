@@ -39,6 +39,7 @@ public class StorageFragment extends UniversalFragment {
     private static final String[] LABELS = {"图片与视频", "文件", "其他缓存"};
     private static final int ROW_APPLY = 5;
     private static final int ROW_PREVIEWS = 7;
+    static final int ROW_LIMIT = 8;
 
     /** The chart's segments, in the rows' order; upstream draws the last one ("other") first. */
     private static final int[] CHART_COLORS = {
@@ -219,7 +220,7 @@ public class StorageFragment extends UniversalFragment {
         items.add(UItem.asShadow("打开后，用移动网络或按流量计费的网络时，图片先显示预览，点开图片再下载原图。附件在任何网络下都要点按才下载。"));
         items.add(UItem.asHeader("保留时间"));
         items.add(UItem.asCustom(keepSlider));
-        items.add(UItem.asHeader("缓存上限"));
+        items.add(UItem.asHeader(ROW_LIMIT, "缓存上限"));
         items.add(UItem.asCustom(limitSlider));
         boolean changed = StorageJanitor.KEEP_DAYS[keepSlider.getSelectedIndex()] != StorageJanitor.keepDays(context)
                 || StorageJanitor.LIMIT_MB[limitSlider.getSelectedIndex()] != StorageJanitor.limitMb(context);

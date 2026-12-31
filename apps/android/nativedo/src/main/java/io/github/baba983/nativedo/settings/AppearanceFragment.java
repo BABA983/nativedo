@@ -61,7 +61,8 @@ public class AppearanceFragment extends UniversalFragment {
 
     private static final int ROW_NIGHT = 1;
     private static final int ROW_PHOTO = 2;
-    private static final int ROW_QUICK_REACTION = 3;
+    static final int ROW_QUICK_REACTION = 3;
+    static final int ROW_BACKGROUND = 5;
     private static final int ROW_BROWSE = 4;
     /** ThemeActivity's own text-size range. */
     private static final int MIN_FONT_SIZE = 12;
@@ -204,7 +205,7 @@ public class AppearanceFragment extends UniversalFragment {
         items.add(UItem.asCustom(dayNightCell, LayoutHelper.WRAP_CONTENT));
         items.add(UItem.asButton(ROW_BROWSE, R.drawable.msg_colors, "浏览主题"));
         items.add(UItem.asShadow("长按主题可指定日间或夜间切换时使用的主题。"));
-        items.add(UItem.asHeader("聊天背景"));
+        items.add(UItem.asHeader(ROW_BACKGROUND, "聊天背景"));
         items.add(UItem.asCustom(backgroundsScroll, 88));
         items.add(UItem.asButton(ROW_PHOTO, "从相册选择图片", isPhotoBackground() ? "使用中" : null));
         items.add(UItem.asShadow("背景只保存在本机，跟随当前主题。"));

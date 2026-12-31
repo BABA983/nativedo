@@ -46,14 +46,17 @@ import org.telegram.ui.Components.SizeNotifierFrameLayout;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.UniversalAdapter;
+import org.telegram.ui.Components.UniversalFragment;
 import org.telegram.ui.Components.UniversalRecyclerView;
 import org.telegram.ui.DialogsActivity;
 import org.telegram.ui.LiteModeSettingsActivity;
 import org.telegram.ui.ProfileActivity.SearchAdapter.SearchResult;
 import org.telegram.ui.SettingsActivity.SettingCell;
+import org.telegram.ui.SettingsActivity.SuggestionCell;
 import org.telegram.utils.glass.BaseFragmentSimpleGlass;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.Locale;
 
 import io.github.baba983.nativedo.app.NativeDo;
@@ -167,6 +170,9 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
     private FrameLayout contentView;
     private UniversalRecyclerView listView;
     private ActionBarMenuItem searchItem;
+    private String restoreQuery;
+    private android.os.Parcelable restoreResults;
+    private SessionUiState dismissedSuggestion;
     /** Upstream's fading band under the header, made from the fragment's own glass factory. */
     private View actionBarFadeView;
     private FrameLayout topView;
@@ -352,7 +358,7 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
                     // A delayed tap on a recycled result must never fall through to the underlying action.
                     if (view instanceof SettingsSearchCell) {
                         if (item.object instanceof SearchResult) selectResult((SearchResult) item.object);
-                    } else if (!(item.object instanceof SearchResult)) {
+                    } else if (!simpleActionBar.isSearchFieldVisible() && !(item.object instanceof SearchResult)) {
                         onClick(item);
                     }
                 },
@@ -422,6 +428,13 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
                 themeObserver, org.telegram.messenger.NotificationCenter.needSetDayNightTheme);
         observeSession();
         viewsAlive = true;
+        if (restoreQuery != null && searchItem != null) {
+            simpleActionBar.openSearchField(false, false);
+            simpleActionBar.setSearchFieldText(restoreQuery);
+            if (restoreResults != null) listView.layoutManager.onRestoreInstanceState(restoreResults);
+            restoreResults = null;
+            restoreQuery = null;
+        }
         return contentView;
     }
 
@@ -476,6 +489,10 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
      */
     @Override
     public void clearViews() {
+        if (searchItem != null && simpleActionBar.isSearchFieldVisible()) {
+            restoreQuery = simpleActionBar.getSearchField().getText().toString();
+            restoreResults = listView.layoutManager.onSaveInstanceState();
+        }
         viewsAlive = false;
         updateCheck = null;
         searchItem = null;
@@ -537,6 +554,7 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
         }
         authenticated = state instanceof AppSessionState.Authenticated;
         accountStateUi = SessionUi.stateFor(state);
+        if (dismissedSuggestion != accountStateUi) dismissedSuggestion = null;
         username = snapshot != null && snapshot.getUsername() != null ? snapshot.getUsername() : "";
         displayName = snapshot != null && snapshot.getDisplayName() != null ? snapshot.getDisplayName() : "";
         avatarTemplate = snapshot != null && snapshot.getAvatarTemplate() != null ? snapshot.getAvatarTemplate() : "";
@@ -885,20 +903,43 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
         if (simpleActionBar.isSearchFieldVisible()) {
             items.add(UItem.asSpace(ActionBar.getCurrentActionBarHeight()));
             String query = simpleActionBar.getSearchField().getText().toString().trim().toLowerCase(Locale.ROOT);
-            if (!query.isEmpty()) {
-                ArrayList<UItem> rows = new ArrayList<>();
-                fillSettingsRows(rows, context);
-                addSearchResults(items, rows, query);
-                return;
-            }
-        } else {
-            items.add(UItem.asCustomShadow(topView, HEADER_HEIGHT_DP));
+            ArrayList<UItem> rows = new ArrayList<>();
+            fillSettingsRows(rows, context);
+            addSearchResults(items, rows, query);
+            return;
         }
+        items.add(UItem.asCustomShadow(topView, HEADER_HEIGHT_DP));
+        addSessionSuggestion(items);
         fillSettingsRows(items, context);
         if (debugTools != null && debugTools.isAvailable()) {
             debugTools.fillItems(items);
         }
         items.add(UItem.asCustomShadow(versionView));
+    }
+
+    private void addSessionSuggestion(ArrayList<UItem> items) {
+        SessionUiState state = accountStateUi;
+        if (state == null || state == dismissedSuggestion) return;
+        String message, action;
+        switch (state) {
+            case Challenge -> { message = "完成站点验证后可继续使用当前账号。"; action = "打开验证页"; }
+            case Expired -> { message = "请重新登录以恢复账号功能。"; action = "重新登录"; }
+            case Retry -> { message = "请检查网络连接后重试。"; action = "重试"; }
+            default -> { return; }
+        }
+        items.add(SuggestionCell.Factory.of(shortStateLabel(state), message, "稍后", v -> {
+            if (!viewsAlive || state != accountStateUi || simpleActionBar.isSearchFieldVisible()) return;
+            dismissedSuggestion = state;
+            listView.adapter.update(true);
+        }, action, v -> {
+            if (!viewsAlive || state != accountStateUi || simpleActionBar.isSearchFieldVisible()) return;
+            if (state == SessionUiState.Retry) {
+                io.github.baba983.nativedo.auth.SessionStarter.INSTANCE.start(container, ignored -> kotlin.Unit.INSTANCE);
+            } else {
+                openSessionWebView(state == SessionUiState.Challenge);
+            }
+        }));
+        items.add(UItem.asShadow(null));
     }
 
     private void fillSettingsRows(ArrayList<UItem> items, Context context) {
@@ -1007,32 +1048,82 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
         items.add(UItem.asShadow(null));
     }
 
-    // Project the current rows, not a second catalogue: account and DoH visibility can change
-    // while the reader is typing. Only the static result data and cell factory come from ProfileActivity;
-    // the factory binds setTextAndValueAndIcon without constructing Telegram's account/FAQ adapter.
+    // Project live account and DoH rows, adding child destinations only under visible parents.
+    // The cell binds SearchResult without constructing Telegram's account/FAQ adapter.
     private void addSearchResults(ArrayList<UItem> items, ArrayList<UItem> rows, String query) {
         String section = "";
-        int start = items.size();
+        LinkedHashMap<Integer, SearchResult> results = new LinkedHashMap<>();
         for (UItem row : rows) {
             if (row.viewType == UniversalAdapter.VIEW_TYPE_HEADER) {
                 section = row.text.toString();
             } else if (row.id > 0 && row.text != null && row.enabled) {
                 String title = row.text.toString();
-                if (!title.toLowerCase(Locale.ROOT).contains(query) && !section.contains(query)
-                        && (row.subtext == null || !row.subtext.toString().toLowerCase(Locale.ROOT).contains(query))) {
-                    continue;
-                }
                 int icon = row.iconResId != 0 ? row.iconResId : org.telegram.messenger.R.drawable.settings_chat;
                 Runnable open = switch (row.id) {
                     case ROW_THEME, ROW_POWER, ROW_PRIVACY, ROW_NOTIFICATIONS, ROW_STORAGE,
                             ROW_DEVICES, ROW_BROWSER_SETTINGS, ROW_DIAGNOSTICS -> () -> onClick(row);
                     default -> null;
                 };
-                SearchResult result = new SearchResult(row.id, title, null, "设置", section, icon, open);
-                items.add(SettingsSearchCell.Factory.of(title, result));
+                if (title.toLowerCase(Locale.ROOT).contains(query) || section.contains(query)
+                        || (row.subtext != null && row.subtext.toString().toLowerCase(Locale.ROOT).contains(query))) {
+                    results.put(row.id, new SearchResult(row.id, title, null, "设置", section, icon, open));
+                }
+                // Negative GUIDs are stable across pages whose local row IDs overlap.
+                switch (row.id) {
+                    case ROW_BROWSER_SETTINGS -> {
+                        addChild(results, query, row, -2, "添加域名例外", BrowserSettingsFragment::new, BrowserSettingsFragment.ADD);
+                        if (LinkOpenSettings.INSTANCE.isInApp(getContext())) {
+                            addChild(results, query, row, -1, "搜索引擎", BrowserSettingsFragment::new, BrowserSettingsFragment.SEARCH);
+                            addChild(results, query, row, -3, "阅读时使用衬线字体", BrowserSettingsFragment::new, BrowserSettingsFragment.SERIF);
+                        }
+                    }
+                    case ROW_STORAGE -> addChild(results, query, row, -4, "缓存上限", StorageFragment::new, StorageFragment.ROW_LIMIT);
+                    case ROW_THEME -> {
+                        addChild(results, query, row, -5, "聊天背景", AppearanceFragment::new, AppearanceFragment.ROW_BACKGROUND);
+                        addChild(results, query, row, -6, "双击反应", AppearanceFragment::new, AppearanceFragment.ROW_QUICK_REACTION);
+                    }
+                }
             }
         }
-        if (items.size() == start) items.add(UItem.asShadow("未找到相关设置"));
+        if (query.isEmpty()) {
+            var recent = RecentSettings.visible(history().getString("recent", ""), results);
+            if (recent.isEmpty()) {
+                items.add(UItem.asShadow("输入关键词搜索设置"));
+                return;
+            }
+            items.add(UItem.asGraySection("最近访问", "清除", v -> {
+                history().edit().remove("recent").apply();
+                if (viewsAlive) listView.adapter.update(false);
+            }));
+            for (SearchResult result : recent) items.add(SettingsSearchCell.Factory.of(result.searchTitle, result));
+        } else {
+            for (SearchResult result : results.values()) {
+                items.add(SettingsSearchCell.Factory.of(AndroidUtilities.highlightText(result.searchTitle, query, resourceProvider), result));
+            }
+            if (results.isEmpty()) items.add(UItem.asShadow("未找到相关设置"));
+        }
+    }
+
+    private static android.content.SharedPreferences history() {
+        return ApplicationLoader.applicationContext.getSharedPreferences("settings_search", Context.MODE_PRIVATE);
+    }
+
+    private void addChild(LinkedHashMap<Integer, SearchResult> results, String query, UItem parent, int guid,
+                          String title, java.util.function.Supplier<UniversalFragment> create, int id) {
+        String page = parent.text.toString();
+        if (!title.contains(query) && !page.contains(query)) return;
+        results.put(guid, new SearchResult(guid, title, null, "设置", page, parent.iconResId, () -> {
+            UniversalFragment destination = create.get();
+            destination.whenFullyVisible(() -> locate(destination.listView, id));
+            presentFragment(destination);
+        }));
+    }
+
+    private static void locate(UniversalRecyclerView list, int id) {
+        int position = list.findPositionByItemId(id);
+        if (position < 0) return;
+        list.layoutManager.scrollToPositionWithOffset(position, ActionBar.getCurrentActionBarHeight());
+        androidx.core.view.OneShotPreDrawListener.add(list, () -> list.highlightRow(() -> list.findPositionByItemId(id)));
     }
 
     @Override
@@ -1056,8 +1147,10 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
 
     private void selectResult(SearchResult result) {
         if (!viewsAlive || !simpleActionBar.isSearchFieldVisible()) return;
+        var prefs = history();
+        prefs.edit().putString("recent", RecentSettings.visit(prefs.getString("recent", ""), result.guid)).apply();
         if (result.openRunnable != null) {
-            result.open(getParentLayout());
+            result.openRunnable.run();
             return;
         }
         // Switches, logout, web links and other actions require a separate, deliberate tap.
@@ -1066,8 +1159,7 @@ public class SettingsFragment extends BaseFragment implements NativeDoMainTabsAc
         if (position < 0) return;
         UItem row = listView.adapter.getItem(position);
         if (!TextUtils.equals(row.text, result.searchTitle)) return;
-        listView.layoutManager.scrollToPositionWithOffset(position, ActionBar.getCurrentActionBarHeight());
-        listView.highlightRow(() -> listView.findPositionByItemId(result.guid));
+        locate(listView, result.guid);
     }
 
     private void fillNetworkItems(ArrayList<UItem> items, Context context) {

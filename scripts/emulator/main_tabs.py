@@ -186,6 +186,37 @@ def settings(device):
     wait_for("avatar back at the top", has_avatar, 5)
 
 
+def nested_settings(device):
+    for query, result, path, page in (
+        ("引擎", "搜索引擎", "浏览器设置", "浏览器设置"),
+        ("域名", "添加域名例外", "浏览器设置", "浏览器设置"),
+        ("衬线", "阅读时使用衬线字体", "浏览器设置", "浏览器设置"),
+        ("上限", "缓存上限", "存储使用", "存储使用"),
+        ("背景", "聊天背景", "主题", "外观"),
+        ("双击", "双击反应", "主题", "外观"),
+    ):
+        device.tap(device.wait_words("搜索设置"))
+        device.wait_words("最近访问")  # The preceding settings flow located sign-out.
+        device.type(query)
+        device.wait_words("设置 > " + path)
+        device.tap(device.wait_words(result))
+        device.wait_words(page)
+        target = device.wait_words(result)
+        if query == "衬线" and (target.get("checkable") != "true" or target.get("checked") != "false"):
+            raise FlowError("locating serif text changed the default switch")
+        device.key("4")
+        device.wait_words(query)
+        device.wait_words("设置 > " + path)
+        device.key("4")
+    device.tap(device.wait_words("搜索设置"))
+    device.wait_words("最近访问")
+    device.wait_words("双击反应")
+    device.tap(device.wait_words("清除"))
+    device.wait_words("输入关键词搜索设置")
+    device.key("4")
+    device.wait_words("搜索设置")
+
+
 def messages(device, site):
     tab(device, "消息")
     # A swipe on the notification itself marks it read instead of changing pages.
@@ -244,6 +275,8 @@ if __name__ == "__main__":
             home(device, site)
             profile(device, site)
             settings(device)
+            if phase == "cold":
+                nested_settings(device)
             messages(device, site)
             check(observe())
             print(f"{phase} pass complete", flush=True)
