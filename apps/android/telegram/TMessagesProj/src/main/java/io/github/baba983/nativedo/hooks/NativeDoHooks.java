@@ -74,6 +74,21 @@ public final class NativeDoHooks {
         nativeDoApp = value;
     }
 
+    /** Keep the session header and animation, stopping before Telegram's account controls. */
+    public interface SessionDetails extends org.telegram.ui.SessionBottomSheet.Callback {
+        void bind(org.telegram.ui.SessionBottomSheet sheet, android.widget.LinearLayout rows, android.widget.TextView time);
+
+        @Override
+        default void onSessionTerminated(org.telegram.tgnet.TLRPC.TL_authorization session) {}
+    }
+
+    public static boolean bindSessionDetails(org.telegram.ui.SessionBottomSheet sheet,
+            org.telegram.ui.SessionBottomSheet.Callback callback, android.widget.LinearLayout rows, android.widget.TextView time) {
+        if (!(callback instanceof SessionDetails)) return false;
+        ((SessionDetails) callback).bind(sheet, rows, time);
+        return true;
+    }
+
     /**
      * This app's player for the site's audio, standing where upstream's own controller does: what
      * asks {@code MediaController} for the playing message - the player strip, the video viewer -

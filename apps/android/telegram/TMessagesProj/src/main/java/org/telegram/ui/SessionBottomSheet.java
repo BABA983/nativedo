@@ -108,6 +108,7 @@ public class SessionBottomSheet extends BottomSheet {
         }
         nameView.setText(stringBuilder);
         setAnimation(session, imageView);
+        if (io.github.baba983.nativedo.hooks.NativeDoHooks.bindSessionDetails(this, callback, linearLayout, timeView)) return;
 
         ItemView applicationItemView = new ItemView(context, false);
         stringBuilder = new StringBuilder();
