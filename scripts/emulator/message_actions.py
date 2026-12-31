@@ -102,6 +102,21 @@ def paired_actions(device: Device, package: str) -> dict:
     def panel():
         return find("搜索表情", "Search")
 
+    # The left gutter above the avatar selects the message, the avatar itself opens its menu.
+    row = wait_for("message before gutter hold", lambda: device.find_part(TEXT, package=package), 10)
+    _, top, _, bottom = bounds(row)
+    if package == PACKAGE:
+        y = str(bottom - 46)
+        adb("shell", "input", "swipe", "52", y, "52", y, "920")
+        device.wait_words("查看主页", seconds=5)
+        device.key("4")
+        wait_for("avatar menu dismissed", lambda: find("查看主页") is None, 5)
+    y = str(top + 24)
+    adb("shell", "input", "swipe", "9", y, "9", y, "920")
+    wait_for("left gutter selection", lambda: find("1 Selected", "已选 1 条"), 5)
+    device.key("4")
+    wait_for("left gutter selection cleared", lambda: find("1 Selected", "已选 1 条") is None, 5)
+
     device.tap(wait_for("emoji button", lambda: find("站点表情", "Emoji, stickers, and GIFs"), 10))
     wait_for("emoji panel", panel, 10)
     time.sleep(0.7)  # Let the panel finish moving the message before tapping it.

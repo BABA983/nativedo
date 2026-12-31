@@ -117,9 +117,17 @@ public final class MessageSelection {
                     || (!isActive() && !canPress(cell))) return false;
             MessageObject message = cell.getMessageObject();
             if (message == null || row.apply(position) != message) return false;
-            // The cell owns links and avatars. Extend the first hold only into the right gutter.
-            if (!isActive() && !cell.isInsideBackground(x, y)
-                    && (message.isSendError() || x <= cell.getBackgroundDrawableRight())) return false;
+            if (!isActive() && !cell.isInsideBackground(x, y)) {
+                if (message.isSendError()) return false;
+                // A pinned run's tail can draw its avatar over another cell's left gutter.
+                for (int i = 0; i < list.getChildCount(); i++) {
+                    if (!(list.getChildAt(i) instanceof ChatMessageCell owner)) continue;
+                    var avatar = owner.getAvatarImage();
+                    if (avatar != null && avatar.getVisible() && avatar.isInsideImage(
+                            x + cell.getX() - owner.getSlidingOffsetX() - owner.getCheckBoxTranslation(),
+                            y + cell.getY())) return false;
+                }
+            }
             if (message.isSendError()) {
                 if (isActive()) return false;
                 cell.getDelegate().didLongPress(cell, x, y);
