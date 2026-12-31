@@ -16,8 +16,10 @@ import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalRecyclerView;
+import org.telegram.ui.SessionBottomSheet;
 
 import io.github.baba983.nativedo.core.model.LoginDevice;
+import io.github.baba983.nativedo.hooks.NativeDoHooks;
 
 /**
  * A linux.do login drawn by upstream's own {@link SessionCell}, the row Telegram's Devices page
@@ -47,38 +49,33 @@ final class LoginDeviceCell {
         return auth;
     }
 
-    // SessionBottomSheet always exposes calls or secret chats and writes those changes to
-    // Telegram. Its detail row is private, so use the public settings cells in a BottomSheet.
     static void showDetails(PreferencesFragment host, LoginDevice device) {
         Context context = host.getParentActivity();
         if (context == null) return;
-        ScrollView scroll = new ScrollView(context);
-        LinearLayout rows = new LinearLayout(context);
-        rows.setOrientation(LinearLayout.VERTICAL);
-        scroll.addView(rows);
-        addDetail(rows, device.getBrowser(), "浏览器");
-        addDetail(rows, device.getDevice(), "设备");
-        addDetail(rows, device.getOs(), "操作系统");
-        addDetail(rows, device.getLocation(), "大致位置");
-        if (device.getSeenAt() > 0) {
-            addDetail(rows, LocaleController.formatDateTime(device.getSeenAt(), true), "上次活动");
-        }
-        BottomSheet sheet = new BottomSheet.Builder(context, false, host.getResourceProvider())
-                .setTitle(device.getCurrent() ? "当前设备" : "登录设备", true)
-                .setCustomView(scroll).create();
-        if (!device.getCurrent()) {
-            BottomSheet.BottomSheetCell revoke = new BottomSheet.BottomSheetCell(context, 0, host.getResourceProvider());
-            revoke.setTextAndIcon("退出这台设备", R.drawable.msg_leave);
-            int red = Theme.getColor(Theme.key_text_RedBold, host.getResourceProvider());
-            revoke.setTextColor(red);
-            revoke.setIconColor(red);
-            revoke.setOnClickListener(view -> {
-                sheet.dismiss();
-                host.confirmRevoke(device);
-            });
-            rows.addView(revoke);
-        }
-        host.showDialog(sheet);
+        NativeDoHooks.SessionDetails details = (sheet, rows, time) -> {
+            String status = device.getCurrent() ? "当前设备" : "登录设备";
+            if (device.getSeenAt() > 0) status += " · 上次活动 " + LocaleController.formatDateTime(device.getSeenAt(), true);
+            time.setText(status);
+            addDetail(rows, device.getDevice(), "设备");
+            addDetail(rows, device.getOs(), "操作系统");
+            addDetail(rows, device.getLocation(), "大致位置");
+            if (!device.getCurrent()) {
+                BottomSheet.BottomSheetCell revoke = new BottomSheet.BottomSheetCell(context, 0, host.getResourceProvider());
+                revoke.setTextAndIcon("退出这台设备", R.drawable.msg_leave);
+                int red = Theme.getColor(Theme.key_text_RedBold, host.getResourceProvider());
+                revoke.setTextColor(red);
+                revoke.setIconColor(red);
+                revoke.setOnClickListener(view -> {
+                    sheet.dismiss();
+                    host.confirmRevoke(device);
+                });
+                rows.addView(revoke);
+            }
+            ScrollView scroll = new ScrollView(context);
+            scroll.addView(rows);
+            sheet.setCustomView(scroll);
+        };
+        host.showDialog(new SessionBottomSheet(host, asAuthorization(device), device.getCurrent(), details));
     }
 
     private static void addDetail(LinearLayout rows, String value, String label) {

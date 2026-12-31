@@ -8,6 +8,9 @@ import okhttp3.mockwebserver.MockResponse
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.telegram.ui.ActionBar.AlertDialog
+import org.telegram.ui.ActionBar.BottomSheet
+import org.telegram.ui.Components.Switch
+import org.telegram.ui.SessionBottomSheet
 
 internal class LoginDevicesTest : ShellFixture() {
     @Test fun firstRefusalOnlyRestoresTheFirstDevice() {
@@ -28,10 +31,19 @@ internal class LoginDevicesTest : ShellFixture() {
             (0 until adapter.itemCount).mapNotNull { adapter.getItem(it)?.`object` as? LoginDevice }
         }
         await("three devices") { devices().size == 3 }
+        scenario.onActivity {
+            LoginDeviceCell.showDetails(screen, devices().single { it.current })
+            val sheet = screen.visibleDialog as SessionBottomSheet
+            check(views(sheet.containerView).none { it is Switch || it is BottomSheet.BottomSheetCell })
+            sheet.dismiss()
+        }
         try {
             for (id in listOf(7002L, 7003L)) {
                 scenario.onActivity {
-                    screen.confirmRevoke(devices().single { it.id == id })
+                    LoginDeviceCell.showDetails(screen, devices().single { it.id == id })
+                    val sheet = screen.visibleDialog as SessionBottomSheet
+                    check(views(sheet.containerView).none { it is Switch })
+                    views(sheet.containerView).filterIsInstance<BottomSheet.BottomSheetCell>().single().performClick()
                     (screen.visibleDialog as AlertDialog).getButton(-1).performClick()
                 }
                 await("request for $id") {

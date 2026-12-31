@@ -4,8 +4,10 @@ import android.content.Context;
 import android.view.View;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BottomSheet;
+import org.telegram.ui.ActionBar.SimpleActionBarDoneButton;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.CacheControlActivity.ClearCacheButton;
 import org.telegram.ui.Cells.CheckBoxCell;
@@ -37,7 +39,7 @@ public class StorageFragment extends UniversalFragment {
 
     private static final int[] GROUPS = {StorageLoader.IMAGES, StorageLoader.DOCUMENTS, StorageLoader.OTHER};
     private static final String[] LABELS = {"图片与视频", "文件", "其他缓存"};
-    private static final int ROW_APPLY = 5;
+    private static final int APPLY = 5;
     private static final int ROW_PREVIEWS = 7;
     static final int ROW_LIMIT = 8;
 
@@ -55,6 +57,7 @@ public class StorageFragment extends UniversalFragment {
 
     private CacheChart chart;
     private ClearCacheButton clearButton;
+    private SimpleActionBarDoneButton applyButton;
     private SlideChooseView keepSlider, limitSlider;
     private StorageSizes sizes;
     private int selected = StorageLoader.ALL;
@@ -125,6 +128,15 @@ public class StorageFragment extends UniversalFragment {
         keepSlider = slider(context, StorageJanitor.KEEP_DAYS, true);
         limitSlider = slider(context, StorageJanitor.LIMIT_MB, false);
         super.createView(context);
+        applyButton = simpleActionBar.createDoneButton(APPLY, "应用");
+        applyButton.setContentDescription("应用自动清理设置");
+        simpleActionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
+            @Override
+            public void onItemClick(int id) {
+                if (id == -1) finishFragment();
+                else if (id == APPLY) confirmLimits();
+            }
+        });
         org.telegram.ui.ActionBar.ThemeBind.backgroundColor(simpleActionBar, Theme.key_windowBackgroundGray, getResourceProvider());
         listView.setSections();
         listView.setSectionsDrawBackground(true);
@@ -222,10 +234,16 @@ public class StorageFragment extends UniversalFragment {
         items.add(UItem.asCustom(keepSlider));
         items.add(UItem.asHeader(ROW_LIMIT, "缓存上限"));
         items.add(UItem.asCustom(limitSlider));
+        items.add(UItem.asShadow("超过保留时间的缓存，以及总量超出上限时最早的缓存，会在打开应用时自动删除，需要时再重新下载。"));
+        updateApplyButton();
+    }
+
+    private void updateApplyButton() {
+        Context context = getContext();
+        if (applyButton == null || context == null) return;
         boolean changed = StorageJanitor.KEEP_DAYS[keepSlider.getSelectedIndex()] != StorageJanitor.keepDays(context)
                 || StorageJanitor.LIMIT_MB[limitSlider.getSelectedIndex()] != StorageJanitor.limitMb(context);
-        items.add(UItem.asButton(ROW_APPLY, "应用自动清理设置").setEnabled(changed && !clearing && !measuring));
-        items.add(UItem.asShadow("超过保留时间的缓存，以及总量超出上限时最早的缓存，会在打开应用时自动删除，需要时再重新下载。"));
+        applyButton.setActive(changed && !clearing && !measuring, applyButton.isLaidOut());
     }
 
     private static String keepText(int days) {
@@ -255,13 +273,13 @@ public class StorageFragment extends UniversalFragment {
         }
         SlideChooseView slider = new SlideChooseView(context, getResourceProvider());
         slider.setOptions(selected, labels);
-        slider.setCallback(index -> notifyRowsChanged());
+        slider.setCallback(index -> updateApplyButton());
         return slider;
     }
 
     private void confirmLimits() {
         Context context = getParentActivity();
-        if (context == null || measuring) return;
+        if (context == null || measuring || clearing || isFinished || !applyButton.isActive() || getVisibleDialog() != null) return;
         int days = StorageJanitor.KEEP_DAYS[keepSlider.getSelectedIndex()];
         int limit = StorageJanitor.LIMIT_MB[limitSlider.getSelectedIndex()];
         showConfirmation(new AlertDialog.Builder(context, getResourceProvider())
@@ -290,8 +308,6 @@ public class StorageFragment extends UniversalFragment {
             if (measuring) return;
             selected ^= item.id;
             updateSelection(true);
-        } else if (item.id == ROW_APPLY) {
-            confirmLimits();
         } else if (item.id == ROW_PREVIEWS) {
             MediaDataSettings.setPreviewsOnMobile(getContext(), !MediaDataSettings.previewsOnMobile(getContext()));
             notifyRowsChanged();

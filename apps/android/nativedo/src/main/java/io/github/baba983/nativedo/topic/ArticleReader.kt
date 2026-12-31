@@ -49,6 +49,7 @@ import org.telegram.ui.ActionBar.AlertDialog
 import org.telegram.ui.ActionBar.BaseFragment
 import org.telegram.ui.ActionBar.BottomSheet
 import org.telegram.ui.ActionBar.Theme
+import org.telegram.ui.ArticleViewer
 import org.telegram.ui.Cells.ChatMessageCell
 import org.telegram.ui.Cells.TextSelectionHelper
 import org.telegram.ui.Components.AnimatedTextView
@@ -287,8 +288,6 @@ class ArticleReader private constructor(
                 start()
             }
         }
-        // ArticleViewer's header needs no account or WebView. Keep navigation local, including
-        // the two right-hand buttons: the browser menu would expose unrelated web actions.
         header = object : WebActionBar(context, resourceProvider) {
             private var restoreSelection: (() -> Unit)? = null
 
@@ -332,10 +331,7 @@ class ArticleReader private constructor(
             }
             forwardButton.setImageResource(R.drawable.msg_list)
             forwardButton.contentDescription = "目录"
-            menuButton.setImageResource(R.drawable.msg_search)
-            menuButton.contentDescription = "在文章中查找"
             menuButton.visibility = if (find == null) View.GONE else View.VISIBLE
-            menuButton.setOnClickListener { showSearch(true, RowsAdapter.animationsEnabled()) }
             searchEditText.hint = "在文章中查找"
             searchEditText.setOnEditorActionListener { _, action, _ ->
                 if (action != EditorInfo.IME_ACTION_SEARCH) return@setOnEditorActionListener false
@@ -411,13 +407,14 @@ class ArticleReader private constructor(
             contents.visibility = View.VISIBLE
         }
         val sizeBar = SeekBarView(context, resourceProvider)
-        val value = TextView(context).apply {
+        fun sizeValue() = TextView(context).apply {
             gravity = Gravity.CENTER
             textSize = 16f
             setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteValueText))
             text = size.toString()
         }
-        fun syncThumb() = sizeBar.setProgress((size - MIN_SIZE).toFloat() / STEPS)
+        val value = sizeValue()
+        fun syncThumb(bar: SeekBarView = sizeBar) = bar.setProgress((size - MIN_SIZE).toFloat() / STEPS)
         fun resize(target: Int) {
             val next = target.coerceIn(MIN_SIZE, MAX_SIZE)
             if (size == next) return
@@ -427,23 +424,59 @@ class ArticleReader private constructor(
             closeContents()
             article.requestLayout()
         }
-        sizeBar.setReportChanges(true)
-        sizeBar.setSeparatorsCount(STEPS + 1)
-        sizeBar.setDelegate(object : SeekBarView.SeekBarViewDelegate {
-            override fun onSeekBarDrag(stop: Boolean, progress: Float) {
-                resize(MIN_SIZE + (progress * STEPS).roundToInt())
-                if (stop) syncThumb()
+        fun configure(row: LinearLayout, bar: SeekBarView, label: TextView) {
+            fun change(target: Int, stop: Boolean) {
+                resize(target)
+                label.text = size.toString()
+                if (bar !== sizeBar) syncThumb()
+                if (stop) syncThumb(bar)
             }
-            override fun getContentDescription() = "字号 $size"
-            override fun getStepsCount() = STEPS
-        })
-        sizeBar.addOnLayoutChangeListener { _, l, _, r, _, oldL, _, oldR, _ ->
-            if (r - l != oldR - oldL) syncThumb()
+            bar.setReportChanges(true)
+            bar.setSeparatorsCount(STEPS + 1)
+            bar.setDelegate(object : SeekBarView.SeekBarViewDelegate {
+                override fun onSeekBarDrag(stop: Boolean, progress: Float) {
+                    change(MIN_SIZE + (progress * STEPS).roundToInt(), stop)
+                }
+                override fun getContentDescription() = "字号 $size"
+                override fun getStepsCount() = STEPS
+            })
+            bar.addOnLayoutChangeListener { _, l, _, r, _, oldL, _, oldR, _ ->
+                if (r - l != oldR - oldL) syncThumb(bar)
+            }
+            row.button("A−", "缩小字号") { change(size - 2, true) }
+            row.addView(bar, LinearLayout.LayoutParams(0, dp(48f), 2f))
+            row.addView(label, dp(28f), dp(48f))
+            row.button("A+", "放大字号") { change(size + 2, true) }
         }
-        tools.button("A−", "缩小字号") { resize(size - 2); syncThumb() }
-        tools.addView(sizeBar, LinearLayout.LayoutParams(0, -1, 2f))
-        tools.addView(value, dp(28f), -1)
-        tools.button("A+", "放大字号") { resize(size + 2); syncThumb() }
+        configure(tools, sizeBar, value)
+        fragments?.let { page ->
+            header.setMenuType(ArticleViewer.PageLayout.TYPE_ARTICLE)
+            header.setMenuListener { id ->
+                val activity = parentActivity ?: return@setMenuListener
+                if (isFinished || isPaused || !isLastFragment) return@setMenuListener
+                when (id) {
+                    WebActionBar.search_item -> header.showSearch(true, RowsAdapter.animationsEnabled())
+                    WebActionBar.open_item -> {
+                        val view = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(page.address))
+                        // NativeDo itself handles /t/ links. Only offer other apps here.
+                        activity.startActivity(Intent.createChooser(view, null)
+                            .putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(activity.componentName)))
+                    }
+                    WebActionBar.share_item -> {
+                        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, page.address)
+                        activity.startActivity(Intent.createChooser(send, "分享链接"))
+                    }
+                    WebActionBar.settings_item -> {
+                        closeContents()
+                        showTools(true, animated = false)
+                        val row = LinearLayout(activity)
+                        configure(row, SeekBarView(activity, resourceProvider), sizeValue())
+                        showDialog(BottomSheet.Builder(activity, false, resourceProvider).setTitle("字号")
+                            .setCustomView(row).create())
+                    }
+                }
+            }
+        }
         for ((label, action) in actions) if (action != null) footer.button(label) {
             if (finishFragment(false)) action.run()
         }

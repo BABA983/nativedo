@@ -2,13 +2,48 @@ package io.github.baba983.nativedo.settings
 
 import android.content.ContextWrapper
 import android.system.Os
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.baba983.nativedo.app.ShellFixture
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.telegram.messenger.AutoDeleteMediaTask
+import org.telegram.ui.ActionBar.AlertDialog
+import org.telegram.ui.Components.SlideChooseView
 import java.io.File
+
+internal class StorageLimitsTest : ShellFixture() {
+    @Test fun changingLimitsNeedsOneConfirmationAndCancelKeepsSavedValues() {
+        launch()
+        await("home") { "latest.json" in site.requestPaths }
+        val screen = StorageFragment()
+        scenario.onActivity { it.present(screen) }
+        await("storage") { page === screen }
+        val saved = StorageJanitor.keepDays(context)
+        fun applyButton() = checkNotNull(screen.simpleActionBar).doneButton
+        scenario.onActivity {
+            val adapter = screen.listView.adapter
+            val slider = (0 until adapter.itemCount).mapNotNull { adapter.getItem(it)?.view as? SlideChooseView }.first()
+            assertFalse(applyButton().isActive)
+            val forward = slider.selectedIndex == 0
+            slider.performAccessibilityAction(if (forward) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD, null)
+        }
+        await("measurement finished with pending limits") { applyButton().isActive }
+        scenario.onActivity {
+            val apply = applyButton()
+            apply.performClick()
+            val confirmation = screen.visibleDialog as AlertDialog
+            apply.performClick()
+            check(screen.visibleDialog === confirmation)
+            confirmation.getButton(-2).performClick()
+            assertEquals(saved, StorageJanitor.keepDays(context))
+            assertTrue(apply.isActive)
+        }
+    }
+}
 
 class StorageTest {
     @Test fun sweepSkipsDraftsLinksAndBusyUploadsAndCountsOnlyDeletedBytes() {
