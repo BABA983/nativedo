@@ -239,6 +239,33 @@ def reply_options(device):
     go_home(device)
 
 
+def long_reply_quote(device, site):
+    topic = SHORT_TOPIC + 13
+    lines = [f"第{i:03}段 ❤️ 中文" for i in range(1, 81)]
+    site.floors(topic)[3]["cooked"] = "".join(f"<p>{line}</p>" for line in lines)
+    open_topic(device, topic)
+    device.wait_part(lines[0])
+    time.sleep(0.7)
+    left, top, right, bottom = bounds(device.wait_part(lines[0]))
+    y = str((top + bottom) // 2)
+    adb("shell", "input", "swipe", str(left + (right - left) // 2), y, str(left + 40), y, "410")
+    device.wait_words("取消回复")
+    time.sleep(0.7)
+    _, top, _, bottom = bounds(device.wait_words("取消回复"))
+    device.tap_at((left + right) // 2, (top + bottom) // 2)
+    device.tap(device.wait_words("选段引用"))
+    device.wait_words("引用选中部分")
+    time.sleep(0.8)
+    device.shot("long-reply-selection")
+    device.tap(device.wait_words("引用选中部分"))
+    device.wait_part("[/quote]")
+    text = device.field().get("text")
+    body = text.split("\n")[1:-3]
+    if not 2 <= len(body) < len(lines) // 2 or body != lines[-len(body):]:
+        raise FlowError("initial quote did not preserve the visible final paragraphs")
+    go_home(device)
+
+
 def late_refusal(device, site):
     topic = SHORT_TOPIC + 11
     open_topic(device, topic)
@@ -278,6 +305,7 @@ def main():
         pickers(device, site)
         mentions_and_editor(device, site)
         reply_options(device)
+        long_reply_quote(device, site)
         draft(device, site, SHORT_TOPIC)
         late_refusal(device, site)
         new_post(device, site, True)
