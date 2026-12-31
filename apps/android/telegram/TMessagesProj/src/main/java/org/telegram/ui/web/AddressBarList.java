@@ -1097,6 +1097,7 @@ public class AddressBarList extends FrameLayout {
         public boolean endReached;
         private boolean attached;
         public void attach() {
+            if (io.github.baba983.nativedo.hooks.NativeDoHooks.nativeDoApp()) return;
             if (attached) return;
             attached = true;
             NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.mediaDidLoad);
@@ -1107,6 +1108,7 @@ public class AddressBarList extends FrameLayout {
         }
 
         public void detach() {
+            if (io.github.baba983.nativedo.hooks.NativeDoHooks.nativeDoApp()) return;
             if (!attached) return;
             attached = false;
             NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.mediaDidLoad);
@@ -1126,6 +1128,7 @@ public class AddressBarList extends FrameLayout {
 
         private boolean loading;
         public void load() {
+            if (io.github.baba983.nativedo.hooks.NativeDoHooks.nativeDoApp()) return;
             if (loading || endReached) return;
             loading = true;
             final long selfId = UserConfig.getInstance(currentAccount).getClientUserId();
