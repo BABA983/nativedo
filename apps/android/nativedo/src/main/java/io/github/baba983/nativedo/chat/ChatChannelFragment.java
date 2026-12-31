@@ -674,13 +674,14 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
         avatarContainer.setGlassMode();
         avatarContainer.setClipChildren(false);
         avatarContainer.setActionBar(actionBar);
+        if (inPreviewMode) avatarContainer.setOccupyStatusBar(false);
         avatarContainer.getTitleTextView().setScrollNonFitText(true);
         bindCapsule(channelTitle, null);
         actionBar.setChatAvatarContainer(avatarContainer);
         actionBar.addView(avatarContainer, 0, org.telegram.ui.Components.LayoutHelper.createFrame(
                 org.telegram.ui.Components.LayoutHelper.WRAP_CONTENT,
                 org.telegram.ui.Components.LayoutHelper.MATCH_PARENT,
-                Gravity.TOP | Gravity.LEFT, 52, 0, 52, 0));
+                Gravity.TOP | Gravity.LEFT, inPreviewMode ? 0 : 52, 0, 52, 0));
         actionBar.createMenu().bringToFront();
         actionBar.setupGlass(
                 glassHost.getFactory(),
@@ -864,6 +865,10 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
         listView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
         actionBar.setBackButtonDrawable(new org.telegram.ui.ActionBar.BackDrawable(false));
         actionBar.createMenu().setVisibility(View.VISIBLE);
+        avatarContainer.setOccupyStatusBar(true);
+        avatarContainer.setLayoutParams(LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.MATCH_PARENT,
+                Gravity.TOP | Gravity.LEFT, 52, 0, 52, 0));
+        updatePendingVisibility();
         if (lastSessionState instanceof AppSessionState.Authenticated) {
             setDraftOwner(draftKey());
             restoreDraft();
@@ -1203,7 +1208,7 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
         }
         ChatChannel bound = channel;
         avatarContainer.setOnClickListener(view -> {
-            if (channel != bound || isFinished || isPaused() || picks.isActive() || selection.isInSelectionMode()) return;
+            if (channel != bound || inPreviewMode || isFinished || isPaused() || picks.isActive() || selection.isInSelectionMode()) return;
             presentFragment(ProfileFragment.forUserFromAvatar(
                     peer.getUsername(), name, avatarContainer.getAvatarImageView(), contentView));
         });
@@ -1916,7 +1921,7 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
     /** The way down is offered wherever the newest message is not in front of the reader. */
     private void updatePendingVisibility() {
         if (pendingButtons != null) {
-            pendingButtons.showButton(PAGE_DOWN, !picks.isActive() && !selection.isInSelectionMode()
+            pendingButtons.showButton(PAGE_DOWN, !inPreviewMode && !picks.isActive() && !selection.isInSelectionMode()
                     && stateUi == null && !chatMessages.isEmpty()
                     && (pendingCount > 0 || returnToMessageId != null || canLoadMoreFuture || !isAtBottom()), true);
         }

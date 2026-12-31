@@ -9,7 +9,6 @@ import androidx.recyclerview.widget.ItemTouchHelper;
 import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
-import org.telegram.ui.ActionBar.ActionBarPopupWindow.ActionBarPopupWindowLayout;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.Cells.DialogCell;
 import org.telegram.ui.Components.ItemOptions;
@@ -18,19 +17,20 @@ import org.telegram.ui.Components.RecyclerListView;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 
+import io.github.baba983.nativedo.app.NativeDoMainTabsActivity;
 import io.github.baba983.nativedo.chat.ChatChannelFragment;
+import io.github.baba983.nativedo.messagecenter.MessageCenterFragment;
 
 /** DialogsActivity's long press and non-destructive edge swipe share one gesture owner. */
-public final class MessageRowGestures extends ItemTouchHelper.SimpleCallback implements RecyclerListView.OnItemLongClickListenerExtended {
+public final class MessageRowGestures extends ItemTouchHelper.SimpleCallback {
     public interface Press {
         boolean show(DialogCell cell, int position, boolean avatar, MessageRowGestures gestures);
     }
 
     private final RecyclerListView list;
     private final BaseFragment owner;
-    private final Press press;
+    private final RowLongPress hold;
     private final ItemTouchHelper helper = new ItemTouchHelper(this);
-    private BaseFragment passive;
     private View row;
     private RecyclerView.ViewHolder sliding;
     private Runnable commit;
@@ -57,28 +57,21 @@ public final class MessageRowGestures extends ItemTouchHelper.SimpleCallback imp
         super(0, 0);
         this.list = list;
         this.owner = owner;
-        this.press = press;
-        list.setOnItemLongClickListener(this);
+        hold = new RowLongPress(owner) {
+            @Override protected boolean onHold(View view, int position, boolean avatar) {
+                if (!(view instanceof DialogCell cell) || sliding != null || view.getTranslationX() != 0
+                        || owner.isPaused()) return false;
+                row = null;
+                commit = null;
+                return press.show(cell, position, avatar, MessageRowGestures.this);
+            }
+        };
+        list.setOnItemLongClickListener(hold);
         helper.attachToRecyclerView(list);
-    }
-
-    @Override public boolean onItemClick(View view, int position, float x, float y) {
-        if (!(view instanceof DialogCell cell) || sliding != null || view.getTranslationX() != 0
-                || owner.getParentActivity() == null || owner.getParentLayout() == null || owner.isPaused()
-                || owner.getParentLayout().isInPreviewMode() || list.getChildAdapterPosition(view) != position) return false;
-        row = null;
-        commit = null;
-        boolean avatar = (x != 0 || y != 0) && !AndroidUtilities.isTablet() && cell.isPointInsideAvatar(x, y);
-        return press.show(cell, position, avatar, this);
     }
 
     public boolean show(DialogCell cell, BaseFragment target, Consumer<ItemOptions> fill) {
         boolean preview = target instanceof TopicFragment || target instanceof ChatChannelFragment;
-        if (preview && AndroidUtilities.displaySize.x > AndroidUtilities.displaySize.y) {
-            if (!owner.presentFragmentAsPreview(target)) return false;
-            passive = target;
-            return true;
-        }
         ItemOptions options = ItemOptions.makeOptions(owner, cell, false, false, preview)
                 .setScrimViewBackground(list.getClipBackground(cell));
         fill.accept(options);
@@ -87,23 +80,12 @@ public final class MessageRowGestures extends ItemTouchHelper.SimpleCallback imp
             options.show();
             return true;
         }
-        options.setOnDismiss(target::finishPreviewFragment);
-        ActionBarPopupWindowLayout menu = (ActionBarPopupWindowLayout) options.getLayout();
-        if (target instanceof TopicFragment topic) topic.previewMenu = menu;
-        else ((ChatChannelFragment) target).setPreviewMenu(menu);
-        owner.getParentLayout().setHighlightActionButtons(true);
-        if (owner.presentFragmentAsPreviewWithMenu(target, menu)) return true;
-        owner.getParentLayout().setHighlightActionButtons(false);
+        BaseFragment page = owner.getParentLayout().getLastFragment();
+        if (page instanceof NativeDoMainTabsActivity tabs) page = tabs.getCurrentVisibleFragment();
+        if (page instanceof MessageCenterFragment center) center.preparePreviewBlur();
+        if (hold.present(target, options)) return true;
+        if (page instanceof MessageCenterFragment center) center.finishPreviewTransition(true);
         return false;
-    }
-
-    @Override public void onMove(float dx, float dy) {
-        if (passive != null && passive.getParentLayout() != null) passive.movePreviewFragment(dy);
-    }
-
-    @Override public void onLongClickRelease() {
-        if (passive != null && passive.isInPreviewMode()) passive.finishPreviewFragment();
-        passive = null;
     }
 
     private void beforeDispatch(MotionEvent event, BiFunction<View, Integer, Runnable> swipe) {

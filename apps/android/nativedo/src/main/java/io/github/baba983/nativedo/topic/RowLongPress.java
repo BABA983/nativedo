@@ -19,6 +19,7 @@ import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RecyclerListView;
 
 import io.github.baba983.nativedo.app.NativeDoMainTabsActivity;
+import io.github.baba983.nativedo.chat.ChatChannelFragment;
 import io.github.baba983.nativedo.profile.ProfileFragment;
 
 /** DialogsActivity's avatar hold: only a landscape card follows the finger and closes on release. */
@@ -53,6 +54,7 @@ public abstract class RowLongPress implements RecyclerListView.OnItemLongClickLi
         options.setOnDismiss(card::finishPreviewFragment);
         var menu = (ActionBarPopupWindowLayout) options.getLayout();
         if (card instanceof TopicFragment topic) topic.previewMenu = menu;
+        if (card instanceof ChatChannelFragment chat) chat.setPreviewMenu(menu);
         if (card instanceof ProfileFragment profile) profile.setPreviewMenu(menu);
         host.getParentLayout().setHighlightActionButtons(true);
         if (host.presentFragmentAsPreviewWithMenu(card, menu)) return true;

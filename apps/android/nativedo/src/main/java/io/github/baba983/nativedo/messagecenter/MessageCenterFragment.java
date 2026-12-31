@@ -37,6 +37,7 @@ import io.github.baba983.nativedo.core.messagebus.NotificationUnreadCounts;
 import io.github.baba983.nativedo.chat.PublicChannelsFragment;
 import io.github.baba983.nativedo.messages.PrivateMessagesFragment;
 import io.github.baba983.nativedo.notifications.NotificationsFragment;
+import io.github.baba983.nativedo.topic.RowLongPress;
 
 /** One message entry; upstream's fragment pager owns the three existing screens' lifecycle. */
 public class MessageCenterFragment extends ViewPagerActivity implements NativeDoMainTabsActivity.TabPage {
@@ -220,9 +221,41 @@ public class MessageCenterFragment extends ViewPagerActivity implements NativeDo
         refreshCurrentPage();
     }
 
+    private RowLongPress.Blur previewBlur;
+
+    public void preparePreviewBlur() {
+        if (previewBlur != null) return;
+        previewBlur = new RowLongPress.Blur();
+        previewBlur.capture(this);
+    }
+
+    @Override
+    public void onTransitionAnimationProgress(boolean isOpen, float progress) {
+        super.onTransitionAnimationProgress(isOpen, progress);
+        if (previewBlur != null) previewBlur.setAlpha(isOpen ? 1f - progress : progress);
+    }
+
+    @Override
+    public void onTransitionAnimationEnd(boolean isOpen, boolean backward) {
+        super.onTransitionAnimationEnd(isOpen, backward);
+        finishPreviewTransition(isOpen);
+    }
+
+    @Override
+    public void finishPreviewTransition(boolean isOpen) {
+        if (previewBlur == null) return;
+        if (isOpen) {
+            previewBlur.clear();
+            previewBlur = null;
+        } else {
+            previewBlur.setAlpha(1f);
+        }
+    }
+
     @Override
     public void onBecomeFullyHidden() {
         super.onBecomeFullyHidden();
+        finishPreviewTransition(true);
         inFront = false;
         freshPages.clear();
     }
@@ -333,6 +366,7 @@ public class MessageCenterFragment extends ViewPagerActivity implements NativeDo
 
     @Override
     public void onFragmentDestroy() {
+        finishPreviewTransition(true);
         if (countsObserver != null) {
             countsObserver.close();
             countsObserver = null;
