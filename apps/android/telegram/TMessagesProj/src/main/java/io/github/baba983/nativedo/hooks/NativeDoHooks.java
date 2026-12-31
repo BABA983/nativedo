@@ -2182,6 +2182,17 @@ public final class NativeDoHooks {
         info.setVisibleToUser(!deleting);
     }
 
+    public interface AccentRowHost {
+        void bindAccentRow(java.util.function.Function<android.view.ViewGroup, android.view.View> create,
+                java.util.function.Consumer<android.view.View> animateCheck);
+    }
+
+    public static void accentRow(org.telegram.ui.ThemeActivity activity,
+            java.util.function.Function<android.view.ViewGroup, android.view.View> create,
+            java.util.function.Consumer<android.view.View> animateCheck) {
+        if (activity instanceof AccentRowHost) ((AccentRowHost) activity).bindAccentRow(create, animateCheck);
+    }
+
     private NativeDoHooks() {
     }
 }

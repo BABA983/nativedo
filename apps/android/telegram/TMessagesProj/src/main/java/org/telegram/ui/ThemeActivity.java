@@ -567,6 +567,7 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
         super();
         currentType = type;
         updateRows(true);
+        io.github.baba983.nativedo.hooks.NativeDoHooks.accentRow(this, parent -> new ListAdapter(parent.getContext()).onCreateViewHolder(parent, ListAdapter.TYPE_THEME_ACCENT_LIST).itemView, view -> ((InnerAccentView) view).updateCheckedState(true));
     }
 
     private boolean setBubbleRadius(int size, boolean layout) {
