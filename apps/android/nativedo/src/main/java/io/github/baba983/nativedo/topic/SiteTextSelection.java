@@ -76,8 +76,12 @@ public class SiteTextSelection extends TextSelectionHelper.ChatListTextSelection
         // Leave room for the lower handle when scrolled, and for the floating Quote
         // action above a clipped post. A fully visible preview keeps the whole text.
         if (!preview || bottom < rich.getHeight()) bottom -= AndroidUtilities.dp(24);
-        int toolbar = AndroidUtilities.dp(56);
-        if (preview && top > 0 && bottom - top > 2 * toolbar) top += toolbar;
+        if (preview && top > 0) {
+            // Reopening adds Update and Add below the preview. Leave room for both rows
+            // without changing a restored selection or consuming the whole landscape viewport.
+            int inset = AndroidUtilities.dp(56 + 2 * 48);
+            top += Math.min(inset, Math.max(0, bottom - top) / 2);
+        }
         int start = -1, end = -1;
         for (int i = 0; i < rich.textBlocks.size(); i++) {
             var block = rich.textBlocks.get(i);
