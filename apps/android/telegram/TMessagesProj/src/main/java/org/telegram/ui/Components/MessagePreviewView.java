@@ -945,7 +945,7 @@ public class MessagePreviewView extends FrameLayout {
                                     return;
                                 } else {
                                     messagePreviewParams.quoteStart = 0;
-                                    messagePreviewParams.quoteEnd = NativeDoHooks.initialQuoteEnd(ChatActivity.ReplyQuote.getFullLength(replyMessage), () -> MessagesController.getInstance(currentAccount).config.quoteLengthMax.get());
+                                    if (!NativeDoHooks.initialQuote(messagePreviewParams, getReplyMessageCell(), ChatActivity.ReplyQuote.getFullLength(replyMessage), () -> MessagesController.getInstance(currentAccount).config.quoteLengthMax.get())) return;
                                     messagePreviewParams.quote = ChatActivity.ReplyQuote.from(replyMessage, messagePreviewParams.quoteStart, messagePreviewParams.quoteEnd);
                                     final View cell = getReplyMessageCell();
                                     if (cell instanceof ChatMessageCell) {

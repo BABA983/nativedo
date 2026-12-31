@@ -984,11 +984,15 @@ public final class NativeDoHooks {
         return nativeDoApp ? Integer.MAX_VALUE : telegramLimit.getAsInt();
     }
 
-    public static int initialQuoteEnd(int length, java.util.function.IntSupplier telegramLimit) {
-        return Math.min(length, nativeDoApp ? 1024 : telegramLimit.getAsInt());
+    public static boolean initialQuote(org.telegram.messenger.MessagePreviewParams params, android.view.View cell,
+            int length, java.util.function.IntSupplier telegramLimit) {
+        if (nativeDoApp) return params instanceof ReplyActions && ((ReplyActions) params).initialQuote(cell);
+        params.quoteEnd = Math.min(length, telegramLimit.getAsInt());
+        return true;
     }
 
     public interface ReplyActions {
+        boolean initialQuote(android.view.View cell);
         void copy(int start, int end);
         void bindMenu(org.telegram.ui.ActionBar.ActionBarMenuSubItem jump,
                 org.telegram.ui.ActionBar.ActionBarPopupWindow.ActionBarPopupWindowLayout menu,
