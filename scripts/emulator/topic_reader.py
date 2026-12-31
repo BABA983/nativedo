@@ -186,6 +186,21 @@ def selected_body(device: Device, message: str):
     composer(device, "输入内容")
 
 
+def cancel_selection_share(device: Device, count: int, preview: str):
+    # The action bar has a Share icon too. Tap the text on the bottom button.
+    def button():
+        return next((n for n in device.screen() if n.get("package") == PACKAGE and n.get("text") == "分享"), None)
+
+    share = wait_for("Share above keyboard", button, 5)
+    device.tap(share)
+    wait_for("system share preview", lambda: device.find_part(preview, package="android"), 8)
+    device.key("4")
+    device.wait_words(f"已选 {count} 条", seconds=5)
+    if abs(bounds(wait_for("Share after cancellation", button, 5))[1] - bounds(share)[1]) > 3:
+        raise FlowError("share cancellation moved the selection actions")
+    return share
+
+
 def channel_actions(device: Device):
     device.tap(device.wait_words("站点表情"))
     device.wait_words("搜索表情")
@@ -199,13 +214,13 @@ def channel_actions(device: Device):
     device.hold(rows[-1])
     device.wait_words("已选 1 条", seconds=8)
     device.wait_words("回复", "Reply", seconds=5)
-    device.wait_words("转发", "Forward", seconds=5)
     device.shot("channel-panel-selection")
     device.tap(rows[-2])
     device.wait_words("已选 2 条", seconds=5)
     time.sleep(0.5)
     if device.find("回复", "Reply") is not None:
         raise FlowError("multiple messages cannot have a single reply target")
+    cancel_selection_share(device, 2, "Chat ")
     device.key("4")
     device.wait_words("搜索表情", seconds=5)
     time.sleep(0.5)

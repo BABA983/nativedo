@@ -323,7 +323,8 @@ class DiscourseComposerTools(
     fun onPause() {
         voice?.onPause()
         mentions.onPause()
-        dismissPickers()
+        // The share sheet pauses the screen while selection still owns the panel.
+        if (selectionGuard.visibility != View.VISIBLE) dismissPickers()
     }
 
     fun setSelecting(active: Boolean) {

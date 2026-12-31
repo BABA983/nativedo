@@ -1,9 +1,11 @@
 package io.github.baba983.nativedo.topic;
 
 import android.content.Intent;
+import android.graphics.PorterDuff;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.FrameLayout;
+import android.widget.TextView;
 
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -178,6 +180,17 @@ public final class MessageSelection {
         actions.setClipToPadding(false);
         actions.setVisibility(View.GONE);
         actions.setTotalVisibilityFactor(1f);
+        // Telegram exposes the button, but not its label. This opens Android's share sheet.
+        FrameLayout share = (FrameLayout) actions.getForwardButton();
+        for (int i = 0; i < share.getChildCount(); i++) {
+            if (share.getChildAt(i) instanceof TextView label) {
+                label.setText("分享");
+                var icon = label.getResources().getDrawable(R.drawable.msg_share).mutate();
+                ThemeBind.drawableColorFilter(actions, icon, Theme.key_glass_defaultIcon,
+                        fragment.getResourceProvider(), PorterDuff.Mode.MULTIPLY);
+                label.setCompoundDrawablesWithIntrinsicBounds(icon, null, null, null);
+            }
+        }
         actions.setForwardButtonOnClickListener(v -> onItemClick(MENU_ITEM_SHARE));
         actions.setReplyButtonOnClickListener(reply);
         root.addView(actions, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 106, Gravity.BOTTOM));
@@ -253,12 +266,13 @@ public final class MessageSelection {
             return false;
         }
         String text = textOf.apply(picked).toString();
-        clear();
         if (id == MENU_ITEM_COPY) {
+            clear();
             if (AndroidUtilities.addToClipboard(text)) {
                 BulletinFactory.of(fragment).createCopyBulletin("已复制").show();
             }
         } else if (fragment.getParentActivity() != null && !text.isEmpty()) {
+            // Opening the chooser doesn't mean anything was shared. Keep the selection until Back.
             Intent send = new Intent(Intent.ACTION_SEND);
             send.setType("text/plain");
             send.putExtra(Intent.EXTRA_TEXT, text);

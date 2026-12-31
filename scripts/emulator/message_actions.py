@@ -17,6 +17,7 @@ from composing import WritingSite
 from device import PACKAGE, Device, FlowError, adb, bounds, wait_for
 from fake_site import PORT, SHORT_TOPIC
 from flows import open_topic, sign_in
+from topic_reader import cancel_selection_share
 
 TEXT = "集合地点：图书馆"
 TELEGRAM = "org.telegram.messenger.beta"
@@ -130,8 +131,9 @@ def paired_actions(device: Device, package: str) -> dict:
     time.sleep(0.5)
     device.shot("panel-selection")
     # While picking, the keyboard is visible but disabled for accessibility.
-    forward = wait_for("Forward above keyboard", lambda: find("Forward", "转发"), 5)
-    if bounds(forward)[3] > panel_top:
+    action = (wait_for("Forward above keyboard", lambda: find("Forward", "转发"), 5)
+              if package == TELEGRAM else cancel_selection_share(device, 1, TEXT))
+    if bounds(action)[3] > panel_top:
         raise FlowError("selection actions displaced the emoji panel")
     device.key("4")
     wait_for("Back clears selection", lambda: find("1 Selected", "已选 1 条") is None, 10)
