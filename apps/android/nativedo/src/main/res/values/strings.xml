@@ -253,6 +253,8 @@
     <string name="CopyLink">复制链接</string>
     <string name="LinkCopied">链接已复制</string>
     <string name="TextCopied">文字已复制</string>
+    <string name="Application">设备与系统</string>
+    <string name="Location">大致位置</string>
     <string name="ExactTextCopied">已复制“%s”</string>
     <string name="OpenUrlTitle">打开链接</string>
     <string name="OpenUrlAlert2">要打开 %1$s 吗？</string>

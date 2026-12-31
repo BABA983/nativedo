@@ -276,7 +276,10 @@ def article(d, site):
     wait_for("article search field", d.field, 8)
     d.type("Section")
     d.wait_words("1 / 22 个结果")
-    d.hold(d.wait_part("Section 0 about"))
+    # This paragraph wraps. Hold the highlighted word, not the gap between lines.
+    left, top, right, bottom = bounds(d.wait_part("Section 0 about"))
+    x, y = str(left + (right - left) // 12), str(top + (bottom - top) // 4)
+    adb("shell", "input", "swipe", x, y, x, y, "900")
     d.wait_words("更多选项", seconds=8)
     d.key("BACK")
     d.wait_words("回复")
