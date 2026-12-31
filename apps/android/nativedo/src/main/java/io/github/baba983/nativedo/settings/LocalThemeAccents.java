@@ -9,6 +9,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.ThemeActivity;
+import org.telegram.ui.ThemePreviewActivity;
 
 import java.util.ArrayList;
 import java.util.function.Consumer;
@@ -16,12 +17,12 @@ import java.util.function.Function;
 
 import io.github.baba983.nativedo.hooks.NativeDoHooks;
 
-/** Use only the browser's accent row. Never attach the account-backed browser page. */
+/** Embed the browser's accent row in the main appearance page. */
 final class LocalThemeAccents extends ThemeActivity implements NativeDoHooks.AccentRowHost {
     private Function<ViewGroup, View> createRow;
     private Consumer<View> animateCheck;
     private Theme.ThemeInfo theme;
-    private ArrayList<Integer> localPositions;
+    private ArrayList<Theme.ThemeAccent> localAccents;
     private int selected;
     RecyclerListView row;
 
@@ -36,51 +37,56 @@ final class LocalThemeAccents extends ThemeActivity implements NativeDoHooks.Acc
     }
 
     void refresh(AppearanceFragment host, ViewGroup parent) {
+        if (Theme.getPreviousTheme() != null) return; // The editor may have inserted a temporary copy.
         Theme.ThemeInfo current = Theme.getCurrentTheme();
-        if (theme == current) {
-            if (row == null || selected == current.currentAccentId) return;
+        ArrayList<Theme.ThemeAccent> accents = new ArrayList<>();
+        if (current.hasAccentColors()) accents.addAll(current.themeAccents);
+        NativeDoHooks.localAccents(accents);
+        if (theme == current && accents.equals(localAccents)) {
+            if (row == null) return;
+            if (selected == current.currentAccentId) {
+                // Editing a custom accent changes its colors in place without changing its id.
+                row.getAdapter().notifyDataSetChanged();
+                return;
+            }
             selected = current.currentAccentId;
             for (int i = 0; i < row.getChildCount(); i++) {
                 View child = row.getChildAt(i);
                 child.setSelected(((Theme.ThemeAccent) child.getTag()).id == selected);
                 animateCheck.accept(child);
             }
-            int index = localPositions.indexOf(current.themeAccents.indexOf(current.getAccent(false)));
+            int index = accents.indexOf(current.getAccent(false));
             if (index >= 0) row.smoothScrollToPosition(index);
             return;
         }
         theme = current;
         selected = current.currentAccentId;
         row = null;
-        if (!current.hasAccentColors()) return;
-
-        // Preserve upstream's item creation and binding, excluding the editor tile and cloud accents.
-        ArrayList<Integer> positions = new ArrayList<>();
-        for (int i = 0; i < current.themeAccents.size(); i++) {
-            if (current.themeAccents.get(i).info == null) positions.add(i);
-        }
-        if (positions.isEmpty()) return;
-        localPositions = positions;
+        localAccents = accents;
+        if (accents.isEmpty()) return;
         row = (RecyclerListView) createRow.apply(parent);
         @SuppressWarnings("unchecked") // Telegram's RecyclerView.getAdapter() returns a raw Adapter.
         RecyclerView.Adapter<RecyclerView.ViewHolder> original = row.getAdapter();
         row.setOnItemLongClickListener((RecyclerListView.OnItemLongClickListener) null);
         row.setOnItemClickListener((RecyclerListView.OnItemClickListener) null);
         row.setAdapter(new RecyclerListView.SelectionAdapter() {
-            @Override public int getItemCount() { return positions.size(); }
+            @Override public int getItemCount() { return accents.size(); }
             @Override public boolean isEnabled(RecyclerView.ViewHolder holder) { return true; }
             @Override public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent, int type) {
                 return original.onCreateViewHolder(parent, type);
             }
             @Override public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
-                int index = positions.get(position);
-                original.onBindViewHolder(holder, index);
-                Theme.ThemeAccent accent = current.themeAccents.get(index);
+                original.onBindViewHolder(holder, position);
+                Theme.ThemeAccent accent = accents.get(position);
                 View view = holder.itemView;
                 view.setTag(accent);
                 view.setFocusable(true);
                 view.setOnClickListener(v -> {
-                    if (current == Theme.getCurrentTheme() && current.currentAccentId != accent.id) {
+                    if (current != Theme.getCurrentTheme() || Theme.getPreviousTheme() != null) return;
+                    if (current.currentAccentId == accent.id) {
+                        host.presentFragment(new ThemePreviewActivity(current, false,
+                                ThemePreviewActivity.SCREEN_TYPE_ACCENT_COLOR, accent.id >= 100, false));
+                    } else {
                         Theme.switchThemeWithReveal(current, false, accent.id, v);
                         Theme.turnOffAutoNight(host);
                     }
@@ -89,7 +95,7 @@ final class LocalThemeAccents extends ThemeActivity implements NativeDoHooks.Acc
                 view.setContentDescription("强调色：" + colorName(accent.accentColor) + " " + (position + 1));
             }
         });
-        int index = positions.indexOf(current.themeAccents.indexOf(current.getAccent(false)));
+        int index = accents.indexOf(current.getAccent(false));
         if (index >= 0) row.scrollToPosition(index);
     }
 

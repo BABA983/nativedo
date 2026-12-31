@@ -20,7 +20,7 @@ import org.telegram.messenger.R;
 import org.telegram.messenger.Utilities;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.Cells.TextCell;
-import org.telegram.ui.Cells.ThemeCell;
+import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.Components.RLottieDrawable;
 import org.telegram.ui.DialogsActivity;
 import org.telegram.ui.Components.BulletinFactory;
@@ -42,6 +42,7 @@ import org.telegram.ui.WallpapersListActivity.ColorWallpaper;
 import java.util.ArrayList;
 import java.util.Collections;
 
+import io.github.baba983.nativedo.hooks.NativeDoHooks;
 import io.github.baba983.nativedo.topic.DiscourseReactionPicker;
 
 /**
@@ -50,8 +51,8 @@ import io.github.baba983.nativedo.topic.DiscourseReactionPicker;
  *
  * <p>Upstream's chat-settings page ({@code ThemeActivity} BASIC) is not hosted: its theme picker
  * waits for Telegram's server themes forever, and its other rows (name colour, app icons,
- * stickers, sharing a theme) need a Telegram account. Its wallpaper list and its accent editor's
- * Apply both send Telegram requests, so neither is offered here; the chat background is picked
+ * stickers, sharing a theme) need a Telegram account. The browser and editor use local accents
+ * without Telegram's theme upload or wallpaper catalogue. The chat background is picked
  * from solid colours or the reader's own photos and stored only on the device. Every switch goes through
  * {@code needSetDayNightTheme}, which the shell applies locally; upstream's night-mode page is
  * hosted as it is, since it touches no server.</p>
@@ -126,7 +127,7 @@ public class AppearanceFragment extends UniversalFragment {
                 defaultThemes, customThemes) {
             @Override
             protected void showOptionsForTheme(Theme.ThemeInfo theme) {
-                showThemeOptions(theme);
+                showThemeOptions(AppearanceFragment.this, theme, this);
             }
         };
         themesCell.setDrawDivider(Theme.getCurrentTheme().hasAccentColors());
@@ -138,19 +139,7 @@ public class AppearanceFragment extends UniversalFragment {
         dayNightCell.setOnClickListener(v -> switchDayNight());
         updateDayNight();
         preview = new ThemePreviewMessagesCell(context, parentLayout, 0);
-        // Type 0 normally resolves the reply author from a Telegram account. This sample
-        // has no account, so give the preview local text and an explicit sender instead.
-        for (ChatMessageCell cell : preview.getCells()) {
-            org.telegram.messenger.MessageObject sample = cell.getMessageObject();
-            if (sample.replyMessageObject != null) {
-                sample.customReplyName = "小林";
-                sample.replyMessageObject.applyNewText("早上好！");
-                sample.applyNewText("今天有值得一读的话题吗？");
-            } else {
-                sample.applyNewText("有，我刚收藏了一篇。");
-            }
-            sample.resetLayout();
-        }
+        bindLocalPreview(preview);
         preview.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
 
         accents = new LocalThemeAccents();
@@ -209,7 +198,7 @@ public class AppearanceFragment extends UniversalFragment {
         if (item.id == ROW_NIGHT) {
             presentFragment(new ThemeActivity(ThemeActivity.THEME_TYPE_NIGHT));
         } else if (item.id == ROW_BROWSE) {
-            browseThemes();
+            presentFragment(new ThemeBrowser());
         } else if (item.id == ROW_COLOR) {
             Theme.ThemeInfo theme = Theme.getActiveTheme();
             int accent = theme.currentAccentId;
@@ -346,53 +335,45 @@ public class AppearanceFragment extends UniversalFragment {
         Collections.sort(defaultThemes, (a, b) -> Integer.compare(a.sortIndex, b.sortIndex));
     }
 
-    private void browseThemes() {
-        Context context = getParentActivity();
-        LinearLayout rows = new LinearLayout(context);
-        rows.setOrientation(LinearLayout.VERTICAL);
-        AlertDialog dialog = new AlertDialog.Builder(context).setTitle("浏览主题").setView(rows).create();
-        ArrayList<Theme.ThemeInfo> themes = new ArrayList<>(defaultThemes);
-        themes.addAll(customThemes);
-        for (Theme.ThemeInfo theme : themes) {
-            View row;
-            View.OnClickListener options = v -> {
-                dialog.dismiss();
-                showThemeOptions(theme);
-            };
-            // ThemeCell unboxes a null stroke colour for files without an accent.
-            if (theme.getAccent(false) != null) {
-                ThemeCell cell = new ThemeCell(context, false);
-                cell.setTheme(theme, false);
-                cell.setOnOptionsClick(options);
-                row = cell;
-            } else {
-                TextCell cell = new TextCell(context);
-                cell.setTextAndValue(theme.getName(), theme == Theme.getCurrentTheme() ? "使用中" : "", false);
-                row = cell;
-            }
-            row.setSelected(theme == Theme.getCurrentTheme());
-            row.setBackground(Theme.getSelectorDrawable(false));
-            row.setOnLongClickListener(v -> { options.onClick(v); return true; });
-            row.setOnClickListener(v -> {
-                dialog.dismiss();
-                themesCell.selectTheme(theme, themesCell);
-                themesCell.scrollToCurrentTheme(listView.getWidth(), true);
-            });
-            rows.addView(row);
+    private static final class ThemeBrowser extends ThemeActivity implements NativeDoHooks.LocalThemeBrowser {
+        ThemeBrowser() {
+            super(THEME_TYPE_THEMES_BROWSER);
         }
-        showDialog(dialog);
+
+        @Override public void bindPreview(ThemePreviewMessagesCell preview) {
+            bindLocalPreview(preview);
+        }
+
+        @Override public void showOptions(Theme.ThemeInfo theme, ThemesHorizontalListCell cell) {
+            showThemeOptions(this, theme, cell);
+        }
     }
 
-    private void showThemeOptions(Theme.ThemeInfo theme) {
-        if (getParentActivity() == null) return;
+    private static void bindLocalPreview(ThemePreviewMessagesCell preview) {
+        // Type 0 normally resolves the reply author from a Telegram account.
+        for (ChatMessageCell cell : preview.getCells()) {
+            org.telegram.messenger.MessageObject sample = cell.getMessageObject();
+            if (sample.replyMessageObject != null) {
+                sample.customReplyName = "小林";
+                sample.replyMessageObject.applyNewText("早上好！");
+                sample.applyNewText("今天有值得一读的话题吗？");
+            } else {
+                sample.applyNewText("有，我刚收藏了一篇。");
+            }
+            sample.resetLayout();
+        }
+    }
+
+    private static void showThemeOptions(BaseFragment host, Theme.ThemeInfo theme, ThemesHorizontalListCell cell) {
+        if (host.getParentActivity() == null) return;
         String mode = theme.isDark() ? "夜间" : "日间";
-        showDialog(new AlertDialog.Builder(getParentActivity()).setTitle(theme.getName())
+        host.showDialog(new AlertDialog.Builder(host.getParentActivity()).setTitle(theme.getName())
                 .setItems(new String[]{"应用主题", "设为" + mode + "切换主题"}, (dialog, which) -> {
                     if (which == 0) {
-                        themesCell.selectTheme(theme, themesCell);
-                        themesCell.scrollToCurrentTheme(listView.getWidth(), true);
+                        cell.selectTheme(theme, cell);
+                        cell.scrollToCurrentTheme(cell.getWidth(), true);
                     } else {
-                        getContext().getSharedPreferences("themeconfig", Activity.MODE_PRIVATE).edit()
+                        host.getContext().getSharedPreferences("themeconfig", Activity.MODE_PRIVATE).edit()
                                 .putString(theme.isDark() ? "lastDarkTheme" : "lastDayTheme", theme.getKey()).apply();
                     }
                 }).create());

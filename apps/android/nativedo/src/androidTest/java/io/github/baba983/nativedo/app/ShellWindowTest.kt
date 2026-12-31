@@ -2,12 +2,14 @@ package io.github.baba983.nativedo.app
 
 import android.view.View
 import android.view.ViewGroup
+import android.widget.EditText
 import androidx.core.graphics.Insets
 import androidx.core.view.DisplayCutoutCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.filters.SdkSuppress
 import io.github.baba983.nativedo.messagecenter.MessageCenterFragment
+import io.github.baba983.nativedo.settings.AppearanceFragment
 import io.github.baba983.nativedo.topic.TopicFragment
 import io.github.baba983.nativedo.topic.TopicListFragment
 import org.junit.Assert.*
@@ -15,13 +17,16 @@ import org.junit.Test
 import org.telegram.messenger.LiteMode
 import org.telegram.messenger.NotificationCenter
 import org.telegram.messenger.SharedConfig
+import org.telegram.ui.ActionBar.AlertDialog
 import org.telegram.ui.ActionBar.Theme
 import org.telegram.ui.Components.ChatActivityEnterView
+import org.telegram.ui.Components.ColorPicker
 import org.telegram.ui.Components.FragmentSearchField
 import org.telegram.ui.Components.ScrollSlidingTextTabStrip
 import org.telegram.ui.Components.ViewPagerFixed
 import org.telegram.ui.DialogsActivity
 import org.telegram.ui.MainTabsLayout
+import org.telegram.ui.ThemePreviewActivity
 import org.telegram.utils.glass.source.GlassSourceColor
 import org.telegram.utils.glass.source.GlassSourceRenderNode
 
@@ -101,6 +106,38 @@ internal class ShellWindowTest : ShellFixture() {
                 assertTrue(if (cancel) it.page is TopicFragment else it.page is TopicListFragment)
             }
         }
+    }
+
+    @Test
+    fun selectedAccentPreviewsChangesAndDiscardRestoresTheOriginal() {
+        home()
+        val theme = Theme.getCurrentTheme()
+        val original = theme.getAccent(false)
+        val color = original.accentColor
+        val count = theme.themeAccents.size
+        scenario.onActivity { it.present(AppearanceFragment()) }
+        await("selected accent") {
+            page is AppearanceFragment && views(page.fragmentView).any { it.isSelected && it.tag === original }
+        }
+        scenario.onActivity { activity ->
+            assertTrue(views(activity.page.fragmentView).first { it.isSelected && it.tag === original }.performClick())
+        }
+        await("accent editor") { page is ThemePreviewActivity }
+        scenario.onActivity { activity ->
+            val editor = activity.page
+            assertFalse(editor.onBackPressed(false))
+            assertSame(theme, Theme.getPreviousTheme())
+            val picker = views(editor.fragmentView).filterIsInstance<ColorPicker>().single()
+            views(picker).filterIsInstance<EditText>().single { it.isEnabled }.setText("3275AC")
+            assertNotEquals(color, theme.getAccent(false).accentColor)
+            assertFalse(editor.onBackPressed(true))
+            val dialog = editor.visibleDialog as AlertDialog
+            assertTrue(dialog.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick())
+        }
+        await("restored appearance") { page is AppearanceFragment && Theme.getPreviousTheme() == null }
+        assertSame(original, theme.getAccent(false))
+        assertEquals(color, original.accentColor)
+        assertEquals(count, theme.themeAccents.size)
     }
 
     @Test
