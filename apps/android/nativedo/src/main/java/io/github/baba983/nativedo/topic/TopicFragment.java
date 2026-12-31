@@ -560,15 +560,10 @@ public class TopicFragment extends BaseFragment
     private boolean editResumed;
     /** The reply the field held when the edit began; it is what a cancel or a finish restores. */
     private TopicReplyDraft editReplyBackup;
-    /**
-     * The replies the site has not answered yet, oldest first. The enter view empties the field
-     * before it hands the text over, so until the answer this is the only place that text is; the
-     * stored draft is always these plus what the field holds ([storeReplyDraft]).
-     */
-    private final List<TopicReplyDraft> sendingReplies = new ArrayList<>();
+    private final Runnable replyRefused = this::refreshReplyDraft;
     /** The reply text the field last held, which outlives both an edit and the field itself. */
     private String typedReply = "";
-    /** Last reply read or written here, including any sends still awaiting an answer. */
+    /** Last editable reply read or written here. */
     private TopicReplyDraft storedReply;
     /** True while an edit write is in flight, so a second press is refused: one press, one write. */
     private boolean sendingEdit;
@@ -3852,10 +3847,7 @@ public class TopicFragment extends BaseFragment
     @Override
     public void onResume() {
         super.onResume();
-        if (!inPreviewMode && composer != null && storedReply != null && replyDraftChanged()) {
-            loadDraft();
-            fallbackFieldPanel();
-        }
+        refreshReplyDraft();
         if (wallpaperView != null) wallpaperView.onResume();
         if (previewMenu != null && previewMenu.getParent() instanceof View host) {
             // Consume taps in the gap beside the menu before they reach the live feed underneath.
@@ -4058,6 +4050,7 @@ public class TopicFragment extends BaseFragment
 
     private void releaseTopicViews(boolean leaving) {
         if (replyPanel != null) replyPanel.dismissPreview(true);
+        if (container != null) container.getTopicReplyDraftStore().stopObservingRefusals(replyRefused);
         picks.clear();
         cancelNextTopicPull();
         if (listView != null) listView.setNextTopicPullHost(null);
@@ -6425,15 +6418,26 @@ public class TopicFragment extends BaseFragment
         return !container.getTopicReplyDraftStore().load(draftKey()).equals(storedReply);
     }
 
+    private void refreshReplyDraft() {
+        if (inPreviewMode || composer == null || storedReply == null || !replyDraftChanged()) return;
+        if (editFloor >= 0) {
+            // Leave the edit and its selection alone until the reply field comes back.
+            editReplyBackup = storedReply = container.getTopicReplyDraftStore().load(draftKey());
+            typedReply = storedReply.getRaw();
+            return;
+        }
+        loadDraft();
+        fallbackFieldPanel();
+    }
+
     /** Puts back what the reader left: the text and, if they were answering a floor, the target. */
     private void loadDraft() {
         if (container == null || composer == null) {
             return;
         }
+        container.getTopicReplyDraftStore().observeRefusals(draftKey(), replyRefused);
         TopicReplyDraft current = container.getTopicReplyDraftStore().load(draftKey());
         if (!current.equals(storedReply)) {
-            // Another instance took over the whole draft. Its text may already include our sends.
-            sendingReplies.clear();
             storedReply = current;
             typedReply = current.getRaw();
             if (editFloor >= 0) editReplyBackup = current;
@@ -6470,13 +6474,12 @@ public class TopicFragment extends BaseFragment
         }
         if (storedReply == null) return;
         if (replyDraftChanged()) {
-            // A covered screen must not save a stale field on pause or teardown. The active
-            // reader can still type after a previous page's send cleared the shared draft.
+            // A covered screen must not save a stale field on pause or teardown.
             if (isPaused() || !isLastFragment() || fieldText().equals(typedReply)) return;
-            sendingReplies.clear();
         }
         typedReply = fieldText();
-        storeReplyDraft();
+        container.getTopicReplyDraftStore().save(draftKey(), new TopicReplyDraft(typedReply, replyToPostNumber));
+        storedReply = container.getTopicReplyDraftStore().load(draftKey());
     }
 
     private PostEditDraftKey editDraftKey() {
@@ -6488,31 +6491,6 @@ public class TopicFragment extends BaseFragment
         boolean changed = !raw.trim().isEmpty() && !raw.equals(editOriginal);
         container.getTopicReplyDraftStore().saveEdit(
                 editDraftKey(), changed ? new PostEditDraft(raw, editOriginal) : null);
-    }
-
-    /**
-     * Stores everything the reader has written that the site has not taken: the replies still on
-     * their way, then the field. Leaving the topic or losing the process mid-send therefore keeps
-     * the text, and an accepted reply is dropped by storing again without it.
-     */
-    private void storeReplyDraft() {
-        String raw = typedReply;
-        Integer target = editReplyBackup == null
-                ? replyToPostNumber : editReplyBackup.getReplyToPostNumber();
-        for (int index = sendingReplies.size() - 1; index >= 0; index--) {
-            TopicReplyDraft sent = sendingReplies.get(index);
-            raw = joinReplies(sent.getRaw(), raw);
-            if (target == null) {
-                target = sent.getReplyToPostNumber();
-            }
-        }
-        container.getTopicReplyDraftStore().save(draftKey(), new TopicReplyDraft(raw, target));
-        // Persistence removes an untargeted whitespace-only draft.
-        storedReply = container.getTopicReplyDraftStore().load(draftKey());
-    }
-
-    private static String joinReplies(String first, String second) {
-        return second.trim().isEmpty() ? first : first + "\n\n" + second;
     }
 
     private void onSwipeReply(ChatMessageCell cell) {
@@ -6728,12 +6706,15 @@ public class TopicFragment extends BaseFragment
         final TopicReplyDraft sent = new TopicReplyDraft(raw, this.replyToPostNumber);
         final android.app.Activity host = getParentActivity();
         if (attachSheet != null) attachSheet.invalidateRichUndo();
-        sendingReplies.add(sent);
+        final var drafts = container.getTopicReplyDraftStore();
+        final TopicReplyDraftKey key = draftKey();
+        drafts.beginSend(key, sent);
         this.replyToPostNumber = null;
-        saveDraft();
+        storedReply = drafts.load(key);
+        typedReply = storedReply.getRaw();
         DiscourseLoader.INSTANCE.reply(container, topicId, raw, replyToPostNumber, created -> {
             // The site took it, so it is no longer the reader's to keep.
-            settleReply(sent, false);
+            drafts.settleSend(key, sent, false);
             if (created == null) {
                 noteReplyOutcome(host, org.telegram.messenger.R.raw.contact_check, "已提交，等待审核");
             } else if (composer != null) {
@@ -6743,7 +6724,7 @@ public class TopicFragment extends BaseFragment
         }, error -> {
             // The write did not land: the text goes back where the reader can send it again, and
             // nothing here resends a write whose outcome is unknown.
-            settleReply(sent, true);
+            drafts.settleSend(key, sent, true);
             if (composer != null) {
                 showReplyError(error);
             } else {
@@ -6752,34 +6733,6 @@ public class TopicFragment extends BaseFragment
             }
             return kotlin.Unit.INSTANCE;
         });
-    }
-
-    /**
-     * One reply is no longer on its way. A [refused] one returns ahead of whatever the reader typed
-     * since, with its target unless they chose another. Once the screen has left, its stored draft
-     * already holds the text; it is only rewritten if no later screen has stored something else.
-     */
-    private void settleReply(TopicReplyDraft sent, boolean refused) {
-        // Equal text can be sent again after returning. Only settle this particular press.
-        if (!sendingReplies.removeIf(reply -> reply == sent) || replyDraftChanged()) return;
-        if (refused) {
-            typedReply = joinReplies(sent.getRaw(), typedReply);
-            if (editReplyBackup != null) {
-                // The field is an edit; the reply waits behind it.
-                Integer target = editReplyBackup.getReplyToPostNumber();
-                editReplyBackup = new TopicReplyDraft(typedReply,
-                        target == null ? sent.getReplyToPostNumber() : target);
-            } else {
-                if (replyToPostNumber == null) {
-                    replyToPostNumber = sent.getReplyToPostNumber();
-                }
-                setFieldTextSilently(typedReply);
-                updateComposerActions();
-                // The enter view took the strip down on its way out; the target is set again.
-                fallbackFieldPanel();
-            }
-        }
-        storeReplyDraft();
     }
 
     /**

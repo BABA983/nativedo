@@ -274,6 +274,51 @@ class ComposerPlatformTest {
         }
     }
 
+    @Test fun reopeningDuringSendKeepsIdenticalNewTextAfterAcceptance() = reopenDuringSend(false)
+
+    @Test fun reopeningDuringSendRestoresRefusedTextAndTargetBeforeNewText() = reopenDuringSend(true)
+
+    private fun reopenDuringSend(refused: Boolean) {
+        val key = TopicReplyDraftKey(site.baseUrl, "baba", 101)
+        val sent = TopicReplyDraft("First", 1)
+        container.topicReplyDraftStore.save(key, sent)
+        val recovery = AppContainer(instrumentation.targetContext, site.baseUrl).topicReplyDraftStore
+        val gate = CountDownLatch(1)
+        site.serveResponse("posts.json") {
+            gate.await(15, TimeUnit.SECONDS)
+            if (refused) MockResponse().setResponseCode(422).setBody("""{"errors":["refused"]}""")
+            else MockResponse().setBody(instrumentation.context.assets.open("discourse/post-enqueued.json")
+                .bufferedReader().use { it.readText() })
+        }
+        val typed = if (refused) "Second" else "First"
+        val combined = TopicReplyDraft("First\n\n$typed", 1)
+        openReply()
+        await("first page shown") { !topic.parentLayout.isTransitionAnimationInProgress }
+        val field = try {
+            main { composer.sendMessage() }
+            await("targeted reply in flight") { "posts.json" in site.requestPaths }
+            val next = main { TopicFragment.forTopic(101, "Again").also { activity!!.present(it) } }
+            await("new page shown") { next.isLastFragment && !next.parentLayout.isTransitionAnimationInProgress }
+            main {
+                val field = next.fragmentView.allViews.filterIsInstance<ChatActivityEnterView>().single()
+                assertTrue(field.fieldText.isNullOrEmpty())
+                assertEquals(TopicReplyDraft(), container.topicReplyDraftStore.load(key))
+                assertEquals(sent, recovery.load(key))
+                field.setFieldText(typed)
+                assertEquals(combined, recovery.load(key))
+                field
+            }
+        } finally {
+            gate.countDown()
+        }
+        val expected = if (refused) combined else TopicReplyDraft(typed)
+        await("only unanswered text remains in the new field and recovery copy") {
+            field.fieldText.toString() == expected.raw && container.topicReplyDraftStore.load(key) == expected &&
+                recovery.load(key) == expected
+        }
+        assertEquals("1", form("posts.json")["reply_to_post_number"])
+    }
+
     @Test fun aLateRefusalRestoresTheSentTextBeforeTheNextThought() {
         val gate = CountDownLatch(1)
         site.serveResponse("posts.json") {

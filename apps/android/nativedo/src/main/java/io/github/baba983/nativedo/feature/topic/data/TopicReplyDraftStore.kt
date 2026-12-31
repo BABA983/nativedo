@@ -120,10 +120,48 @@ data class PostEditDraftKey(
 class TopicReplyDraftStore(
     private val persistence: TopicReplyDraftPersistence = NoOpTopicReplyDraftPersistence,
 ) {
-    fun load(key: TopicReplyDraftKey): TopicReplyDraft = persistence.load(key)
+    // UI thread. All pages share the editable field; only a new process reads unanswered
+    // sends back as drafts. The recovery copy is never used to infer which press finished.
+    private class Pending(var field: TopicReplyDraft) {
+        val sends = mutableListOf<TopicReplyDraft>()
+    }
+
+    private val pending = mutableMapOf<String, Pending>()
+    private val refusalListeners = mutableMapOf<Runnable, String>()
+
+    fun observeRefusals(key: TopicReplyDraftKey, listener: Runnable) {
+        refusalListeners[listener] = key.preferencePrefix()
+    }
+
+    fun stopObservingRefusals(listener: Runnable) {
+        refusalListeners.remove(listener)
+    }
+
+    fun load(key: TopicReplyDraftKey): TopicReplyDraft = pending[key.preferencePrefix()]?.field ?: persistence.load(key)
+
+    fun beginSend(key: TopicReplyDraftKey, sent: TopicReplyDraft) {
+        pending.getOrPut(key.preferencePrefix()) { Pending(TopicReplyDraft()) }.sends.add(sent)
+        save(key, TopicReplyDraft())
+    }
+
+    fun settleSend(key: TopicReplyDraftKey, sent: TopicReplyDraft, refused: Boolean) {
+        val prefix = key.preferencePrefix()
+        val active = pending[prefix] ?: return
+        if (!active.sends.removeAll { it === sent }) return
+        if (active.sends.isEmpty()) pending.remove(prefix)
+        save(key, if (refused) active.field.prepend(sent) else active.field)
+        if (refused) refusalListeners.filterValues { it == prefix }.keys.forEach { it.run() }
+    }
+
+    private fun TopicReplyDraft.prepend(sent: TopicReplyDraft) = TopicReplyDraft(
+        if (raw.isBlank()) sent.raw else "${sent.raw}\n\n$raw",
+        replyToPostNumber ?: sent.replyToPostNumber,
+    )
 
     fun save(key: TopicReplyDraftKey, draft: TopicReplyDraft) {
-        persistence.save(key, draft)
+        val active = pending[key.preferencePrefix()]
+        active?.field = draft
+        persistence.save(key, active?.sends?.foldRight(draft) { sent, field -> field.prepend(sent) } ?: draft)
     }
 
     fun loadNewTopic(key: NewTopicDraftKey): NewTopicDraft = persistence.loadNewTopic(key)
