@@ -276,7 +276,7 @@ class ComposerPlatformTest {
 
     @Test fun reopeningDuringSendKeepsIdenticalNewTextAfterAcceptance() = reopenDuringSend(false)
 
-    @Test fun reopeningDuringSendRestoresRefusedTextAndTargetBeforeNewText() = reopenDuringSend(true)
+    @Test fun reopeningDuringSendKeepsTheRefusedTargetOffTheNewText() = reopenDuringSend(true)
 
     private fun reopenDuringSend(refused: Boolean) {
         val key = TopicReplyDraftKey(site.baseUrl, "baba", 101)
@@ -291,7 +291,7 @@ class ComposerPlatformTest {
                 .bufferedReader().use { it.readText() })
         }
         val typed = if (refused) "Second" else "First"
-        val combined = TopicReplyDraft("First\n\n$typed", 1)
+        val expected = TopicReplyDraft(typed)
         openReply()
         await("first page shown") { !topic.parentLayout.isTransitionAnimationInProgress }
         val field = try {
@@ -305,21 +305,50 @@ class ComposerPlatformTest {
                 assertEquals(TopicReplyDraft(), container.topicReplyDraftStore.load(key))
                 assertEquals(sent, recovery.load(key))
                 field.setFieldText(typed)
-                assertEquals(combined, recovery.load(key))
+                field.editField!!.setSelection(2)
+                assertEquals(expected, recovery.load(key))
+                assertEquals(listOf(sent), recovery.savedReplies(key))
+                assertTrue(container.topicReplyDraftStore.savedReplies(key).isEmpty())
                 field
             }
         } finally {
             gate.countDown()
         }
-        val expected = if (refused) combined else TopicReplyDraft(typed)
-        await("only unanswered text remains in the new field and recovery copy") {
+        val saved = if (refused) listOf(sent) else emptyList()
+        await("the active and recovery drafts agree after the callback") {
             field.fieldText.toString() == expected.raw && container.topicReplyDraftStore.load(key) == expected &&
-                recovery.load(key) == expected
+                recovery.load(key) == expected && recovery.savedReplies(key) == saved &&
+                container.topicReplyDraftStore.savedReplies(key) == saved
         }
+        assertEquals(2, main { field.editField!!.selectionStart })
         assertEquals("1", form("posts.json")["reply_to_post_number"])
     }
 
-    @Test fun aLateRefusalRestoresTheSentTextBeforeTheNextThought() {
+    @Test fun outOfOrderRepliesKeepEachPressAndTheNewTargetAcrossRecreation() {
+        val key = TopicReplyDraftKey(site.baseUrl, "baba", 101)
+        val store = container.topicReplyDraftStore
+        val first = TopicReplyDraft("same", 3)
+        val second = TopicReplyDraft("same")
+        val third = first.copy()
+        val next = TopicReplyDraft(replyToPostNumber = 4)
+        for (draft in listOf(first, second, third)) store.beginSend(key, draft)
+        store.save(key, next)
+        val recovery = AppContainer(instrumentation.targetContext, site.baseUrl).topicReplyDraftStore
+        assertEquals(next, recovery.load(key))
+        assertEquals(listOf(first, second, third), recovery.savedReplies(key))
+        store.settleSend(key, third, true)
+        store.settleSend(key, second, true)
+        store.settleSend(key, third, false)
+        assertEquals(listOf(third, second, first), recovery.savedReplies(key))
+        store.settleSend(key, first, false)
+        assertEquals(next, recovery.load(key))
+        assertEquals(listOf(third, second), recovery.savedReplies(key))
+        recovery.restoreReply(key, third)
+        assertEquals(third, store.load(key))
+        assertEquals(listOf(second, next), store.savedReplies(key))
+    }
+
+    @Test fun aLateRefusalKeepsIdenticalNewTextAsASeparateReply() {
         val gate = CountDownLatch(1)
         site.serveResponse("posts.json") {
             gate.await(8, TimeUnit.SECONDS)
@@ -332,15 +361,17 @@ class ComposerPlatformTest {
                 composer.sendMessage()
             }
             await("reply in flight") { "posts.json" in site.requestPaths }
-            main { composer.setFieldText("next thought") }
+            main { composer.setFieldText("first thought") }
         } finally {
             gate.countDown()
         }
         val key = TopicReplyDraftKey(site.baseUrl, "baba", 101)
-        val combined = "first thought\n\nnext thought"
-        await("both thoughts visible and persisted") {
-            composer.fieldText.toString() == combined && container.topicReplyDraftStore.load(key).raw == combined
+        val draft = TopicReplyDraft("first thought")
+        await("one copy in the field and one available for recovery") {
+            composer.fieldText.toString() == draft.raw && container.topicReplyDraftStore.load(key) == draft &&
+                container.topicReplyDraftStore.savedReplies(key) == listOf(draft)
         }
+        assertEquals(1, site.requestPaths.count { it == "posts.json" })
         assertEquals("first thought", form("posts.json")["raw"])
     }
 

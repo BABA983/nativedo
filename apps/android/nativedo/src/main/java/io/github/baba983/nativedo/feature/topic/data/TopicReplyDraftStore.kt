@@ -2,7 +2,11 @@ package io.github.baba983.nativedo.feature.topic.data
 
 import android.content.SharedPreferences
 import io.github.baba983.nativedo.core.model.Tag
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
+@Serializable
 data class TopicReplyDraft(
     val raw: String = "",
     val replyToPostNumber: Int? = null,
@@ -122,7 +126,8 @@ class TopicReplyDraftStore(
 ) {
     // UI thread. All pages share the editable field; only a new process reads unanswered
     // sends back as drafts. The recovery copy is never used to infer which press finished.
-    private class Pending(var field: TopicReplyDraft) {
+    private class Pending(var saved: List<TopicReplyDraft>) {
+        var field = TopicReplyDraft()
         val sends = mutableListOf<TopicReplyDraft>()
     }
 
@@ -139,8 +144,11 @@ class TopicReplyDraftStore(
 
     fun load(key: TopicReplyDraftKey): TopicReplyDraft = pending[key.preferencePrefix()]?.field ?: persistence.load(key)
 
+    fun savedReplies(key: TopicReplyDraftKey): List<TopicReplyDraft> =
+        pending[key.preferencePrefix()]?.saved ?: persistence.savedReplies(key)
+
     fun beginSend(key: TopicReplyDraftKey, sent: TopicReplyDraft) {
-        pending.getOrPut(key.preferencePrefix()) { Pending(TopicReplyDraft()) }.sends.add(sent)
+        pending.getOrPut(key.preferencePrefix()) { Pending(persistence.savedReplies(key)) }.sends.add(sent)
         save(key, TopicReplyDraft())
     }
 
@@ -148,20 +156,42 @@ class TopicReplyDraftStore(
         val prefix = key.preferencePrefix()
         val active = pending[prefix] ?: return
         if (!active.sends.removeAll { it === sent }) return
+        if (refused) {
+            if (active.field == TopicReplyDraft()) active.field = sent else active.saved += sent
+        }
+        persist(key, active)
         if (active.sends.isEmpty()) pending.remove(prefix)
-        save(key, if (refused) active.field.prepend(sent) else active.field)
         if (refused) refusalListeners.filterValues { it == prefix }.keys.forEach { it.run() }
     }
 
-    private fun TopicReplyDraft.prepend(sent: TopicReplyDraft) = TopicReplyDraft(
-        if (raw.isBlank()) sent.raw else "${sent.raw}\n\n$raw",
-        replyToPostNumber ?: sent.replyToPostNumber,
-    )
+    fun restoreReply(key: TopicReplyDraftKey, selected: TopicReplyDraft) {
+        // Another refusal may have arrived while the picker was open. Take just one copy.
+        val remaining = savedReplies(key).toMutableList()
+        if (!remaining.remove(selected)) return
+        val current = load(key)
+        if (current != TopicReplyDraft()) remaining.add(current)
+        val active = pending[key.preferencePrefix()]
+        if (active == null) {
+            persistence.save(key, selected, remaining)
+        } else {
+            active.saved = remaining
+            save(key, selected)
+        }
+    }
 
     fun save(key: TopicReplyDraftKey, draft: TopicReplyDraft) {
-        val active = pending[key.preferencePrefix()]
-        active?.field = draft
-        persistence.save(key, active?.sends?.foldRight(draft) { sent, field -> field.prepend(sent) } ?: draft)
+        val active = pending[key.preferencePrefix()] ?: return persistence.save(key, draft)
+        active.field = draft
+        persist(key, active)
+    }
+
+    // A fresh process has no callbacks. Offer one interrupted reply in an idle field only.
+    private fun persist(key: TopicReplyDraftKey, active: Pending) {
+        if (active.field == TopicReplyDraft() && active.sends.isNotEmpty()) {
+            persistence.save(key, active.sends.first(), active.saved + active.sends.drop(1))
+        } else {
+            persistence.save(key, active.field, active.saved + active.sends)
+        }
     }
 
     fun loadNewTopic(key: NewTopicDraftKey): NewTopicDraft = persistence.loadNewTopic(key)
@@ -188,7 +218,10 @@ class TopicReplyDraftStore(
 interface TopicReplyDraftPersistence {
     fun load(key: TopicReplyDraftKey): TopicReplyDraft
 
-    fun save(key: TopicReplyDraftKey, draft: TopicReplyDraft)
+    fun savedReplies(key: TopicReplyDraftKey): List<TopicReplyDraft>
+
+    /** Null leaves the saved replies untouched on ordinary keystrokes. */
+    fun save(key: TopicReplyDraftKey, draft: TopicReplyDraft, saved: List<TopicReplyDraft>? = null)
 
     fun loadNewTopic(key: NewTopicDraftKey): NewTopicDraft
 
@@ -214,10 +247,17 @@ class SharedPreferencesTopicReplyDraftPersistence(
         return TopicReplyDraft(raw = raw, replyToPostNumber = replyToPostNumber)
     }
 
-    override fun save(key: TopicReplyDraftKey, draft: TopicReplyDraft) {
+    override fun savedReplies(key: TopicReplyDraftKey): List<TopicReplyDraft> =
+        preferences.getString("${key.preferencePrefix()}.saved", null)?.let { Json.decodeFromString(it) } ?: emptyList()
+
+    override fun save(key: TopicReplyDraftKey, draft: TopicReplyDraft, saved: List<TopicReplyDraft>?) {
         val prefix = key.preferencePrefix()
         val editor = preferences.edit()
-        if (draft.raw.isBlank() && draft.replyToPostNumber == null) {
+        if (saved != null) {
+            if (saved.isEmpty()) editor.remove("$prefix.saved")
+            else editor.putString("$prefix.saved", Json.encodeToString(saved))
+        }
+        if (draft.raw.isEmpty() && draft.replyToPostNumber == null) {
             editor.remove("$prefix.raw").remove("$prefix.reply_to").apply()
             return
         }
@@ -299,7 +339,9 @@ class SharedPreferencesTopicReplyDraftPersistence(
 private object NoOpTopicReplyDraftPersistence : TopicReplyDraftPersistence {
     override fun load(key: TopicReplyDraftKey): TopicReplyDraft = TopicReplyDraft()
 
-    override fun save(key: TopicReplyDraftKey, draft: TopicReplyDraft) = Unit
+    override fun savedReplies(key: TopicReplyDraftKey): List<TopicReplyDraft> = emptyList()
+
+    override fun save(key: TopicReplyDraftKey, draft: TopicReplyDraft, saved: List<TopicReplyDraft>?) = Unit
 
     override fun loadNewTopic(key: NewTopicDraftKey): NewTopicDraft = NewTopicDraft()
 

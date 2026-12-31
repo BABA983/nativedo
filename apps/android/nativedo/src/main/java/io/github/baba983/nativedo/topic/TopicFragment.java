@@ -160,6 +160,7 @@ public class TopicFragment extends BaseFragment
     private static final int MENU_ITEM_READER = 10;
     private static final int MENU_ITEM_JUMP = 11;
     private static final int MENU_ITEM_MEDIA = 12;
+    private static final int MENU_ITEM_DRAFTS = 13;
 
     /** Upstream fragments take their arguments through the constructor, not a setter. */
     public TopicFragment(android.os.Bundle args) {
@@ -860,6 +861,8 @@ public class TopicFragment extends BaseFragment
                 } else if (id == MENU_ITEM_JUMP && topicDetail != null) {
                     TopicNavigation.jump(TopicFragment.this, firstVisibleFloorNumber(),
                             topicDetail.getHighestPostNumber(), TopicFragment.this::jumpToFloor);
+                } else if (id == MENU_ITEM_DRAFTS) {
+                    chooseReplyDraft();
                 } else if (id == MENU_ITEM_MEDIA) {
                     TopicNavigation.media(TopicFragment.this, floors, bubbleFloors, bubbleBodies, bubbles,
                             postCellDelegate, postCellDelegate::openLink, TopicFragment.this::jumpToFloor, listView);
@@ -892,6 +895,8 @@ public class TopicFragment extends BaseFragment
             overflowItem.hideSubItem(MENU_ITEM_READER);
             overflowItem.addSubItem(MENU_ITEM_JUMP, org.telegram.messenger.R.drawable.msg_viewintopic, "跳转楼层");
         }
+        overflowItem.addSubItem(MENU_ITEM_DRAFTS, org.telegram.messenger.R.drawable.msg_edit, "恢复回复草稿");
+        overflowItem.hideSubItem(MENU_ITEM_DRAFTS);
         overflowItem.addSubItem(MENU_ITEM_MEDIA, org.telegram.messenger.R.drawable.msg_download, "媒体与文件");
         overflowItem.addSubItem(
                 MENU_ITEM_COPY_LINK, org.telegram.messenger.R.drawable.msg_link, "复制链接");
@@ -6427,8 +6432,43 @@ public class TopicFragment extends BaseFragment
         return !container.getTopicReplyDraftStore().load(draftKey()).equals(storedReply);
     }
 
+    private void chooseReplyDraft() {
+        if (composer == null || getParentActivity() == null || !sameAccount(draftAccount())) return;
+        if (editFloor >= 0 || uploadingAttachment || composer.isRecordingAudioVideo() || composer.hasAudioToSend()) {
+            showPassingNote("请先完成编辑、录音或上传");
+            return;
+        }
+        final var drafts = container.getTopicReplyDraftStore();
+        final var key = draftKey();
+        final var choices = drafts.savedReplies(key);
+        if (choices.isEmpty()) return;
+        CharSequence[] labels = new CharSequence[choices.size()];
+        for (int i = 0; i < labels.length; i++) {
+            TopicReplyDraft draft = choices.get(i);
+            Integer target = draft.getReplyToPostNumber();
+            if (target == null) target = key.getRootPostNumber();
+            labels[i] = (target == null ? "回复话题" : "回复 #" + target) + " · " + draft.getRaw().replace('\n', ' ');
+        }
+        showDialog(new org.telegram.ui.ActionBar.AlertDialog.Builder(getParentActivity())
+                .setTitle("恢复回复草稿")
+                .setMessage("当前草稿会保留。发送前请确认原回复是否已发布。")
+                .setItems(labels, (dialog, which) -> {
+                    if (composer == null || editFloor >= 0 || uploadingAttachment || !isLastFragment()
+                            || !sameAccount(key.getUsername())) return;
+                    if (attachSheet != null) attachSheet.invalidateRichUndo();
+                    drafts.restoreReply(key, choices.get(which));
+                    refreshReplyDraft();
+                }).create());
+    }
+
+    private void updateReplyDraftMenu() {
+        overflowItem.setSubItemShown(MENU_ITEM_DRAFTS, !container.getTopicReplyDraftStore().savedReplies(draftKey()).isEmpty());
+    }
+
     private void refreshReplyDraft() {
-        if (inPreviewMode || composer == null || storedReply == null || !replyDraftChanged()) return;
+        if (inPreviewMode || composer == null || storedReply == null) return;
+        updateReplyDraftMenu();
+        if (!replyDraftChanged()) return;
         if (editFloor >= 0) {
             // Leave the edit and its selection alone until the reply field comes back.
             editReplyBackup = storedReply = container.getTopicReplyDraftStore().load(draftKey());
@@ -6445,6 +6485,7 @@ public class TopicFragment extends BaseFragment
             return;
         }
         container.getTopicReplyDraftStore().observeRefusals(draftKey(), replyRefused);
+        updateReplyDraftMenu();
         TopicReplyDraft current = container.getTopicReplyDraftStore().load(draftKey());
         if (!current.equals(storedReply)) {
             storedReply = current;
