@@ -507,9 +507,11 @@ class DiscourseEmojiPicker(
         }
     }
 
+    internal fun hasSearch(): Boolean = searching || search.searchEditText.text.isNotEmpty()
+
     fun onBackPressed(): Boolean {
         if (!isOpen()) return false
-        if (searching || search.searchEditText.text.isNotEmpty()) {
+        if (hasSearch()) {
             leaveSearch()
             if (search.searchEditText.text.isNotEmpty()) search.searchEditText.setText("")
             insertionTarget?.requestFocus()

@@ -166,6 +166,16 @@ def selection(device: Device, topic: int, handle: str | None = None):
     go_home(device)
 
 
+def slide_out(device: Device, package: str, layer: tuple[str, ...], home: tuple[str, ...]):
+    # Release short of the threshold on the 720px fixture, then complete a second drag.
+    wait_for(f"visible {layer}", lambda: device.find(*layer, package=package), 5)
+    adb("shell", "input", "swipe", "22", "550", "95", "550", "530")
+    time.sleep(0.7)
+    wait_for(f"cancelled slide keeps {layer}", lambda: device.find(*layer, package=package), 5)
+    adb("shell", "input", "swipe", "22", "550", "671", "550", "370")
+    wait_for(f"slide leaves chat with {layer}", lambda: device.find(*home, package=package), 10)
+
+
 def selected_body(device: Device, message: str):
     """Back should leave text selection first and message selection second."""
     device.hold(device.wait_part(message))
@@ -179,6 +189,9 @@ def selected_body(device: Device, message: str):
     device.shot("held-selected-body")
     if device.field() is not None:
         raise FlowError("holding selected text deselected the message")
+    adb("shell", "input", "swipe", "22", "550", "671", "550", "370")
+    time.sleep(0.7)
+    device.wait_part(message, seconds=5)
     device.key("4")
     time.sleep(0.7)
     device.wait_words("已选 1 条", seconds=5)
@@ -263,7 +276,11 @@ def selection_lifecycle(device: Device):
     device.tap(device.wait_part("站点反馈"))
     selected_body(device, "Chat 7")
     channel_actions(device)
-    go_home(device)
+    device.hold(device.wait_part("Chat 7"))
+    slide_out(device, PACKAGE, ("已选 1 条",), ("聊天",))
+    device.tap(device.wait_part("站点反馈"))
+    device.tap(device.wait_words("站点表情"))
+    slide_out(device, PACKAGE, ("搜索表情",), ("聊天",))
     device.tap(device.wait_words("话题"))
 
 

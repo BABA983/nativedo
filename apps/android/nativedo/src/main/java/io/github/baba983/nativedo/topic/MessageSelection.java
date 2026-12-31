@@ -114,9 +114,12 @@ public final class MessageSelection {
         });
         list.setOnItemLongClickListener((view, position, x, y) -> {
             if (!(view instanceof ChatMessageCell cell) || list.isMultiselect() || list.selectingText()
-                    || (!isActive() && (!canPress(cell) || !cell.isInsideBackground(x, y)))) return false;
+                    || (!isActive() && !canPress(cell))) return false;
             MessageObject message = cell.getMessageObject();
             if (message == null || row.apply(position) != message) return false;
+            // The cell owns links and avatars. Extend the first hold only into the right gutter.
+            if (!isActive() && !cell.isInsideBackground(x, y)
+                    && (message.isSendError() || x <= cell.getBackgroundDrawableRight())) return false;
             if (message.isSendError()) {
                 if (isActive()) return false;
                 cell.getDelegate().didLongPress(cell, x, y);

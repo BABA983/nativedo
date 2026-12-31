@@ -280,6 +280,10 @@ class DiscourseComposerTools(
     // Telegram owns the live gesture. A finished local take also needs its host until sent or deleted.
     fun canBeginSlide(): Boolean = composer.swipeToBackEnabled() && voice?.hasTake != true
 
+    // An idle emoji panel can leave with the chat. Back still dismisses it separately.
+    fun canSlideFromChat(): Boolean = canBeginSlide() && !composer.closeCreationLinkDialog(false) &&
+        !mentions.panel().isShowing && !gifPicker.isOpen() && !(picker.isOpen() && picker.hasSearch())
+
     /** Returns true when this input owns Back; predictive probes never mutate UI. */
     fun onBackPressed(invoked: Boolean): Boolean {
         if (composer.closeCreationLinkDialog(invoked)) return true

@@ -3951,7 +3951,11 @@ public class TopicFragment extends BaseFragment
 
     @Override
     public boolean canBeginSlide() {
-        return super.canBeginSlide() && onBackPressed(false) && (composerTools == null || composerTools.canBeginSlide());
+        return super.canBeginSlide() && !hasShownSheet() && !closeOpenMenuOverlay(false)
+                && topicSearch == null && (actionBar == null || !actionBar.isSearchFieldVisible())
+                && (textSelectionHelper == null || !textSelectionHelper.isInSelectionMode())
+                && editFloor < 0 && !uploadingAttachment
+                && (composerTools == null || composerTools.canSlideFromChat());
     }
 
     @Override

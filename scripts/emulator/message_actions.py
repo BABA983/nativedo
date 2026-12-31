@@ -17,7 +17,7 @@ from composing import WritingSite
 from device import PACKAGE, Device, FlowError, adb, bounds, wait_for
 from fake_site import PORT, SHORT_TOPIC
 from flows import open_topic, sign_in
-from topic_reader import cancel_selection_share
+from topic_reader import cancel_selection_share, slide_out
 
 TEXT = "集合地点：图书馆"
 TELEGRAM = "org.telegram.messenger.beta"
@@ -140,6 +140,18 @@ def paired_actions(device: Device, package: str) -> dict:
     if abs(bounds(wait_for("restored emoji panel", panel, 5))[1] - panel_top) > 2:
         raise FlowError("emoji panel moved after selection")
     device.shot("panel-restored")
+
+    home = ("Search Chats", "搜索聊天", "搜索 linux.do")
+    slide_out(device, package, ("搜索表情", "Search"), home)
+    if package == TELEGRAM:
+        open_fixture_chat(device)
+    else:
+        open_topic(device, SHORT_TOPIC)
+    row = wait_for("message after reopening", lambda: device.find_part(TEXT, package=package), 10)
+    _, top, _, bottom = bounds(row)
+    y = str((top + bottom) // 2)
+    adb("shell", "input", "swipe", "696", y, "696", y, "900")
+    slide_out(device, package, ("1 Selected", "已选 1 条"), home)
     return result
 
 

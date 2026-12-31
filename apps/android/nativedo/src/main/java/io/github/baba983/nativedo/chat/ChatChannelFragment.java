@@ -835,7 +835,10 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
 
     @Override
     public boolean canBeginSlide() {
-        return super.canBeginSlide() && onBackPressed(false) && (composerTools == null || composerTools.canBeginSlide());
+        return super.canBeginSlide() && !hasShownSheet() && !closeOpenMenuOverlay(false)
+                && (selection == null || !selection.isInSelectionMode())
+                && editingMessage == null && stagedAttachments.isEmpty()
+                && (composerTools == null || composerTools.canSlideFromChat());
     }
 
     @Override
@@ -863,7 +866,7 @@ public class ChatChannelFragment extends BaseFragment implements ForumGallery.Ho
         }
         if (!super.onBackPressed(invoked)) return false;
         if (stagedAttachments.isEmpty()) return true;
-        // A slide only probes Back. Keep the draft here until an explicit Back confirms leaving.
+        // Only an explicit Back can ask to discard the staged attachments.
         if (invoked && !sending && getParentActivity() != null) {
             AlertDialog dialog = new AlertDialog.Builder(getParentActivity(), resourceProvider)
                     .setTitle("放弃附件？")
