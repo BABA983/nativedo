@@ -4,7 +4,6 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
-import android.graphics.Color;
 import android.net.Uri;
 import android.text.TextUtils;
 import android.view.Gravity;
@@ -21,7 +20,7 @@ import org.telegram.messenger.R;
 import org.telegram.messenger.Utilities;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.Cells.TextCell;
-import org.telegram.ui.Components.AlertsCreator;
+import org.telegram.ui.Cells.ThemeCell;
 import org.telegram.ui.Components.RLottieDrawable;
 import org.telegram.ui.DialogsActivity;
 import org.telegram.ui.Components.BulletinFactory;
@@ -64,6 +63,7 @@ public class AppearanceFragment extends UniversalFragment {
     static final int ROW_QUICK_REACTION = 3;
     static final int ROW_BACKGROUND = 5;
     private static final int ROW_BROWSE = 4;
+    private static final int ROW_COLOR = 6;
     /** ThemeActivity's own text-size range. */
     private static final int MIN_FONT_SIZE = 12;
     private static final int MAX_FONT_SIZE = 30;
@@ -75,12 +75,12 @@ public class AppearanceFragment extends UniversalFragment {
             0xFF1C1C1E, 0xFF2A241B, 0xFF1E2630, 0xFF1D2620,
     };
 
-    private HorizontalScrollView accentsScroll, backgroundsScroll;
+    private HorizontalScrollView backgroundsScroll;
     private ThemesHorizontalListCell themesCell;
     private TextCell dayNightCell;
     private RLottieDrawable sun;
     private ThemePreviewMessagesCell preview;
-    private LinearLayout accentsRow;
+    private LocalThemeAccents accents;
     private LinearLayout backgroundsRow;
     private final ArrayList<Theme.ThemeInfo> defaultThemes = new ArrayList<>();
     private final ArrayList<Theme.ThemeInfo> customThemes = new ArrayList<>();
@@ -126,17 +126,7 @@ public class AppearanceFragment extends UniversalFragment {
                 defaultThemes, customThemes) {
             @Override
             protected void showOptionsForTheme(Theme.ThemeInfo theme) {
-                if (getParentActivity() == null) return;
-                String mode = theme.isDark() ? "夜间" : "日间";
-                showDialog(new AlertDialog.Builder(getParentActivity()).setTitle(theme.getName())
-                        .setItems(new String[]{"应用主题", "设为" + mode + "切换主题"}, (dialog, which) -> {
-                            if (which == 0) {
-                                selectTheme(theme, this);
-                            } else {
-                                context.getSharedPreferences("themeconfig", Activity.MODE_PRIVATE).edit()
-                                        .putString(theme.isDark() ? "lastDarkTheme" : "lastDayTheme", theme.getKey()).apply();
-                            }
-                        }).create());
+                showThemeOptions(theme);
             }
         };
         themesCell.setDrawDivider(Theme.getCurrentTheme().hasAccentColors());
@@ -163,13 +153,8 @@ public class AppearanceFragment extends UniversalFragment {
         }
         preview.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
 
-        accentsScroll = new HorizontalScrollView(context);
-        accentsScroll.setHorizontalScrollBarEnabled(false);
-        accentsRow = new LinearLayout(context);
-        accentsRow.setOrientation(LinearLayout.HORIZONTAL);
-        accentsRow.setPadding(AndroidUtilities.dp(15), 0, AndroidUtilities.dp(15), 0);
-        accentsScroll.addView(accentsRow);
-        fillAccents(context);
+        accents = new LocalThemeAccents();
+        accents.refresh(this, themesCell);
 
         backgroundsScroll = new HorizontalScrollView(context);
         backgroundsScroll.setHorizontalScrollBarEnabled(false);
@@ -199,14 +184,17 @@ public class AppearanceFragment extends UniversalFragment {
         items.add(UItem.asShadow("帖子与聊天消息的正文大小，重新打开帖子后生效。"));
         items.add(UItem.asHeader("主题"));
         items.add(UItem.asCustom(themesCell, 148));
-        if (Theme.getCurrentTheme().hasAccentColors()) {
-            items.add(UItem.asCustom(accentsScroll, 64));
+        if (accents.row != null) {
+            items.add(UItem.asCustom(accents.row, 62));
         }
         items.add(UItem.asCustom(dayNightCell, LayoutHelper.WRAP_CONTENT));
         items.add(UItem.asButton(ROW_BROWSE, R.drawable.msg_colors, "浏览主题"));
         items.add(UItem.asShadow("长按主题可指定日间或夜间切换时使用的主题。"));
         items.add(UItem.asHeader(ROW_BACKGROUND, "聊天背景"));
         items.add(UItem.asCustom(backgroundsScroll, 88));
+        Theme.OverrideWallpaperInfo wallpaper = Theme.getActiveTheme().overrideWallpaper;
+        items.add(UItem.asButton(ROW_COLOR, "自定义纯色背景", wallpaper != null && wallpaper.isColor()
+                ? String.format("#%06X", wallpaper.color & 0xffffff) : null));
         items.add(UItem.asButton(ROW_PHOTO, "从相册选择图片", isPhotoBackground() ? "使用中" : null));
         items.add(UItem.asShadow("背景只保存在本机，跟随当前主题。"));
         items.add(UItem.asButton(ROW_QUICK_REACTION, "双击反应", DiscourseReactionPicker.label(contentView.getContext())));
@@ -221,15 +209,20 @@ public class AppearanceFragment extends UniversalFragment {
         if (item.id == ROW_NIGHT) {
             presentFragment(new ThemeActivity(ThemeActivity.THEME_TYPE_NIGHT));
         } else if (item.id == ROW_BROWSE) {
-            ArrayList<Theme.ThemeInfo> themes = new ArrayList<>(defaultThemes);
-            themes.addAll(customThemes);
-            String[] names = new String[themes.size()];
-            for (int i = 0; i < names.length; i++) names[i] = themes.get(i).getName();
-            showDialog(AlertsCreator.createSingleChoiceDialog(getParentActivity(), names, "浏览主题",
-                    themes.indexOf(Theme.getCurrentTheme()), (dialog, which) -> {
-                        themesCell.selectTheme(themes.get(which), view);
-                        themesCell.scrollToCurrentTheme(listView.getWidth(), true);
-                    }));
+            browseThemes();
+        } else if (item.id == ROW_COLOR) {
+            Theme.ThemeInfo theme = Theme.getActiveTheme();
+            int accent = theme.currentAccentId;
+            int choice = wallpaperChoice;
+            Theme.OverrideWallpaperInfo previous = theme.overrideWallpaper;
+            int initial = previous != null && previous.isColor() ? previous.color
+                    : Theme.getColor(Theme.key_chat_wallpaper);
+            showDialog(new SolidWallpaperPicker(getParentActivity(), getResourceProvider(), initial, color -> {
+                if (!isFinished && !finishing && theme == Theme.getActiveTheme() && accent == theme.currentAccentId
+                        && choice == wallpaperChoice && previous == theme.overrideWallpaper) {
+                    applySolidWallpaper(color);
+                }
+            }));
         } else if (item.id == ROW_QUICK_REACTION) {
             DiscourseReactionPicker.configure(this, () -> listView.adapter.update(true));
         } else if (item.id == ROW_PHOTO) {
@@ -323,7 +316,7 @@ public class AppearanceFragment extends UniversalFragment {
         updateDayNight();
         themesCell.setDrawDivider(Theme.getCurrentTheme().hasAccentColors());
         themesCell.notifyDataSetChanged(listView.getWidth());
-        fillAccents(fragmentView.getContext());
+        accents.refresh(this, themesCell);
         fillBackgrounds(fragmentView.getContext());
         if (simpleActionBar != null) {
             simpleActionBar.updateColors();
@@ -353,67 +346,56 @@ public class AppearanceFragment extends UniversalFragment {
         Collections.sort(defaultThemes, (a, b) -> Integer.compare(a.sortIndex, b.sortIndex));
     }
 
-    private void fillAccents(Context context) {
-        Theme.ThemeInfo theme = Theme.getCurrentTheme();
-        if (accentsRow.getTag() == theme && theme.themeAccents != null
-                && accentsRow.getChildCount() == theme.themeAccents.size()) {
-            for (int i = 0; i < accentsRow.getChildCount(); i++) {
-                RadioColorCell view = (RadioColorCell) accentsRow.getChildAt(i);
-                Theme.ThemeAccent accent = theme.themeAccents.get(i);
-                boolean selected = accent.id == theme.currentAccentId;
-                view.setCheckColor(accent.accentColor, accent.accentColor);
-                if (selected && !view.isChecked()) scrollToAccent(view, true);
-                view.setChecked(selected, true);
-                view.setSelected(selected);
+    private void browseThemes() {
+        Context context = getParentActivity();
+        LinearLayout rows = new LinearLayout(context);
+        rows.setOrientation(LinearLayout.VERTICAL);
+        AlertDialog dialog = new AlertDialog.Builder(context).setTitle("浏览主题").setView(rows).create();
+        ArrayList<Theme.ThemeInfo> themes = new ArrayList<>(defaultThemes);
+        themes.addAll(customThemes);
+        for (Theme.ThemeInfo theme : themes) {
+            View row;
+            View.OnClickListener options = v -> {
+                dialog.dismiss();
+                showThemeOptions(theme);
+            };
+            // ThemeCell unboxes a null stroke colour for files without an accent.
+            if (theme.getAccent(false) != null) {
+                ThemeCell cell = new ThemeCell(context, false);
+                cell.setTheme(theme, false);
+                cell.setOnOptionsClick(options);
+                row = cell;
+            } else {
+                TextCell cell = new TextCell(context);
+                cell.setTextAndValue(theme.getName(), theme == Theme.getCurrentTheme() ? "使用中" : "", false);
+                row = cell;
             }
-            return;
-        }
-        boolean restoreFocus = accentsRow.hasFocus();
-        accentsRow.removeAllViews();
-        accentsRow.setTag(theme);
-        if (theme.themeAccents == null) {
-            return;
-        }
-        for (Theme.ThemeAccent accent : theme.themeAccents) {
-            RadioColorCell view = new RadioColorCell(context);
-            boolean selected = accent.id == theme.currentAccentId;
-            String name = colorName(accent.accentColor) + " " + (accentsRow.getChildCount() + 1);
-            view.setTextAndValue(name, selected);
-            view.setContentDescription("强调色：" + name);
-            view.setSelected(selected);
-            view.setCheckColor(accent.accentColor, accent.accentColor);
-            if (selected) {
-                view.addOnLayoutChangeListener((v, left, top, right, bottom, ol, ot, or, ob) -> {
-                    if (!v.isSelected()) return;
-                    if (restoreFocus) v.requestFocus();
-                    scrollToAccent(v, false);
-                });
-            }
-            view.setFocusable(true);
-            view.setOnClickListener(v -> {
-                if (accent.id != Theme.getCurrentTheme().currentAccentId) {
-                    Theme.switchThemeWithReveal(theme, false, accent.id, v);
-                    Theme.turnOffAutoNight(this);
-                }
+            row.setSelected(theme == Theme.getCurrentTheme());
+            row.setBackground(Theme.getSelectorDrawable(false));
+            row.setOnLongClickListener(v -> { options.onClick(v); return true; });
+            row.setOnClickListener(v -> {
+                dialog.dismiss();
+                themesCell.selectTheme(theme, themesCell);
+                themesCell.scrollToCurrentTheme(listView.getWidth(), true);
             });
-            accentsRow.addView(view, LayoutHelper.createLinear(128, 50, Gravity.CENTER_VERTICAL));
+            rows.addView(row);
         }
+        showDialog(dialog);
     }
 
-    private void scrollToAccent(View view, boolean animated) {
-        HorizontalScrollView scroll = accentsScroll;
-        int margin = Math.min(AndroidUtilities.dp(52), Math.max(0, (scroll.getWidth() - view.getWidth()) / 2));
-        int x = Math.max(view.getRight() + margin - scroll.getWidth(), Math.min(scroll.getScrollX(), view.getLeft() - margin));
-        if (animated) scroll.smoothScrollTo(x, 0);
-        else scroll.scrollTo(x, 0);
-    }
-
-    private static String colorName(int color) {
-        float[] hsv = new float[3];
-        Color.colorToHSV(color, hsv);
-        if (hsv[1] < 0.1f) return "灰色";
-        String[] names = {"红色", "橙色", "黄色", "黄绿", "绿色", "青绿", "青色", "天蓝", "蓝色", "紫色", "紫红", "玫红"};
-        return names[Math.round(hsv[0] / 30) % names.length];
+    private void showThemeOptions(Theme.ThemeInfo theme) {
+        if (getParentActivity() == null) return;
+        String mode = theme.isDark() ? "夜间" : "日间";
+        showDialog(new AlertDialog.Builder(getParentActivity()).setTitle(theme.getName())
+                .setItems(new String[]{"应用主题", "设为" + mode + "切换主题"}, (dialog, which) -> {
+                    if (which == 0) {
+                        themesCell.selectTheme(theme, themesCell);
+                        themesCell.scrollToCurrentTheme(listView.getWidth(), true);
+                    } else {
+                        getContext().getSharedPreferences("themeconfig", Activity.MODE_PRIVATE).edit()
+                                .putString(theme.isDark() ? "lastDarkTheme" : "lastDayTheme", theme.getKey()).apply();
+                    }
+                }).create());
     }
 
     /**
@@ -440,10 +422,7 @@ public class AppearanceFragment extends UniversalFragment {
             WallpaperCell view = new WallpaperCell(context, 1) {
                 @Override
                 protected void onWallpaperClick(Object choice, int index) {
-                    Theme.OverrideWallpaperInfo info = new Theme.OverrideWallpaperInfo();
-                    info.slug = wallpaper.slug;
-                    info.color = wallpaper.color;
-                    applyLocalWallpaper(info);
+                    applySolidWallpaper(wallpaper.color);
                 }
             };
             view.setParams(1, true, true);
@@ -459,6 +438,13 @@ public class AppearanceFragment extends UniversalFragment {
     private static boolean isPhotoBackground() {
         Theme.OverrideWallpaperInfo current = Theme.getActiveTheme().overrideWallpaper;
         return current != null && !current.isDefault() && !current.isColor() && !TextUtils.isEmpty(current.fileName);
+    }
+
+    private void applySolidWallpaper(int color) {
+        Theme.OverrideWallpaperInfo info = new Theme.OverrideWallpaperInfo();
+        info.slug = Theme.COLOR_BACKGROUND_SLUG;
+        info.color = color;
+        applyLocalWallpaper(info);
     }
 
     private void applyLocalWallpaper(Theme.OverrideWallpaperInfo info) {
