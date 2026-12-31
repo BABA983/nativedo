@@ -4,6 +4,7 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.content.Intent
 import android.graphics.Canvas
+import android.graphics.Typeface
 import android.os.Bundle
 import android.os.SystemClock
 import android.text.Spannable
@@ -40,6 +41,7 @@ import org.telegram.messenger.AndroidUtilities.addToClipboard
 import org.telegram.messenger.ImageReceiver
 import org.telegram.messenger.LocaleController
 import org.telegram.messenger.MessageObject
+import org.telegram.messenger.MessagesController
 import org.telegram.messenger.R
 import org.telegram.messenger.RichMessageLayout
 import org.telegram.messenger.SharedConfig
@@ -51,9 +53,11 @@ import org.telegram.ui.ActionBar.BottomSheet
 import org.telegram.ui.ActionBar.Theme
 import org.telegram.ui.ArticleViewer
 import org.telegram.ui.Cells.ChatMessageCell
+import org.telegram.ui.Cells.RadioCell
 import org.telegram.ui.Cells.TextSelectionHelper
 import org.telegram.ui.Components.AnimatedTextView
 import org.telegram.ui.Components.BulletinFactory
+import org.telegram.ui.Components.CubicBezierInterpolator
 import org.telegram.ui.Components.LinkPath
 import org.telegram.ui.Components.SeekBarView
 import org.telegram.ui.PhotoViewer
@@ -73,8 +77,8 @@ class ArticleReader private constructor(
         private const val FIND = 101
         private const val SITE = 102
         private const val SHARE = 103
-        private const val MIN_SIZE = 14
-        private const val MAX_SIZE = 26
+        private const val MIN_SIZE = 12
+        private const val MAX_SIZE = 30
         private const val STEPS = MAX_SIZE - MIN_SIZE
 
         @JvmStatic fun canRead(post: Post?): Boolean = post != null && post.postNumber == 1 && !post.isDeleted && !post.canRevealHidden &&
@@ -234,7 +238,8 @@ class ArticleReader private constructor(
     private lateinit var contents: ScrollView
     private lateinit var article: PageView
     private lateinit var prefs: android.content.SharedPreferences
-    private var size = 18
+    private var size = SharedConfig.ivFontSize
+    private var serif = false
     private var pending: Anchor? = null
     private var jumping = false
     private var toolMotion: ValueAnimator? = null
@@ -246,9 +251,23 @@ class ArticleReader private constructor(
         find?.cancel()
         find = positionKey?.let { Find(context) }
         prefs = context.getSharedPreferences("article-reader", Context.MODE_PRIVATE)
+        val fonts = context.getSharedPreferences("articles", Context.MODE_PRIVATE)
+        serif = fonts.getInt("font_type", 0) == 1
+        val settings = MessagesController.getGlobalMainSettings()
+        fun saveSize() {
+            SharedConfig.ivFontSize = size
+            settings.edit().putInt("iv_font_size", size).apply()
+        }
+        size = SharedConfig.ivFontSize.coerceIn(MIN_SIZE, MAX_SIZE)
+        if (prefs.contains("size")) {
+            if (!settings.contains("iv_font_size")) {
+                size = prefs.getInt("size", size).coerceIn(MIN_SIZE, MAX_SIZE)
+                if (positionKey != null) saveSize()
+            }
+            if (positionKey != null) prefs.edit().remove("size").apply()
+        }
         if (positionKey != null) {
             beforeFind = null
-            size = prefs.getInt("size", 18).coerceIn(MIN_SIZE, MAX_SIZE)
             pending = Anchor(prefs.getInt(positionKey, 0), prefs.getFloat("$positionKey:fraction", 0f))
         }
         val root = LinearLayout(context).apply {
@@ -257,6 +276,7 @@ class ArticleReader private constructor(
         }
         val tools = LinearLayout(context)
         val footer = LinearLayout(context)
+        val bottomBar = FrameLayout(context)
         val threshold = dp(32f)
         var travel = 0
         var expanded = true
@@ -267,7 +287,7 @@ class ArticleReader private constructor(
             toolMotion?.cancel()
             toolMotion = null
             val top = tools.layoutParams as LinearLayout.LayoutParams
-            val bottom = footer.layoutParams as LinearLayout.LayoutParams
+            val bottom = bottomBar.layoutParams as LinearLayout.LayoutParams
             // Keep buttons full size. Moving both margins on one clock gives their space to the page.
             fun slide(hidden: Float) {
                 val inset = (threshold * hidden).roundToInt()
@@ -276,7 +296,7 @@ class ArticleReader private constructor(
                 top.topMargin = -(top.height * hidden).roundToInt()
                 bottom.bottomMargin = -(bottom.height * hidden).roundToInt()
                 tools.visibility = if (hidden == 1f) View.INVISIBLE else View.VISIBLE
-                footer.visibility = tools.visibility
+                bottomBar.visibility = tools.visibility
                 root.requestLayout()
             }
             val target = if (show) 0f else 1f
@@ -305,12 +325,15 @@ class ArticleReader private constructor(
                     showTools(true, animated = false)
                 }
                 super.showSearch(show, animated)
-                footer.visibility = if (show) View.GONE else View.VISIBLE
-                search.panel.visibility = if (show) View.VISIBLE else View.GONE
-                search.change("")
+                footer.visibility = if (show) View.INVISIBLE else View.VISIBLE
                 if (!show) {
+                    // A new long press supersedes the range that opened search.
+                    if (article.selection.isInSelectionMode) restoreSelection = null
+                    if (restoreSelection != null) pending = beforeFind
                     beforeFind = null
+                    search.change("")
                     searchEditText.setText("")
+                    pending?.let { scroll.scrollTo(0, article.offset(it)) }
                     scroll.requestLayout()
                     restoreSelection?.invoke()
                     restoreSelection = null
@@ -418,8 +441,9 @@ class ArticleReader private constructor(
         fun resize(target: Int) {
             val next = target.coerceIn(MIN_SIZE, MAX_SIZE)
             if (size == next) return
-            if (pending == null) pending = beforeFind ?: article.anchor()
+            if (pending == null) pending = article.anchor()
             size = next
+            if (positionKey != null) saveSize()
             value.text = size.toString()
             closeContents()
             article.requestLayout()
@@ -471,8 +495,26 @@ class ArticleReader private constructor(
                         showTools(true, animated = false)
                         val row = LinearLayout(activity)
                         configure(row, SeekBarView(activity, resourceProvider), sizeValue())
+                        val settingsView = LinearLayout(activity).apply {
+                            orientation = LinearLayout.VERTICAL
+                            addView(row, -1, dp(48f))
+                        }
+                        val choices = listOf(RadioCell(activity, resourceProvider), RadioCell(activity, resourceProvider))
+                        choices.forEachIndexed { index, cell ->
+                            val useSerif = index == 1
+                            cell.setText(if (useSerif) "衬线字体" else "默认字体", serif == useSerif, !useSerif)
+                            cell.setOnClickListener {
+                                if (serif == useSerif) return@setOnClickListener
+                                pending = pending ?: article.anchor()
+                                serif = useSerif
+                                fonts.edit().putInt("font_type", index).apply()
+                                choices.forEach { it.setChecked(it === cell, RowsAdapter.animationsEnabled()) }
+                                article.requestLayout()
+                            }
+                            settingsView.addView(cell)
+                        }
                         showDialog(BottomSheet.Builder(activity, false, resourceProvider).setTitle("字号")
-                            .setCustomView(row).create())
+                            .setCustomView(settingsView).create())
                     }
                 }
             }
@@ -480,8 +522,9 @@ class ArticleReader private constructor(
         for ((label, action) in actions) if (action != null) footer.button(label) {
             if (finishFragment(false)) action.run()
         }
-        root.addView(footer, -1, dp(50f))
-        find?.let { root.addView(it.panel, -1, dp(50f)) }
+        bottomBar.addView(footer, -1, -1)
+        find?.let { bottomBar.addView(it.panel, -1, -1) }
+        root.addView(bottomBar, -1, dp(51f))
         fragmentView = root
         return root
     }
@@ -514,8 +557,19 @@ class ArticleReader private constructor(
     }
 
     private inner class Find(context: Context) {
-        val panel = LinearLayout(context).apply { visibility = View.GONE }
+        private var showing = false
+        val panel = LinearLayout(context).apply {
+            visibility = View.GONE
+            translationY = dp(51f).toFloat()
+            isClickable = true
+            setPadding(0, dp(3f), 0, 0)
+            setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite))
+        }
         private val count = AnimatedTextView(context, true, true, true).apply {
+            setScaleProperty(.6f)
+            setAnimationProperties(.4f, 0, 350, CubicBezierInterpolator.EASE_OUT_QUINT)
+            setTypeface(AndroidUtilities.bold())
+            drawable.setOverrideFullWidth(AndroidUtilities.displaySize.x)
             setTextSize(dp(15f).toFloat())
             setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText))
             setGravity(Gravity.LEFT)
@@ -624,21 +678,35 @@ class ArticleReader private constructor(
                     setAllowReset(true)
                 }
             }
-            val label = when {
-                query.isBlank() -> "输入关键词"
-                delayed != null -> "查找中…"
-                else -> "${index + 1} / ${hits.size}"
+            val show = query.isNotBlank() && delayed == null
+            if (show != showing) {
+                showing = show
+                panel.animate().cancel()
+                val targetY = if (show) 0f else dp(51f).toFloat()
+                panel.visibility = View.VISIBLE
+                panel.animate().translationY(targetY).setDuration(if (RowsAdapter.animationsEnabled()) 320L else 0L)
+                    .setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT)
+                    .withEndAction { if (!show) panel.visibility = View.GONE }.start()
             }
-            count.setText(label, panel.isShown)
-            count.contentDescription = label
+            if (show) {
+                val label = when (hits.size) {
+                    0 -> LocaleController.getString(R.string.NoResult)
+                    1 -> LocaleController.getString(R.string.OneResult)
+                    else -> String.format(LocaleController.getPluralString("CountOfResults", hits.size), index + 1, hits.size)
+                }
+                count.cancelAnimation()
+                count.setText(label, RowsAdapter.animationsEnabled())
+                count.contentDescription = label
+            }
             previous.isEnabled = index > 0
             next.isEnabled = index < hits.lastIndex
-            previous.alpha = if (previous.isEnabled) 1f else .4f
-            next.alpha = if (next.isEnabled) 1f else .4f
+            previous.alpha = if (previous.isEnabled) 1f else .5f
+            next.alpha = if (next.isEnabled) 1f else .5f
             article.refreshMark()
-            val hit = selected.firstOrNull()
-            pending = if (hit == null) beforeFind else null
-            if (hit != null) article.reveal(hit) else pending?.let { scroll.scrollTo(0, article.offset(it)) }
+            selected.firstOrNull()?.let {
+                pending = null
+                article.reveal(it)
+            }
         }
     }
 
@@ -663,9 +731,9 @@ class ArticleReader private constructor(
         if (::header.isInitialized) header.hideKeyboard()
         if (::article.isInitialized) article.selection.clear(true)
         if (positionKey != null && ::article.isInitialized) {
-            val anchor = beforeFind ?: pending ?: article.anchor()
+            val anchor = pending ?: article.anchor()
             prefs.edit().putInt(positionKey, anchor.block).putFloat("$positionKey:fraction", anchor.fraction)
-                .putInt("size", size).apply()
+                .apply()
         }
         super.onPause()
     }
@@ -946,7 +1014,10 @@ class ArticleReader private constructor(
             selection.setParentView(layer)
             selection.setCallback(object : TextSelectionHelper.Callback() {
                 override fun onStateChanged(isSelected: Boolean) {
-                    if (isSelected) layer.requestDisallowInterceptTouchEvent(true)
+                    if (isSelected) {
+                        layer.requestDisallowInterceptTouchEvent(true)
+                        if (header.isSearching) header.showSearch(false, RowsAdapter.animationsEnabled())
+                    }
                 }
             })
         }
@@ -955,12 +1026,20 @@ class ArticleReader private constructor(
             val width = MeasureSpec.getSize(widthMeasureSpec)
             val nextScale = size.toFloat() / SharedConfig.fontSize.coerceAtLeast(1)
             val logical = ((width - 2 * margin) / nextScale).toInt().coerceAtLeast(dp(80f))
-            if (rich?.maxWidth != logical || scale != nextScale) {
-                if (rich != null && pending == null) pending = beforeFind ?: anchor()
+            val face = if (serif) Typeface.SERIF else Typeface.DEFAULT
+            if (rich?.maxWidth != logical || scale != nextScale || rich?.textPaint?.typeface != face) {
+                if (rich != null && pending == null) pending = anchor()
                 selection.clear(true)
                 rich?.detach(body)
                 scale = nextScale
-                rich = RichMessageLayout(message, logical, null).also {
+                rich = object : RichMessageLayout(message, logical, null) {
+                    // The constructor calls layout. Set metrics before StaticLayout breaks lines.
+                    override fun layout(prev: RichMessageLayout?) {
+                        textPaint.typeface = face
+                        numTextPaint.typeface = face
+                        super.layout(prev)
+                    }
+                }.also {
                     message.richLayout = it
                     it.setResourcesProvider(resourceProvider)
                     it.checkQuoteLine(null, null)
@@ -1178,7 +1257,10 @@ class ArticleReader private constructor(
             override fun onTouchEvent(event: MotionEvent): Boolean {
                 val layout = rich ?: return false
                 if (event.actionMasked != MotionEvent.ACTION_MOVE) cancelLinkPress()
-                if (beforeFind != null) return true
+                if (beforeFind != null) {
+                    selection.onTouchEvent(event)
+                    return true
+                }
                 if (selection.isInSelectionMode) {
                     if (!handles.checkOnTap(event)) handles.onTouchEvent(event)
                     val cancel = MotionEvent.obtain(event)
