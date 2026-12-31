@@ -164,6 +164,7 @@ public class ColorPickerBottomSheet extends BottomSheet {
         };
         scrollView.addView(linearLayout);
         setCustomView(scrollView);
+        io.github.baba983.nativedo.hooks.NativeDoHooks.colorPickerControls(this, doneView, alphaPickerView, () -> mColor);
     }
 
     @Override

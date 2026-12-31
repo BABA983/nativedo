@@ -2193,6 +2193,15 @@ public final class NativeDoHooks {
         if (activity instanceof AccentRowHost) ((AccentRowHost) activity).bindAccentRow(create, animateCheck);
     }
 
+    public interface ColorPickerHost {
+        void bindColorControls(android.view.View done, android.view.View alpha, java.util.function.IntSupplier color);
+    }
+
+    public static void colorPickerControls(org.telegram.ui.Components.Paint.ColorPickerBottomSheet sheet,
+            android.view.View done, android.view.View alpha, java.util.function.IntSupplier color) {
+        if (sheet instanceof ColorPickerHost) ((ColorPickerHost) sheet).bindColorControls(done, alpha, color);
+    }
+
     private NativeDoHooks() {
     }
 }
