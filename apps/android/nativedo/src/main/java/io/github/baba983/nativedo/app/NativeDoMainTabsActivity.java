@@ -55,6 +55,7 @@ import io.github.baba983.nativedo.sessionui.SessionUi;
 import io.github.baba983.nativedo.topic.DiscourseAvatars;
 import io.github.baba983.nativedo.topic.DiscourseLoader;
 import io.github.baba983.nativedo.topic.TopicListFragment;
+import me.vkryl.android.animator.BoolAnimator;
 
 /**
  * NativeDo's tab shell, shaped like upstream's {@code MainTabsActivity}: the roots live in a
@@ -104,10 +105,10 @@ public class NativeDoMainTabsActivity extends ViewPagerActivity {
     private boolean searchOpen;
     /** Upstream's browser owns the bottom bar while it has minimized pages. */
     private boolean browserTabsExpanded;
-    /** Whether the strip went away because of the search, so it comes back the same way. */
-    private boolean stripHiddenForSearch;
-    /** The strip's current shown state, so a hide request that changes nothing is not re-animated. */
-    private boolean stripVisible = true;
+    private boolean previewOpen;
+    private final BoolAnimator stripVisible = new BoolAnimator(0,
+            (id, factor, fraction, callee) -> applyTabsVisibility(factor),
+            CubicBezierInterpolator.EASE_OUT_QUINT, 380, true);
 
     private int insetLeft;
     private int insetRight;
@@ -214,7 +215,7 @@ public class NativeDoMainTabsActivity extends ViewPagerActivity {
             final int position = index;
             view.setContentDescription(descriptions[index]);
             view.setOnClickListener(v -> {
-                if (viewPager.isManualScrolling() || viewPager.isTouch()) {
+                if (!stripVisible.getValue() || viewPager.isManualScrolling() || viewPager.isTouch()) {
                     return;
                 }
                 if (viewPager.getCurrentPosition() == position) {
@@ -264,13 +265,21 @@ public class NativeDoMainTabsActivity extends ViewPagerActivity {
         fadeView.setBackground(fadeDrawable);
         contentView.addView(fadeView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 0, Gravity.BOTTOM));
 
-        tabsViewWrapper = new FrameLayout(context);
+        tabsViewWrapper = new FrameLayout(context) {
+            @Override
+            public boolean dispatchTouchEvent(MotionEvent event) {
+                // MainTabsLayout handles gestures before dispatching to its children.
+                return (stripVisible.getValue() || event.getActionMasked() == MotionEvent.ACTION_CANCEL)
+                        && super.dispatchTouchEvent(event);
+            }
+        };
         tabsViewWrapper.setOnClickListener(v -> {});
         tabsViewWrapper.addView(tabsView, LayoutHelper.createFrame(
                 LayoutHelper.MATCH_PARENT, DialogsActivity.MAIN_TABS_HEIGHT_WITH_MARGINS, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
         tabsViewWrapper.setClipToPadding(false);
         contentView.addView(tabsViewWrapper, LayoutHelper.createFrame(
                 LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.BOTTOM));
+        updateTabsVisibility(false);
 
         return contentView;
     }
@@ -278,7 +287,7 @@ public class NativeDoMainTabsActivity extends ViewPagerActivity {
     /**
      * The home screen's search opening and closing. Upstream's own main tabs disappear while a
      * search is up (DialogsActivity.checkUi_mainTabsVisible -> MainTabsActivity.setTabsVisible),
-     * and this is that answer for this strip: {@link #showTabs} takes it away in
+     * and this is that answer for this strip: {@link #updateTabsVisibility} takes it away in
      * MainTabsActivity's own way (380ms EASE_OUT_QUINT over dp(40), alpha and 0.85 scale).
      */
     public void setSearchOpen(boolean open) {
@@ -286,7 +295,7 @@ public class NativeDoMainTabsActivity extends ViewPagerActivity {
             return;
         }
         searchOpen = open;
-        updateTabsVisibility();
+        updateTabsVisibility(true);
     }
 
     /**
@@ -299,13 +308,12 @@ public class NativeDoMainTabsActivity extends ViewPagerActivity {
             return;
         }
         browserTabsExpanded = expanded;
-        updateTabsVisibility();
+        updateTabsVisibility(true);
     }
 
-    // Keep the preview independent of the strip's search/browser animation and touch targets.
     public void setPreviewOpen(boolean open) {
-        tabsViewWrapper.setVisibility(open ? View.INVISIBLE : View.VISIBLE);
-        fadeView.setVisibility(open ? View.INVISIBLE : View.VISIBLE);
+        previewOpen = open;
+        updateTabsVisibility(false);
     }
 
     @Override
@@ -317,49 +325,26 @@ public class NativeDoMainTabsActivity extends ViewPagerActivity {
         }
     }
 
-    private void updateTabsVisibility() {
-        showTabs(!searchOpen && !browserTabsExpanded, true);
+    private void updateTabsVisibility(boolean animated) {
+        if (tabsViewWrapper == null) return;
+        final boolean visible = !searchOpen && !browserTabsExpanded && !previewOpen;
+        tabsViewWrapper.setImportantForAccessibility(visible ? View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                : View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        stripVisible.setValue(visible, animated);
+        // A rebuilt view needs the current factor even when the target didn't change.
+        if (!animated) applyTabsVisibility(stripVisible.getFloatValue());
     }
 
-    /** MainTabsActivity's animatorTabsVisible (109-110, 1072-1087), applied to this strip. */
-    private void showTabs(boolean visible, boolean animated) {
-        if (tabsViewWrapper == null || tabsView == null || stripVisible == visible) {
-            return;
-        }
-        stripVisible = visible;
-        if (searchOpen && !visible) {
-            stripHiddenForSearch = true;
-        }
-        if (!searchOpen && visible) {
-            stripHiddenForSearch = false;
-        }
-        tabsViewWrapper.animate().cancel();
-        final float hiddenY = AndroidUtilities.dp(40);
-        if (animated) {
-            tabsViewWrapper.animate()
-                    .alpha(visible ? 1f : 0f)
-                    .translationY(visible ? 0f : hiddenY)
-                    .scaleX(visible ? 1f : 0.85f)
-                    .scaleY(visible ? 1f : 0.85f)
-                    .setDuration(380)
-                    .setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT)
-                    .start();
-            if (fadeView != null) {
-                fadeView.animate()
-                        .alpha(visible ? 1f : 0f)
-                        .setDuration(380)
-                        .setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT)
-                        .start();
-            }
-        } else {
-            tabsViewWrapper.setAlpha(visible ? 1f : 0f);
-            tabsViewWrapper.setTranslationY(visible ? 0f : hiddenY);
-            tabsViewWrapper.setScaleX(visible ? 1f : 0.85f);
-            tabsViewWrapper.setScaleY(visible ? 1f : 0.85f);
-            if (fadeView != null) {
-                fadeView.setAlpha(visible ? 1f : 0f);
-            }
-        }
+    /** MainTabsActivity.checkUi_tabsPosition, including the clickable wrapper here. */
+    private void applyTabsVisibility(float factor) {
+        final int visibility = factor > 0 ? View.VISIBLE : View.INVISIBLE;
+        tabsViewWrapper.setVisibility(visibility);
+        tabsViewWrapper.setAlpha(factor);
+        tabsViewWrapper.setTranslationY(dp(40) * (1f - factor));
+        tabsViewWrapper.setScaleX(0.85f + 0.15f * factor);
+        tabsViewWrapper.setScaleY(0.85f + 0.15f * factor);
+        fadeView.setVisibility(visibility);
+        fadeView.setAlpha(factor);
     }
 
     @Override

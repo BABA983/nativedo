@@ -85,6 +85,21 @@ def home(device, site):
         raise FlowError("returning to all topics reloaded the feed")
 
 
+def search_strip(device):
+    left, _, right, _ = bounds(device.wait_words("设置"))
+    device.tap(device.wait_words("搜索 linux.do"))
+    device.wait_words("筛选")
+    # The transparent strip used to sit 40dp lower, 10dp from the fixture's bottom edge.
+    nodes = wait_for("the search window", lambda: device.screen() or None, 10)
+    device.tap_at((left + right) // 2, bounds(nodes[0])[3] - 20)
+    time.sleep(0.5)
+    nodes = device.screen()
+    if device.find("筛选", nodes=nodes) is None or device.find("设置", nodes=nodes) is not None:
+        raise FlowError("the hidden tab strip took a search touch or stayed accessible")
+    device.key("4")
+    device.wait_words("设置")
+
+
 def avatar_preview(device, site):
     def hold_avatar():
         left, top, _, bottom = bounds(device.wait_part("Topic 101，#ai #llm"))
@@ -163,6 +178,9 @@ def messages(device, site):
     for label in ("通知", "私信", "聊天"):
         if device.find(label, nodes=nodes) is None:
             raise FlowError(f"missing message tab: {label}")
+    device.hold(device.wait_part("Test reply"))
+    device.tap(device.wait_words("多选"))
+    device.wait_words("选中项标为已读")
     swipe_page((left, bottom, right, bounds(device.wait_words("我的"))[1]))
     device.wait_part("关于构建脚本的私信")
     if not site.count(r"GET /topics/private-messages/baba\.json\?page=0"):
@@ -185,6 +203,8 @@ def messages(device, site):
     device.shot("channels-after-back")
     device.tap(device.wait_words("通知"))
     device.wait_part("Test reply")
+    if device.find("选中项标为已读") is not None or site.count("PUT /notifications/mark-read"):
+        raise FlowError("leaving notifications kept the selection or marked it read")
     tab(device, "话题")
     device.wait_part("Topic 101，#ai #llm")
 
@@ -202,6 +222,7 @@ if __name__ == "__main__":
     adb("reverse", f"tcp:{PORT}", f"tcp:{PORT}")
     try:
         sign_in(device, site)
+        search_strip(device)
         avatar_preview(device, site)
         for phase in ("cold", "warm"):
             home(device, site)

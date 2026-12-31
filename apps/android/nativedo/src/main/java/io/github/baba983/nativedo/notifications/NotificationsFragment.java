@@ -417,6 +417,13 @@ public class NotificationsFragment extends BaseFragment implements MessageCenter
     }
 
     @Override
+    public void onBecomeFullyHidden() {
+        super.onBecomeFullyHidden();
+        // Both pagers retain their pages. A cancelled swipe never fully hides this one.
+        if (messageCenter) clearSelection();
+    }
+
+    @Override
     public void onFragmentDestroy() {
         if (adapter != null) adapter.stopAnimations();
         resetSelection();
