@@ -78,8 +78,10 @@ public class NewTopicFragment extends BaseFragment {
     /** The recipient a profile passed in, prefilled the first time the form is shown. */
     private String initialRecipient;
     private boolean picking;
+    private NewTopicFragment picker;
     private MessageSource source;
     private boolean removedQuote;
+    private View restoreQuote;
     private DiscourseReplyPanel quotePanel;
     private ChatActivityEnterView composer;
     /**
@@ -213,6 +215,8 @@ public class NewTopicFragment extends BaseFragment {
                     continueMessage();
                 } else if (id == 4) {
                     openAttachmentSheet();
+                } else if (id == 5 && removedQuote && !sending) {
+                    setQuoteRemoved(false);
                 }
             }
         });
@@ -394,29 +398,48 @@ public class NewTopicFragment extends BaseFragment {
                 saveDraft();
             });
         }
-        if (source != null && !removedQuote) {
-            quotePanel = new DiscourseReplyPanel(this, composer, resourceProvider, glassHost.getFactory(), () -> {
-                removedQuote = true;
-                quotePanel.hide();
-                if (source.getTitle().contentEquals(titleField.getText())) titleField.setText(defaultMessageTitle());
-                saveDraft();
-            });
-            quotePanel.showSource("@" + initialRecipient + " · 第 " + source.getNumber() + " 楼", source.getExcerpt(),
-                    () -> showDialog(new AlertDialog.Builder(getParentActivity(), resourceProvider)
-                            .setTitle(source.getTitle()).setMessage(source.getExcerpt()).setPositiveButton("好", null).create()));
+        if (source != null) {
+            restoreQuote = actionBar.createMenu().addItem(5, org.telegram.messenger.R.drawable.ic_ab_reply);
+            restoreQuote.setContentDescription("恢复引用");
+            quotePanel = new DiscourseReplyPanel(this, composer, resourceProvider, glassHost.getFactory(),
+                    () -> setQuoteRemoved(true));
+            showQuoteState();
         }
         takeShared();
         return fragmentView;
     }
 
-    private String defaultMessageTitle() {
-        return "给 @" + initialRecipient.replace(",", "、@") + " 的私信";
+    private static String defaultMessageTitle(String names) {
+        return "给 @" + names.replace(",", "、@") + " 的私信";
+    }
+
+    private void setQuoteRemoved(boolean removed) {
+        removedQuote = removed;
+        showQuoteState();
+        String previous = removed ? source.getTitle() : defaultMessageTitle(initialRecipient);
+        if (previous.contentEquals(titleField.getText())) {
+            titleField.setText(removed ? defaultMessageTitle(initialRecipient) : source.getTitle());
+        }
+        saveDraft();
+    }
+
+    private void showQuoteState() {
+        restoreQuote.setVisibility(removedQuote ? View.VISIBLE : View.GONE);
+        if (removedQuote) {
+            quotePanel.hide();
+        } else {
+            quotePanel.showSource("@" + initialRecipient + " · 第 " + source.getNumber() + " 楼", source.getExcerpt(),
+                    () -> presentFragment(TopicFragment.forFloor(source.getTopicId(), source.getTopicTitle(), source.getNumber())));
+        }
     }
 
     private void continueMessage() {
         String names = messageRecipients.names();
         MessageRecipients.check(this, container, names, () -> {
-            if (names.equals(messageRecipients.names()) && presentFragment(privateMessage(names).withShared(shared), true)) {
+            if (!names.equals(messageRecipients.names())) return;
+            NewTopicFragment form = privateMessage(names).withShared(shared);
+            form.picker = this;
+            if (presentFragment(form)) {
                 shared = null;
             }
         });
@@ -918,7 +941,7 @@ public class NewTopicFragment extends BaseFragment {
         }
         PrivateMessageDraftKey addressed = new PrivateMessageDraftKey(baseUrl, username, initialRecipient, "");
         PrivateMessageDraft begun = container.getTopicReplyDraftStore().loadPrivateMessage(unaddressed);
-        boolean same = begun.getRecipients().trim().equalsIgnoreCase(initialRecipient)
+        boolean same = PrivateMessageDraftKey.sameRecipients(initialRecipient, begun.getRecipients())
                 && !(begun.getTitle().trim().isEmpty() && begun.getRaw().trim().isEmpty())
                 && container.getTopicReplyDraftStore().loadPrivateMessage(addressed).equals(new PrivateMessageDraft());
         return pmDraftKey = same ? unaddressed : addressed;
@@ -947,12 +970,18 @@ public class NewTopicFragment extends BaseFragment {
                     draft = (PrivateMessageDraft) siteDraftForm;
                 }
                 pendingCategoryId = null;
-                if (initialRecipient != null && !initialRecipient.equalsIgnoreCase(draft.getRecipients().trim())) {
+                if (initialRecipient != null && (!PrivateMessageDraftKey.sameRecipients(initialRecipient, draft.getRecipients())
+                        || emptySourceDraft(draft))) {
                     draft = new PrivateMessageDraft();
                 }
-                removedQuote = draft.getRemovedQuote();
-                titleField.setText(initialRecipient != null && draft.equals(new PrivateMessageDraft()) && shared == null
-                        ? (source == null ? defaultMessageTitle() : source.getTitle()) : draft.getTitle());
+                removedQuote = source != null && draft.getRemovedQuote();
+                String title = draft.getTitle();
+                if (initialRecipient != null && draft.equals(new PrivateMessageDraft()) && shared == null) {
+                    title = source == null ? defaultMessageTitle(initialRecipient) : source.getTitle();
+                } else if (initialRecipient != null && title.equals(defaultMessageTitle(draft.getRecipients()))) {
+                    title = defaultMessageTitle(initialRecipient);
+                }
+                titleField.setText(title);
                 if (recipientsField != null) recipientsField.setText(draft.getRecipients());
                 if (composer != null && !draft.getRaw().isEmpty()) {
                     composer.setFieldText(draft.getRaw());
@@ -1007,6 +1036,12 @@ public class NewTopicFragment extends BaseFragment {
                 ? "" : DiscourseComposerMarkdown.raw(composer.getFieldText()));
     }
 
+    private boolean emptySourceDraft(PrivateMessageDraft draft) {
+        return source != null && draft.getRaw().trim().isEmpty()
+                && (draft.getTitle().trim().isEmpty() || draft.getTitle().equals(defaultMessageTitle(initialRecipient))
+                || draft.getTitle().equals(source.getTitle()));
+    }
+
     private void saveDraft(String raw) {
         String title = titleField == null ? "" : titleField.getText().toString();
         if (privateMessageMode) {
@@ -1014,7 +1049,7 @@ public class NewTopicFragment extends BaseFragment {
             PrivateMessageDraft draft = new PrivateMessageDraft(title, recipients, raw, removedQuote);
             // Unchanged, it is the site's to keep; a copy here would hide what the web does to it next.
             container.getTopicReplyDraftStore().savePrivateMessage(
-                    pmDraftKey(), draft.equals(siteDraftForm) ? new PrivateMessageDraft() : draft);
+                    pmDraftKey(), draft.equals(siteDraftForm) || emptySourceDraft(draft) ? new PrivateMessageDraft() : draft);
             return;
         }
         // A restored category counts before the site's list has arrived to name it.
@@ -1452,13 +1487,14 @@ public class NewTopicFragment extends BaseFragment {
             if (!unchanged) {
                 noteOutcome(host, org.telegram.messenger.R.raw.contact_check,
                         created == null ? "已提交，等待审核" : "私信已发出");
-            } else if (destroyed) {
-                // The site has it, so the form stored as the writer left must not offer it again.
+            } else if (destroyed || isFinishing() || isRemovingFromStack() || !isLastFragment()) {
+                // Back has handed the picker to the reader again. Only retire this submitted draft.
+                posted = true;
                 clearDraft();
-            } else if (created == null) {
-                onTopicCreated(host, true);
             } else {
-                onPrivateMessageCreated(created);
+                if (picker != null) picker.removeSelfFromStack();
+                if (created == null) onTopicCreated(host, true);
+                else onPrivateMessageCreated(created);
             }
             return kotlin.Unit.INSTANCE;
         }, error -> {

@@ -166,14 +166,18 @@ public final class DiscourseReplyPanel {
                 openPreview(source, resolve, format, onJump);
                 return;
             }
-            ItemOptions menu = ItemOptions.makeOptions(owner, reply);
-            options = menu;
-            menu.setOnDismiss(() -> {
-                if (options == menu) options = null;
-            }).add(R.drawable.msg_viewintopic, "跳到原消息", onJump)
-                    .add(R.drawable.msg_cancel, CANCEL_REPLY, this::cancel)
-                    .show();
+            showOptions("跳到原消息", onJump, CANCEL_REPLY);
         }, false);
+    }
+
+    private void showOptions(CharSequence jump, Runnable onJump, CharSequence remove) {
+        ItemOptions menu = ItemOptions.makeOptions(owner, reply);
+        options = menu;
+        menu.setOnDismiss(() -> {
+            if (options == menu) options = null;
+        }).add(R.drawable.msg_viewintopic, jump, onJump)
+                .add(R.drawable.msg_cancel, remove, this::cancel)
+                .show();
     }
 
     private void openPreview(MessageObject source, Supplier<MessageObject> resolve,
@@ -357,8 +361,8 @@ public final class DiscourseReplyPanel {
         show(label, excerpt, onJump, true);
     }
 
-    void showSource(CharSequence label, CharSequence excerpt, Runnable preview) {
-        show(label, excerpt, preview, false);
+    void showSource(CharSequence label, CharSequence excerpt, Runnable onJump) {
+        show(label, excerpt, () -> showOptions("查看原楼层", onJump, "移除引用"), false);
         close.setContentDescription("移除引用");
     }
 

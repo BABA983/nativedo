@@ -9,13 +9,14 @@ import org.jsoup.Jsoup
 /** Only the addressed author can receive this excerpt. Never persist the excerpt in the draft key. */
 class MessageSource private constructor(
     val author: String,
-    val title: String,
+    val topicTitle: String,
     val number: Int,
     val excerpt: String,
-    private val topicId: Long,
+    val topicId: Long,
     private val postId: Long,
     private val selected: Boolean,
 ) {
+    val title = "关于「$topicTitle」第 $number 楼"
     val draftId: String = "$topicId:$number:$postId:$selected:" +
         MessageDigest.getInstance("SHA-256").digest(excerpt.toByteArray()).joinToString("") { "%02x".format(it) }
 
@@ -46,7 +47,7 @@ class MessageSource private constructor(
                 select("details, .spoiler, .spoiled, [hidden], aside.quote").remove()
             }.text().take(300)
             if (text.isBlank()) return null
-            return MessageSource(author, "关于「${topic.title}」第 $number 楼", number, text.trim(),
+            return MessageSource(author, topic.title, number, text.trim(),
                 topic.id, post.id, selection != null)
         }
     }

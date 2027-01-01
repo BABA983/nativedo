@@ -10,6 +10,7 @@ import io.github.baba983.nativedo.feature.topic.data.PostEditDraft
 import io.github.baba983.nativedo.feature.topic.data.PostEditDraftKey
 import io.github.baba983.nativedo.feature.topic.data.PrivateMessageDraft
 import io.github.baba983.nativedo.feature.topic.data.PrivateMessageDraftKey
+import io.github.baba983.nativedo.feature.topic.data.SharedPreferencesTopicReplyDraftPersistence
 import io.github.baba983.nativedo.feature.topic.data.TopicReplyDraft
 import io.github.baba983.nativedo.feature.topic.data.TopicReplyDraftKey
 import org.junit.Assert.assertEquals
@@ -68,6 +69,20 @@ internal class DraftIsolationTest {
                 assertEquals("clearing ${cleared.name} leaves its neighbours", slot.name, slot.read(reader))
             }
         }
+    }
+
+    @Test fun reorderedLegacyGroupDraftMovesOnceWithoutTakingAnotherReadersMessage() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val preferences = context.getSharedPreferences("legacy-group-test", 0)
+        val old = "pm|https://linux.do|baba|to|carol,bob,alice"
+        preferences.edit().clear().putString("$old.recipients", "Carol,bob,alice").putString("$old.raw", "group").apply()
+        val store = SharedPreferencesTopicReplyDraftPersistence(preferences)
+        val key = PrivateMessageDraftKey("https://linux.do/", "baba", "alice,bob,carol")
+        assertEquals(PrivateMessageDraft(), store.loadPrivateMessage(key.copy(username = "other")))
+        assertEquals(PrivateMessageDraft(), store.loadPrivateMessage(key.copy(recipient = "bob,alice")))
+        assertEquals("group", store.loadPrivateMessage(key).raw)
+        store.savePrivateMessage(key.copy(recipient = "bob,alice,carol"), PrivateMessageDraft())
+        assertEquals(PrivateMessageDraft(), store.loadPrivateMessage(key))
     }
 
     private fun container() = AppContainer(InstrumentationRegistry.getInstrumentation().targetContext, "https://linux.do/")

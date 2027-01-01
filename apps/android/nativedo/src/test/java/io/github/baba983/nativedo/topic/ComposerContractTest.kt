@@ -75,6 +75,10 @@ class ComposerContractTest {
             PostEditDraftKey(reply.baseUrl, reply.username, 42).preferencePrefix())
         assertEquals(keys.size, keys.toSet().size)
         assertEquals(pm.preferencePrefix(), pm.copy(recipient = " Bob ").preferencePrefix())
+        val group = pm.copy(recipient = "carol,bob")
+        assertEquals(group.preferencePrefix(), pm.copy(recipient = " Bob, @Carol,bob ").preferencePrefix())
+        assertEquals(false, PrivateMessageDraftKey.sameRecipients(group.recipient, "carol,eve"))
+        assertEquals(false, PrivateMessageDraftKey.sameRecipients(group.recipient, "bob"))
     }
 
     @Test fun uploadedFilesUseTheSiteHandleOrTheResolvedFallback() {

@@ -92,6 +92,13 @@ data class PrivateMessageDraftKey @JvmOverloads constructor(
     val siteDraft: String = "",
     val source: String = "",
 ) {
+    companion object {
+        private fun audience(names: String) = names.split(',').map { it.trim().removePrefix("@").lowercase() }
+            .filter { it.isNotEmpty() }.toSortedSet().joinToString(",")
+
+        @JvmStatic fun sameRecipients(first: String, second: String) = audience(first) == audience(second)
+    }
+
     internal fun preferencePrefix(): String = buildString {
         append("pm|")
         append(baseUrl.trim().trimEnd('/').lowercase())
@@ -99,7 +106,7 @@ data class PrivateMessageDraftKey @JvmOverloads constructor(
         append(username.trim().lowercase())
         if (recipient.isNotBlank()) {
             append("|to|")
-            append(recipient.trim().lowercase())
+            append(audience(recipient))
         }
         if (source.isNotEmpty()) append("|source|").append(source)
         if (siteDraft.isNotEmpty()) append("|site|").append(siteDraft)
@@ -302,6 +309,25 @@ class SharedPreferencesTopicReplyDraftPersistence(
 
     override fun loadPrivateMessage(key: PrivateMessageDraftKey): PrivateMessageDraft {
         val prefix = key.preferencePrefix()
+        // Older pickers saved names in selection order. Move only a matching ordinary message,
+        // in one edit, so clearing the sent draft cannot bring its old copy back.
+        if (',' in key.recipient && key.source.isEmpty() && key.siteDraft.isEmpty() &&
+            !preferences.contains("$prefix.recipients")) {
+            val start = key.copy(recipient = "").preferencePrefix() + "|to|"
+            val old = preferences.all.keys.asSequence()
+                .filter { it.startsWith(start) && it.endsWith(".recipients") }
+                .map { it.removeSuffix(".recipients") }
+                .filter { '|' !in it.removePrefix(start) && PrivateMessageDraftKey.sameRecipients(key.recipient, it.removePrefix(start)) }
+                .filter { PrivateMessageDraftKey.sameRecipients(key.recipient, preferences.getString("$it.recipients", "").orEmpty()) }
+                .minOrNull()
+            if (old != null) {
+                val editor = preferences.edit()
+                for (field in listOf("title", "recipients", "raw")) {
+                    editor.putString("$prefix.$field", preferences.getString("$old.$field", "")).remove("$old.$field")
+                }
+                editor.remove("$old.removedQuote").apply()
+            }
+        }
         return PrivateMessageDraft(
             title = preferences.getString("$prefix.title", "").orEmpty(),
             recipients = preferences.getString("$prefix.recipients", "").orEmpty(),
