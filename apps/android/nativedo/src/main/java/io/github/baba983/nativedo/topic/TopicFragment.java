@@ -6675,7 +6675,7 @@ public class TopicFragment extends BaseFragment
             if (replyPanel != null) {
                 Integer number = editPostNumber;
                 replyPanel.showPostEdit("编辑 #" + (number == null ? "?" : number.toString())
-                        + (editResumed ? " · 上次没提交的修改" : ""), this::openAttachmentSheet,
+                        + (editResumed ? " · 未提交" : ""), this::openAttachmentSheet,
                         number == null ? null : () -> jumpToFloor(number), this::openRichEditor,
                         () -> ComposerPreview.open(this, composer));
                 updateSendButtonVisibility();
