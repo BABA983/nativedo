@@ -76,7 +76,7 @@ install_temurin_jdk() {
   local tmp
   tmp="$(mktemp -d)"
   log "Installing Temurin 17 JDK into $TEMURIN_JDK_DIR"
-  curl -fsSL -o "$tmp/jdk.tar.gz" "$url"
+  curl --compressed -fsSL -o "$tmp/jdk.tar.gz" "$url"
   sudo rm -rf "$TEMURIN_JDK_DIR"
   sudo mkdir -p "$TEMURIN_JDK_DIR"
   sudo tar -xzf "$tmp/jdk.tar.gz" -C "$TEMURIN_JDK_DIR" --strip-components=1
@@ -90,7 +90,7 @@ install_temurin_jdk() {
   export PATH="$JAVA_HOME/bin:$PATH"
 }
 
-if (( need_jdk )) || ! command -v unzip >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then
+if ! command -v tar >/dev/null 2>&1 || ! command -v unzip >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then
   log "Installing system packages (unzip, curl, tar)"
   sudo apt-get update -qq
   sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq unzip curl tar
@@ -118,7 +118,7 @@ if sdkmanager_missing || sdk_packages_missing; then
     log "Installing Android command-line tools into $ANDROID_SDK_DIR"
     mkdir -p "$ANDROID_SDK_DIR/cmdline-tools"
     tmp_dir="$(mktemp -d)"
-    curl -fsSL -o "$tmp_dir/cmdline-tools.zip" "$CMDLINE_TOOLS_URL"
+    curl --compressed -fsSL -o "$tmp_dir/cmdline-tools.zip" "$CMDLINE_TOOLS_URL"
     unzip -q -o "$tmp_dir/cmdline-tools.zip" -d "$ANDROID_SDK_DIR/cmdline-tools"
     rm -rf "$tmp_dir" "$ANDROID_SDK_DIR/cmdline-tools/latest"
     mv "$ANDROID_SDK_DIR/cmdline-tools/cmdline-tools" "$ANDROID_SDK_DIR/cmdline-tools/latest"
@@ -213,14 +213,6 @@ if [[ -n "$deps_pid" ]]; then
 fi
 trap - EXIT
 
-# Actions artifacts require thread credentials, unavailable during setup. Prime
-# public plugin dependencies and build logic only; no app tasks or signing.
-log "Preparing Gradle plugins for the orb snapshot"
-if ! timeout -k 10s 360s "$GRADLE_PROJECT/gradlew" -p "$GRADLE_PROJECT" \
-    --no-daemon --quiet help >/dev/null 2>&1; then
-  log "Gradle plugin preparation skipped; the first build will resolve plugins"
-fi
-
 # --- Repo git hooks ----------------------------------------------------------
 # .githooks/pre-commit runs the Telegram hook guard, so agent commits are
 # checked even though .git/hooks itself is never committed.
@@ -247,10 +239,11 @@ if grep -qF "$guidance_marker" "$guidance" 2>/dev/null; then
   guidance_tmp="$(mktemp)"
   awk -v marker="$guidance_marker" '$0 == marker { exit } { print }' "$guidance" >"$guidance_tmp"
   mv "$guidance_tmp" "$guidance"
+else
+  printf '\n' >>"$guidance"
 fi
 log "Writing orb toolchain notes to $guidance"
 cat >>"$guidance" <<'EOF'
-
 <!-- linuxdo-native orb toolchain (managed by .agents/setup) -->
 ## Orb notes
 

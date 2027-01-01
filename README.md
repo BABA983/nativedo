@@ -150,8 +150,8 @@ manually on `main` after a Telegram, dependency or toolchain update. A clean run
 ccache entries, Gradle task outputs and dependency files for 30 days. It stops before APK
 packaging and signing. Never upload a developer's Gradle home or project build directories.
 
-Orb setup runs Gradle `help` to prepare public plugins without building the app. GitHub
-authentication is available only after setup. `scripts/tinydroid.sh run` downloads both caches
+Orb setup leaves plugin resolution to the first Gradle command, which can take longer on a
+fresh orb. GitHub authentication is available only after setup. `scripts/tinydroid.sh run` downloads both caches
 in parallel before the first ARM64 CMake configuration so Gradle can reuse plugin build outputs.
 Each download uses `gh` and the latest successful manual `main` workflow in `BABA983/nativedo`.
 It checks GitHub's SHA-256 before installing selected entries atomically. Missing, expired or
