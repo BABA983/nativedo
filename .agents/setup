@@ -107,8 +107,8 @@ sdk_packages_missing() {
   [[ ! -d "$ANDROID_SDK_DIR/platform-tools" ||
      ! -d "$ANDROID_SDK_DIR/platforms/android-36" ||
      ! -d "$ANDROID_SDK_DIR/build-tools/36.0.0" ||
-     ! -d "$ANDROID_SDK_DIR/ndk/27.2.12479018" ||
-     ! -d "$ANDROID_SDK_DIR/ndk/28.2.13676358" ||
+     ! -f "$ANDROID_SDK_DIR/ndk/${ANDROID_NDK#ndk;}/package.xml" ||
+     ! -f "$ANDROID_SDK_DIR/ndk/${ANDROID_MEDIA_NDK#ndk;}/package.xml" ||
      ! -d "$ANDROID_SDK_DIR/cmake/3.22.1" ]]
 }
 
@@ -130,9 +130,26 @@ if sdkmanager_missing || sdk_packages_missing; then
   set +o pipefail
   yes | "$sdkmanager" --licenses >/dev/null 2>&1 || true
   set -o pipefail
-  "$sdkmanager" --install "$ANDROID_PLATFORM" "$ANDROID_BUILD_TOOLS" \
-    "$ANDROID_NDK" "$ANDROID_MEDIA_NDK" "$ANDROID_CMAKE" "platform-tools" 2>&1 |
-    tr '\r' '\n' | tail -n 2
+  packages=("$ANDROID_PLATFORM" "$ANDROID_BUILD_TOOLS" "$ANDROID_NDK" "$ANDROID_CMAKE" platform-tools)
+  if [[ ! -e "$ANDROID_SDK_DIR/ndk/${ANDROID_NDK#ndk;}" && ! -e "$ANDROID_SDK_DIR/ndk/${ANDROID_MEDIA_NDK#ndk;}" ]]; then
+    # sdkmanager reuses temporary paths within an SDK. Stage the second NDK
+    # separately and publish it only after both installers have finished.
+    (
+      stage=$(mktemp -d "$ANDROID_SDK_DIR/.media-sdk.XXXXXX")
+      trap 'rm -rf "$stage"' EXIT
+      cp -R "$ANDROID_SDK_DIR/licenses" "$stage/"
+      "$sdkmanager" --sdk_root="$stage" --install "$ANDROID_MEDIA_NDK" >/dev/null &
+      media_pid=$!
+      status=0
+      "$sdkmanager" --install "${packages[@]}" >/dev/null || status=$?
+      wait "$media_pid"
+      if (( status )); then exit "$status"; fi
+      mv -T "$stage/ndk/${ANDROID_MEDIA_NDK#ndk;}" "$ANDROID_SDK_DIR/ndk/${ANDROID_MEDIA_NDK#ndk;}"
+    )
+  else
+    "$sdkmanager" --install "${packages[@]}" "$ANDROID_MEDIA_NDK" >/dev/null
+  fi
+  log "Android SDK packages installed"
 else
   log "Android SDK present at $ANDROID_SDK_DIR"
 fi
