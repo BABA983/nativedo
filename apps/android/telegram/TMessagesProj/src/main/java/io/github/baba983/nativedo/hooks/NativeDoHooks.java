@@ -1416,11 +1416,13 @@ public final class NativeDoHooks {
     /** A field that supplies its own article destination instead of a Telegram chat. */
     public interface ArticleComposer {
         void openRichEditor();
+        default boolean usesInlineArticleButton() { return true; }
     }
 
     public static boolean showArticleButton(org.telegram.ui.Components.ChatActivityEnterView field,
             boolean eligible, java.util.function.BooleanSupplier available) {
-        return eligible && (field instanceof ArticleComposer || available.getAsBoolean());
+        return eligible && (field instanceof ArticleComposer
+                ? ((ArticleComposer) field).usesInlineArticleButton() : available.getAsBoolean());
     }
 
     public interface AttachSheetHost {
