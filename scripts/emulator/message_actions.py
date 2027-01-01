@@ -167,6 +167,34 @@ def paired_actions(device: Device, package: str) -> dict:
     y = str((top + bottom) // 2)
     adb("shell", "input", "swipe", "696", y, "696", y, "900")
     slide_out(device, package, ("1 Selected", "已选 1 条"), home)
+
+    if package == TELEGRAM:
+        open_fixture_chat(device)
+    else:
+        open_topic(device, SHORT_TOPIC)
+    row = wait_for("reply source", lambda: device.find_part(TEXT, package=package), 10)
+    left, top, right, bottom = bounds(row)
+    device.tap_at(left + (right - left) // 3, (top + bottom) // 2)
+    device.tap(wait_for("reply action", lambda: find("Reply", "回复"), 5))
+    wait_for("reply strip", lambda: find("Cancel reply", "取消回复"), 5)
+    device.tap(wait_for("composer", lambda: find("Message", "输入内容"), 5))
+    device.type("Question")
+    device.key("66")
+    device.type("Paragraph")
+    wait_for("two lines", lambda: find("Question\nParagraph"), 5)
+    if find("Rich Editor", "长文编辑器") is not None:
+        raise FlowError("expanded editor offered before the third line")
+    device.key("66")
+    device.type("Details")
+    expand = wait_for("expand three lines", lambda: find("Rich Editor", "长文编辑器"), 5)
+    device.shot("before-expand")
+    device.tap(expand)
+    wait_for("editor toolbar", lambda: find("Text style", "文字样式"), 5)
+    device.shot("expanded")
+    device.key("4")
+    wait_for("unchanged lines after collapse", lambda: find("Question\nParagraph\nDetails"), 5)
+    wait_for("reply after collapse", lambda: find("Cancel reply", "取消回复"), 5)
+    device.shot("collapsed")
     return result
 
 
