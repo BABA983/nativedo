@@ -645,7 +645,7 @@ public class ChatAttachAlertRichLayout extends ChatAttachAlert.AttachAlertLayout
         return keyboardVisible || emojiPadding > 0 ? 0 : parentAlert.getSafeInsetBottom();
     }
 
-    private int emojiVisibleHeight() {
+    public final int emojiVisibleHeight() { // NativeDo: reuse the article's emoji panel state before a back swipe
         return emojiSearchOpened ? dp(245) : emojiPadding;
     }
 
