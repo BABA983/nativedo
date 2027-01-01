@@ -1413,7 +1413,18 @@ public final class NativeDoHooks {
         return upstream && (!(listener instanceof LocalVideoListener) || (start <= 0 && end <= 0));
     }
 
+    /** A field that supplies its own article destination instead of a Telegram chat. */
+    public interface ArticleComposer {
+        void openRichEditor();
+    }
+
+    public static boolean showArticleButton(org.telegram.ui.Components.ChatActivityEnterView field,
+            boolean eligible, java.util.function.BooleanSupplier available) {
+        return eligible && (field instanceof ArticleComposer || available.getAsBoolean());
+    }
+
     public interface AttachSheetHost {
+        default boolean fullArticle() { return false; }
         default boolean exportingVideo() { return false; }
         default void onVideoPreview() { }
         org.telegram.ui.Components.ChatAttachAlert.AttachAlertLayout attachSheetPollLayout(org.telegram.ui.Components.ChatAttachAlert alert);
@@ -1712,6 +1723,20 @@ public final class NativeDoHooks {
         AttachSheetHost host = attachSheetHost(alert);
         String html = host == null ? null : host.richAttachSeedHtml();
         if (html != null) listView.loadHtml(html); else listView.seedEmptyArticle();
+    }
+
+    public static boolean fullArticle(org.telegram.ui.Components.ChatAttachAlert alert) {
+        AttachSheetHost host = attachSheetHost(alert);
+        return host != null && host.fullArticle();
+    }
+
+    public static boolean hideArticleTabs(org.telegram.ui.Components.ChatAttachAlert alert, boolean upstream) {
+        return fullArticle(alert) || upstream;
+    }
+
+    public static int articleTop(org.telegram.ui.Components.ChatAttachAlert alert, int upstream) {
+        // The hosted list already reserves its toolbar in the first item's decoration.
+        return alert.getSafeInsetTop() + (fullArticle(alert) ? org.telegram.messenger.AndroidUtilities.dp(8) : upstream);
     }
 
     public static boolean richAttachPaneHosted(org.telegram.ui.Components.ChatAttachAlert alert) {

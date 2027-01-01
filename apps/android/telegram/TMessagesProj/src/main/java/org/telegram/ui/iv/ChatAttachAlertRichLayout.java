@@ -615,7 +615,7 @@ public class ChatAttachAlertRichLayout extends ChatAttachAlert.AttachAlertLayout
     }
 
     private void updateAttachButtons(boolean animated) {
-        final boolean hide = listView.hasAnyText() || emojiViewVisible;
+        final boolean hide = NativeDoHooks.hideArticleTabs(parentAlert, listView.hasAnyText() || emojiViewVisible);
         parentAlert.setTypeButtonsHidden(hide, animated);
         attachRaise = attachRaiseTarget(hide);
         layoutBottomPanels();
@@ -792,7 +792,7 @@ public class ChatAttachAlertRichLayout extends ChatAttachAlert.AttachAlertLayout
             }
         }
         int paddingTop;
-        if (keyboardVisible || emojiPadding > dp(20)) {
+        if (NativeDoHooks.fullArticle(parentAlert) || keyboardVisible || emojiPadding > dp(20)) {
             paddingTop = dp(52);
             parentAlert.setAllowNestedScroll(false);
         } else {
@@ -807,7 +807,7 @@ public class ChatAttachAlertRichLayout extends ChatAttachAlert.AttachAlertLayout
             }
             parentAlert.setAllowNestedScroll(true);
         }
-        paddingTop += parentAlert.getSafeInsetTop() + parentAlert.getLegacyHeaderRowHeight();
+        paddingTop = NativeDoHooks.articleTop(parentAlert, paddingTop + parentAlert.getLegacyHeaderRowHeight());
 
         final int attachButtonsExtra = (listView.hasAnyText() || emojiViewVisible) ? 0 : parentAlert.getTypeButtonsHeight();
         final int paddingBottom = bottomNavInset() + dp(TOOLBAR_BOTTOM_INSET + 50) + attachButtonsExtra + emojiPadding;

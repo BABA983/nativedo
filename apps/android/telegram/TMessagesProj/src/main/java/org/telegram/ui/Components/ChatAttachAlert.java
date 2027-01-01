@@ -4551,6 +4551,10 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
     }
 
     private void showLayout(AttachAlertLayout layout, long newId) {
+        if (NativeDoHooks.fullArticle(this)) {
+            showLayout(layout, newId, false);
+            return;
+        }
         showLayout(layout, newId, true);
     }
 
