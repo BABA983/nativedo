@@ -230,6 +230,8 @@ public class NewTopicFragment extends BaseFragment {
             topicAttachButton = actionBar.createMenu().addItem(4, org.telegram.messenger.R.drawable.msg_input_attach2);
             topicAttachButton.setContentDescription("添加附件");
             topicAttachButton.setVisibility(View.GONE);
+            actionBar.createMenu().addItem(1, org.telegram.messenger.R.drawable.iv_fullscreen)
+                    .setContentDescription(LocaleController.getString(org.telegram.messenger.R.string.ArticleEditor));
         } else {
             actionBar.createMenu().addItem(1, org.telegram.messenger.R.drawable.msg_edit)
                     .setContentDescription("富文本");
@@ -365,13 +367,6 @@ public class NewTopicFragment extends BaseFragment {
                 page.addView(body, LayoutHelper.createFrameMatchParent());
                 form.addView(page, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT,
                         LayoutHelper.WRAP_CONTENT, 1f, 24, 0, 24, 0));
-                TextView rich = new TextView(context);
-                rich.setText("富文本");
-                rich.setGravity(Gravity.CENTER);
-                rich.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText, resourceProvider));
-                rich.setOnClickListener(v -> openRichEditor());
-                inputViews.getInputIslandBubbleContainer().addView(rich,
-                        LayoutHelper.createFrame(88, 44, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
                 Bulletin.addDelegate(this, new Bulletin.Delegate() {
                     @Override
                     public int getBottomOffset(int tag) {
@@ -579,6 +574,12 @@ public class NewTopicFragment extends BaseFragment {
     private View createComposer(SizeNotifierFrameLayout parent) {
         ChatActivityEnterView view = new ArticleComposer(
                 getParentActivity(), parent, resourceProvider, this::openRichEditor) {
+            @Override
+            public boolean usesInlineArticleButton() {
+                // Only the private message field grows the island enough to clear Send.
+                return privateMessageMode;
+            }
+
             @Override
             public boolean sendMessage() {
                 return !uploadingAttachment && !sending && super.sendMessage();

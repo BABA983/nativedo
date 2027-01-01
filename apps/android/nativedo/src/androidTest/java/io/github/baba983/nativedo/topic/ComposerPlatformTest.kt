@@ -703,6 +703,34 @@ class ComposerPlatformTest {
         assertEquals(1, site.requestBodiesFor("posts.json").size)
     }
 
+    @Test fun publicTopicHasOneArticleTargetEvenWhenSendAppears() {
+        lateinit var form: NewTopicFragment
+        openComposer { NewTopicFragment.create().also { form = it } }
+        val label = org.telegram.messenger.LocaleController.getString(org.telegram.messenger.R.string.ArticleEditor)
+        for (raw in listOf("", "first\nsecond\nthird")) {
+            main { composer.setFieldText(raw) }
+            await("topic field laid out") {
+                !form.parentLayout.isTransitionAnimationInProgress && composer.editField!!.lineCount == (if (raw.isEmpty()) 1 else 3)
+            }
+            val root = main { form.fragmentView.rootView }
+            val bounds = main {
+                val target = root.allViews.single { it.isShown && it.contentDescription == label }
+                assertTrue(target.isEnabled && target.isClickable)
+                android.graphics.Rect().also { assertTrue(target.getGlobalVisibleRect(it)) }
+            }
+            val down = SystemClock.uptimeMillis()
+            touch(root, down, MotionEvent.ACTION_DOWN, bounds.exactCenterX(), bounds.exactCenterY())
+            touch(root, down, MotionEvent.ACTION_UP, bounds.exactCenterX(), bounds.exactCenterY())
+            await("tap opens the article editor") {
+                val pane = (form.visibleDialog as? DiscourseAttachSheet)?.currentAttachLayout
+                pane is org.telegram.ui.iv.ChatAttachAlertRichLayout && pane.isLaidOut
+            }
+            main { (form.visibleDialog as DiscourseAttachSheet).onBackPressed() }
+            await("back to topic") { form.visibleDialog == null }
+            assertFalse("posts.json" in site.requestPaths)
+        }
+    }
+
     @Test fun thirdLineExpandsAndEditingTheMiddleLineKeepsBothBreaks() {
         openReply()
         val expand = main {
