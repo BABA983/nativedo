@@ -27,6 +27,7 @@ public final class TopicTagsSheet extends SearchPickerSheet {
     private final AppContainer container;
     private final Integer categoryId;
     private final Consumer<List<Tag>> onChanged;
+    private final Consumer<String> onRequirement;
     private final List<Tag> chosen;
     /** The rows: the chosen tags, then what the site offers beside them. */
     private final List<Tag> rows = new ArrayList<>();
@@ -36,12 +37,13 @@ public final class TopicTagsSheet extends SearchPickerSheet {
     private final Runnable load = this::load;
 
     public TopicTagsSheet(BaseFragment fragment, AppContainer container, Integer categoryId,
-            List<Tag> chosen, Consumer<List<Tag>> onChanged) {
+            List<Tag> chosen, Consumer<List<Tag>> onChanged, Consumer<String> onRequirement) {
         super(fragment, "选择标签", "搜索标签", "标签", Collections.emptyList(), -1, false, null);
         this.container = container;
         this.categoryId = categoryId;
         this.chosen = new ArrayList<>(chosen);
         this.onChanged = onChanged;
+        this.onRequirement = onRequirement;
         refresh(false);
     }
 
@@ -90,15 +92,18 @@ public final class TopicTagsSheet extends SearchPickerSheet {
 
     private void load() {
         final int asked = request;
-        List<Long> ids = new ArrayList<>();
-        for (Tag tag : chosen) {
-            ids.add(tag.getId());
-        }
-        DiscourseLoader.INSTANCE.topicTags(container, search, categoryId, ids, choices -> {
+        DiscourseLoader.INSTANCE.topicTags(container, search, categoryId, tagIds(chosen), choices -> {
             if (asked == request) {
                 offered = choices.getTags();
-                section().setText(hint(choices), "完成", v -> dismiss());
                 showRows();
+                String hint = requirement(choices);
+                onRequirement.accept(hint);
+                if (rows.size() == chosen.size() && !search.isEmpty()) {
+                    hint = hint == null ? "没有找到结果" : "无结果 · " + hint;
+                } else if (hint == null) {
+                    hint = rows.isEmpty() ? "没有可用的标签" : "标签";
+                }
+                section().setText(hint, "完成", v -> dismiss());
             }
             return kotlin.Unit.INSTANCE;
         }, error -> {
@@ -110,12 +115,15 @@ public final class TopicTagsSheet extends SearchPickerSheet {
         });
     }
 
-    /** The category's own demand while it is not met; otherwise what the rows are. */
-    private String hint(TagChoices choices) {
-        if (choices.getRequiredGroup() != null) {
-            return "至少选 " + choices.getRequiredCount() + " 个「" + choices.getRequiredGroup() + "」标签";
-        }
-        return choices.getTags().isEmpty() && chosen.isEmpty() ? "没有可用的标签" : "标签";
+    static List<Long> tagIds(List<Tag> tags) {
+        List<Long> ids = new ArrayList<>();
+        for (Tag tag : tags) ids.add(tag.getId());
+        return ids;
+    }
+
+    static String requirement(TagChoices choices) {
+        return choices.getRequiredGroup() == null ? null
+                : "「" + choices.getRequiredGroup() + "」至少选 " + choices.getRequiredCount() + " 个";
     }
 
     private void showRows() {

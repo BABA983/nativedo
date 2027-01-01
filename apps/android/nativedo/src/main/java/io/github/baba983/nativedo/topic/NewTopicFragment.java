@@ -90,6 +90,7 @@ public class NewTopicFragment extends BaseFragment {
     /** The topic's tags; some categories refuse a topic without one. */
     private List<Tag> tags = new ArrayList<>();
     private TextSettingsCell tagsRow;
+    private int tagRequest;
     private AppContainer container;
     private boolean sending;
     /** The stored form at send time, invalidated by the next edit on this screen. */
@@ -698,11 +699,25 @@ public class NewTopicFragment extends BaseFragment {
             return;
         }
         showDialog(SearchPickerSheet.forCategories(this, categories, category, picked -> {
+            if (category != null && category.getId() == picked.getId()) return;
             category = picked;
             pendingCategoryId = null;
             showCategory();
             updateComposerActions();
             saveDraft();
+            // Suggestions are additions, not a verdict on tags already in the draft.
+            int asked = ++tagRequest;
+            showTags("正在读取标签…");
+            DiscourseLoader.INSTANCE.topicTags(container, "", picked.getId(), TopicTagsSheet.tagIds(tags), choices -> {
+                if (!destroyed && asked == tagRequest) {
+                    String rule = TopicTagsSheet.requirement(choices);
+                    showTags(rule != null ? rule : tags.isEmpty() ? "标签" : "请核对标签");
+                }
+                return kotlin.Unit.INSTANCE;
+            }, error -> {
+                if (!destroyed && asked == tagRequest) showTags("标签读取失败，点此重试");
+                return kotlin.Unit.INSTANCE;
+            });
         }));
     }
 
@@ -717,15 +732,24 @@ public class NewTopicFragment extends BaseFragment {
             tags = chosen;
             showTags();
             saveDraft();
+        }, rule -> {
+            if (destroyed) return;
+            tagRequest++;
+            showTags(rule == null ? "标签" : rule);
         }));
     }
 
     private void showTags() {
+        tagRequest++;
+        showTags("标签");
+    }
+
+    private void showTags(String label) {
         StringBuilder names = new StringBuilder();
         for (Tag tag : tags) {
             names.append(names.length() == 0 ? "#" : " #").append(tag.getName());
         }
-        tagsRow.setTextAndValue("标签", tags.isEmpty() ? "选择标签" : names, true);
+        tagsRow.setTextAndValue(label, tags.isEmpty() ? "选择标签" : names, true);
     }
 
     /** What the row says: the site's name and color, or that there is nothing chosen yet. */
@@ -1249,11 +1273,7 @@ public class NewTopicFragment extends BaseFragment {
         }
         final android.app.Activity host = getParentActivity();
         beginSend(raw);
-        List<Long> tagIds = new ArrayList<>();
-        for (Tag tag : tags) {
-            tagIds.add(tag.getId());
-        }
-        DiscourseLoader.INSTANCE.newTopic(container, title, category.getId(), raw, tagIds, created -> {
+        DiscourseLoader.INSTANCE.newTopic(container, title, category.getId(), raw, TopicTagsSheet.tagIds(tags), created -> {
             if (finishSend()) {
                 onTopicCreated(host, created == null);
             } else {

@@ -35,6 +35,13 @@ class WritingSite(ReaderSite):
             payload = load("gif-" + Path(path).stem)
         elif path == "/u/search/users":
             payload = load("mention-users")
+        elif path == "/tags/filter/search.json":
+            query = parse_qs(urlsplit(request.path).query)
+            payload = load("tag-search")
+            if query.get("q") == ["zzzz"]:
+                payload["results"] = []
+            if query.get("categoryId") != ["4"] or query.get("selected_tag_ids[]") != ["13"]:
+                payload.pop("required_tag_group")
         else:
             return super().answer(request, body)
         self.requests.append(f"{request.command} {request.path}")
@@ -80,7 +87,18 @@ def new_post(device, site, private):
         write(device, "收件人（用逗号分隔）", "alice")
     else:
         device.tap(device.wait_words("选择分类"))
+        device.tap(device.wait_words("● 运营反馈"))
+        device.tap(device.wait_part("选择标签"))
+        device.tap(device.wait_words("#docker"))
+        device.tap(device.wait_part("搜索标签"))
+        device.type("zzzz")
+        device.wait_part("没有找到结果")
+        device.wait_part("#docker")
+        device.tap(device.wait_words("完成"))
+        device.tap(device.wait_part("● 运营反馈"))
         device.tap(device.wait_words("● 开发调优"))
+        device.wait_part("「开发类型」至少选 1 个")
+        device.wait_part("#docker")
     write(device, "输入内容", body)
     before = len(site.forms)
     site.reject = True
@@ -100,6 +118,7 @@ def new_post(device, site, private):
         expected.update(archetype="private_message", target_recipients="alice")
     else:
         expected.update(category="4")
+        expected["tags[][id]"] = "13"
     if site.forms[before:] != [expected]:
         raise FlowError(f"wrong or repeated {button} write")
     site.reject = False
