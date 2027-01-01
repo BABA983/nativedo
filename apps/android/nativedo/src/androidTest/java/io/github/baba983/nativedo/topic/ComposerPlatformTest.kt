@@ -778,10 +778,17 @@ class ComposerPlatformTest {
     @Test fun expandingALongDraftFocusesTheOffscreenParagraph() {
         openReply()
         val raw = (1..60).joinToString("\n\n") { "Paragraph $it" }
-        main {
+        val expand = main {
             composer.setFieldText(raw)
+            val label = org.telegram.messenger.LocaleController.getString(org.telegram.messenger.R.string.ArticleEditor)
+            composer.allViews.single { it.contentDescription == label }
+        }
+        await("article button ready after topic transition") {
+            expand.isShown && expand.alpha == 1f && !topic.parentLayout.isTransitionAnimationInProgress
+        }
+        main {
             composer.editField!!.setSelection(raw.length - 1)
-            composer.openRichEditor()
+            expand.performClick()
         }
         await("last paragraph receives the original caret") {
             val field = topic.visibleDialog?.currentFocus as? org.telegram.ui.iv.RichEditText

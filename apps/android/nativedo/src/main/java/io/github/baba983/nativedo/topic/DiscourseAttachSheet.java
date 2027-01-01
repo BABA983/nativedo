@@ -257,8 +257,13 @@ public class DiscourseAttachSheet extends ChatAttachAlert
 
     @Override
     public void focusFullArticle(RichEditorListView list) {
-        if (destroyed || isDismissed() || !list.isShown() || original == null || !ownsDraft.getAsBoolean()
+        if (destroyed || isDismissed() || original == null || !ownsDraft.getAsBoolean()
                 || selectionStart < 0 || selectionEnd < 0 || !initialRaw.contentEquals(original)) return;
+        // BottomSheet measures its invisible container before startOpenAnimation reveals it.
+        if (!list.isShown()) {
+            androidx.core.view.OneShotPreDrawListener.add(list, () -> focusFullArticle(list));
+            return;
+        }
         // loadHtml keeps soft breaks in one cell, unlike RichEditor.setInitialText. Only transfer
         // offsets when the imported paragraphs reproduce the source, including their separators.
         int start = Math.min(selectionStart, selectionEnd), end = Math.max(selectionStart, selectionEnd);

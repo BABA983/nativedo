@@ -187,12 +187,16 @@ def paired_actions(device: Device, package: str) -> dict:
     device.key("66")
     device.type("Details")
     expand = wait_for("expand three lines", lambda: find("Rich Editor", "长文编辑器"), 5)
+    device.key("19")  # Up, then End: the caret belongs on the middle line.
+    device.key("123")
     device.shot("before-expand")
     device.tap(expand)
     wait_for("editor toolbar", lambda: find("Text style", "文字样式"), 5)
+    # Don't tap to focus. A non-focusable sheet lets the hidden composer consume the key.
+    device.type("X")
+    wait_for("typing in the visible editor", lambda: find("ParagraphX", "Question\nParagraphX\nDetails"), 5)
     device.shot("expanded")
-    device.key("4")
-    wait_for("unchanged lines after collapse", lambda: find("Question\nParagraph\nDetails"), 5)
+    slide_out(device, package, ("Text style", "文字样式"), ("Question\nParagraphX\nDetails",))
     wait_for("reply after collapse", lambda: find("Cancel reply", "取消回复"), 5)
     device.shot("collapsed")
     return result

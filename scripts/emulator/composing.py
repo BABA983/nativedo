@@ -110,13 +110,29 @@ def new_post(device, site, private):
         device.tap(device.wait_words("● 开发调优"))
         device.wait_part("「开发类型」至少选 1 个")
         device.wait_part("#docker")
-        device.tap(device.wait_words("富文本"))
+        device.tap(device.wait_words("长文编辑器"))
         device.wait_words("完成并返回")
         write(device, "输入内容…", body)
         device.tap(device.wait_words("完成并返回"))
         device.wait_words(title)
+        device.tap(device.wait_words(body))
+        device.key("123")
+        for line in ("Middle", "End"):
+            device.key("66")
+            device.type(line)
+        body = "Body\nMiddle\nEnd"
         device.wait_words(body)
         device.wait_words("Markdown 预览")
+        # A second expand target used to sit directly under Send at three lines.
+        editors = [n for n in device.screen() if n.get("content-desc") == "长文编辑器"]
+        if len(editors) != 1:
+            raise FlowError("expected one article button above the new topic")
+        device.tap(editors[0])
+        device.wait_words("完成并返回")
+        device.key("4")
+        device.wait_words(title)
+        if site.forms:
+            raise FlowError("expanding a new topic sent it")
     before = len(site.forms)
     site.reject = True
     send(device)
@@ -126,11 +142,13 @@ def new_post(device, site, private):
     device.wait_words(body)
     device.shot(button + "-refused")
     device.tap(device.wait_words("返回"))
-    device.wait_part("关于构建脚本的私信" if private else "搜索 linux.do")
-    device.tap(device.wait_words(button))
     if private:
-        write(device, "收件人（用逗号分隔）", "alice")
+        device.wait_words("选择收件人")
+        device.wait_words("alice")
         device.tap(device.wait_words("下一步"))
+    else:
+        device.wait_words("搜索 linux.do")
+        device.tap(device.wait_words(button))
     for value in (title, body, "发给 @alice" if private else "● 开发调优"):
         device.wait_words(value, seconds=10)
     expected = {"title": title, "raw": body}
