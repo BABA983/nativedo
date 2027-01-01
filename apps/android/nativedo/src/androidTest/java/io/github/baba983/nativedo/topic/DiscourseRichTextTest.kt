@@ -39,6 +39,41 @@ internal class DiscourseRichTextTest {
     private fun reopen(raw: String): String = DiscourseRichText.blocksToRaw(DiscourseRichText.rawToBlocks(raw))
 
     @Test
+    fun lineBreaksStayInsideTheirParagraphQuoteOrListItem() {
+        for (raw in listOf(
+            "Question\nParagraph\nDetails",
+            "first\n**second**\n\nthird",
+            "> first\n> second\n>\n> third",
+            "> first\n> - second",
+            "- one\n  continued\n  - nested\n    more\n- two",
+            "1. first\n   continued\n2. second",
+        )) assertEquals(raw, reopen(raw))
+    }
+
+    @Test
+    fun unchangedOrRevertedDraftKeepsExactSiteSourceButEditsAreExported() {
+        val source = "[quote=\"user, post:1, topic:42\"]\r\nline  \r\n[/quote]\r\n\r\n" +
+            "[poll type=regular]\n* yes\n* no\n[/poll]\n"
+        val rows = DiscourseRichText.rawToBlocks(source).toMutableList()
+        val draft = DiscourseRichText.Draft(source, rows)
+        assertEquals(source, draft.raw(rows))
+        val original = rows.toList()
+        rows.clear()
+        assertEquals("", draft.raw(rows))
+        rows.addAll(RichHtml.parse("<p>new<br><b>text</b></p>"))
+        assertEquals("new\n**text**", draft.raw(rows))
+        assertEquals(source, draft.raw(original))
+    }
+
+    @Test
+    fun expandingDetailsIsNotAnEdit() {
+        val source = "[details=More]\nbody\n[/details]\n"
+        val draft = DiscourseRichText.Draft(source, DiscourseRichText.rawToBlocks(source))
+        val expanded = RichHtml.parse("<details open><summary>More</summary><p>body</p></details>")
+        assertEquals(source, draft.raw(expanded))
+    }
+
+    @Test
     fun escapedAsterisksStayLiteralAndDoNotBecomeEmphasis() {
         val raw = "a \\*literal\\* star"
         val html = DiscourseRichText.rawToHtml(raw)

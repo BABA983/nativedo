@@ -65,12 +65,26 @@ object DiscourseRichText {
         field.setSelection((field.length() - suffixLength).coerceAtLeast(0))
     }
 
+    /** Snapshot after the editor has seeded and normalized its mutable rows. */
+    class Draft(private val source: String, rows: List<BlockRow>) {
+        private val initial = content(rows)
+
+        // Expanding a section changes the view, not its Discourse source.
+        private fun content(rows: List<BlockRow>) = serialize(rows).replace("<details open>", "<details>")
+
+        fun raw(rows: List<BlockRow>): String {
+            val html = content(rows)
+            // Site tags, whitespace and marker spelling cannot be reconstructed from editor HTML.
+            return if (html == initial) source else htmlToRaw(html)
+        }
+    }
+
+    private fun serialize(rows: List<BlockRow>?): String =
+        if (rows.isNullOrEmpty()) "" else RichHtml.serialize(rows, 0, rows.size - 1, 0, Int.MAX_VALUE)
+
     /** The editor's rows, as the markdown linux.do stores. */
     @Throws(UnsupportedContentException::class)
-    fun blocksToRaw(rows: List<BlockRow>?): String {
-        if (rows.isNullOrEmpty()) return ""
-        return htmlToRaw(RichHtml.serialize(rows, 0, rows.size - 1, 0, Int.MAX_VALUE))
-    }
+    fun blocksToRaw(rows: List<BlockRow>?): String = htmlToRaw(serialize(rows))
 
     // ================================================================ markdown -> editor HTML
 
@@ -178,8 +192,7 @@ object DiscourseRichText {
             if (paragraph.isEmpty()) {
                 i++
             } else {
-                // A soft line break inside a paragraph is a space, the way CommonMark reads it.
-                out.append("<p>").append(inlineToHtml(paragraph.joinToString(" "))).append("</p>")
+                out.append("<p>").append(linesToHtml(paragraph)).append("</p>")
             }
         }
         return out.toString()
@@ -220,8 +233,12 @@ object DiscourseRichText {
         while (i < lines.size) {
             val item = listItem(lines[i]) ?: break
             if (item.indent != indent || item.ordered != ordered) break
-            val li = StringBuilder("<li>").append(inlineToHtml(item.text))
+            val content = arrayListOf(item.text.trimEnd())
             i++
+            while (i < lines.size && lines[i].isNotBlank() && !isBlockStart(lines, i)) {
+                content.add(lines[i++].trim())
+            }
+            val li = StringBuilder("<li>").append(linesToHtml(content))
             while (i < lines.size) {
                 val nested = listItem(lines[i]) ?: break
                 if (nested.indent <= indent) break
@@ -263,7 +280,7 @@ object DiscourseRichText {
                 paragraph.add(parsed[i].second.trim())
                 i++
             }
-            out.append("<p>").append(inlineToHtml(paragraph.joinToString(" "))).append("</p>")
+            out.append("<p>").append(linesToHtml(paragraph)).append("</p>")
         }
         while (depth > 0) {
             out.append("</blockquote>")
@@ -271,6 +288,9 @@ object DiscourseRichText {
         }
         return out.toString()
     }
+
+    // Upstream collapses soft breaks. Hard breaks keep the newline and styles spanning it.
+    private fun linesToHtml(lines: List<String>): String = inlineToHtml(lines.joinToString("  \n"))
 
     private fun isTableStart(lines: List<String>, index: Int): Boolean =
         index + 1 < lines.size && lines[index].contains('|') && DELIMITER_ROW.matches(lines[index + 1].trim())
@@ -312,8 +332,10 @@ object DiscourseRichText {
         }
         val blocks = ArrayList<TL_iv.PageBlock>()
         MarkdownParser.parse(preserveImageMarkdown(tokenized), blocks)
-        val rich = (blocks.firstOrNull() as? TL_iv.pageBlockParagraph)?.text
-        var html = if (rich == null) escapeHtml(tokenized) else RichHtml.inlineToHtml(RichTextStyle.toSpannable(rich))
+        // A continuation can itself look like a block. Never keep just its preceding paragraph.
+        val rich = (blocks.singleOrNull() as? TL_iv.pageBlockParagraph)?.text
+        var html = if (rich == null) escapeHtml(tokenized).replace("  \n", "<br>")
+            else RichHtml.inlineToHtml(RichTextStyle.toSpannable(rich))
         for ((index, body) in spoilers.withIndex()) {
             html = html.replace("\uE000$index\uE001", "<spoiler>$body</spoiler>")
         }
@@ -438,8 +460,10 @@ object DiscourseRichText {
                         if (node is Element && (node.normalName() == "ul" || node.normalName() == "ol")) continue
                         head.append(renderInlineNode(node))
                     }
-                    out.append(indent).append(if (ordered) "${counter++}. " else "- ")
-                        .append(head.toString().trim()).append('\n')
+                    val marker = if (ordered) "${counter++}. " else "- "
+                    val continuation = indent + " ".repeat(marker.length)
+                    out.append(indent).append(marker)
+                        .append(head.toString().trim().replace("\n", "\n$continuation")).append('\n')
                     for (node in child.children()) {
                         when (node.normalName()) {
                             "ul" -> renderList(node, ordered = false, depth = depth + 1, out = out)

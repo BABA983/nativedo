@@ -112,6 +112,8 @@ public class DiscourseAttachSheet extends ChatAttachAlert
     private boolean confirmingClose;
     private List<BlockRow> articleRows;
     private boolean fullArticle;
+    private DiscourseRichText.Draft articleDraft;
+    private String lastArticleRaw;
     private ChatActivityEnterView composer;
     private BooleanSupplier ownsDraft;
     private SpannableStringBuilder original;
@@ -138,7 +140,8 @@ public class DiscourseAttachSheet extends ChatAttachAlert
         super(context, host, false, false, false, resourcesProvider);
         this.listener = listener;
         this.pollSink = pollSink;
-        this.initialRaw = initialRaw;
+        this.initialRaw = initialRaw == null ? "" : initialRaw;
+        this.lastArticleRaw = this.initialRaw;
         this.resourcesProvider = resourcesProvider;
 
         // The alert's own actions are answered by this sheet: the gallery exit and the files pane's
@@ -271,9 +274,12 @@ public class DiscourseAttachSheet extends ChatAttachAlert
     private void writeArticle(String raw, boolean explicit) {
         if (applied || composer == null || !ownsDraft.getAsBoolean()) return;
         applied = explicit;
-        // setFieldText notifies the host delegate, including its normal draft persistence.
-        composer.setFieldText(raw);
-        if (!explicit || original.equals(new SpannableStringBuilder(raw))) return;
+        // Avoid flattening spans, moving the caret or triggering persistence on an unchanged draft.
+        if (!raw.equals(lastArticleRaw)) {
+            lastArticleRaw = raw;
+            composer.setFieldText(raw);
+        }
+        if (!explicit || raw.equals(initialRaw)) return;
         richUndo = BulletinFactory.of(getBaseFragment()).createUndoBulletin("已应用富文本", () -> {
             if (richUndo == null || !ownsDraft.getAsBoolean()) return;
             richUndo = null;
@@ -484,7 +490,7 @@ public class DiscourseAttachSheet extends ChatAttachAlert
     /** The composer's markdown, as the HTML upstream's rich list seeds from. */
     @Override
     public String richAttachSeedHtml() {
-        if (initialRaw == null || initialRaw.trim().isEmpty()) {
+        if (initialRaw.trim().isEmpty()) {
             return null;
         }
         return DiscourseRichText.INSTANCE.rawToHtml(initialRaw);
@@ -493,6 +499,7 @@ public class DiscourseAttachSheet extends ChatAttachAlert
     @Override
     public void bindRichAttachRows(List<BlockRow> rows) {
         articleRows = rows;
+        articleDraft = new DiscourseRichText.Draft(initialRaw, rows);
     }
 
     /**
@@ -503,7 +510,7 @@ public class DiscourseAttachSheet extends ChatAttachAlert
     @Override
     public boolean onRichAttachApply(List<BlockRow> rows) {
         try {
-            String raw = DiscourseRichText.INSTANCE.blocksToRaw(rows);
+            String raw = articleDraft.raw(rows);
             if (confirmPollDiscard(() -> onRichAttachApply(rows))) {
                 writeArticle(raw, true);
                 dismiss();
@@ -521,7 +528,7 @@ public class DiscourseAttachSheet extends ChatAttachAlert
     @Override
     public boolean onRichAttachPersistDraft(List<BlockRow> rows) {
         try {
-            writeArticle(DiscourseRichText.INSTANCE.blocksToRaw(rows), false);
+            writeArticle(articleDraft.raw(rows), false);
         } catch (DiscourseRichText.UnsupportedContentException ignored) {
             // Nothing can be written for content the site cannot store; the draft is left alone.
         }
@@ -531,7 +538,7 @@ public class DiscourseAttachSheet extends ChatAttachAlert
     @Override
     public boolean canCloseRichAttachPane(List<BlockRow> rows, boolean showError) {
         try {
-            DiscourseRichText.INSTANCE.blocksToRaw(rows);
+            articleDraft.raw(rows);
             return true;
         } catch (DiscourseRichText.UnsupportedContentException unsupported) {
             if (showError) {

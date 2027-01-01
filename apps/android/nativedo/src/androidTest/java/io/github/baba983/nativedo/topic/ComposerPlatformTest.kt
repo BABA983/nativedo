@@ -599,6 +599,36 @@ class ComposerPlatformTest {
         await("collapse at two lines") { !expand.isShown }
     }
 
+    @Test fun leavingAnUneditedArticleKeepsTheComposerTextStylesAndSelection() {
+        openReply()
+        val text = "Question\nParagraph\nDetails\n\n[poll]\n* yes\n* no\n[/poll]\n"
+        val sheet = main {
+            composer.setFieldText(text)
+            val field = composer.editField!!
+            field.setSelection(0, 8)
+            field.makeSelectedBold()
+            field.setSelection(9, 18)
+            DiscourseAttachSheet(composer.context, topic, topic.resourceProvider, object : DiscourseAttachSheet.Listener {
+                override fun onAttachAction(action: DiscourseAttachSheet.Action) = Unit
+                override fun onAttachUris(uris: List<Uri>, release: Runnable?) = fail("unexpected attachment")
+            }, { fail("unexpected poll") }, DiscourseComposerMarkdown.raw(field.text)).apply {
+                bindComposer(composer) { true }
+                open()
+                openFullArticle()
+            }
+        }
+        await("article ready") { sheet.currentAttachLayout is org.telegram.ui.iv.ChatAttachAlertRichLayout }
+        main {
+            sheet.onBackPressed()
+            val field = composer.editField!!
+            assertEquals(text, field.text.toString())
+            assertEquals("**Question**" + text.drop(8), DiscourseComposerMarkdown.raw(field.text))
+            assertEquals(9, field.selectionStart)
+            assertEquals(18, field.selectionEnd)
+            sheet.dismiss()
+        }
+    }
+
     @Test fun richPasteReplacesOnlyTheSelectionAndKeepsTheCaret() {
         openReply()
         main {
