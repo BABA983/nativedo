@@ -41,6 +41,7 @@ import org.telegram.messenger.MediaController
 import org.telegram.messenger.VideoEditedInfo
 import org.telegram.ui.ActionBar.BaseFragment
 import org.telegram.ui.Cells.GroupCreateUserCell
+import org.telegram.ui.Components.ChatActivityEnterTopView
 import org.telegram.ui.Components.ChatActivityEnterView
 import org.telegram.ui.Components.GroupCreateSpan
 import org.telegram.ui.Components.RecyclerListView
@@ -257,6 +258,47 @@ class ComposerPlatformTest {
             message.visibleDialog?.isShowing == true && composer.fieldText.toString() == "private draft"
         }
         assertFalse("posts.json" in site.requestPaths)
+    }
+
+    @Test fun postEditOpensAttachmentsFromTheTargetAndReturnsToTheReplyOnCancel() {
+        val key = TopicReplyDraftKey(site.baseUrl, "baba", 101)
+        val reply = TopicReplyDraft("unsent reply", 1)
+        container.topicReplyDraftStore.save(key, reply)
+        site.serveSinglePost(101) {
+            it.put("can_edit", true)
+            site.serveJson("posts/1001.json", JSONObject(it.toString()).put("raw", "original").toString())
+        }
+        openComposer { TopicFragment.forTopic(101, "Composer").editing(1001).also { topic = it } }
+        await("post edit shown") {
+            composer.fieldText.toString() == "original" && !topic.parentLayout.isTransitionAnimationInProgress
+        }
+        val top = main { composer.allViews.filterIsInstance<ChatActivityEnterTopView>().single() }
+        await("edit target laid out") { top.replyView.isShown && top.replyView.width > 0 }
+        val x = main {
+            composer.setFieldText("edited")
+            val shown = topic.fragmentView.allViews.filter { it.isShown }.toList()
+            assertFalse(shown.any { it.contentDescription == "添加图片或附件" })
+            assertTrue(shown.single { it.contentDescription == "Markdown 预览" } in top.allViews)
+            assertTrue(shown.single { it.contentDescription == "富文本" }.isEnabled)
+            assertTrue(top.replyView.isLongClickable)
+            top.replyView.x + top.replyView.width / 2f
+        }
+        val y = main { top.height / 2f }
+        val down = SystemClock.uptimeMillis()
+        touch(top, down, MotionEvent.ACTION_DOWN, x, y)
+        touch(top, down, MotionEvent.ACTION_UP, x, y)
+        await("edit gallery shown") { (topic.visibleDialog as? DiscourseAttachSheet)?.isShowing == true }
+        main { topic.visibleDialog.dismiss() }
+        await("back to edit") { topic.visibleDialog?.isShowing != true }
+        main {
+            assertEquals("edited", composer.fieldText.toString())
+            top.allViews.single { it.contentDescription == "取消编辑" }.performClick()
+            assertEquals("unsent reply", composer.fieldText.toString())
+            assertEquals(reply, container.topicReplyDraftStore.load(key))
+            assertFalse(top.isEditMode)
+            assertFalse(top.replyView.isLongClickable)
+        }
+        assertFalse(site.recordedRequests.any { it.startsWith("PUT /posts/") })
     }
 
     @Test fun sendingWhileAnEditLoadsKeepsTheReplyTargetAndTheNextThought() {

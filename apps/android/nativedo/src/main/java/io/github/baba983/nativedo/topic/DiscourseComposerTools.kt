@@ -342,7 +342,7 @@ class DiscourseComposerTools(
             if (active) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
         inputViews.inputIslandBubbleContainer.visibility = if (active) View.INVISIBLE else View.VISIBLE
         inputViews.drawInputBackground = !active
-        preview?.visibility = if (active || !composer.hasText()) View.GONE else View.VISIBLE
+        preview?.visibility = if (active || !composer.hasText() || fragment is TopicFragment && fragment.isEditingPost) View.GONE else View.VISIBLE
     }
 
     private fun dismissPickers() {

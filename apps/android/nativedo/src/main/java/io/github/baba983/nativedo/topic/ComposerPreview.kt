@@ -22,6 +22,11 @@ object ComposerPreview {
     private val link = Regex("""(?:\[([^\]\n]{1,160})]\(<?)?(https?://[^\s<>\[\]()]+)""", RegexOption.IGNORE_CASE)
     private val topicPath = Regex("""/t/(?:(?!\d+/)[^/]+/)?(\d+)(?:/\d+)?/?""")
 
+    @JvmStatic fun open(host: BaseFragment, composer: ChatActivityEnterView) {
+        val source = DiscourseComposerMarkdown.raw(composer.editField?.text)
+        if (source.isNotBlank()) ArticleReader.preview(host, source)
+    }
+
     fun install(
         host: BaseFragment,
         composer: ChatActivityEnterView,
@@ -40,10 +45,7 @@ object ComposerPreview {
             textSize = 14f
             setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText))
             background = Theme.createRoundRectDrawable(dp(20f), Theme.getColor(Theme.key_windowBackgroundWhite))
-            setOnClickListener {
-                val source = DiscourseComposerMarkdown.raw(field.text)
-                if (source.isNotBlank()) ArticleReader.preview(host, source)
-            }
+            setOnClickListener { open(host, composer) }
         }
         input.addView(button, FrameLayout.LayoutParams(-2, dp(40f), Gravity.END or Gravity.BOTTOM).apply {
             marginStart = dp(12f)
@@ -66,7 +68,7 @@ object ComposerPreview {
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
             override fun afterTextChanged(s: Editable?) {
                 field.removeCallbacks(update)
-                val wanted = if (s.isNullOrBlank()) View.GONE else View.VISIBLE
+                val wanted = if (s.isNullOrBlank() || host is TopicFragment && host.isEditingPost) View.GONE else View.VISIBLE
                 if (button.visibility != wanted) {
                     button.visibility = wanted
                     onVisibilityChanged.run()

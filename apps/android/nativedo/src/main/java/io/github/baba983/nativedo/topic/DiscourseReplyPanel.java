@@ -287,14 +287,70 @@ public final class DiscourseReplyPanel {
         return true;
     }
 
-    /**
-     * Shows the strip for the post the reader is editing. Cancelling an edit is a different action
-     * from cancelling a reply, so the close button is labelled as one - the way upstream's reply
-     * close reads its own wording per mode ({@code AccDescrCancelEdit} while editing,
-     * {@code AccDescrCancelReply} while replying; ChatActivity 14799/15051).
-     */
-    public void showEdit(CharSequence label) {
-        showEdit(label, "", null);
+    // ChatActivity's compact edit layout keeps the tappable target beside two icon actions.
+    // A forum post has one Markdown body, not a Telegram media object to replace.
+    void showPostEdit(CharSequence label, Runnable attach, Runnable jump, Runnable rich, Runnable preview) {
+        if (topView.getEditView() == null) {
+            var actions = new ChatActivityEnterTopView.EditView(composer.getContext());
+            actions.setMotionEventSplittingEnabled(false);
+            topView.addEditView(actions, LayoutHelper.createFrame(96, LayoutHelper.MATCH_PARENT,
+                    Gravity.RIGHT, 0, 0, 48, 0));
+            addAction(actions, R.drawable.msg_edit, "富文本", rich);
+            addAction(actions, R.drawable.msg_views, "Markdown 预览", preview);
+        }
+        show(label, "添加图片或附件", attach, true);
+        topView.setEditSuggestionMode(true);
+        reply.setLayoutParams(LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT,
+                Gravity.NO_GRAVITY, 0, 0, 52 + 96, 0));
+        reply.current().icon.setImageResource(R.drawable.nav_edit_attach);
+        if (jump != null) reply.setOnLongClickListener(v -> {
+            jump.run();
+            return true;
+        });
+    }
+
+    private void addAction(ChatActivityEnterTopView.EditView actions, int icon, String label, Runnable action) {
+        var button = new ChatActivityEnterTopView.EditViewButton(composer.getContext()) {
+            @Override public void updateColors() {
+                int color = Theme.getColor(Theme.key_chat_replyPanelName, owner.getResourceProvider());
+                getImageView().setColorFilter(color, PorterDuff.Mode.MULTIPLY);
+                setBackground(Theme.createInsetRoundRectDrawable(color & 0x19ffffff, AndroidUtilities.dp(19),
+                        AndroidUtilities.dp(4), AndroidUtilities.dp(3), 0, AndroidUtilities.dp(3)));
+            }
+        };
+        button.setGravity(Gravity.CENTER);
+        ImageView image = new ImageView(composer.getContext());
+        image.setImageResource(icon);
+        button.addImageView(image, LayoutHelper.createLinear(24, 24));
+        button.updateColors();
+        button.setContentDescription(label);
+        button.setOnClickListener(v -> action.run());
+        actions.addButton(button, LayoutHelper.createLinear(48, LayoutHelper.MATCH_PARENT));
+    }
+
+    void updateColors() {
+        if (topView.getEditView() != null) topView.getEditView().updateColors();
+    }
+
+    void updatePostEdit(boolean busy, boolean hasText) {
+        if (!topView.isEditMode()) return;
+        reply.setEnabled(!busy);
+        close.setEnabled(!busy);
+        var buttons = topView.getEditView().getButtons();
+        buttons[0].setEnabled(!busy);
+        buttons[1].setEnabled(!busy && hasText);
+        buttons[1].setAlpha(hasText ? 1f : 0.4f);
+    }
+
+    private void clearPostActions() {
+        if (!topView.isEditMode()) return;
+        topView.setEditSuggestionMode(false);
+        reply.setLayoutParams(LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT,
+                Gravity.NO_GRAVITY, 0, 0, 52, 0));
+        reply.setOnLongClickListener(null);
+        reply.setLongClickable(false);
+        reply.setEnabled(true);
+        close.setEnabled(true);
     }
 
     public void showEdit(CharSequence label, CharSequence excerpt, Runnable onJump) {
@@ -302,6 +358,7 @@ public final class DiscourseReplyPanel {
     }
 
     private void show(CharSequence name, CharSequence text, Runnable onTap, boolean editing) {
+        clearPostActions();
         dismissPreview(true);
         if (options != null) options.dismiss();
         options = null;
@@ -309,9 +366,8 @@ public final class DiscourseReplyPanel {
             reply.switchLayouts();
         }
         showingEdit = editing;
-        reply.setOnClickListener(onTap == null ? null : v -> onTap.run());
+        reply.setOnClickListener(v -> onTap.run());
         close.setContentDescription(editing ? CANCEL_EDIT : CANCEL_REPLY);
-        reply.setClickable(onTap != null);
         reply.current().icon.setImageResource(editing
                 ? org.telegram.messenger.R.drawable.group_edit : org.telegram.messenger.R.drawable.ic_ab_reply);
         reply.current().name.setText(name);
@@ -321,6 +377,7 @@ public final class DiscourseReplyPanel {
 
     /** Puts the strip away without telling the screen; the caller owns the reply target's store. */
     public void hide() {
+        clearPostActions();
         dismissPreview(true);
         showingEdit = null;
         if (options != null) options.dismiss();

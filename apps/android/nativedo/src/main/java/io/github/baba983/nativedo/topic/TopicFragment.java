@@ -483,6 +483,7 @@ public class TopicFragment extends BaseFragment
                     composer.getEditField().setHintTextColor(getThemedColor(Theme.key_chat_messagePanelHint));
                     composer.getEditField().setCursorColor(getThemedColor(Theme.key_chat_messagePanelCursor));
                 }
+                if (replyPanel != null) replyPanel.updateColors();
                 if (this.attachStrip != null) {
                     this.attachStrip.setBackground(Theme.createRoundRectDrawable(AndroidUtilities.dp(16),
                             getThemedColor(Theme.key_chat_messagePanelBackground)));
@@ -1673,7 +1674,7 @@ public class TopicFragment extends BaseFragment
      * the only entry point; it hands back the chosen action and the screen does the rest.</p>
      */
     private void openAttachmentSheet() {
-        if (getParentActivity() == null || uploadingAttachment || container == null) {
+        if (getParentActivity() == null || uploadingAttachment || sendingEdit || container == null) {
             return;
         }
         if (composer == null) return;
@@ -1743,20 +1744,24 @@ public class TopicFragment extends BaseFragment
 
     /** Opens the sheet's upstream article pane on the field's current Markdown. */
     private void openRichEditor() {
-        if (getParentActivity() == null || composer == null) {
+        if (getParentActivity() == null || composer == null || uploadingAttachment || sendingEdit) {
             return;
         }
         openAttachmentSheet();
         if (attachSheet != null) attachSheet.openArticle();
     }
 
-    /** Shows the strip only while the field has something in it; see [createAttachStrip]. */
+    boolean isEditingPost() {
+        return editFloor >= 0;
+    }
+
+    /** Post edits carry attachment, rich text and preview actions inside the top view. */
     private void updateAttachStrip() {
         if (attachStrip == null || composer == null) {
             return;
         }
         boolean hasText = composer.getEditField() != null && composer.getEditField().length() > 0;
-        int wanted = hasText && topicSearch == null && !picks.isActive() ? View.VISIBLE : View.GONE;
+        int wanted = !isEditingPost() && hasText && topicSearch == null && !picks.isActive() ? View.VISIBLE : View.GONE;
         if (attachStrip.getVisibility() != wanted) {
             attachStrip.setVisibility(wanted);
             // The strip is an overlay on the list, so the list keeps its last post clear of it too
@@ -6385,11 +6390,16 @@ public class TopicFragment extends BaseFragment
         if (composer == null) {
             return;
         }
-        boolean editing = editFloor >= 0;
+        boolean editing = isEditingPost();
+        composer.getAttachButton().setVisibility(editing ? View.INVISIBLE : View.VISIBLE);
         composer.sendButtonContainer.setVisibility(editing || uploadingAttachment ? View.GONE : View.VISIBLE);
         editDone.setVisibility(editing && !uploadingAttachment ? View.VISIBLE : View.GONE);
-        editDone.setEnabled(editing && !sendingEdit && !uploadingAttachment
-                && composer.hasText() && !composer.getFieldText().toString().trim().isEmpty());
+        if (editing) {
+            boolean busy = sendingEdit || uploadingAttachment;
+            boolean canPreview = composer.hasText() && !composer.getFieldText().toString().trim().isEmpty();
+            editDone.setEnabled(!busy && canPreview);
+            if (replyPanel != null) replyPanel.updatePostEdit(busy, canPreview);
+        }
         if (editing || uploadingAttachment) return;
         boolean hasText = composer.getEditField() != null
                 && composer.getEditField().length() > 0;
@@ -6664,10 +6674,11 @@ public class TopicFragment extends BaseFragment
             ensureReplyPanel();
             if (replyPanel != null) {
                 Integer number = editPostNumber;
-                // The strip is the edit's own label and its close button is the cancel, labelled
-                // for the edit rather than for a reply.
-                replyPanel.showEdit("编辑 #" + (number == null ? "?" : number.toString())
-                        + (editResumed ? " · 上次没提交的修改" : ""));
+                replyPanel.showPostEdit("编辑 #" + (number == null ? "?" : number.toString())
+                        + (editResumed ? " · 上次没提交的修改" : ""), this::openAttachmentSheet,
+                        number == null ? null : () -> jumpToFloor(number), this::openRichEditor,
+                        () -> ComposerPreview.open(this, composer));
+                updateSendButtonVisibility();
             }
             return;
         }
@@ -7104,6 +7115,9 @@ public class TopicFragment extends BaseFragment
      * reply the reader was writing is theirs, not the edit's.
      */
     private void exitEditMode() {
+        // Late picker and article callbacks must not write into the restored reply.
+        editGeneration++;
+        if (attachSheet != null) attachSheet.invalidateRichUndo();
         editFloor = -1;
         listView.setSwipeReplyListener(this::onSwipeReply);
         editPostId = -1;
@@ -7203,8 +7217,6 @@ public class TopicFragment extends BaseFragment
         editDone.setLoading(sending, ChatActivityEnterView.SendButton.INFINITE_LOADING);
         composer.getEditField().setEnabled(!sending);
         composer.getEmojiButton().setEnabled(!sending);
-        attachStrip.setEnabled(!sending);
-        richTextButton.setEnabled(!sending);
         updateComposerActions();
     }
 
