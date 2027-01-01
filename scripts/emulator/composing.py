@@ -117,6 +117,8 @@ def new_post(device, site, private):
     if private:
         expected.update(archetype="private_message", target_recipients="alice")
     else:
+        device.wait_part("「开发类型」至少选 1 个", seconds=10)
+        device.wait_part("#docker", seconds=5)
         expected.update(category="4")
         expected["tags[][id]"] = "13"
     if site.forms[before:] != [expected]:

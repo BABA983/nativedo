@@ -681,20 +681,24 @@ public class NewTopicFragment extends BaseFragment {
             showCategory();
             updateComposerActions();
             saveDraft();
-            // Suggestions are additions, not a verdict on tags already in the draft.
-            int asked = ++tagRequest;
-            showTags("正在读取标签…");
-            DiscourseLoader.INSTANCE.topicTags(container, "", picked.getId(), TopicTagsSheet.tagIds(tags), choices -> {
-                if (!destroyed && asked == tagRequest) {
-                    String rule = TopicTagsSheet.requirement(choices);
-                    showTags(rule != null ? rule : tags.isEmpty() ? "标签" : "请核对标签");
-                }
-                return kotlin.Unit.INSTANCE;
-            }, error -> {
-                if (!destroyed && asked == tagRequest) showTags("标签读取失败，点此重试");
-                return kotlin.Unit.INSTANCE;
-            });
+            refreshTagRequirement(true);
         }));
+    }
+
+    private void refreshTagRequirement(boolean changedCategory) {
+        // Suggestions are additions, not a verdict on tags already in the draft.
+        int asked = ++tagRequest;
+        showTags("正在读取标签…");
+        DiscourseLoader.INSTANCE.topicTags(container, "", category.getId(), TopicTagsSheet.tagIds(tags), choices -> {
+            if (!destroyed && asked == tagRequest) {
+                String rule = TopicTagsSheet.requirement(choices);
+                showTags(rule != null ? rule : changedCategory && !tags.isEmpty() ? "请核对标签" : "标签");
+            }
+            return kotlin.Unit.INSTANCE;
+        }, error -> {
+            if (!destroyed && asked == tagRequest) showTags("标签读取失败，点此重试");
+            return kotlin.Unit.INSTANCE;
+        });
     }
 
     /** The tags the site lets this topic have, several at once; the draft follows every choice. */
@@ -858,6 +862,7 @@ public class NewTopicFragment extends BaseFragment {
                 category = candidate;
                 pendingCategoryId = null;
                 showCategory();
+                if (!destroyed && editing == null) refreshTagRequirement(false);
                 return;
             }
         }
