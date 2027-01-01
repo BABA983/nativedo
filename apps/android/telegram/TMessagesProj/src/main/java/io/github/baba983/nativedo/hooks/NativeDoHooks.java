@@ -70,6 +70,10 @@ public final class NativeDoHooks {
         return nativeDoApp;
     }
 
+    public static String appFolderTitle(android.content.Context context, String upstream) {
+        return nativeDoApp ? context.getApplicationInfo().loadLabel(context.getPackageManager()).toString() : upstream;
+    }
+
     public static void setNativeDoApp(boolean value) {
         nativeDoApp = value;
     }
