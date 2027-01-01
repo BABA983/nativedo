@@ -562,6 +562,13 @@ public class NewTopicFragment extends BaseFragment {
             }
 
             @Override
+            public void hideTopView(boolean animated) {
+                // Telegram hides replies before sending. This source stays attached until removed,
+                // even if validation or the site refuses the message and the writer tries again.
+                if (source == null || removedQuote) super.hideTopView(animated);
+            }
+
+            @Override
             protected void onChangedIslandTotalHeight(float height) {
                 if (inputViews != null) {
                     inputViews.setInputBubbleHeight(Math.max(height, AndroidUtilities.dp(44)));

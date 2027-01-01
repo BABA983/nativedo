@@ -300,6 +300,9 @@ class ComposerPlatformTest {
     }
 
     @Test fun privateQuoteIsSentOnceAndNeverCopiedIntoTheEditableDraft() {
+        site.serveResponse("posts.json") {
+            MockResponse().setResponseCode(422).setBody("""{"errors":["refused"]}""")
+        }
         val source = messageSource()
         val key = PrivateMessageDraftKey(site.baseUrl, "baba", "alice", source = source.draftId)
         openComposer { NewTopicFragment.privateMessage("alice", source) }
@@ -309,6 +312,11 @@ class ComposerPlatformTest {
             composer.sendMessage()
         }
         await("quoted message submitted") { site.requestBodyFor("posts.json") != null }
+        await("refused draft still shows its removable source") {
+            composer.fieldText?.toString() == "reply" && composer.isTopViewVisible &&
+                composer.allViews.any { it.contentDescription == "移除引用" && it.isShown && it.isEnabled }
+        }
+        assertEquals(1, site.requestBodiesFor("posts.json").size)
         val fields = URLDecoder.decode(site.requestBodyFor("posts.json")!!, "UTF-8").split('&')
         assertTrue("raw=[quote=\"alice, post:23, topic:101\"]\ntext\n[/quote]\n\n${site.baseUrl.trimEnd('/')}/t/101/23\n\nreply" in fields)
         assertTrue("title=关于「Topic」第 23 楼" in fields)
