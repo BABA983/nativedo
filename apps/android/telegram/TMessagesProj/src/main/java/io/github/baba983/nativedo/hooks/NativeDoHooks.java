@@ -1430,6 +1430,7 @@ public final class NativeDoHooks {
         org.telegram.ui.Components.ChatAttachAlert.AttachAlertLayout attachSheetPollLayout(org.telegram.ui.Components.ChatAttachAlert alert);
         boolean attachSheetIsPollLayout(org.telegram.ui.Components.ChatAttachAlert.AttachAlertLayout layout);
         String richAttachSeedHtml();
+        void focusFullArticle(org.telegram.ui.iv.RichEditorListView list);
         void bindRichAttachRows(java.util.List<org.telegram.ui.iv.BlockRow> rows);
         boolean onRichAttachApply(java.util.List<org.telegram.ui.iv.BlockRow> rows);
         boolean onRichAttachPersistDraft(java.util.List<org.telegram.ui.iv.BlockRow> rows);
@@ -1723,6 +1724,9 @@ public final class NativeDoHooks {
         AttachSheetHost host = attachSheetHost(alert);
         String html = host == null ? null : host.richAttachSeedHtml();
         if (html != null) listView.loadHtml(html); else listView.seedEmptyArticle();
+        if (host != null && host.fullArticle()) {
+            androidx.core.view.OneShotPreDrawListener.add(listView, () -> host.focusFullArticle(listView));
+        }
     }
 
     public static boolean fullArticle(org.telegram.ui.Components.ChatAttachAlert alert) {

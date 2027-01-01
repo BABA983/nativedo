@@ -592,25 +592,51 @@ class ComposerPlatformTest {
             composer.setFieldText(raw)
         }
         await("expand on the third line") { expand.isShown && expand.alpha == 1f }
-        main { expand.performClick() }
-        await("article fills the sheet without a keyboard") {
+        main {
+            composer.editField!!.setSelection(raw.indexOf("cond"), raw.lastIndexOf('\n'))
+            expand.performClick()
+        }
+        await("full article takes input without another tap") {
             val pane = (topic.visibleDialog as? DiscourseAttachSheet)?.currentAttachLayout
-            pane is org.telegram.ui.iv.ChatAttachAlertRichLayout && pane.isLaidOut && pane.listTopPadding <= 0
+            pane is org.telegram.ui.iv.ChatAttachAlertRichLayout && pane.isLaidOut && pane.listTopPadding <= 0 &&
+                pane.hasWindowFocus() && pane.findFocus() is org.telegram.ui.iv.RichEditText
         }
         main {
             val sheet = topic.visibleDialog as DiscourseAttachSheet
-            val field = sheet.currentAttachLayout.allViews.filterIsInstance<org.telegram.ui.iv.RichEditText>()
-                .single { it.text.toString() == raw }
-            field.text!!.insert(raw.lastIndexOf('\n'), "!")
-            sheet.onBackPressed()
+            val field = sheet.currentFocus as org.telegram.ui.iv.RichEditText
+            field.onCreateInputConnection(EditorInfo())!!.commitText("ven", 1)
+            assertEquals(raw, composer.fieldText.toString())
         }
+        await("input replaces only the selection") {
+            val sheet = topic.visibleDialog as DiscourseAttachSheet
+            sheet.currentAttachLayout.allViews.filterIsInstance<org.telegram.ui.iv.RichEditText>()
+                .any { it.text.toString() == "first\nseven\nthird" }
+        }
+        main { (topic.visibleDialog as DiscourseAttachSheet).onBackPressed() }
         await("back closes the editor") { topic.visibleDialog == null }
         main {
-            assertEquals("first\nsecond!\nthird", composer.fieldText.toString())
+            assertEquals("first\nseven\nthird", composer.fieldText.toString())
             assertFalse("posts.json" in site.requestPaths)
             composer.setFieldText("first\nsecond")
         }
         await("collapse at two lines") { !expand.isShown }
+    }
+
+    @Test fun expandingALongDraftFocusesTheOffscreenParagraph() {
+        openReply()
+        val raw = (1..60).joinToString("\n\n") { "Paragraph $it" }
+        main {
+            composer.setFieldText(raw)
+            composer.editField!!.setSelection(raw.length - 1)
+            composer.openRichEditor()
+        }
+        await("last paragraph receives the original caret") {
+            val field = topic.visibleDialog?.currentFocus as? org.telegram.ui.iv.RichEditText
+            field != null && field.hasWindowFocus() && field.text.toString() == "Paragraph 60" &&
+                field.selectionStart == "Paragraph 6".length && !field.hasSelection()
+        }
+        main { (topic.visibleDialog as DiscourseAttachSheet).onBackPressed() }
+        await("back keeps all paragraphs") { topic.visibleDialog == null && composer.fieldText.toString() == raw }
     }
 
     @Test fun leavingAnUneditedArticleKeepsTheComposerTextStylesAndSelection() {
@@ -631,7 +657,11 @@ class ComposerPlatformTest {
                 openFullArticle()
             }
         }
-        await("article ready") { sheet.currentAttachLayout is org.telegram.ui.iv.ChatAttachAlertRichLayout }
+        await("article takes the window without guessing Markdown offsets") {
+            sheet.currentAttachLayout is org.telegram.ui.iv.ChatAttachAlertRichLayout &&
+                sheet.currentAttachLayout.hasWindowFocus() && sheet.isFocusable &&
+                sheet.currentFocus !is org.telegram.ui.iv.RichEditText
+        }
         main {
             sheet.onBackPressed()
             val field = composer.editField!!

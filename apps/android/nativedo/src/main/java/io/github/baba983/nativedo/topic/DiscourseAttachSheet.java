@@ -8,6 +8,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.text.SpannableStringBuilder;
+import android.view.MotionEvent;
+import android.view.ViewConfiguration;
 import android.widget.EditText;
 
 import androidx.annotation.NonNull;
@@ -18,6 +20,8 @@ import org.telegram.messenger.MediaController;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.VideoEditedInfo;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tgnet.tl.TL_iv;
+import org.telegram.ui.ActionBar.ActionBarLayout;
 import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
@@ -31,6 +35,9 @@ import org.telegram.ui.Components.ChatAttachAlertDocumentLayout;
 import org.telegram.ui.Components.ChatAttachAlertPhotoLayout;
 import org.telegram.ui.iv.BlockRow;
 import org.telegram.ui.iv.ChatAttachAlertRichLayout;
+import org.telegram.ui.iv.RichEditorListView;
+import org.telegram.ui.iv.RichTextCell;
+import org.telegram.ui.iv.RichTextStyle;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -112,6 +119,8 @@ public class DiscourseAttachSheet extends ChatAttachAlert
     private boolean confirmingClose;
     private List<BlockRow> articleRows;
     private boolean fullArticle;
+    private boolean trackingEdge, slidingBack;
+    private float edgeX, edgeY;
     private DiscourseRichText.Draft articleDraft;
     private String lastArticleRaw;
     private ChatActivityEnterView composer;
@@ -241,7 +250,131 @@ public class DiscourseAttachSheet extends ChatAttachAlert
 
     public void openFullArticle() {
         fullArticle = true;
+        // init() leaves the IME with the underlying composer until a cell is tapped.
+        setFocusable(true);
         selectAction(Action.RICH_EDITOR);
+    }
+
+    @Override
+    public void focusFullArticle(RichEditorListView list) {
+        if (destroyed || isDismissed() || !list.isShown() || original == null || !ownsDraft.getAsBoolean()
+                || selectionStart < 0 || selectionEnd < 0 || !initialRaw.contentEquals(original)) return;
+        // loadHtml keeps soft breaks in one cell, unlike RichEditor.setInitialText. Only transfer
+        // offsets when the imported paragraphs reproduce the source, including their separators.
+        int start = Math.min(selectionStart, selectionEnd), end = Math.max(selectionStart, selectionEnd);
+        int offset = 0, first = -1, last = -1, from = 0, to = 0;
+        for (int i = 0; i < articleRows.size(); i++) {
+            BlockRow row = articleRows.get(i);
+            if (!(row.block instanceof TL_iv.pageBlockParagraph) || row.isInList() || !row.path.isEmpty()) return;
+            if (i > 0) {
+                if (!initialRaw.startsWith("\n\n", offset)) return;
+                offset += 2;
+            }
+            String text = RichTextStyle.plainOf(row.block.text);
+            if (!initialRaw.startsWith(text, offset)) return;
+            if (start >= offset && start <= offset + text.length()) {
+                first = i;
+                from = start - offset;
+            }
+            if (end >= offset && end <= offset + text.length()) {
+                last = i;
+                to = end - offset;
+            }
+            offset += text.length();
+        }
+        if (first < 0 || last < 0 || offset != initialRaw.length()) return;
+        if (list.findViewByItemObject(articleRows.get(first)) == null) {
+            list.scrollToPosition(first);
+            int startRow = first, endRow = last, startOffset = from, endOffset = to;
+            androidx.core.view.OneShotPreDrawListener.add(list,
+                    () -> selectArticleText(list, startRow, startOffset, endRow, endOffset));
+        } else {
+            selectArticleText(list, first, from, last, to);
+        }
+    }
+
+    private void selectArticleText(RichEditorListView list, int first, int from, int last, int to) {
+        if (destroyed || isDismissed() || !ownsDraft.getAsBoolean() || !list.isShown() || last >= articleRows.size()
+                || !(list.findViewByItemObject(articleRows.get(first)) instanceof RichTextCell start)
+                || !(list.findViewByItemObject(articleRows.get(last)) instanceof RichTextCell end)
+                || from > start.getEditText().length() || to > end.getEditText().length()) return;
+        start.requestEditFocus();
+        if (first == last) {
+            start.getEditText().setSelection(from, to);
+            return;
+        }
+        var helper = list.getTextSelectionHelper();
+        for (int i = first; i <= last; i++) {
+            helper.cacheText(i, RichTextStyle.plainOf(articleRows.get(i).block.text), null);
+        }
+        int length = start.getEditText().length();
+        if (helper.selectRangeOf(start, from, from == length ? Math.max(0, length - 1) : length)) {
+            helper.extendSelectionTo(end, to);
+        }
+    }
+
+    private boolean canSlideArticle() {
+        return getCurrentAttachLayout() instanceof ChatAttachAlertRichLayout pane && pane.hasWindowFocus()
+                && pane.emojiVisibleHeight() == 0 && !pane.getTextSelectionHelper().isInSelectionMode()
+                && (!(getCurrentFocus() instanceof EditText field) || !field.hasSelection());
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        if (!fullArticle || isDismissed()) return super.dispatchTouchEvent(event);
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            getContainer().animate().cancel();
+            getContainer().setTranslationX(0);
+            slidingBack = false;
+            edgeX = event.getX();
+            edgeY = event.getY();
+            trackingEdge = edgeX <= AndroidUtilities.dp(24) && canSlideArticle()
+                    && ActionBarLayout.findScrollingChild(getContainer(), edgeX, edgeY) == null;
+        } else if (trackingEdge) {
+            float dx = event.getX() - edgeX, dy = Math.abs(event.getY() - edgeY);
+            if (action == MotionEvent.ACTION_CANCEL || event.getPointerCount() != 1 || !canSlideArticle()) {
+                trackingEdge = false;
+            } else if (!slidingBack && action == MotionEvent.ACTION_MOVE) {
+                // ActionBarLayout's horizontal intent threshold. Leave taps, holds and scrolling alone.
+                if (event.getEventTime() - event.getDownTime() >= ViewConfiguration.getLongPressTimeout()
+                        || dy > AndroidUtilities.dp(10) || dx < -AndroidUtilities.dp(10)) {
+                    trackingEdge = false;
+                } else if (dx >= AndroidUtilities.getPixelsInCM(0.4f, true) && dx > 3 * dy) {
+                    slidingBack = true;
+                    edgeX = event.getX();
+                    MotionEvent cancel = MotionEvent.obtain(event);
+                    cancel.setAction(MotionEvent.ACTION_CANCEL);
+                    super.dispatchTouchEvent(cancel);
+                    cancel.recycle();
+                }
+            } else if (action == MotionEvent.ACTION_MOVE) {
+                getContainer().setTranslationX(Math.max(0, dx));
+            } else if (action == MotionEvent.ACTION_UP) {
+                trackingEdge = false;
+                if (slidingBack && dx >= getContainer().getWidth() / 3f) onBackPressed();
+            }
+            if (slidingBack && !trackingEdge && !isDismissed()) {
+                float fraction = getContainer().getTranslationX() / getContainer().getWidth();
+                getContainer().animate().translationX(0).setDuration(Math.max(120, (int) (320 * fraction))).start();
+                slidingBack = false;
+                return true;
+            }
+        }
+        return slidingBack || super.dispatchTouchEvent(event);
+    }
+
+    @Override
+    protected boolean onCustomCloseAnimation() {
+        if (!slidingBack || trackingEdge) return super.onCustomCloseAnimation();
+        // This dialog isn't on ActionBarLayout's fragment stack. Finish its own close horizontally
+        // only after normal Back has accepted the draft and the sheet has approved dismissal.
+        hideSoftInput(getCurrentFocus());
+        int width = getContainer().getWidth();
+        float remaining = 1 - getContainer().getTranslationX() / width;
+        getContainer().animate().translationX(width).setDuration(Math.max(50, (int) (200 * remaining)))
+                .withEndAction(this::dismissInternal).start();
+        return true;
     }
 
     @Override
