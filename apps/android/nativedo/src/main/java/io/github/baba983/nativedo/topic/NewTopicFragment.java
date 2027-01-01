@@ -486,13 +486,8 @@ public class NewTopicFragment extends BaseFragment {
      * and the send button that comes with it.
      */
     private View createComposer(SizeNotifierFrameLayout parent) {
-        ChatActivityEnterView view = new ChatActivityEnterView(
-                getParentActivity(), parent, null, true, resourceProvider) {
-            @Override
-            public void openRichEditorWithHtml(CharSequence before, String html, CharSequence after) {
-                DiscourseRichText.pasteHtml(getEditField(), html);
-            }
-
+        ChatActivityEnterView view = new ArticleComposer(
+                getParentActivity(), parent, resourceProvider, this::openRichEditor) {
             @Override
             public boolean sendMessage() {
                 return !uploadingAttachment && !sending && super.sendMessage();
@@ -546,7 +541,11 @@ public class NewTopicFragment extends BaseFragment {
      * draft identity differs, which is the store's own key, not the sheet's.
      */
     private void openAttachmentSheet() {
-        if (getParentActivity() == null || uploadingAttachment || container == null) {
+        openAttachmentSheet(false);
+    }
+
+    private void openAttachmentSheet(boolean fullArticle) {
+        if (getParentActivity() == null || uploadingAttachment || sending || posted || container == null) {
             return;
         }
         if (composer == null) return;
@@ -570,7 +569,7 @@ public class NewTopicFragment extends BaseFragment {
         attachSheet.bindComposer(owner, () -> !isFinished && composer == owner && !sending && !posted
                 && container != null && generation == container.getSessionCoordinator().currentRequestContext().getGeneration());
         attachSheet.init();
-        showDialog(attachSheet);
+        if (showDialog(attachSheet) != null && fullArticle) attachSheet.openFullArticle();
     }
 
     /** The sheet's answer: a picker for a file or the rich editor. The poll stays in the sheet. */
@@ -601,11 +600,7 @@ public class NewTopicFragment extends BaseFragment {
      * as the markdown the site stores. The same entry the reply screen has, shared with the sheet.
      */
     private void openRichEditor() {
-        if (getParentActivity() == null || composer == null) {
-            return;
-        }
-        openAttachmentSheet();
-        if (attachSheet != null) attachSheet.openArticle();
+        openAttachmentSheet(true);
     }
 
     /**

@@ -1597,13 +1597,8 @@ public class TopicFragment extends BaseFragment
      * reports to the delegate — which is where the post goes to Discourse.
      */
     private void createComposer(SizeNotifierFrameLayout contentView) {
-        ChatActivityEnterView view = new ChatActivityEnterView(
-                getParentActivity(), contentView, null, true, resourceProvider) {
-            @Override
-            public void openRichEditorWithHtml(CharSequence before, String html, CharSequence after) {
-                DiscourseRichText.pasteHtml(getEditField(), html);
-            }
-
+        ChatActivityEnterView view = new ArticleComposer(
+                getParentActivity(), contentView, resourceProvider, this::openRichEditor) {
             @Override
             public boolean sendMessage() {
                 if (composer != this || picks.isActive() || uploadingAttachment) return false;
@@ -1699,6 +1694,10 @@ public class TopicFragment extends BaseFragment
      * the only entry point; it hands back the chosen action and the screen does the rest.</p>
      */
     private void openAttachmentSheet() {
+        openAttachmentSheet(false);
+    }
+
+    private void openAttachmentSheet(boolean fullArticle) {
         if (getParentActivity() == null || uploadingAttachment || sendingEdit || container == null) {
             return;
         }
@@ -1724,7 +1723,7 @@ public class TopicFragment extends BaseFragment
         attachSheet.bindComposer(owner, () -> !isFinished && composer == owner
                 && sameSession(generation) && editing == editGeneration && !sendingEdit);
         attachSheet.init();
-        showDialog(attachSheet);
+        if (showDialog(attachSheet) != null && fullArticle) attachSheet.openFullArticle();
     }
 
     /** The sheet's answer: a picker for a file or the rich editor. The poll stays in the sheet. */
@@ -1769,11 +1768,7 @@ public class TopicFragment extends BaseFragment
 
     /** Opens the sheet's upstream article pane on the field's current Markdown. */
     private void openRichEditor() {
-        if (getParentActivity() == null || composer == null || uploadingAttachment || sendingEdit) {
-            return;
-        }
-        openAttachmentSheet();
-        if (attachSheet != null) attachSheet.openArticle();
+        openAttachmentSheet(true);
     }
 
     boolean isEditingPost() {

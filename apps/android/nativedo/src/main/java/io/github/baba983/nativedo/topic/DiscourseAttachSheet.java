@@ -111,6 +111,7 @@ public class DiscourseAttachSheet extends ChatAttachAlert
     private AlertDialog discardPoll;
     private boolean confirmingClose;
     private List<BlockRow> articleRows;
+    private boolean fullArticle;
     private ChatActivityEnterView composer;
     private BooleanSupplier ownsDraft;
     private SpannableStringBuilder original;
@@ -235,8 +236,19 @@ public class DiscourseAttachSheet extends ChatAttachAlert
         show();
     }
 
-    public void openArticle() {
+    public void openFullArticle() {
+        fullArticle = true;
         selectAction(Action.RICH_EDITOR);
+    }
+
+    @Override
+    public boolean fullArticle() {
+        return fullArticle;
+    }
+
+    @Override
+    public int getTypeButtonsHeight() {
+        return fullArticle ? 0 : super.getTypeButtonsHeight();
     }
 
     /** Capture the actual field before any article autosave can flatten its spans or move the caret. */
