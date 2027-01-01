@@ -578,13 +578,13 @@ class ComposerPlatformTest {
         assertEquals(1, site.requestBodiesFor("posts.json").size)
     }
 
-    @Test fun thirdLineExpandsAndReturningWithoutEditsPreservesTheDraft() {
+    @Test fun thirdLineExpandsAndEditingTheMiddleLineKeepsBothBreaks() {
         openReply()
         val expand = main {
             val label = org.telegram.messenger.LocaleController.getString(org.telegram.messenger.R.string.ArticleEditor)
             composer.allViews.single { it.contentDescription == label }
         }
-        val raw = "first\n\nthird"
+        val raw = "first\nsecond\nthird"
         main { composer.setFieldText("first\nsecond") }
         await("two lines") { composer.editField!!.lineCount == 2 }
         main {
@@ -597,10 +597,16 @@ class ComposerPlatformTest {
             val pane = (topic.visibleDialog as? DiscourseAttachSheet)?.currentAttachLayout
             pane is org.telegram.ui.iv.ChatAttachAlertRichLayout && pane.isLaidOut && pane.listTopPadding <= 0
         }
-        main { (topic.visibleDialog as DiscourseAttachSheet).onBackPressed() }
+        main {
+            val sheet = topic.visibleDialog as DiscourseAttachSheet
+            val field = sheet.currentAttachLayout.allViews.filterIsInstance<org.telegram.ui.iv.RichEditText>()
+                .single { it.text.toString() == raw }
+            field.text!!.insert(raw.lastIndexOf('\n'), "!")
+            sheet.onBackPressed()
+        }
         await("back closes the editor") { topic.visibleDialog == null }
         main {
-            assertEquals(raw, composer.fieldText.toString())
+            assertEquals("first\nsecond!\nthird", composer.fieldText.toString())
             assertFalse("posts.json" in site.requestPaths)
             composer.setFieldText("first\nsecond")
         }
