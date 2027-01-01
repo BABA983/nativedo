@@ -1743,6 +1743,13 @@ public final class NativeDoHooks {
         return attachSheetHost(alert) != null;
     }
 
+    public static void preserveArticleBreaks(org.telegram.ui.iv.RichEditText field, org.telegram.tgnet.tl.TL_iv.PageBlock block, String text) {
+        // Otherwise the first keystroke turns every imported line break into a single block split.
+        if (nativeDoApp && block instanceof org.telegram.tgnet.tl.TL_iv.pageBlockParagraph && text.indexOf('\n') >= 0) {
+            field.setSoftEnterNewline(true);
+        }
+    }
+
     public static boolean richAttachPaneApply(org.telegram.ui.Components.ChatAttachAlert alert, java.util.List<org.telegram.ui.iv.BlockRow> rows) {
         AttachSheetHost host = attachSheetHost(alert);
         return host != null && host.onRichAttachApply(rows);

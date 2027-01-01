@@ -1,5 +1,6 @@
 package org.telegram.ui.iv;
 
+import io.github.baba983.nativedo.hooks.NativeDoHooks;
 import static org.telegram.messenger.AndroidUtilities.dp;
 import static org.telegram.messenger.LocaleController.getString;
 
@@ -514,6 +515,7 @@ public class RichTextCell extends FrameLayout implements Theme.Colorable, TextSe
         applyListDecoration(row);
         updateLanguageButton(row.block, false);
         String newText = readPlainText(row.block);
+        NativeDoHooks.preserveArticleBreaks(editText, row.block, newText); // NativeDo: keep imported soft breaks when typing
         if (!String.valueOf(editText.getText()).equals(newText)) {
             CharSequence styledText = readStyledText(row.block);
             if (RichEditorListView.isHeading(row.block)) {
