@@ -5,8 +5,11 @@ import android.text.InputType;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 
 import io.github.baba983.nativedo.app.NativeDo;
 import io.github.baba983.nativedo.app.NativeDoActivity;
@@ -32,6 +35,7 @@ import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.EdgeToEdgeSupportMode;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.TextSettingsCell;
+import org.telegram.ui.Components.Bulletin;
 import org.telegram.ui.Components.ChatActivityEnterView;
 import org.telegram.ui.Components.EditTextBoldCursor;
 import org.telegram.ui.Components.LayoutHelper;
@@ -95,6 +99,8 @@ public class NewTopicFragment extends BaseFragment {
     /** The topic's tags; some categories refuse a topic without one. */
     private List<Tag> tags = new ArrayList<>();
     private TextSettingsCell tagsRow;
+    private TextView tagHint;
+    private View topicAttachButton;
     private int tagRequest;
     private AppContainer container;
     private boolean sending;
@@ -187,6 +193,7 @@ public class NewTopicFragment extends BaseFragment {
     protected View createView(Context context) {
         container = NativeDo.container(getParentActivity());
         privateMessageMode = arguments != null && arguments.getBoolean(ARG_PRIVATE_MESSAGE, false);
+        boolean newTopic = editing == null && !privateMessageMode;
         initialRecipient = arguments == null ? null : arguments.getString(ARG_RECIPIENT);
         picking = privateMessageMode && initialRecipient == null && siteDraft == null;
         actionBar.setTitle(editing != null ? "编辑话题" : picking ? "选择收件人" : privateMessageMode ? "写私信" : "发新帖");
@@ -204,6 +211,8 @@ public class NewTopicFragment extends BaseFragment {
                     saveTopic();
                 } else if (id == 3) {
                     continueMessage();
+                } else if (id == 4) {
+                    openAttachmentSheet();
                 }
             }
         });
@@ -213,6 +222,10 @@ public class NewTopicFragment extends BaseFragment {
         } else if (editing != null) {
             actionBar.createMenu().addItem(2, org.telegram.messenger.R.drawable.ic_ab_done)
                     .setContentDescription("保存");
+        } else if (newTopic) {
+            topicAttachButton = actionBar.createMenu().addItem(4, org.telegram.messenger.R.drawable.msg_input_attach2);
+            topicAttachButton.setContentDescription("添加附件");
+            topicAttachButton.setVisibility(View.GONE);
         } else {
             actionBar.createMenu().addItem(1, org.telegram.messenger.R.drawable.msg_edit)
                     .setContentDescription("富文本");
@@ -264,23 +277,37 @@ public class NewTopicFragment extends BaseFragment {
             categoryRow.setBackground(Theme.createSelectorDrawable(
                     Theme.getColor(Theme.key_listSelector), 3));
             categoryRow.setOnClickListener(v -> pickCategory());
-            form.addView(categoryRow, LayoutHelper.createLinear(
-                    LayoutHelper.MATCH_PARENT, CATEGORY_ROW_HEIGHT_DP));
             tagsRow = new TextSettingsCell(context, resourceProvider);
             tagsRow.setBackground(Theme.createSelectorDrawable(
                     Theme.getColor(Theme.key_listSelector), 3));
             tagsRow.setOnClickListener(v -> pickTags());
-            form.addView(tagsRow, LayoutHelper.createLinear(
-                    LayoutHelper.MATCH_PARENT, CATEGORY_ROW_HEIGHT_DP));
+            if (newTopic) {
+                LinearLayout choices = new LinearLayout(context);
+                for (TextSettingsCell choice : new TextSettingsCell[]{categoryRow, tagsRow}) {
+                    choice.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText, resourceProvider));
+                    choices.addView(choice, LayoutHelper.createLinear(0, CATEGORY_ROW_HEIGHT_DP, 1f));
+                }
+                form.addView(choices, 0);
+                tagHint = new TextView(context);
+                tagHint.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText, resourceProvider));
+                tagHint.setOnClickListener(v -> pickTags());
+                form.addView(tagHint, 1, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT,
+                        LayoutHelper.WRAP_CONTENT, 24, 4, 24, 0));
+                titleField.setTypeface(AndroidUtilities.bold());
+                titleField.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 21);
+            } else {
+                form.addView(categoryRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, CATEGORY_ROW_HEIGHT_DP));
+                form.addView(tagsRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, CATEGORY_ROW_HEIGHT_DP));
+            }
             showTags();
         }
         formScroll = new android.widget.ScrollView(context);
+        formScroll.setFillViewport(newTopic);
         formScroll.addView(form, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
         contentView.addView(formScroll, LayoutHelper.createFrameMatchParent());
 
         if (editing == null && !picking) {
-            // The body rides in upstream's floating composer island (ChatActivity.createView:4587-4599),
-            // the same capsule the reply box uses, instead of a strip pinned across the screen.
+            // Keep the island for Telegram's attachment, emoji, recording and send controls.
             glassHost = new io.github.baba983.nativedo.app.GlassPanelHost(formScroll, contentView);
             inputViews = new org.telegram.ui.Components.chat.ChatInputViewsContainer(context);
             inputViews.setClipChildren(false);
@@ -308,6 +335,47 @@ public class NewTopicFragment extends BaseFragment {
                             LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT,
                             Gravity.LEFT | Gravity.BOTTOM, 7, 0, 7, 0));
 
+            if (newTopic) {
+                // Move the actual editor, so selection, spans, attachments and drafts share one Editable.
+                org.telegram.ui.Components.EditTextCaption body = composer.getEditField();
+                ((ViewGroup) body.getParent()).removeView(body);
+                body.setMaxLines(Integer.MAX_VALUE);
+                body.setGravity(Gravity.TOP | Gravity.START);
+                // The chat hint is vertically centered. Let TextView align it to the first line.
+                body.setHintVisible(false, false);
+                body.setHint(LocaleController.getString(org.telegram.messenger.R.string.TypeMessage));
+                FrameLayout page = new FrameLayout(context) {
+                    @Override
+                    protected void onMeasure(int width, int height) {
+                        // ChatActivityEnterView still reserves side margins for its buttons.
+                        ((LayoutParams) body.getLayoutParams()).setMargins(0, 0, 0, 0);
+                        super.onMeasure(width, height);
+                    }
+
+                    @Override
+                    protected void onLayout(boolean changed, int l, int t, int r, int b) {
+                        // The island measures after this page and reapplies its emoji inset.
+                        body.layout(0, 0, r - l, b - t);
+                    }
+                };
+                page.addView(body, LayoutHelper.createFrameMatchParent());
+                form.addView(page, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT,
+                        LayoutHelper.WRAP_CONTENT, 1f, 24, 0, 24, 0));
+                TextView rich = new TextView(context);
+                rich.setText("富文本");
+                rich.setGravity(Gravity.CENTER);
+                rich.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText, resourceProvider));
+                rich.setOnClickListener(v -> openRichEditor());
+                inputViews.getInputIslandBubbleContainer().addView(rich,
+                        LayoutHelper.createFrame(88, 44, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
+                Bulletin.addDelegate(this, new Bulletin.Delegate() {
+                    @Override
+                    public int getBottomOffset(int tag) {
+                        // Undo must never intercept a tap on Send after applying an article.
+                        return formScroll == null ? 0 : ((FrameLayout.LayoutParams) formScroll.getLayoutParams()).bottomMargin;
+                    }
+                });
+            }
             composerTools = new DiscourseComposerTools(
                     this, container, composer, inputViews, inputInsets, glassHost, null, composerDelegate);
             composerTools.installPreview(null, () -> null, this::placeForm);
@@ -565,7 +633,14 @@ public class NewTopicFragment extends BaseFragment {
                         attachMediaUris(uris, release);
                     }
 
-                }, this::insertPollRaw, DiscourseComposerMarkdown.raw(raw));
+                }, this::insertPollRaw, DiscourseComposerMarkdown.raw(raw)) {
+            @Override
+            public String richAttachSeedHtml() {
+                String html = super.richAttachSeedHtml();
+                // Topics and private messages already have a title outside the article body.
+                return html == null ? "<p></p>" : html;
+            }
+        };
         attachSheet.bindComposer(owner, () -> !isFinished && composer == owner && !sending && !posted
                 && container != null && generation == container.getSessionCoordinator().currentRequestContext().getGeneration());
         attachSheet.init();
@@ -763,7 +838,14 @@ public class NewTopicFragment extends BaseFragment {
         for (Tag tag : tags) {
             names.append(names.length() == 0 ? "#" : " #").append(tag.getName());
         }
-        tagsRow.setTextAndValue(label, tags.isEmpty() ? "选择标签" : names, true);
+        CharSequence value = tags.isEmpty() ? "选择标签" : names;
+        if (tagHint != null) {
+            tagsRow.setText(value, true);
+            tagHint.setText(label);
+            tagHint.setVisibility("标签".equals(label) ? View.GONE : View.VISIBLE);
+        } else {
+            tagsRow.setTextAndValue(label, value, true);
+        }
     }
 
     /** What the row says: the site's name and color, or that there is nothing chosen yet. */
@@ -771,12 +853,12 @@ public class NewTopicFragment extends BaseFragment {
         if (categoryRow == null) {
             return;
         }
-        if (category != null) {
-            categoryRow.setTextAndValue("分类", CategoryLabels.of(category), true);
-        } else if (categories.isEmpty()) {
-            categoryRow.setTextAndValue("分类", "无法读取分类", true);
+        CharSequence value = category != null ? CategoryLabels.of(category)
+                : categories.isEmpty() ? "无法读取分类" : "选择分类";
+        if (editing == null) {
+            categoryRow.setText(value, true);
         } else {
-            categoryRow.setTextAndValue("分类", "选择分类", true);
+            categoryRow.setTextAndValue("分类", value, true);
         }
     }
 
@@ -1166,6 +1248,7 @@ public class NewTopicFragment extends BaseFragment {
 
     @Override
     public void onFragmentDestroy() {
+        if (tagHint != null) Bulletin.removeDelegate(this);
         if (messageRecipients != null) messageRecipients.destroy();
         if (uploadProgress != null) uploadProgress.cancel();
         if (inputInsets != null) {
@@ -1248,6 +1331,8 @@ public class NewTopicFragment extends BaseFragment {
         }
         boolean hasText = composer.getEditField() != null
                 && composer.getEditField().length() > 0;
+        // Telegram hides the island's paperclip when Send replaces it.
+        if (topicAttachButton != null) topicAttachButton.setVisibility(hasText ? View.VISIBLE : View.GONE);
         boolean hasMicrophone = composerTools != null && composerTools.isVoiceReady();
         View button = composer.getSendButton();
         if (button == null) {

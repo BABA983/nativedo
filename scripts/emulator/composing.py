@@ -89,7 +89,13 @@ def new_post(device, site, private):
         write(device, "收件人（用逗号分隔）", "alice")
         device.tap(device.wait_words("下一步"))
         device.wait_words(title)
+        write(device, "输入内容", body)
     else:
+        left, top, _, bottom = bounds(device.wait_words("标题"))
+        body_left, start, _, end = bounds(device.wait_words("输入内容"))
+        height = bottom - top
+        if left != body_left or not bottom <= start < bottom + height or end - start < 4 * height:
+            raise FlowError("new topic body is not a full writing area immediately below its title")
         write(device, "标题", title)
         device.tap(device.wait_words("选择分类"))
         device.tap(device.wait_words("● 运营反馈"))
@@ -104,7 +110,13 @@ def new_post(device, site, private):
         device.tap(device.wait_words("● 开发调优"))
         device.wait_part("「开发类型」至少选 1 个")
         device.wait_part("#docker")
-    write(device, "输入内容", body)
+        device.tap(device.wait_words("富文本"))
+        device.wait_words("完成并返回")
+        write(device, "输入内容…", body)
+        device.tap(device.wait_words("完成并返回"))
+        device.wait_words(title)
+        device.wait_words(body)
+        device.wait_words("Markdown 预览")
     before = len(site.forms)
     site.reject = True
     send(device)
@@ -127,6 +139,7 @@ def new_post(device, site, private):
     else:
         device.wait_part("「开发类型」至少选 1 个", seconds=10)
         device.wait_part("#docker", seconds=5)
+        device.wait_words("添加附件", seconds=5)
         expected.update(category="4")
         expected["tags[][id]"] = "13"
     if site.forms[before:] != [expected]:
