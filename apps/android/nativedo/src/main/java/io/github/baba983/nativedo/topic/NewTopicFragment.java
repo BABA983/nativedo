@@ -70,6 +70,7 @@ public class NewTopicFragment extends BaseFragment {
     private TextSettingsCell categoryRow;
     /** The recipients field, which stands in for the category row in private-message mode. */
     private EditTextBoldCursor recipientsField;
+    private MessageRecipients messageRecipients;
     /** The recipient a profile passed in, prefilled the first time the form is shown. */
     private String initialRecipient;
     private ChatActivityEnterView composer;
@@ -302,14 +303,18 @@ public class NewTopicFragment extends BaseFragment {
         }
         fragmentView = contentView;
         androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(contentView, this::onInsetsInternal);
-        if (privateMessageMode) {
-            applyInitialRecipient();
-        } else if (categoryRow != null) {
+        if (categoryRow != null) {
             showCategory();
             loadCategories();
         }
         // A half-written draft is handed back whole: title, recipients (or category) and body.
         loadDraft();
+        if (privateMessageMode) {
+            messageRecipients = new MessageRecipients(this, container, form, recipientsField, () -> {
+                updateComposerActions();
+                saveDraft();
+            });
+        }
         takeShared();
         return fragmentView;
     }
@@ -434,36 +439,7 @@ public class NewTopicFragment extends BaseFragment {
         field.setCursorColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourceProvider));
         field.setCursorSize(AndroidUtilities.dp(20));
         field.setCursorWidth(1.5f);
-        field.addTextChangedListener(new android.text.TextWatcher() {
-            @Override
-            public void beforeTextChanged(CharSequence text, int start, int count, int after) {
-            }
-
-            @Override
-            public void onTextChanged(CharSequence text, int start, int before, int count) {
-            }
-
-            @Override
-            public void afterTextChanged(android.text.Editable text) {
-                updateComposerActions();
-                saveDraft();
-            }
-        });
         return field;
-    }
-
-    /**
-     * The recipient an entry point already knew (a profile the reader pressed 私信 on) starts filled
-     * in; a half-written message to that person then brings back the recipients it was left with.
-     */
-    private void applyInitialRecipient() {
-        if (recipientsField == null || initialRecipient == null || initialRecipient.isEmpty()) {
-            return;
-        }
-        // Not the reader's own writing yet, so it is not a draft.
-        restoringDraft = true;
-        recipientsField.setText(initialRecipient);
-        restoringDraft = false;
     }
 
     /**
@@ -844,9 +820,8 @@ public class NewTopicFragment extends BaseFragment {
                 if (titleField != null && !draft.getTitle().isEmpty()) {
                     titleField.setText(draft.getTitle());
                 }
-                if (recipientsField != null && !draft.getRecipients().isEmpty()) {
-                    recipientsField.setText(draft.getRecipients());
-                }
+                // A saved message may have deliberately removed the profile's last recipient.
+                recipientsField.setText(draft.equals(new PrivateMessageDraft()) ? initialRecipient : draft.getRecipients());
                 if (composer != null && !draft.getRaw().isEmpty()) {
                     composer.setFieldText(draft.getRaw());
                 }
@@ -901,7 +876,7 @@ public class NewTopicFragment extends BaseFragment {
     private void saveDraft(String raw) {
         String title = titleField == null ? "" : titleField.getText().toString();
         if (privateMessageMode) {
-            String recipients = recipientsField == null ? "" : recipientsField.getText().toString();
+            String recipients = messageRecipients == null ? "" : messageRecipients.value();
             PrivateMessageDraft draft = new PrivateMessageDraft(title, recipients, raw);
             // Unchanged, it is the site's to keep; a copy here would hide what the web does to it next.
             container.getTopicReplyDraftStore().savePrivateMessage(
@@ -1144,6 +1119,7 @@ public class NewTopicFragment extends BaseFragment {
 
     @Override
     public void onFragmentDestroy() {
+        if (messageRecipients != null) messageRecipients.destroy();
         if (uploadProgress != null) uploadProgress.cancel();
         if (inputInsets != null) {
             if (getParentActivity() instanceof NativeDoActivity) {
@@ -1310,7 +1286,7 @@ public class NewTopicFragment extends BaseFragment {
      * screen is gone) is dropped rather than written into the next account's screen.
      */
     private void sendPrivateMessage(String title, String raw) {
-        String recipients = recipientsField == null ? "" : recipientsField.getText().toString().trim();
+        String recipients = messageRecipients == null ? "" : messageRecipients.value().trim();
         String missing = title.isEmpty() ? "标题" : recipients.isEmpty() ? "收件人" : null;
         if (missing != null) {
             composer.setFieldText(raw);

@@ -19,6 +19,7 @@ import io.github.baba983.nativedo.core.media.VoiceRecorder
 import io.github.baba983.nativedo.core.media.VoiceRecording
 import io.github.baba983.nativedo.core.model.Tag
 import io.github.baba983.nativedo.core.session.SessionSnapshot
+import io.github.baba983.nativedo.feature.topic.data.PrivateMessageDraftKey
 import io.github.baba983.nativedo.feature.topic.data.TopicReplyDraft
 import io.github.baba983.nativedo.feature.topic.data.TopicReplyDraftKey
 import io.github.baba983.nativedo.harness.FakeDiscourseSite
@@ -39,7 +40,9 @@ import org.junit.Test
 import org.telegram.messenger.MediaController
 import org.telegram.messenger.VideoEditedInfo
 import org.telegram.ui.ActionBar.BaseFragment
+import org.telegram.ui.Cells.GroupCreateUserCell
 import org.telegram.ui.Components.ChatActivityEnterView
+import org.telegram.ui.Components.GroupCreateSpan
 import org.telegram.ui.Components.RecyclerListView
 import org.telegram.ui.Components.SeekBarView
 
@@ -204,6 +207,40 @@ class ComposerPlatformTest {
         } finally {
             main { SiteAudio.get().stop(); SiteAudio.get().playerForTest = null }
         }
+    }
+
+    @Test fun privateRecipientsCombinePrefillTypingAndSiteChoicesAndDropDeletedNames() {
+        val route = "u/search/users"
+        site.serveJson(route, """{"users":[{"username":"alice","name":"Alice Doe","avatar_template":""}]}""")
+        lateinit var message: NewTopicFragment
+        openComposer { NewTopicFragment.privateMessage("bob").also { message = it } }
+        val key = PrivateMessageDraftKey(site.baseUrl, "baba", "bob")
+        fun saved() = container.topicReplyDraftStore.loadPrivateMessage(key).recipients
+        fun candidate() = message.fragmentView.allViews.filterIsInstance<GroupCreateUserCell>().singleOrNull()
+        main {
+            message.recipientsField().requestFocus()
+            message.recipientsField().setText("carol,ali")
+            assertEquals("bob,carol,ali", saved())
+        }
+        await("site user row") { candidate()?.statusTextView?.text.toString() == "@alice" }
+        assertTrue(site.queriesFor(route).any { "term=ali" in it && "include_groups=false" in it })
+        main {
+            candidate()!!.performClick()
+            assertEquals("bob,carol,alice", saved())
+            val bob = message.fragmentView.allViews.filterIsInstance<GroupCreateSpan>()
+                .single { it.contentDescription == "bob" }
+            bob.performClick()
+            assertEquals("bob,carol,alice", saved())
+            bob.performClick()
+            assertEquals("carol,alice", saved())
+            message.titleField().setText("Note")
+            composer.setFieldText("private draft")
+            composer.sendMessage()
+        }
+        await("private message submitted") { site.requestBodyFor("posts.json") != null }
+        val form = URLDecoder.decode(site.requestBodyFor("posts.json")!!, "UTF-8").split('&')
+        assertTrue("target_recipients=carol,alice" in form)
+        assertTrue("archetype=private_message" in form)
     }
 
     @Test fun switchingAccountsCannotSendAnotherReadersPrivateDraft() {
