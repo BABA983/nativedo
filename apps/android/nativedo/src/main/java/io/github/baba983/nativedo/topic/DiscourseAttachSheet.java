@@ -107,7 +107,9 @@ public class DiscourseAttachSheet extends ChatAttachAlert
     private final String initialRaw;
     private final Theme.ResourcesProvider resourcesProvider;
     /** The site's own poll pane, created once and reused, so its identity is stable. */
-    private ChatAttachAlert.AttachAlertLayout pollLayout;
+    private DiscoursePollLayout pollLayout;
+    private AlertDialog discardPoll;
+    private boolean confirmingClose;
     private List<BlockRow> articleRows;
     private ChatActivityEnterView composer;
     private BooleanSupplier ownsDraft;
@@ -310,6 +312,59 @@ public class DiscourseAttachSheet extends ChatAttachAlert
 
     // ------------------------------------------------------ lifecycle
 
+    // Guard before ChatAttachAlert clears the article rows. Confirm a pending selection in the
+    // same dialog so neither confirmation can outlive the other if the reader changes their mind.
+    private boolean confirmPollDiscard(Runnable close) {
+        if (destroyed || isDismissed()) return false;
+        if (confirmingClose || pollLayout == null || !pollLayout.hasPendingPoll()) return true;
+        if (getCurrentAttachLayout() == getPhotoLayout() && getPhotoLayout().cameraOpened) return true;
+        // dismiss(true) sets this flag before calling dismiss(), including after a file handoff.
+        boolean selectionPending = !allowPassConfirmationAlert && getCurrentAttachLayout().getSelectedItemsCount() > 0;
+        allowPassConfirmationAlert = false;
+        if (discardPoll != null) return false;
+        android.view.View editor = isKeyboardVisible() ? getCurrentFocus() : null;
+        discardPoll = new AlertDialog.Builder(getContext(), resourcesProvider)
+                .setTitle("放弃投票")
+                .setMessage(selectionPending ? "确定放弃未创建的投票和已选择的附件吗？" : "你填写的投票还没创建，确定放弃吗？")
+                .setPositiveButton("放弃", (dialog, which) -> {
+                    if (destroyed || isDismissed() || discardPoll != dialog) return;
+                    confirmingClose = true;
+                    allowPassConfirmationAlert = true;
+                    try {
+                        close.run();
+                    } finally {
+                        allowPassConfirmationAlert = false;
+                        confirmingClose = false;
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .makeRed(AlertDialog.BUTTON_POSITIVE)
+                .setOnDismissListener(dialog -> {
+                    if (discardPoll != dialog) return;
+                    discardPoll = null;
+                    if (editor != null && !destroyed && !isDismissed() && editor.isShown() && editor.hasFocus()) {
+                        showSoftInput(editor);
+                    }
+                }).show();
+        return false;
+    }
+
+    @Override
+    public void dismiss() {
+        if (confirmPollDiscard(super::dismiss)) super.dismiss();
+    }
+
+    @Override
+    public void dismissWithButtonClick(int item) {
+        if (confirmPollDiscard(() -> super.dismissWithButtonClick(item))) super.dismissWithButtonClick(item);
+    }
+
+    @Override
+    public boolean canDismiss() {
+        // The caption editor can close AttachSheetDialog directly, skipping ChatAttachAlert.dismiss().
+        return confirmPollDiscard(super::dismiss);
+    }
+
     /**
      * Upstream's dismissal removes the panes it built ({@code layouts[1..]}) but leaves the gallery
      * ({@code layouts[0]}) and every {@code NotificationCenter} observer this alert registered
@@ -326,6 +381,11 @@ public class DiscourseAttachSheet extends ChatAttachAlert
      */
     @Override
     public void dismissInternal() {
+        if (discardPoll != null) {
+            AlertDialog dialog = discardPoll;
+            discardPoll = null;
+            dialog.dismiss();
+        }
         cancelExport();
         dismissEditRefusal();
         super.dismissInternal();
@@ -431,8 +491,11 @@ public class DiscourseAttachSheet extends ChatAttachAlert
     @Override
     public boolean onRichAttachApply(List<BlockRow> rows) {
         try {
-            writeArticle(DiscourseRichText.INSTANCE.blocksToRaw(rows), true);
-            dismiss();
+            String raw = DiscourseRichText.INSTANCE.blocksToRaw(rows);
+            if (confirmPollDiscard(() -> onRichAttachApply(rows))) {
+                writeArticle(raw, true);
+                dismiss();
+            }
         } catch (DiscourseRichText.UnsupportedContentException unsupported) {
             showUnsupported(unsupported);
         }

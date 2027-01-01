@@ -23,7 +23,9 @@ import org.telegram.ui.Cells.HeaderCell;
 import org.telegram.ui.Cells.PollEditTextCell;
 import org.telegram.ui.Cells.TextCell;
 import org.telegram.ui.Cells.TextCheckCell;
+import org.telegram.ui.Components.ChatAttachAlert;
 import org.telegram.ui.Components.CombinedDrawable;
+import org.telegram.ui.Components.EditTextBoldCursor;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalRecyclerView;
@@ -122,9 +124,9 @@ public final class DiscoursePollComposer {
      * switch; a successful Create hands the site's raw to [sink] and nothing
      * else. The host decides what to do with the sheet afterwards.
      */
-    public static Form inline(@NonNull Context context, Theme.ResourcesProvider resourcesProvider,
-            @NonNull Sink sink, @NonNull Runnable updateDone) {
-        return new Form(context, resourcesProvider, sink, updateDone);
+    public static Form inline(@NonNull ChatAttachAlert alert, Theme.ResourcesProvider resourcesProvider,
+            @NonNull Sink sink) {
+        return new Form(alert, resourcesProvider, sink);
     }
 
     /**
@@ -144,7 +146,7 @@ public final class DiscoursePollComposer {
         private final TextCell addOptionRow;
         private final TextView helper;
         private final TextCheckCell multipleCell;
-        private final Runnable updateDone;
+        private final ChatAttachAlert alert;
         private boolean submitted;
         private final TextView error;
 
@@ -164,11 +166,11 @@ public final class DiscoursePollComposer {
             }
         };
 
-        Form(Context context, Theme.ResourcesProvider resourcesProvider, Sink sink, Runnable updateDone) {
-            this.context = context;
+        Form(ChatAttachAlert alert, Theme.ResourcesProvider resourcesProvider, Sink sink) {
+            this.alert = alert;
+            this.context = alert.getContext();
             this.resourcesProvider = resourcesProvider;
             this.sink = sink;
-            this.updateDone = updateDone;
 
             root = new LinearLayout(context);
             root.setOrientation(LinearLayout.VERTICAL);
@@ -243,8 +245,8 @@ public final class DiscoursePollComposer {
 
             // Two option rows to start, the site's own minimum, added last so the option host is
             // already in the tree and the helper row already exists.
-            addOption();
-            addOption();
+            addOption(false);
+            addOption(false);
         }
 
         /** The form's view; a host adds it wherever the poll should live. */
@@ -269,13 +271,12 @@ public final class DiscoursePollComposer {
             return false;
         }
 
-        /** Gives the question field focus, so a sheet can raise the keyboard onto it. */
-        public void focusQuestion() {
-            question.getTextView().requestFocus();
+        boolean hasPendingPoll() {
+            return !submitted && hasContent();
         }
 
         /** Adds one option field, up to the site's cap. */
-        public void addOption() {
+        private void addOption(boolean focus) {
             if (optionFields.size() >= MAX_OPTIONS || optionsHost.isReordering()) {
                 return;
             }
@@ -293,11 +294,9 @@ public final class DiscoursePollComposer {
                 if (index + 1 < optionFields.size()) {
                     optionFields.get(index + 1).getTextView().requestFocus();
                 } else if (optionFields.size() < MAX_OPTIONS) {
-                    addOption();
-                    PollEditTextCell added = optionFields.get(index + 1);
-                    added.post(() -> added.getTextView().requestFocus());
+                    addOption(true);
                 } else {
-                    AndroidUtilities.hideKeyboard(view);
+                    alert.hideSoftInput(view);
                 }
                 return true;
             });
@@ -315,6 +314,13 @@ public final class DiscoursePollComposer {
             optionFields.add(field);
             optionsHost.adapter.update(true);
             refreshOptions();
+            if (focus) field.post(() -> {
+                EditTextBoldCursor editor = field.getTextView();
+                if (!alert.isDismissed() && field.isShown() && optionFields.contains(field) && editor.requestFocus()) {
+                    alert.makeFocusable(editor, true);
+                    alert.showSoftInput(editor);
+                }
+            });
         }
 
         private void showMoves(PollEditTextCell field) {
@@ -385,7 +391,7 @@ public final class DiscoursePollComposer {
             } else {
                 showError(question.getText().trim().isEmpty() ? "投票需要一个标题" : "投票至少需要两个选项");
             }
-            updateDone.run();
+            alert.updateDoneItemEnabled();
         }
 
         boolean isComplete() {
@@ -436,7 +442,7 @@ public final class DiscoursePollComposer {
                 add.setText("添加选项", false);
             }
             add.setContentDescription("添加选项");
-            add.setOnClickListener(view -> addOption());
+            add.setOnClickListener(view -> addOption(true));
             return add;
         }
 
@@ -447,7 +453,12 @@ public final class DiscoursePollComposer {
          */
         private PollEditTextCell optionField(String hint, View.OnClickListener onDelete) {
             PollEditTextCell field = new PollEditTextCell(context, false,
-                    PollEditTextCell.TYPE_DEFAULT, onDelete, resourcesProvider);
+                    PollEditTextCell.TYPE_DEFAULT, onDelete, resourcesProvider) {
+                @Override
+                protected void onFieldTouchUp(EditTextBoldCursor editor) {
+                    alert.makeFocusable(editor, true);
+                }
+            };
             field.setTextAndHint("", hint, true);
             field.addTextWatcher(fieldWatcher);
             return field;

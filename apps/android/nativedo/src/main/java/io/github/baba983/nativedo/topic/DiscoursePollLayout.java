@@ -18,7 +18,6 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.ui.ActionBar.ActionBar;
-import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.ChatAttachAlert;
 import org.telegram.ui.Components.FillLastLinearLayoutManager;
@@ -144,15 +143,16 @@ public class DiscoursePollLayout extends ChatAttachAlert.AttachAlertLayout {
             setDefaultFocusHighlightEnabled(false);
         }
 
-        form = DiscoursePollComposer.inline(context, resourcesProvider, sink::onPoll, alert::updateDoneItemEnabled);
+        form = DiscoursePollComposer.inline(alert, resourcesProvider, sink::onPoll);
 
         listView = new RecyclerListView(context, resourcesProvider);
+        setBlur3Capture(listView);
         listView.setClipToPadding(false);
         listView.setVerticalScrollBarEnabled(false);
         listView.setItemAnimator(null);
         listView.setLayoutManager(layoutManager = new FillLastLinearLayoutManager(context,
                 LinearLayoutManager.VERTICAL, false,
-                LIST_ADDITIONAL_HEIGHT + AndroidUtilities.statusBarHeight, listView));
+                LIST_ADDITIONAL_HEIGHT + alert.getSafeInsetTop(), listView));
         // As in Telegram's poll pane, exclude the opening spacer from the last-row fill calculation.
         layoutManager.setSkipFirstItem();
         listView.setAdapter(listAdapter = new ListAdapter(context));
@@ -228,9 +228,8 @@ public class DiscoursePollLayout extends ChatAttachAlert.AttachAlertLayout {
         }
     }
 
-    /** Gives the question field focus, so opening the pane raises the keyboard onto it. */
-    public void focusQuestion() {
-        form.focusQuestion();
+    boolean hasPendingPoll() {
+        return form.hasPendingPoll();
     }
 
     /** Create inserts Markdown, not a Telegram attachment selection. */
@@ -303,7 +302,7 @@ public class DiscoursePollLayout extends ChatAttachAlert.AttachAlertLayout {
             View child = listView.getChildAt(i);
             RecyclerView.ViewHolder holder = listView.findContainingViewHolder(child);
             if (holder != null && holder.getAdapterPosition() == ROW_FORM) {
-                top = (int) child.getY() - AndroidUtilities.statusBarHeight - AndroidUtilities.dp(8 + 12);
+                top = (int) child.getY() - parentAlert.getSafeInsetTop() - AndroidUtilities.dp(8 + 12);
                 break;
             }
         }
@@ -313,32 +312,17 @@ public class DiscoursePollLayout extends ChatAttachAlert.AttachAlertLayout {
     /**
      * The opening padding and the list's lower reserve, upstream's poll shape: the pane starts at
      * about two fifths of the host's height, so the sheet opens at half height with the top bar
-     * out of the way. The keyboard takes the padding down to the bar's own height so the focused
-     * field is never covered, and the list reserves the tab capsule (and the navigation bar) at its
-     * foot.
+     * out of the way. The sheet pins the list during keyboard transitions, so the spacer stays
+     * the same height when the keyboard opens and closes.
      *
      * <p>The upstream manager fills the final row while excluding the opening spacer, so even
      * the shorter site form can scroll up to the sheet's expanded position.</p>
      */
     @Override
     public void onPreMeasure(int availableWidth, int availableHeight) {
-        int padding;
-        if (parentAlert.sizeNotifierFrameLayout.measureKeyboardHeight() > AndroidUtilities.dp(20)) {
-            padding = AndroidUtilities.dp(52);
-            parentAlert.setAllowNestedScroll(false);
-        } else {
-            if (!AndroidUtilities.isTablet() && AndroidUtilities.displaySize.x > AndroidUtilities.displaySize.y) {
-                padding = (int) (availableHeight / 3.5f);
-            } else {
-                padding = availableHeight / 5 * 2;
-            }
-            padding -= AndroidUtilities.dp(13);
-            if (padding < 0) {
-                padding = 0;
-            }
-            parentAlert.setAllowNestedScroll(true);
-        }
-        padding += AndroidUtilities.statusBarHeight;
+        int height = parentAlert.isLandscapeSheet() ? (int) (availableHeight / 3.5f) : availableHeight / 5 * 2;
+        int padding = Math.max(0, height - AndroidUtilities.dp(13)) + parentAlert.getSafeInsetTop();
+        parentAlert.setAllowNestedScroll(!parentAlert.isKeyboardVisible());
 
         ignoreLayout = true;
         if (topPadding != padding || listView.getPaddingBottom() != listPaddingBottom) {
@@ -361,42 +345,8 @@ public class DiscoursePollLayout extends ChatAttachAlert.AttachAlertLayout {
         return true;
     }
 
-    /**
-     * Back leaves the pane the way the reader expects: a poll they started is confirmed first, and
-     * otherwise the whole sheet closes to the composer. It never simply returns to the gallery.
-     */
     @Override
-    public boolean onBackPressed() {
-        if (!checkDiscard()) {
-            return true;
-        }
-        return super.onBackPressed();
-    }
-
-    @Override
-    public boolean onDismissWithTouchOutside() {
-        if (!checkDiscard()) {
-            return false;
-        }
-        return super.onDismissWithTouchOutside();
-    }
-
-    /**
-     * Upstream's own dirty check: a poll that was never created is confirmed before it is dropped.
-     * A clean pane (or a Create, which dismisses without asking) leaves nothing to lose, so this
-     * never prompts for it.
-     */
-    private boolean checkDiscard() {
-        if (!form.hasContent()) {
-            return true;
-        }
-        AlertDialog.Builder builder = new AlertDialog.Builder(parentAlert.getContext());
-        builder.setTitle("放弃投票");
-        builder.setMessage("你填写的投票还没创建，确定放弃吗？");
-        builder.setPositiveButton("放弃", (dialog, which) -> parentAlert.dismiss());
-        builder.setNegativeButton("取消", null);
-        builder.makeRed(AlertDialog.BUTTON_POSITIVE);
-        builder.show();
+    public boolean tabsFollowKeyboard() {
         return false;
     }
 

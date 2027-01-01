@@ -493,6 +493,50 @@ class ComposerPlatformTest {
         assertFalse("posts.json" in site.requestPaths)
     }
 
+    @SdkSuppress(minSdkVersion = 29)
+    @Test fun closingFilesProtectsTheHiddenPollAndCreatingItKeepsTheEditedOrder() {
+        openReply()
+        val polls = mutableListOf<String>()
+        val sheet = main {
+            DiscourseAttachSheet(composer.context, topic, topic.resourceProvider, object : DiscourseAttachSheet.Listener {
+                override fun onAttachAction(action: DiscourseAttachSheet.Action) = Unit
+                override fun onAttachUris(uris: List<Uri>, release: Runnable?) = fail("unexpected attachment")
+            }, { polls.add(it) }, null).apply { open() }
+        }
+        fun fields() = sheet.currentAttachLayout.allViews.filterIsInstance<org.telegram.ui.Cells.PollEditTextCell>().toList()
+        fun buttons(label: String) = WindowInspector.getGlobalWindowViews().asSequence().flatMap { it.allViews }
+            .filterIsInstance<TextView>().filter { it.isShown && it.text.toString() == label }
+        await("gallery ready") { sheet.isShowing && sheet.photoLayout.isLaidOut }
+        main { sheet.selectAction(DiscourseAttachSheet.Action.POLL) }
+        await("poll ready") { fields().size == 3 }
+        main {
+            fields().first().textView.setText("Where")
+            sheet.selectAction(DiscourseAttachSheet.Action.FILES)
+        }
+        await("files ready") { sheet.currentAttachLayout is org.telegram.ui.Components.ChatAttachAlertDocumentLayout }
+        main {
+            sheet.onBackPressed()
+            sheet.dismiss()
+            assertFalse(sheet.isDismissed)
+        }
+        await("one discard prompt") { buttons("放弃投票").count() == 1 }
+        main { buttons("取消").single().performClick() }
+        await("cancel keeps sheet") { buttons("放弃投票").none() && !sheet.isDismissed }
+        main { sheet.selectAction(DiscourseAttachSheet.Action.POLL) }
+        await("poll restored") { fields().size == 3 }
+        main {
+            val (question, first, second) = fields()
+            assertEquals("Where", question.text)
+            first.textView.setText("Here")
+            second.textView.setText("There")
+            val up = android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP
+            assertTrue(second.moveImageView.performAccessibilityAction(up.id, null))
+            sheet.currentAttachLayout.onMenuItemClick(40)
+            assertTrue(sheet.isDismissed)
+            assertEquals(DiscoursePollComposer.raw("Where", listOf("There", "Here")), polls.single())
+        }
+    }
+
     @Test fun onlyAnExternalPickClosesTheFilesPaneAndKeepsItsSelectionAndCaption() {
         var launches = 0
         openComposer {
