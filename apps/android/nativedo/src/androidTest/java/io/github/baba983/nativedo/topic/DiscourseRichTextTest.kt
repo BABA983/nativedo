@@ -65,6 +65,51 @@ internal class DiscourseRichTextTest {
         assertEquals(source, draft.raw(original))
     }
 
+    private val poll = "[poll type=regular results=always chartType=bar]\n# Color\n* red\n* blue\n[/poll]"
+    private val quote = "[quote=\"user, post:1, topic:42\"]\nline  \n[/quote]"
+
+    @Test
+    fun editingTheLeadKeepsTheRestOfTheArticleVerbatim() {
+        val rest = "\r\n\r\n$poll\r\n\r\n$quote\n\n![screen_shot|640x480](upload://abc.png)\n"
+        val source = "old$rest"
+        val rows = DiscourseRichText.rawToBlocks(source).toMutableList()
+        val draft = DiscourseRichText.Draft(source, rows)
+        rows[0] = RichHtml.parse("<p>new [literal]</p>").single()
+        assertEquals("new \\[literal\\]$rest", draft.raw(rows))
+        assertEquals("**new**$rest", draft.raw(DiscourseRichText.rawToBlocks("**new**$rest")))
+    }
+
+    @Test
+    fun movingTheQuoteBeforeThePollSurvivesAnExtraSeedRow() {
+        val source = "$poll\n\n$quote"
+        val rows = DiscourseRichText.rawToBlocks(source).toMutableList()
+        val draft = DiscourseRichText.Draft(source, rows)
+        val normalized = DiscourseRichText.Draft(source, rows + RichHtml.parse("<p></p>"))
+        rows.add(0, rows.removeAt(rows.lastIndex))
+        assertEquals("$quote\n\n$poll", draft.raw(rows))
+        assertEquals("$quote\n\n$poll", normalized.raw(rows))
+    }
+
+    @Test
+    fun insertingDeletingAndRestylingRowsKeepsOnlyTheSurvivingSource() {
+        val source = "__same__\n\nremove\n\n[quote]\nbody\n[/quote]\n\n**same**\n\ntail"
+        val rows = DiscourseRichText.rawToBlocks(source).toMutableList()
+        val draft = DiscourseRichText.Draft(source, rows)
+        rows.removeAt(1)
+        rows[2] = RichHtml.parse("<p><i>same</i></p>").single()
+        rows.addAll(3, RichHtml.parse("<p>new</p><p>more</p>"))
+        assertEquals("__same__\n\n[quote]\nbody\n[/quote]\n\n*same*\n\nnew\n\nmore\n\ntail", draft.raw(rows))
+    }
+
+    @Test
+    fun deletingOneOfTwoIdenticallyFormattedRowsKeepsTheRightSpelling() {
+        val source = "__same__\n\n**same**"
+        val rows = DiscourseRichText.rawToBlocks(source)
+        val draft = DiscourseRichText.Draft(source, rows)
+        assertEquals("**same**", draft.raw(rows.drop(1)))
+        assertEquals("__same__", draft.raw(rows.dropLast(1)))
+    }
+
     @Test
     fun expandingDetailsIsNotAnEdit() {
         val source = "[details=More]\nbody\n[/details]\n"

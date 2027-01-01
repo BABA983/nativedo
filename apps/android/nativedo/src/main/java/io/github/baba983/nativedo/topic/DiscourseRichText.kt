@@ -2,6 +2,7 @@ package io.github.baba983.nativedo.topic
 
 import android.content.ClipboardManager
 import android.widget.EditText
+import androidx.recyclerview.widget.DiffUtil
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
 import org.jsoup.nodes.Node
@@ -68,14 +69,93 @@ object DiscourseRichText {
     /** Snapshot after the editor has seeded and normalized its mutable rows. */
     class Draft(private val source: String, rows: List<BlockRow>) {
         private val initial = content(rows)
+        private val originalIds = rows.map { it.id }
+        private val ranges by lazy {
+            // Use the importer's boundaries, including blank lines inside fences and details.
+            val starts = mutableListOf<Int>()
+            markdownToHtml(source, starts)
+            val offsets = listOf(0) + Regex("\r\n|[\r\n]").findAll(source).map { it.range.last + 1 }
+            starts.mapIndexed { index, line ->
+                val start = offsets[line]
+                var end = starts.getOrNull(index + 1)?.let { offsets[it] } ?: source.length
+                while (end > start && source[end - 1] in "\r\n") end--
+                start until end
+            }
+        }
+
+        private class Block(val id: Long?, val element: Element) {
+            val html = element.outerHtml()
+        }
+
+        private val original by lazy {
+            val seeded = blocks(initial, originalIds)
+            if (seeded.size == ranges.size) seeded else {
+                // Normalization may add or drop rows. Match each source slice by content instead
+                // of trusting shifted indices or re-exporting unrelated site markup.
+                ranges.map { range ->
+                    val imported = rawToBlocks(source.substring(range))
+                    blocks(content(imported), emptyList()).singleOrNull()
+                }
+            }
+        }
+
+        private fun blocks(html: String, ids: List<Long>): List<Block> {
+            val document = Jsoup.parseBodyFragment(html)
+            document.outputSettings().prettyPrint(false)
+            var row = 0
+            return document.body().children().map { element ->
+                val block = Block(ids.getOrNull(row), element)
+                // A list, quote or section occupies several editor rows but exports as one unit.
+                row += when (element.normalName()) {
+                    "ul", "ol" -> element.getElementsByTag("li").size
+                    "blockquote", "details" -> RichHtml.parse(block.html).size
+                    else -> 1
+                }
+                block
+            }
+        }
 
         // Expanding a section changes the view, not its Discourse source.
         private fun content(rows: List<BlockRow>) = serialize(rows).replace("<details open>", "<details>")
 
         fun raw(rows: List<BlockRow>): String {
             val html = content(rows)
-            // Site tags, whitespace and marker spelling cannot be reconstructed from editor HTML.
-            return if (html == initial) source else htmlToRaw(html)
+            if (html == initial) return source
+            if (source.isBlank() || html.isBlank()) return htmlToRaw(html)
+
+            val current = blocks(html, rows.map { it.id })
+            val surviving = current.mapNotNull { it.id }.intersect(original.mapNotNull { it?.id }.toSet())
+            val diff = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
+                override fun getOldListSize() = original.size
+                override fun getNewListSize() = current.size
+                override fun areContentsTheSame(old: Int, new: Int) = true
+                override fun areItemsTheSame(old: Int, new: Int): Boolean {
+                    val before = original[old] ?: return false
+                    val after = current[new]
+                    // Prefer surviving row identities for duplicates. Undo can recreate rows.
+                    return before.html == after.html && (before.id == after.id ||
+                        (before.id !in surviving && after.id !in surviving))
+                }
+            }, true)
+            return buildString {
+                var previous = -1
+                for ((index, block) in current.withIndex()) {
+                    val old = diff.convertNewPositionToOld(index)
+                    val text = if (old < 0) buildString { writeBlock(block.element, this) }.trim()
+                        else source.substring(ranges[old])
+                    if (text.isEmpty()) continue
+                    if (isEmpty()) {
+                        if (old == 0) append(source, 0, ranges.first().first)
+                    } else if (old > 0 && (previous == old - 1 || previous < 0 && old == index)) {
+                        append(source, ranges[old - 1].last + 1, ranges[old].first)
+                    } else {
+                        append("\n\n")
+                    }
+                    append(text)
+                    previous = old
+                }
+                if (previous >= 0 && previous == ranges.lastIndex) append(source, ranges.last().last + 1, source.length)
+            }
         }
     }
 
@@ -98,7 +178,7 @@ object DiscourseRichText {
     private val SPOILER = Regex("\\[spoiler](.*?)\\[/spoiler]", RegexOption.DOT_MATCHES_ALL)
     private val IMAGE_MARKDOWN = Regex("(?<!\\\\)!\\[")
 
-    private fun markdownToHtml(raw: String): String {
+    private fun markdownToHtml(raw: String, starts: MutableList<Int>? = null): String {
         if (raw.isBlank()) return ""
         val lines = raw.replace("\r\n", "\n").replace('\r', '\n').split('\n')
         val out = StringBuilder()
@@ -110,6 +190,7 @@ object DiscourseRichText {
                 continue
             }
             val body = line.trimStart()
+            starts?.add(i)
 
             val fence = fenceOf(body)
             if (fence != null) {
@@ -161,6 +242,10 @@ object DiscourseRichText {
 
             val item = listItem(line)
             if (item != null) {
+                // RichHtml joins adjacent lists of the same kind even across blank lines.
+                if (starts != null && out.endsWith(if (item.ordered) "</ol>" else "</ul>")) {
+                    starts.removeAt(starts.lastIndex)
+                }
                 val (html, next) = listToHtml(lines, i, item.indent)
                 out.append(html)
                 i = next
