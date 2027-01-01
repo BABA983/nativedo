@@ -4,6 +4,9 @@ import io.github.baba983.nativedo.core.media.absoluteUploadUrl
 import io.github.baba983.nativedo.core.media.replyMarkupInsertion
 import io.github.baba983.nativedo.core.media.replyUploadMarkup
 import io.github.baba983.nativedo.core.model.MentionCandidate
+import io.github.baba983.nativedo.core.model.CategorySummary
+import io.github.baba983.nativedo.core.model.Post
+import io.github.baba983.nativedo.core.model.TopicDetail
 import io.github.baba983.nativedo.feature.topic.data.NewTopicDraftKey
 import io.github.baba983.nativedo.feature.topic.data.PostEditDraftKey
 import io.github.baba983.nativedo.feature.topic.data.PrivateMessageDraftKey
@@ -13,6 +16,30 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ComposerContractTest {
+    @Test fun privateQuotesUseTheSiteFloorAndSeparateEachSelectionFromOrdinaryMail() {
+        val post = Post(345, 17, authorUsername = "bob", visibleRegularPost = true,
+            cookedHtml = "<p>full text</p><details>hidden</details>")
+        val topic = TopicDetail(81, "Title", posts = listOf(post), categoryId = 7, archetype = "regular")
+        val category = CategorySummary(7, "Public", readRestricted = false)
+        fun source(text: String?, detail: TopicDetail = topic, floor: Post = post, group: CategorySummary = category) =
+            MessageSource.from(detail, mapOf(7 to group), floor, "alice", text)
+        val quote = requireNotNull(source("text[/QUOTE]"))
+        assertEquals("[quote=\"bob, post:17, topic:81\"]\ntext&#91;/QUOTE]\n[/quote]\n\nhttps://site/t/81/17\n\nreply",
+            quote.body("https://site/", "bob", "reply"))
+        assertEquals("full text", source(null)?.excerpt)
+        val key = PrivateMessageDraftKey("https://site", "alice", "bob")
+        val keys = listOf(null, quote, source(null), source("full text"), source("text"),
+            source("text", floor = post.copy(postNumber = 9)), source("text", topic.copy(id = 92)))
+            .map { key.copy(source = it?.draftId.orEmpty()).preferencePrefix() }
+        assertEquals(keys.size, keys.toSet().size)
+        for (detail in listOf(topic.copy(archetype = "private_message"), topic.copy(archetype = ""),
+            topic.copy(fromCache = true), topic.copy(categoryId = 0))) assertNull(source("text", detail))
+        for (floor in listOf(post.copy(postNumber = null), post.copy(isDeleted = true), post.copy(fromCache = true),
+            post.copy(visibleRegularPost = false), post.copy(authorUsername = "Alice"))) assertNull(source("text", floor = floor))
+        for (group in listOf(category.copy(readRestricted = true), category.copy(readRestricted = null),
+            category.copy(parentCategoryId = 4))) assertNull(source("text", group = group))
+    }
+
     @Test fun onlyTheCurrentTokenCanBeCompleted() {
         for (text in listOf("me@example", "https://site/@me", "`@me", "```js\n:sm", "upload://x/:sm", ":smile:")) {
             assertNull(text, mentionTokenAt(text, text.length))

@@ -35,6 +35,9 @@ class WritingSite(ReaderSite):
             payload = load("gif-" + Path(path).stem)
         elif path == "/u/search/users":
             payload = load("mention-users")
+        elif path == "/u/alice.json":
+            payload = load("user-profile-full")
+            payload["user"].update(username="alice", can_send_private_message_to_user=True)
         elif path == "/tags/filter/search.json":
             query = parse_qs(urlsplit(request.path).query)
             payload = load("tag-search")
@@ -80,12 +83,14 @@ def new_post(device, site, private):
         device.tap(device.wait_words("私信"))
         device.wait_part("关于构建脚本的私信")
     button = "写私信" if private else "发新帖"
-    title, body = ("Note", "Secret") if private else ("Title", "Body")
+    title, body = ("给 @alice 的私信", "Secret") if private else ("Title", "Body")
     device.tap(device.wait_words(button))
-    write(device, "标题", title)
     if private:
         write(device, "收件人（用逗号分隔）", "alice")
+        device.tap(device.wait_words("下一步"))
+        device.wait_words(title)
     else:
+        write(device, "标题", title)
         device.tap(device.wait_words("选择分类"))
         device.tap(device.wait_words("● 运营反馈"))
         device.tap(device.wait_part("选择标签"))
@@ -111,7 +116,10 @@ def new_post(device, site, private):
     device.tap(device.wait_words("返回"))
     device.wait_part("关于构建脚本的私信" if private else "搜索 linux.do")
     device.tap(device.wait_words(button))
-    for value in (title, body, "alice" if private else "● 开发调优"):
+    if private:
+        write(device, "收件人（用逗号分隔）", "alice")
+        device.tap(device.wait_words("下一步"))
+    for value in (title, body, "发给 @alice" if private else "● 开发调优"):
         device.wait_words(value, seconds=10)
     expected = {"title": title, "raw": body}
     if private:

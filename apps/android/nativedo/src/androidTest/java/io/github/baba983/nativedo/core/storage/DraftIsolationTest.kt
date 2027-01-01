@@ -43,6 +43,8 @@ internal class DraftIsolationTest {
                     newTopic(NewTopicDraftKey(site, reader, siteDraft = "web_1")),
                     message(PrivateMessageDraftKey(site, reader)),
                     message(PrivateMessageDraftKey(site, reader, recipient = "alice")),
+                    message(PrivateMessageDraftKey(site, reader, recipient = "alice", source = "42:3")),
+                    message(PrivateMessageDraftKey(site, reader, recipient = "alice", source = "42:7")),
                     message(PrivateMessageDraftKey(site, reader, recipient = "bob")),
                     message(PrivateMessageDraftKey(site, reader, siteDraft = "web_1")),
                 )

@@ -73,22 +73,24 @@ data class NewTopicDraftKey(
  * half-written private message are different pieces of work, and the recipients belong to one of
  * them only.
  */
-data class PrivateMessageDraft(
+data class PrivateMessageDraft @JvmOverloads constructor(
     val title: String = "",
     val recipients: String = "",
     val raw: String = "",
+    val removedQuote: Boolean = false,
 )
 
 /**
  * There is no topic id yet, so the key is the site, the account and [recipient], the person the form
  * was opened for. A form opened for nobody keeps the prefix this key always had.
  */
-data class PrivateMessageDraftKey(
+data class PrivateMessageDraftKey @JvmOverloads constructor(
     val baseUrl: String,
     val username: String,
     val recipient: String = "",
     /** The key of the web draft the form continues, as in [NewTopicDraftKey]. */
     val siteDraft: String = "",
+    val source: String = "",
 ) {
     internal fun preferencePrefix(): String = buildString {
         append("pm|")
@@ -99,6 +101,7 @@ data class PrivateMessageDraftKey(
             append("|to|")
             append(recipient.trim().lowercase())
         }
+        if (source.isNotEmpty()) append("|source|").append(source)
         if (siteDraft.isNotEmpty()) append("|site|").append(siteDraft)
     }
 }
@@ -303,6 +306,7 @@ class SharedPreferencesTopicReplyDraftPersistence(
             title = preferences.getString("$prefix.title", "").orEmpty(),
             recipients = preferences.getString("$prefix.recipients", "").orEmpty(),
             raw = preferences.getString("$prefix.raw", "").orEmpty(),
+            removedQuote = preferences.getBoolean("$prefix.removedQuote", false),
         )
     }
 
@@ -310,9 +314,11 @@ class SharedPreferencesTopicReplyDraftPersistence(
         val prefix = key.preferencePrefix()
         val editor = preferences.edit()
         if (draft.title.isBlank() && draft.recipients.isBlank() && draft.raw.isBlank()) {
-            editor.remove("$prefix.title").remove("$prefix.recipients").remove("$prefix.raw").apply()
+            editor.remove("$prefix.title").remove("$prefix.recipients").remove("$prefix.raw")
+                .remove("$prefix.removedQuote").apply()
             return
         }
+        editor.putBoolean("$prefix.removedQuote", draft.removedQuote)
         editor.putString("$prefix.title", draft.title)
         editor.putString("$prefix.recipients", draft.recipients)
         editor.putString("$prefix.raw", draft.raw)

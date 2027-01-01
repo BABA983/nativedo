@@ -12,4 +12,5 @@ data class CategorySummary(
     val parentCategoryId: Int? = null,
     /** The reader's own level: 0 mute, 1 regular, 2 tracking, 3 watching, 4 watching first posts. */
     val notificationLevel: Int = 1,
+    val readRestricted: Boolean? = null,
 )

@@ -357,6 +357,11 @@ public final class DiscourseReplyPanel {
         show(label, excerpt, onJump, true);
     }
 
+    void showSource(CharSequence label, CharSequence excerpt, Runnable preview) {
+        show(label, excerpt, preview, false);
+        close.setContentDescription("移除引用");
+    }
+
     private void show(CharSequence name, CharSequence text, Runnable onTap, boolean editing) {
         clearPostActions();
         dismissPreview(true);

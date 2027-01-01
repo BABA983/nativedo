@@ -5,10 +5,12 @@ import android.view.KeyEvent
 import android.view.View
 import android.widget.LinearLayout
 import io.github.baba983.nativedo.core.di.AppContainer
+import io.github.baba983.nativedo.profile.ProfileLoader
 import io.github.baba983.nativedo.search.UserSearch
 import org.telegram.messenger.utils.TextWatcherImpl
 import org.telegram.tgnet.TLRPC
 import org.telegram.ui.ActionBar.BaseFragment
+import org.telegram.ui.ActionBar.AlertDialog
 import org.telegram.ui.Cells.GraySectionCell
 import org.telegram.ui.Components.EditTextBoldCursor
 import org.telegram.ui.Components.FragmentSpansContainer
@@ -117,6 +119,38 @@ internal class MessageRecipients(
         spans.allSpans.forEach { add(it.tag.toString()) }
         if (field.text.isNotBlank()) add(field.text.toString())
     }.joinToString(",")
+
+    fun names(): String = value().split(',').map { it.trim().removePrefix("@") }
+        .filter { it.isNotEmpty() }.distinctBy { it.lowercase() }.joinToString(",")
+
+    companion object {
+        /** Search results and post authors don't carry the profile's permission. */
+        @JvmStatic fun check(owner: BaseFragment, container: AppContainer, names: String, ready: Runnable) {
+            val generation = container.sessionCoordinator.currentRequestContext().generation
+            val reader = container.sessionStore.snapshot()?.username.orEmpty()
+            val pending = names.split(',').iterator()
+            fun active() = !owner.isFinished && !owner.isPaused && owner.parentActivity != null &&
+                generation == container.sessionCoordinator.currentRequestContext().generation &&
+                reader == container.sessionStore.snapshot()?.username.orEmpty()
+            fun refused(message: String) {
+                if (active()) owner.showDialog(AlertDialog.Builder(owner.parentActivity, owner.resourceProvider)
+                    .setTitle("还不能发送").setMessage(message).setPositiveButton("好", null).create())
+            }
+            fun next() {
+                if (!active()) return
+                if (!pending.hasNext()) return ready.run()
+                val name = pending.next()
+                if (reader.isBlank() || name.equals(reader, true) || !name.matches(Regex("[\\p{L}\\p{N}_.-]+"))) {
+                    return refused("请选择其他用户")
+                }
+                ProfileLoader.refresh(container, name, { profile ->
+                    if (profile.username.equals(name, true) && profile.canSendPrivateMessage) next()
+                    else refused("无法向 @$name 发送私信")
+                }, { refused("无法确认 @$name 的私信权限，请重试") })
+            }
+            next()
+        }
+    }
 
     fun destroy() {
         field.onFocusChangeListener = null

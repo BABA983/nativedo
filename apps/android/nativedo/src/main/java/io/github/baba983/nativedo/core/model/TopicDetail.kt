@@ -50,6 +50,7 @@ data class TopicDetail(
      */
     val fromCache: Boolean = false,
     val canCreatePost: Boolean = false,
+    val archetype: String = "",
 ) {
     /** The same topic under what the site now calls it. */
     fun withEdit(title: String, categoryId: Int, tags: List<Tag>): TopicDetail =

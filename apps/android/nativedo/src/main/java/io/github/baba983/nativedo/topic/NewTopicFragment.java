@@ -73,6 +73,10 @@ public class NewTopicFragment extends BaseFragment {
     private MessageRecipients messageRecipients;
     /** The recipient a profile passed in, prefilled the first time the form is shown. */
     private String initialRecipient;
+    private boolean picking;
+    private MessageSource source;
+    private boolean removedQuote;
+    private DiscourseReplyPanel quotePanel;
     private ChatActivityEnterView composer;
     /**
      * The composer's own delegate, kept so the voice recording host can be bound to it (the delegate
@@ -135,20 +139,20 @@ public class NewTopicFragment extends BaseFragment {
         return new NewTopicFragment(new android.os.Bundle());
     }
 
-    /**
-     * The same composer, writing a private message: the title and the body stay where they are, the
-     * category row becomes a recipients field, and [recipient] (a username an entry point already
-     * knows, such as a profile the reader pressed 私信 on) starts filled in. It is one screen because
-     * the two writes take the same route - {@code POST /posts.json} - and differ only in their
-     * fields, so a reader who can start a topic can start a private message in the field they know.
-     */
+    /** A known recipient goes straight to writing. Otherwise pick the audience before opening any draft. */
     public static NewTopicFragment privateMessage(String recipient) {
+        return privateMessage(recipient, null);
+    }
+
+    public static NewTopicFragment privateMessage(String recipient, MessageSource source) {
         android.os.Bundle args = new android.os.Bundle();
         args.putBoolean(ARG_PRIVATE_MESSAGE, true);
         if (recipient != null && !recipient.trim().isEmpty()) {
             args.putString(ARG_RECIPIENT, recipient.trim());
         }
-        return new NewTopicFragment(args);
+        NewTopicFragment form = new NewTopicFragment(args);
+        if (source != null && source.getAuthor().equalsIgnoreCase(recipient)) form.source = source;
+        return form;
     }
 
     /** The form as the reader left it on the web. Leaving it changed puts the change back there. */
@@ -184,7 +188,9 @@ public class NewTopicFragment extends BaseFragment {
         container = NativeDo.container(getParentActivity());
         privateMessageMode = arguments != null && arguments.getBoolean(ARG_PRIVATE_MESSAGE, false);
         initialRecipient = arguments == null ? null : arguments.getString(ARG_RECIPIENT);
-        actionBar.setTitle(editing != null ? "编辑话题" : privateMessageMode ? "写私信" : "发新帖");
+        picking = privateMessageMode && initialRecipient == null && siteDraft == null;
+        actionBar.setTitle(editing != null ? "编辑话题" : picking ? "选择收件人" : privateMessageMode ? "写私信" : "发新帖");
+        if (initialRecipient != null) actionBar.setSubtitle("发给 @" + initialRecipient.replace(",", "、@"));
         actionBar.setBackButtonImage(org.telegram.messenger.R.drawable.ic_ab_back);
         actionBar.setAllowOverlayTitle(true);
         actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
@@ -196,10 +202,15 @@ public class NewTopicFragment extends BaseFragment {
                     openRichEditor();
                 } else if (id == 2) {
                     saveTopic();
+                } else if (id == 3) {
+                    continueMessage();
                 }
             }
         });
-        if (editing != null) {
+        if (picking) {
+            actionBar.createMenu().addItem(3, org.telegram.messenger.R.drawable.ic_ab_done)
+                    .setContentDescription("下一步");
+        } else if (editing != null) {
             actionBar.createMenu().addItem(2, org.telegram.messenger.R.drawable.ic_ab_done)
                     .setContentDescription("保存");
         } else {
@@ -239,16 +250,16 @@ public class NewTopicFragment extends BaseFragment {
         LinearLayout form = new LinearLayout(context);
         form.setOrientation(LinearLayout.VERTICAL);
         form.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
-        titleField = createTitleField(context);
-        form.addView(titleField, LayoutHelper.createLinear(
-                LayoutHelper.MATCH_PARENT, FIELD_HEIGHT_DP, 24, 12, 24, 0));
-        if (privateMessageMode) {
-            // A private message has no category; it names its recipients instead. The field is the
-            // same titled input the title uses, so the form reads as one row of names over a body.
+        if (!picking) {
+            titleField = createTitleField(context);
+            form.addView(titleField, LayoutHelper.createLinear(
+                    LayoutHelper.MATCH_PARENT, FIELD_HEIGHT_DP, 24, 12, 24, 0));
+        }
+        if (privateMessageMode && initialRecipient == null) {
             recipientsField = createRecipientsField(context);
             form.addView(recipientsField, LayoutHelper.createLinear(
                     LayoutHelper.MATCH_PARENT, FIELD_HEIGHT_DP, 24, 8, 24, 0));
-        } else if (editing == null || editing.getCategoryId() > 0) {
+        } else if (!privateMessageMode && (editing == null || editing.getCategoryId() > 0)) {
             categoryRow = new TextSettingsCell(context, resourceProvider);
             categoryRow.setBackground(Theme.createSelectorDrawable(
                     Theme.getColor(Theme.key_listSelector), 3));
@@ -267,7 +278,7 @@ public class NewTopicFragment extends BaseFragment {
         formScroll.addView(form, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
         contentView.addView(formScroll, LayoutHelper.createFrameMatchParent());
 
-        if (editing == null) {
+        if (editing == null && !picking) {
             // The body rides in upstream's floating composer island (ChatActivity.createView:4587-4599),
             // the same capsule the reply box uses, instead of a strip pinned across the screen.
             glassHost = new io.github.baba983.nativedo.app.GlassPanelHost(formScroll, contentView);
@@ -308,15 +319,39 @@ public class NewTopicFragment extends BaseFragment {
             loadCategories();
         }
         // A half-written draft is handed back whole: title, recipients (or category) and body.
-        loadDraft();
-        if (privateMessageMode) {
+        if (!picking) loadDraft();
+        if (recipientsField != null) {
             messageRecipients = new MessageRecipients(this, container, form, recipientsField, () -> {
                 updateComposerActions();
                 saveDraft();
             });
         }
+        if (source != null && !removedQuote) {
+            quotePanel = new DiscourseReplyPanel(this, composer, resourceProvider, glassHost.getFactory(), () -> {
+                removedQuote = true;
+                quotePanel.hide();
+                if (source.getTitle().contentEquals(titleField.getText())) titleField.setText(defaultMessageTitle());
+                saveDraft();
+            });
+            quotePanel.showSource("@" + initialRecipient + " · 第 " + source.getNumber() + " 楼", source.getExcerpt(),
+                    () -> showDialog(new AlertDialog.Builder(getParentActivity(), resourceProvider)
+                            .setTitle(source.getTitle()).setMessage(source.getExcerpt()).setPositiveButton("好", null).create()));
+        }
         takeShared();
         return fragmentView;
+    }
+
+    private String defaultMessageTitle() {
+        return "给 @" + initialRecipient.replace(",", "、@") + " 的私信";
+    }
+
+    private void continueMessage() {
+        String names = messageRecipients.names();
+        MessageRecipients.check(this, container, names, () -> {
+            if (names.equals(messageRecipients.names()) && presentFragment(privateMessage(names).withShared(shared), true)) {
+                shared = null;
+            }
+        });
     }
 
     private void takeShared() {
@@ -429,6 +464,10 @@ public class NewTopicFragment extends BaseFragment {
         field.setImeOptions(EditorInfo.IME_ACTION_NEXT);
         field.setHint("收件人（用逗号分隔）");
         field.setOnEditorActionListener((view, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_NEXT && picking) {
+                continueMessage();
+                return true;
+            }
             if (actionId == EditorInfo.IME_ACTION_NEXT && composer != null) {
                 composer.setFieldFocused();
                 AndroidUtilities.showKeyboard(composer.getEditField());
@@ -786,6 +825,9 @@ public class NewTopicFragment extends BaseFragment {
             }
         }
         String baseUrl = container == null ? "" : container.getBaseUrl();
+        if (source != null) {
+            return pmDraftKey = new PrivateMessageDraftKey(baseUrl, username, initialRecipient, "", source.getDraftId());
+        }
         PrivateMessageDraftKey unaddressed = new PrivateMessageDraftKey(baseUrl, username, "", siteDraftKey());
         if (initialRecipient == null || container == null) {
             return pmDraftKey = unaddressed;
@@ -821,11 +863,13 @@ public class NewTopicFragment extends BaseFragment {
                     draft = (PrivateMessageDraft) siteDraftForm;
                 }
                 pendingCategoryId = null;
-                if (titleField != null && !draft.getTitle().isEmpty()) {
-                    titleField.setText(draft.getTitle());
+                if (initialRecipient != null && !initialRecipient.equalsIgnoreCase(draft.getRecipients().trim())) {
+                    draft = new PrivateMessageDraft();
                 }
-                // A saved message may have deliberately removed the profile's last recipient.
-                recipientsField.setText(draft.equals(new PrivateMessageDraft()) ? initialRecipient : draft.getRecipients());
+                removedQuote = draft.getRemovedQuote();
+                titleField.setText(initialRecipient != null && draft.equals(new PrivateMessageDraft()) && shared == null
+                        ? (source == null ? defaultMessageTitle() : source.getTitle()) : draft.getTitle());
+                if (recipientsField != null) recipientsField.setText(draft.getRecipients());
                 if (composer != null && !draft.getRaw().isEmpty()) {
                     composer.setFieldText(draft.getRaw());
                 }
@@ -870,7 +914,8 @@ public class NewTopicFragment extends BaseFragment {
 
     /** Writes the form down; a restore does not write, and a category-less form still saves. */
     private void saveDraft() {
-        if (container == null || restoringDraft || posted || editing != null) {
+        if (container == null || restoringDraft || posted || editing != null || picking || titleField == null
+                || (privateMessageMode && initialRecipient == null && messageRecipients == null)) {
             return;
         }
         sentDraft = null;
@@ -881,8 +926,8 @@ public class NewTopicFragment extends BaseFragment {
     private void saveDraft(String raw) {
         String title = titleField == null ? "" : titleField.getText().toString();
         if (privateMessageMode) {
-            String recipients = messageRecipients == null ? "" : messageRecipients.value();
-            PrivateMessageDraft draft = new PrivateMessageDraft(title, recipients, raw);
+            String recipients = initialRecipient != null ? initialRecipient : messageRecipients.value();
+            PrivateMessageDraft draft = new PrivateMessageDraft(title, recipients, raw, removedQuote);
             // Unchanged, it is the site's to keep; a copy here would hide what the web does to it next.
             container.getTopicReplyDraftStore().savePrivateMessage(
                     pmDraftKey(), draft.equals(siteDraftForm) ? new PrivateMessageDraft() : draft);
@@ -902,6 +947,7 @@ public class NewTopicFragment extends BaseFragment {
 
     private void beginSend(String raw) {
         sending = true;
+        if (quotePanel != null) quotePanel.setCancelEnabled(false);
         // Upstream just emptied the field. Persist the submitted body once, not over later edits.
         saveDraft(raw);
         sentDraft = storedDraft();
@@ -911,6 +957,7 @@ public class NewTopicFragment extends BaseFragment {
     /** A reopened form can have changed the same key even after this fragment was destroyed. */
     private boolean finishSend() {
         sending = false;
+        if (quotePanel != null && !destroyed) quotePanel.setCancelEnabled(true);
         boolean unchanged = sentDraft != null && sentDraft.equals(storedDraft());
         sentDraft = null;
         return unchanged;
@@ -1291,7 +1338,7 @@ public class NewTopicFragment extends BaseFragment {
      * screen is gone) is dropped rather than written into the next account's screen.
      */
     private void sendPrivateMessage(String title, String raw) {
-        String recipients = messageRecipients == null ? "" : messageRecipients.value().trim();
+        String recipients = initialRecipient != null ? initialRecipient : messageRecipients.value().trim();
         String missing = title.isEmpty() ? "标题" : recipients.isEmpty() ? "收件人" : null;
         if (missing != null) {
             composer.setFieldText(raw);
@@ -1308,7 +1355,8 @@ public class NewTopicFragment extends BaseFragment {
         final int generation = container.getSessionCoordinator().currentRequestContext().getGeneration();
         final android.app.Activity host = getParentActivity();
         beginSend(raw);
-        PrivateMessagesLoader.INSTANCE.send(container, title, recipients, raw, created -> {
+        String body = source == null || removedQuote ? raw : source.body(container.getBaseUrl(), recipients, raw);
+        PrivateMessagesLoader.INSTANCE.send(container, title, recipients, body, created -> {
             boolean unchanged = finishSend();
             if (!senderMatches(sender)
                     || generation != container.getSessionCoordinator().currentRequestContext().getGeneration()) {

@@ -60,6 +60,8 @@ data class Post(
     val actionWho: String = "",
     /** The site hid the post behind its own sentence and lets this reader ask for what it says. */
     val canRevealHidden: Boolean = false,
+    /** Remains false for whispers and hidden posts even after revealing their text. */
+    val visibleRegularPost: Boolean = false,
 ) {
     /** The same post with the body the site had hidden. */
     fun revealed(cooked: String): Post = copy(cookedHtml = cooked, canRevealHidden = false)

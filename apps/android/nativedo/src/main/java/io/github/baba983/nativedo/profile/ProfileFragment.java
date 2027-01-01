@@ -117,6 +117,7 @@ import io.github.baba983.nativedo.topic.DiscourseAvatars;
 import io.github.baba983.nativedo.topic.DiscourseLoader;
 import io.github.baba983.nativedo.topic.DiscourseRows;
 import io.github.baba983.nativedo.topic.NewTopicFragment;
+import io.github.baba983.nativedo.topic.MessageSource;
 import io.github.baba983.nativedo.topic.RowLongPress;
 import io.github.baba983.nativedo.topic.RowsAdapter;
 import io.github.baba983.nativedo.topic.TopicFragment;
@@ -217,6 +218,7 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
     private ProfileTabFeed repliesFeed;
     private ProfileTabFeed likesFeed;
     private UserProfile profile;
+    private MessageSource messageSource;
     /** The site's own action state, which the buttons flip after a successful write. */
     private boolean isFollowed;
     private int pendingFollowKey;
@@ -419,6 +421,11 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         args.putString(ARG_USERNAME, username == null ? "" : username);
         args.putString(ARG_DISPLAY_NAME, displayName == null ? "" : displayName);
         return new ProfileFragment(args);
+    }
+
+    public ProfileFragment withMessageSource(MessageSource source) {
+        messageSource = source;
+        return this;
     }
 
     /**
@@ -1979,7 +1986,9 @@ public class ProfileFragment extends BaseFragment implements NativeDoMainTabsAct
         if (getParentActivity() == null || container == null) {
             return;
         }
-        presentFragment(NewTopicFragment.privateMessage(username()));
+        if (profile != null && profile.getCanSendPrivateMessage() && profile.getUsername().equalsIgnoreCase(username())) {
+            presentFragment(NewTopicFragment.privateMessage(username(), messageSource));
+        }
     }
 
     /**

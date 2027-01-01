@@ -24,6 +24,7 @@
       {
         "id": 4,
         "name": "开发调优",
+        "read_restricted": false,
         "color": "32C3C3",
         "text_color": "000000",
         "slug": "develop",

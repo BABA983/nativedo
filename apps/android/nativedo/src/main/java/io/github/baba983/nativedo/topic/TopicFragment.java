@@ -1422,6 +1422,31 @@ public class TopicFragment extends BaseFragment
             if (topicSearch == null) openTopicSearchFromMenu();
             if (topicSearch != null) searchItem.getSearchField().setText(query);
         }) {
+            private static final int MESSAGE_AUTHOR = 106;
+
+            private MessageSource selectedSource() {
+                if (getSelectedCell() == null) return null;
+                CharSequence text = getSelectedText();
+                return text == null ? null : messageSource(floorOf(getSelectedCell().getMessageObject()), text.toString());
+            }
+
+            @Override public void addActions(android.view.Menu menu) {
+                if (selectedSource() != null) menu.add(0, MESSAGE_AUTHOR, 5, "私信作者");
+                super.addActions(menu);
+            }
+
+            @Override public boolean performAction(int id) {
+                if (id != MESSAGE_AUTHOR) return super.performAction(id);
+                MessageSource source = selectedSource();
+                if (source != null) {
+                    clear(true);
+                    picks.clear();
+                    MessageRecipients.check(TopicFragment.this, container, source.getAuthor(),
+                            () -> presentFragment(NewTopicFragment.privateMessage(source.getAuthor(), source)));
+                }
+                return true;
+            }
+
             @Override
             protected boolean canShowQuote() {
                 if (!canReply() || getSelectedCell() == null) return false;
@@ -3799,7 +3824,8 @@ public class TopicFragment extends BaseFragment
             ((NativeDoActivity) getParentActivity()).present(
                     io.github.baba983.nativedo.profile.ProfileFragment.forUserFromAvatar(
                             topicAuthor.username, topicAuthor.first_name,
-                            avatarContainer.getAvatarImageView(), wallpaperView));
+                            avatarContainer.getAvatarImageView(), wallpaperView)
+                            .withMessageSource(messageSource(floorIndexForNumber(1), null)));
         }
     }
 
@@ -5206,6 +5232,13 @@ public class TopicFragment extends BaseFragment
         }
         return DiscourseRows.replySnapshot(
                 target, topicId, users, container.getBaseUrl(), cookedPlainText(target));
+    }
+
+    private MessageSource messageSource(int floor, String selection) {
+        if (container == null || floor < 0 || floor >= floors.size() || topicDetail == null
+                || topicDetail.getId() != topicId) return null;
+        return MessageSource.from(topicDetail, container.getCategoryStore().getCategories().getValue(),
+                floors.get(floor), currentUsername(), selection);
     }
 
     /** A post's text, without its markup: what a reply preview shows of the target. */
@@ -8522,7 +8555,8 @@ public class TopicFragment extends BaseFragment
             }
             if (getParentActivity() instanceof NativeDoActivity) {
                 ((NativeDoActivity) getParentActivity()).present(
-                        io.github.baba983.nativedo.profile.ProfileFragment.forUser(user.username, user.first_name));
+                        io.github.baba983.nativedo.profile.ProfileFragment.forUser(user.username, user.first_name)
+                                .withMessageSource(messageSource(cell == null ? -1 : floorOf(cell.getMessageObject()), null)));
             }
         }
     }

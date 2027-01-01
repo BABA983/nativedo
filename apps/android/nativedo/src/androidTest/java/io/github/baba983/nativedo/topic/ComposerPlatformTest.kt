@@ -18,6 +18,9 @@ import io.github.baba983.nativedo.core.di.AppContainer
 import io.github.baba983.nativedo.core.media.VoiceRecorder
 import io.github.baba983.nativedo.core.media.VoiceRecording
 import io.github.baba983.nativedo.core.model.Tag
+import io.github.baba983.nativedo.core.model.CategorySummary
+import io.github.baba983.nativedo.core.model.Post
+import io.github.baba983.nativedo.core.model.TopicDetail
 import io.github.baba983.nativedo.core.session.SessionSnapshot
 import io.github.baba983.nativedo.feature.topic.data.PrivateMessageDraftKey
 import io.github.baba983.nativedo.feature.topic.data.TopicReplyDraft
@@ -90,7 +93,7 @@ class ComposerPlatformTest {
         }
     }
 
-    private fun openComposer(create: () -> BaseFragment) {
+    private fun openPage(create: () -> BaseFragment): BaseFragment {
         val intent = Intent(instrumentation.targetContext, NativeDoActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         val shell = instrumentation.startActivitySync(intent) as NativeDoActivity
@@ -98,6 +101,11 @@ class ComposerPlatformTest {
         await("signed-in home") { "latest.json" in site.requestPaths }
         val page = main { create().also { shell.present(it) } }
         await("composer laid out") { page.fragmentView?.isLaidOut == true }
+        return page
+    }
+
+    private fun openComposer(create: () -> BaseFragment) {
+        val page = openPage(create)
         composer = main { page.fragmentView.allViews.filterIsInstance<ChatActivityEnterView>().single() }
     }
 
@@ -210,38 +218,100 @@ class ComposerPlatformTest {
         }
     }
 
-    @Test fun privateRecipientsCombinePrefillTypingAndSiteChoicesAndDropDeletedNames() {
+    @Test fun privateRecipientsAreChosenBeforeWritingAndDropDeletedNames() {
         val route = "u/search/users"
         site.serveJson(route, """{"users":[{"username":"alice","name":"Alice Doe","avatar_template":""}]}""")
-        lateinit var message: NewTopicFragment
-        openComposer { NewTopicFragment.privateMessage("bob").also { message = it } }
-        val key = PrivateMessageDraftKey(site.baseUrl, "baba", "bob")
-        fun saved() = container.topicReplyDraftStore.loadPrivateMessage(key).recipients
+        for (user in listOf("carol", "alice")) site.serveJson("u/$user.json",
+            """{"user":{"username":"$user","can_send_private_message_to_user":true}}""")
+        val message = openPage { NewTopicFragment.privateMessage(null) } as NewTopicFragment
+        val layout = main { message.parentLayout }
         fun candidate() = message.fragmentView.allViews.filterIsInstance<GroupCreateUserCell>().singleOrNull()
         main {
+            assertTrue(message.fragmentView.allViews.none { it is ChatActivityEnterView })
             message.recipientsField().requestFocus()
-            message.recipientsField().setText("carol,ali")
-            assertEquals("bob,carol,ali", saved())
+            message.recipientsField().setText("bob,carol,ali")
         }
         await("site user row") { candidate()?.statusTextView?.text.toString() == "@alice" }
         assertTrue(site.queriesFor(route).any { "term=ali" in it && "include_groups=false" in it })
         main {
             candidate()!!.performClick()
-            assertEquals("bob,carol,alice", saved())
             val bob = message.fragmentView.allViews.filterIsInstance<GroupCreateSpan>()
                 .single { it.contentDescription == "bob" }
             bob.performClick()
-            assertEquals("bob,carol,alice", saved())
+            assertTrue(bob.isDeleting)
             bob.performClick()
-            assertEquals("carol,alice", saved())
-            message.titleField().setText("Note")
+            message.recipientsField().onEditorAction(EditorInfo.IME_ACTION_NEXT)
+        }
+        await("addressed composer") { layout.lastFragment !== message && layout.lastFragment is NewTopicFragment &&
+            layout.lastFragment.fragmentView?.isLaidOut == true }
+        main {
+            val form = layout.lastFragment as NewTopicFragment
+            assertNull(form.recipientsField())
+            assertEquals("给 @carol、@alice 的私信", form.titleField().text.toString())
+            form.titleField().setText("Note")
+            composer = form.fragmentView.allViews.filterIsInstance<ChatActivityEnterView>().single()
             composer.setFieldText("private draft")
+            val key = PrivateMessageDraftKey(site.baseUrl, "baba", "carol,alice")
+            assertEquals("private draft", container.topicReplyDraftStore.loadPrivateMessage(key).raw)
             composer.sendMessage()
         }
         await("private message submitted") { site.requestBodyFor("posts.json") != null }
         val form = URLDecoder.decode(site.requestBodyFor("posts.json")!!, "UTF-8").split('&')
         assertTrue("target_recipients=carol,alice" in form)
         assertTrue("archetype=private_message" in form)
+    }
+
+    @Test fun missingPermissionKeepsThePickerOpen() {
+        site.serveJson("u/alice.json", """{"user":{"username":"alice"}}""")
+        val picker = openPage { NewTopicFragment.privateMessage(null) } as NewTopicFragment
+        await("picker ready") { !picker.parentLayout.isTransitionAnimationInProgress }
+        main {
+            picker.recipientsField().setText("alice")
+            picker.recipientsField().onEditorAction(EditorInfo.IME_ACTION_NEXT)
+        }
+        await("permission refused") { picker.visibleDialog?.isShowing == true }
+        main { assertSame(picker, picker.parentLayout.lastFragment) }
+        assertFalse("posts.json" in site.requestPaths)
+    }
+
+    private fun messageSource(): MessageSource {
+        val post = Post(1029, 23, authorUsername = "alice", cookedHtml = "<p>full text</p>", visibleRegularPost = true)
+        val topic = TopicDetail(101, "Topic", posts = listOf(post), categoryId = 4, archetype = "regular")
+        return requireNotNull(MessageSource.from(topic, mapOf(4 to CategorySummary(4, "Open", readRestricted = false)),
+            post, "baba", "text"))
+    }
+
+    @Test fun removingTheQuoteKeepsAnEditedTitleAndSendsOnlyTheBody() {
+        val source = messageSource()
+        lateinit var form: NewTopicFragment
+        openComposer { NewTopicFragment.privateMessage("alice", source).also { form = it } }
+        await("quote visible") { composer.allViews.any { it.contentDescription == "移除引用" && it.isShown } }
+        main {
+            form.titleField().setText("My title")
+            composer.setFieldText("reply")
+            composer.allViews.single { it.contentDescription == "移除引用" }.performClick()
+            val key = PrivateMessageDraftKey(site.baseUrl, "baba", "alice", source = source.draftId)
+            assertTrue(container.topicReplyDraftStore.loadPrivateMessage(key).removedQuote)
+            composer.sendMessage()
+        }
+        await("unquoted message submitted") { site.requestBodyFor("posts.json") != null }
+        val fields = URLDecoder.decode(site.requestBodyFor("posts.json")!!, "UTF-8").split('&')
+        assertTrue("raw=reply" in fields && "title=My title" in fields)
+    }
+
+    @Test fun privateQuoteIsSentOnceAndNeverCopiedIntoTheEditableDraft() {
+        val source = messageSource()
+        val key = PrivateMessageDraftKey(site.baseUrl, "baba", "alice", source = source.draftId)
+        openComposer { NewTopicFragment.privateMessage("alice", source) }
+        main {
+            composer.setFieldText("reply")
+            assertEquals("reply", container.topicReplyDraftStore.loadPrivateMessage(key).raw)
+            composer.sendMessage()
+        }
+        await("quoted message submitted") { site.requestBodyFor("posts.json") != null }
+        val fields = URLDecoder.decode(site.requestBodyFor("posts.json")!!, "UTF-8").split('&')
+        assertTrue("raw=[quote=\"alice, post:23, topic:101\"]\ntext\n[/quote]\n\n${site.baseUrl.trimEnd('/')}/t/101/23\n\nreply" in fields)
+        assertTrue("title=关于「Topic」第 23 楼" in fields)
     }
 
     @Test fun switchingAccountsCannotSendAnotherReadersPrivateDraft() {

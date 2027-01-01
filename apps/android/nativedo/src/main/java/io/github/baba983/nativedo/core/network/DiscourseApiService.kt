@@ -1353,6 +1353,8 @@ data class SiteCategoryListDto(
 @Serializable
 data class SiteCategoryDto(
     val id: Int,
+    @SerialName("read_restricted")
+    val readRestricted: Boolean? = null,
     val name: String = "",
     val slug: String = "",
     val color: String = "",
@@ -1383,6 +1385,7 @@ data class TopicListUserDto(
 data class TopicResponseDto(
     val id: Long,
     val title: String,
+    val archetype: String = "",
     /** Discourse's title slug; the canonical topic URL carries it (`/t/<slug>/<id>`). */
     val slug: String = "",
     @SerialName("posts_count")
@@ -1490,6 +1493,9 @@ data class TopicPostsStreamDto(
 @Serializable
 data class PostDto(
     val id: Long,
+    @SerialName("post_type")
+    val postType: Int? = null,
+    val hidden: Boolean = false,
     @SerialName("post_number")
     val postNumber: Int? = null,
     @SerialName("reply_to_post_number")
@@ -2297,6 +2303,7 @@ internal fun TopicResponseDto.toModel(
     return TopicDetail(
         id = id,
         title = title,
+        archetype = archetype,
         slug = slug,
         highestPostNumber = highestPostNumber,
         lastReadPostNumber = lastReadPostNumber ?: 0,
@@ -2477,6 +2484,7 @@ internal fun PostDto.toModel(
         actionCode = actionCode.orEmpty(),
         actionWho = actionCodeWho.orEmpty(),
         canRevealHidden = cookedHidden && canSeeHiddenPost,
+        visibleRegularPost = postType == 1 && !hidden && !cookedHidden,
         cookedHtml = cookedHtml,
         imageUrls = Regex("<img[^>]+src=\\\"([^\\\"]+)\\\"")
             .findAll(cookedHtml)
@@ -2861,6 +2869,7 @@ private fun SiteCategoryDto.flattenedModels(): List<CategorySummary> {
 
 private fun SiteCategoryDto.toModel(): CategorySummary = CategorySummary(
     id = id,
+    readRestricted = readRestricted,
     name = name,
     slug = slug,
     colorHex = color,

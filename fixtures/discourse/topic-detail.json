@@ -1,5 +1,6 @@
 {
   "id": 101,
+  "archetype": "regular",
   "title": "Welcome to NativeDo Android",
   "posts_count": 3,
   "highest_post_number": 3,
@@ -17,6 +18,7 @@
     "posts": [
       {
         "id": 1001,
+        "post_type": 1,
         "post_number": 1,
         "reply_to_post_number": null,
         "reply_count": 80,
