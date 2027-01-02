@@ -1,52 +1,26 @@
 # NativeDo
 
-NativeDo is an unofficial Android app for [LINUX DO](https://linux.do/). Read a
-forum topic like a chat, swipe a post to reply, or open a long write-up in the
-reader and pick up where you left off.
+We built NativeDo for ourselves because we wanted to read [LINUX DO](https://linux.do/)
+threads on Android the way we read chats in Telegram. It's an unofficial client
+that uses Telegram's Android UI and Discourse's APIs. No Telegram account needed.
 
 **[Download the latest APK](https://github.com/BABA983/nativedo/releases/latest)** ·
 [Privacy](PRIVACY.md) · [Report an issue](https://github.com/BABA983/nativedo/issues) ·
 [Contribute](CONTRIBUTING.md)
 
-On most Android phones, choose the `arm64-v8a.apk` file under **Assets**. If
-you're unsure which version fits your device, choose `universal.apk`.
+Choose `arm64-v8a.apk` for most phones or `universal.apk` if you're unsure.
 
-## What it feels like
-
-NativeDo uses Telegram's Android interface for gestures, menus and animations.
-Your account, posts and messages stay on LINUX DO. You don't need a Telegram
-account.
-
-- **Preview a topic.** Press and hold its avatar to peek at the conversation
-  without marking it as read.
-- **Look through photos.** Swipe between images from different posts in the
-  same topic. Open the drawing tools to mark up a photo for your reply.
-- **Write a longer reply.** Expand the composer into a full-screen editor, then
-  swipe back to the conversation with your edits intact.
-- **Take a conversation private.** Message a post's author with a quote from
-  the post. You can check the original or remove the quote before sending.
-
-These examples describe the current `main` branch. The
-[release notes](https://github.com/BABA983/nativedo/releases) cover what's in
-each published APK.
-
-## Credits
-
-Thank you to the [LINUX DO community](https://linux.do/) for the discussions
-that give us a reason to build NativeDo, and to the projects we learned from:
-
-- [Telegram for Android](https://github.com/DrKLO/Telegram) provides the native UI components, gestures and animations.
-- [Discourse](https://github.com/discourse/discourse) powers the forum and the APIs NativeDo uses.
-- [FluxDO](https://github.com/Lingyan000/fluxdo) informed how NativeDo uses DNS over HTTPS (DoH) with Encrypted Client Hello (ECH).
-- [CFluxDo](https://github.com/1molchuan/CFluxDo) inspired NativeDo's approach to testing and selecting Cloudflare edge nodes on the device.
-
-## For developers
-
-See the [code layout](docs/code-layout.md), [Discourse endpoints](contracts/discourse/endpoints.md)
-and [contributor guide](CONTRIBUTING.md). Android is the active target; `apps/ios` is a scaffold.
+Thanks to the [LINUX DO community](https://linux.do/),
+[Telegram for Android](https://github.com/DrKLO/Telegram) and
+[Discourse](https://github.com/discourse/discourse), and to
+[FluxDO](https://github.com/Lingyan000/fluxdo) and
+[CFluxDo](https://github.com/1molchuan/CFluxDo) for ideas on networking.
 
 <details>
 <summary>Build, sign, test and release NativeDo</summary>
+
+See the [code layout](docs/code-layout.md), [Discourse endpoints](contracts/discourse/endpoints.md)
+and [contributor guide](CONTRIBUTING.md). Android is the active target; `apps/ios` is a scaffold.
 
 ## Layout
 
@@ -263,7 +237,8 @@ manually from the Actions tab.
 
 </details>
 
-## License, third-party code and disclaimer
+<details>
+<summary>License (GPL-2.0-or-later), third-party code and disclaimer</summary>
 
 NativeDo's own code is licensed under **GPL-2.0-or-later**. The full license text is
 in [LICENSE](LICENSE).
@@ -283,3 +258,5 @@ their own notices from their upstream projects.
 NativeDo is an unofficial client for linux.do, provided "as is", without warranty of
 any kind. Use it at your own risk and follow linux.do's rules. linux.do is a
 third-party service and is not part of this project.
+
+</details>
